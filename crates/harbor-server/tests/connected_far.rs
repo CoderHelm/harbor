@@ -123,7 +123,7 @@ async fn key_is_nowhere(pool: &PgPool) {
 /// Takes every errand that waits to the function that calls out, twice at the same moment as a queue may.
 async fn carry_all(files: &Files, far: &Stand, keys: &Path) {
     // One that is still being written has a name that begins with a dot.
-    for key in files.list("reading/errands").await.unwrap().into_iter().filter(|k| !k.contains("/.")) {
+    for key in files.list("reading/to-deliver").await.unwrap().into_iter().filter(|k| !k.contains("/.")) {
         let (one, two) = (far.carrier(keys), far.carrier(keys));
         let (one, two) = tokio::join!(one.carry_file(files, &key), two.carry_file(files, &key));
         one.unwrap();
@@ -226,7 +226,7 @@ async fn the_second_function_carries_a_booking_once_however_often_it_is_told(poo
     assert_eq!((gone.status.as_u16(), &gone.body["state"]), (200, &json!("cancelled")), "{}", gone.body);
     working.abort();
     assert_eq!((c.far.calls("/bookings/new"), c.far.calls("/bookings/cancel")), (1, 1));
-    for folder in ["reading/errands", "reading/replies"] {
+    for folder in ["reading/to-deliver", "reading/replies"] {
         assert_eq!(files.list(folder).await.unwrap(), Vec::<String>::new(), "nothing is left in {folder}");
     }
     key_is_nowhere(&c.f.pool).await;
@@ -267,7 +267,7 @@ async fn stops_halfway(pool: PgPool, sent: bool) {
     }
     let (asked, stopped) = tokio::join!(c.book(), async {
         let key = loop {
-            match files.list("reading/errands").await.unwrap().into_iter().find(|k| !k.contains("/.")) {
+            match files.list("reading/to-deliver").await.unwrap().into_iter().find(|k| !k.contains("/.")) {
                 Some(key) => break key,
                 None => tokio::time::sleep(Duration::from_millis(10)).await,
             }
@@ -285,8 +285,8 @@ async fn stops_halfway(pool: PgPool, sent: bool) {
             assert!(working.await.unwrap_err().is_cancelled());
         } else {
             // It wrote its mark, and got no further.
-            let id = key.trim_start_matches("reading/errands/").trim_end_matches(".json");
-            assert!(files.put_new(&format!("reading/begun/{id}"), Vec::new()).await.unwrap());
+            let id = key.trim_start_matches("reading/to-deliver/").trim_end_matches(".json");
+            assert!(files.put_new(&format!("reading/started/{id}"), Vec::new()).await.unwrap());
         }
         key
     });
@@ -365,7 +365,7 @@ async fn an_errand_of_one_team_opens_no_key_of_another(pool: PgPool) {
     far::keep_key(&c.keys.join("teams").join(theirs.to_string()), c.connection, far::CODE);
     for (team, reached) in [(theirs, true), (other, false)] {
         let it = errand(c.connection, far::CODE, What::Act(Act::Book { person: "P1".into(), session: "S1".into(), or_wait: false }));
-        let key = format!("reading/errands/{team}/{}.json", it.id);
+        let key = format!("reading/to-deliver/{team}/{}.json", it.id);
         files.put(&key, serde_json::to_vec(&it).unwrap()).await.unwrap();
         c.far.carrier(&c.keys).carry_file(files, &key).await.unwrap();
         let said: Brought = serde_json::from_slice(&files.get(&format!("reading/replies/{team}/{}.json", it.id)).await.unwrap().unwrap()).unwrap();

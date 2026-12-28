@@ -19,7 +19,7 @@ cargo build --release -p harbor-desk
 
 ## Pair a machine
 
-1. Open **Settings**, **Access**, **Desks and doors** and add the door or the desk.
+1. Open **Settings**, **Access and doors**, **Desks and doors** and add the door or the desk.
 2. Open **Machines** and press **Add a machine**. Harbor shows a code that works once, for 15 minutes.
 3. On the machine, run this with your Harbor address and that code:
 
@@ -46,8 +46,8 @@ Start it with your system's own service manager, so that it comes back after a p
 
 The service keeps a signed list of who may come in, renewed every few minutes. While the link is down it decides from that list, writes each entry to disk before the door opens, and sends them in order when the link is back. Harbor files each one once, however often it is sent.
 
-The list runs out after 24 hours, or what the club set under **Access**, **Rules**. After that the door stays shut and staff let people in at the desk. A freeze or an ended membership reaches the door only once the link is back.
+The list runs out after 24 hours, or what the club set under **Access and doors**, **Rules**. After that the door stays shut and staff let people in at the desk. A freeze or an ended membership reaches the door only once the link is back.
 
 ## If a machine is lost
 
-Open it under **Access**, **Machines** and press **Switch off**. Its key stops working at once. A lost machine keeps the list it had until that runs out. The list holds no contact details and no secrets that make a code.
+Open it under **Access and doors**, **Machines** and press **Switch off**. Its key stops working at once. A lost machine keeps the list it had until that runs out. The list holds no contact details and no secrets that make a code.

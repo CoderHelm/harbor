@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { type Key, once, spent } from "./api";
 
 /**
@@ -16,12 +17,61 @@ export function useKept<A = void, R = unknown>(send: (what: A, key: Key) => Prom
   });
 }
 
-/** For changes that come faster than they are answered, such as scans. Each has a key of its own and waits for the one before, so none is lost and all are done in their order. */
+/** Goes to another page once something is saved. Whoever left in the meantime is not taken away from where they are. */
+export function useGoAfter() {
+  const go = useNavigate(), here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  return useCallback((to: string, how?: { replace?: boolean }) => { if (here.current) void go(to, how); }, [go]);
+}
+
+/** Whether the form that asks this is still open. It belongs in the form, because the page around it stays when only the form is closed. */
+export function useOpen() {
+  const open = useRef(false);
+  useLayoutEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  return useCallback(() => open.current, []);
+}
+
+/** The same for many changes that go one after another. Each has a key of its own under its id, and keeps it until Harbor has answered that one. */
+export function useKeptEach() {
+  const keys = useRef(new Map<string, Key>());
+  return useCallback(async <R,>(id: string, send: (key: Key) => Promise<R>): Promise<R> => {
+    const key = keys.current.get(id) ?? once();
+    keys.current.set(id, key);
+    try {
+      const made = await send(key);
+      keys.current.delete(id);
+      return made;
+    } catch (e) {
+      if (spent(e)) keys.current.delete(id);
+      throw e;
+    }
+  }, []);
+}
+
+/** Kept once the page goes away. Whatever waits for an answer before it sends stops waiting then, or it is never sent. */
+export function useGone() {
+  const [gone] = useState(() => { let say = () => {}; const kept = new Promise<undefined>((is) => { say = () => is(undefined); }); return { kept, say }; });
+  useEffect(() => { window.addEventListener("pagehide", gone.say); return () => window.removeEventListener("pagehide", gone.say); }, [gone]);
+  return gone.kept;
+}
+
+/** For changes that come faster than they are answered, such as scans. Each has a key of its own and waits for the one before, so none is lost and all are done in their order. When the page goes away, those that still wait are sent at once: `send` has to use `keepalive`. */
 export function useKeptInTurn<A, R>(send: (what: A, key: Key) => Promise<R>, done: (made: R, what: A) => unknown, failed: (e: Error, what: A) => unknown) {
   const line = useRef<Promise<unknown>>(Promise.resolve()), now = useRef({ send, done, failed });
   now.current = { send, done, failed };
+  const waiting = useRef(new Map<Key, A>()), early = useRef(new Map<Key, Promise<R>>());
+  useEffect(() => {
+    const leave = () => {
+      for (const [key, what] of waiting.current) { const sent = now.current.send(what, key); sent.catch(() => undefined); early.current.set(key, sent); }
+      waiting.current.clear();
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
   return useCallback((what: A) => {
     const key = once();
-    line.current = line.current.then(() => now.current.send(what, key)).then((made) => now.current.done(made, what), (e: Error) => now.current.failed(e, what));
+    waiting.current.set(key, what);
+    const turn = () => { const sent = early.current.get(key); waiting.current.delete(key); early.current.delete(key); return sent ?? now.current.send(what, key); };
+    line.current = line.current.then(turn).then((made) => now.current.done(made, what), (e: Error) => now.current.failed(e, what));
   }, []);
 }

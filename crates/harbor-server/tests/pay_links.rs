@@ -8,15 +8,19 @@ mod common;
 use std::cell::RefCell;
 use std::io::Write;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adyen_help::{ACCOUNT, Fake, Mover, files, item, moved};
+use axum::extract::State;
 use axum::http::StatusCode;
-use billing_help::{THE_PAYMENT, World, club, paid, payer_first, world};
-use common::{Client, with_person};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use billing_help::{EVERYTHING, THE_PAYMENT, World, club, paid, payer_first, world};
+use common::{Client, with_key, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
-use harbor::billing::{debts, pay_links, runs};
+use harbor::billing::{debts, ledger, pay_links, runs, stops};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -252,6 +256,172 @@ async fn a_page_closed_while_somebody_pays_on_it_counts_as_paid(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cash_beside_a_page_that_stays_open_needs_a_person_and_a_reason(pool: PgPool) {
+    let (w, m, _secret, page) = at_adyen(pool).await;
+    m.fake.books.lock().unwrap().down = true;
+    let cash = |reason: Value| json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "even_if_open": true, "open_reason": reason });
+    let no = w.ask("POST", "/v1/payments", cash(Value::Null)).await;
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("page_open")), "a yes alone is not enough");
+    assert_eq!(no.body["detail"], "A page to pay this is still open. Harbor is closing it. Nothing was written down.");
+    assert_eq!(w.ask("POST", "/v1/payments", cash(json!(" "))).await.body["field"], "open_reason");
+    let key = with_key(&w.app, EVERYTHING).await.with("idempotency-key", common::A_NEW_KEY);
+    assert_eq!(key.send("POST", "/v1/payments", Some(cash(json!("They paid here")))).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(w.owes(0).await, PRICE);
+
+    let taken = w.done("POST", "/v1/payments", cash(json!("They stand at the desk"))).await;
+    assert!(taken["note"].as_str().unwrap().contains("can still come"));
+    let told = w.get(&format!("/v1/payments/{page}")).await;
+    assert!(told["state"] == "sent" && told["look"].as_str().unwrap().contains("paid twice"));
+    assert_eq!(w.ask("POST", &format!("/v1/payments/{page}/looked"), json!({})).await.status, StatusCode::CONFLICT, "it stays listed until it has ended");
+    let line = "SELECT count(*) FROM platform.audit_log WHERE action = 'payment.taken_beside' AND after ->> 'reason' = 'They stand at the desk' AND after ->> 'club_id' = $1::text
+       AND (after ->> 'amount_minor')::bigint = 12900 AND after ->> 'currency' = 'USD' AND after ->> 'with_id' = (SELECT id::text FROM billing.payment WHERE cause = 'link')";
+    assert_eq!(w.number(line).await, 1);
+    // They pay there as well.
+    m.fake.books.lock().unwrap().down = false;
+    assert_eq!(m.notice(&[authorised(page, "YES1", true)]).await, StatusCode::OK);
+    assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
+    assert!(w.get(&format!("/v1/payments/{page}")).await["look"].is_string(), "somebody gives one of the two back");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cash_waits_for_half_an_hour_after_adyen_closed_the_page_and_is_not_taken_once_it_was_paid(pool: PgPool) {
+    let (w, m, _secret, page) = at_adyen(pool).await;
+    says(&m, "completed");
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash" });
+    let no = w.ask("POST", "/v1/payments", cash.clone()).await;
+    assert_eq!((no.status, no.body["detail"].as_str().unwrap().contains("just paid")), (StatusCode::CONFLICT, true));
+    let mut meant = cash.clone();
+    meant["open_reason"] = json!("They stand at the desk");
+    assert_eq!(w.ask("POST", "/v1/payments", meant).await.status, StatusCode::CONFLICT, "no reason is good enough for money that is there");
+    // The provider had said so by mistake, and the page is open again.
+    says(&m, "active");
+    sqlx::query("UPDATE billing.method_link SET page_state = 'open'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET state = 'sent' WHERE id = $1").bind(page).execute(&w.pool).await.unwrap();
+    refused_beside_a_closed_page(&w, &cash).await;
+    assert_eq!(m.fake.books.lock().unwrap().pages[0].status, "expired");
+    minutes_later(&w, 29).await;
+    refused_beside_a_closed_page(&w, &cash).await;
+    minutes_later(&w, 2).await;
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!((w.owes(0).await, w.get(&format!("/v1/payments/{page}")).await["state"].as_str()), (0, Some("missed")));
+    w.sound().await;
+}
+
+async fn refused_beside_a_closed_page(w: &World, cash: &Value) {
+    let before = tries(w).await;
+    let no = w.ask("POST", "/v1/payments", cash.clone()).await;
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::CONFLICT, Some("page_open")));
+    assert!(no.body["detail"].as_str().unwrap().starts_with("The page to pay this is closed."), "it says that somebody may still be confirming it");
+    let mut sure = cash.clone();
+    sure["even_if_open"] = json!(true);
+    assert_eq!(w.ask("POST", "/v1/payments", sure.clone()).await.body["type"], "page_open", "a yes without a reason is not enough");
+    sure["open_reason"] = json!("They stand at the desk");
+    let key = with_key(&w.app, EVERYTHING).await.with("idempotency-key", common::A_NEW_KEY);
+    assert_eq!(key.send("POST", "/v1/payments", Some(sure)).await.status, StatusCode::FORBIDDEN, "a key never takes that on");
+    assert_eq!((tries(w).await, w.owes(0).await), (before, PRICE), "nothing was written down");
+}
+
+/// Somebody took cash with a reason beside a page that was closed, and the payer has confirmed the payment on it since.
+async fn shown_as_paid_twice(w: &World, page: Uuid) {
+    let told = w.get(&format!("/v1/payments/{page}")).await;
+    assert_eq!((told["state"].as_str(), told["twice_minor"].as_i64()), (Some("paid"), Some(PRICE)));
+    assert!(told["look"].as_str().unwrap().starts_with("Paid twice: 129.00 USD is still on this account."));
+    assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
+    assert_eq!(w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.taken_beside' AND after ->> 'club_id' = $1::text").await, 1);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_begun_at_adyen_can_be_confirmed_after_the_page_was_closed(pool: PgPool) {
+    let (w, m, _secret, page) = at_adyen(pool).await;
+    let mut cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash" });
+    refused_beside_a_closed_page(&w, &cash).await;
+    cash["open_reason"] = json!("They stand at the desk");
+    w.done("POST", "/v1/payments", cash).await;
+    // They confirm it with their bank all the same.
+    says(&m, "completed");
+    assert_eq!(m.notice(&[authorised(page, "YES1", true)]).await, StatusCode::OK);
+    shown_as_paid_twice(&w, page).await;
+}
+
+/// The one page at Stripe: how it stands, and the payment on it.
+type Session = Arc<Mutex<Value>>;
+
+async fn at_stripe(pool: PgPool) -> (World, Session, String, Uuid) {
+    let w = in_debt(pool).await;
+    let secret = link(&w).await;
+    let session = Session::default();
+    let now = |State(s): State<Session>| async move { Json(s.lock().unwrap().clone()) };
+    let make = |State(s): State<Session>| async move {
+        let page = json!({ "id": format!("cs_{}", Uuid::now_v7()), "url": "https://checkout.example.com/pay", "status": "open", "payment_intent": null });
+        *s.lock().unwrap() = page.clone();
+        Json(page)
+    };
+    let expire = |State(s): State<Session>| async move {
+        let mut s = s.lock().unwrap();
+        if s["status"] == "open" {
+            s["status"] = json!("expired");
+        }
+        Json(s.clone())
+    };
+    let routes = Router::new()
+        .route("/account", get(|| async { Json(json!({ "id": "acct_1" })) }))
+        .route("/checkout/sessions", post(make))
+        .route("/checkout/sessions/{id}", get(now))
+        .route("/checkout/sessions/{id}/expire", post(expire))
+        .with_state(session.clone());
+    let at = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = format!("http://{}", at.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(at, routes).await.unwrap() });
+    sqlx::query("UPDATE billing.provider_account SET kinds = '{bank}'").execute(&w.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO billing.provider_account (id, club_id, provider, kinds, key_name, settings, state) VALUES ($1, $2, 'stripe', '{card}', 'pages', $3, 'on')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(w.club)
+    .bind(json!({ "test_host": host, "test_keys": { "api_key": "sk_test_pages_1" } }))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let open = on_page(&w, "open", &secret).await;
+    assert_eq!((open["state"].as_str(), open["url"].as_str()), (Some("ready"), Some("https://checkout.example.com/pay")));
+    let (page, ..) = w.last(0).await;
+    (w, session, secret, page)
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payment_begun_at_stripe_can_be_confirmed_after_the_page_was_closed(pool: PgPool) {
+    let (w, session, _secret, page) = at_stripe(pool).await;
+    session.lock().unwrap()["payment_intent"] = json!({ "id": "pi_1", "status": "requires_action" });
+    let mut cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash" });
+    refused_beside_a_closed_page(&w, &cash).await;
+    assert_eq!(session.lock().unwrap()["status"], "expired");
+    cash["open_reason"] = json!("They stand at the desk");
+    w.done("POST", "/v1/payments", cash).await;
+    // They confirm it with their bank all the same.
+    session.lock().unwrap()["payment_intent"] = json!({ "id": "pi_1", "status": "succeeded", "amount_received": PRICE, "currency": "usd" });
+    minutes_later(&w, 31).await;
+    shown_as_paid_twice(&w, page).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn cash_waits_for_half_an_hour_after_stripe_closed_a_page_without_a_payment(pool: PgPool) {
+    let (w, session, _secret, page) = at_stripe(pool).await;
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash" });
+    for payment in [Value::Null, json!({ "id": "pi_1", "status": "canceled" })] {
+        session.lock().unwrap()["payment_intent"] = payment;
+        refused_beside_a_closed_page(&w, &cash).await;
+        minutes_later(&w, 14).await;
+    }
+    refused_beside_a_closed_page(&w, &cash).await;
+    minutes_later(&w, 3).await;
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!((w.owes(0).await, w.get(&format!("/v1/payments/{page}")).await["state"].as_str()), (0, Some("missed")));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_answer_for_hours_lets_go_of_nobody_until_a_person_has_looked(pool: PgPool) {
     let (w, m, secret, page) = at_adyen(pool).await;
     m.fake.books.lock().unwrap().down = true;
@@ -330,14 +500,14 @@ async fn two_tabs_that_both_pay_are_both_counted(pool: PgPool) {
 async fn a_link_asks_for_what_is_due_when_it_is_opened(pool: PgPool) {
     let w = in_debt(pool).await;
     let secret = link(&w).await;
-    let cash = |amount: i64, even: bool| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": "cash", "even_if_open": even });
-    w.done("POST", "/v1/payments", cash(2_900, false)).await;
+    let cash = |amount: i64, reason: Value| json!({ "account_id": w.accounts[0], "amount_minor": amount, "how": "cash", "open_reason": reason });
+    w.done("POST", "/v1/payments", cash(2_900, Value::Null)).await;
     let open = on_page(&w, "open", &secret).await;
     assert_eq!((open["amount_minor"].as_i64(), open["state"].as_str()), (Some(10_000), Some("ready")), "{open}");
     // The desk is told that a page is open, and it is closed. If they take the money all the same, somebody has to look.
-    assert_eq!(w.ask("POST", "/v1/payments", cash(10_000, false)).await.status, StatusCode::CONFLICT);
+    assert_eq!(w.ask("POST", "/v1/payments", cash(10_000, Value::Null)).await.body["type"], "page_open");
     let (page, ..) = w.last(0).await;
-    w.done("POST", "/v1/payments", cash(10_000, true)).await;
+    w.done("POST", "/v1/payments", cash(10_000, json!("They stand at the desk"))).await;
     w.notice(paid(page, 10_000), "both").await;
     assert!(w.get(&format!("/v1/payments/{page}")).await["look"].is_string());
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, 10_000));
@@ -812,12 +982,368 @@ async fn a_page_paid_after_other_money_came_is_shown_although_more_is_owed(pool:
     on_page(&w, "open", &secret).await;
     let (page, ..) = w.last(0).await;
     // They pay in cash, and the page is paid all the same. The next bill would hide it.
-    w.done("POST", "/v1/payments", for_bill(&w, locker, "cash")).await;
+    let mut cash = for_bill(&w, locker, "cash");
+    cash["open_reason"] = json!("They stand at the desk");
+    w.done("POST", "/v1/payments", cash).await;
     bill(&w, PRICE).await;
     assert_eq!(w.notice(paid(page, LOCKER), "late").await, StatusCode::OK);
     let now = w.get(&format!("/v1/payments/{page}")).await;
     assert_eq!(now["state"], "paid");
     assert!(now["look"].as_str().is_some_and(|l| l.contains("paid twice")), "{now}");
     assert_eq!((w.owes(0).await, w.credit(0).await), (PRICE - LOCKER, 0));
+    w.sound().await;
+}
+
+/// A club of its own whose one member owes a month and has the page for it open.
+async fn page_open_at(app: &App, name: &str) -> (World, String, Uuid) {
+    let w = club(app.clone(), name, &["declined", ""]).await;
+    w.billed().await;
+    let (secret, page) = opened(&w).await;
+    (w, secret, page)
+}
+
+async fn opened(w: &World) -> (String, Uuid) {
+    let secret = link(w).await;
+    assert_eq!(on_page(w, "open", &secret).await["state"], "ready");
+    (secret, w.last(0).await.0)
+}
+
+/// Files from the old system of one of these clubs.
+async fn bring(w: &World, name: &str, files: &[(&str, String)]) {
+    let files: Vec<(&str, &str)> = files.iter().map(|(file, text)| (*file, text.as_str())).collect();
+    let done = harbor::imports::run_folder(&w.app, &common::folder(&files), name, false, &common::actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+}
+
+/// An invoice from before over 40.00: what is open of it, which is their balance as well, and when it is due.
+async fn old_invoice(w: &World, name: &str, open: &str, due: chrono::NaiveDate) {
+    let first = harbor::billing::settings::today("America/New_York") - chrono::Days::new(40);
+    let balance = format!("id,person_id,club_id,amount,currency,as_of\nB1,P{name}0,C{name},{open},USD,{first}\n");
+    let invoice = format!("id,payer_person_id,club_id,number,issued_on,due_on,amount,open,currency\nI1,P{name}0,C{name},2041,{first},{due},40.00,{open},USD\n");
+    bring(w, name, &[("balances", balance), ("invoices", invoice)]).await;
+}
+
+/// Since when a page is being closed, and since when the provider says that it is.
+async fn closing(w: &World, page: Uuid) -> (bool, bool) {
+    sqlx::query_as("SELECT closing_at IS NOT NULL, gone_at IS NOT NULL FROM billing.method_link WHERE payment_id = $1")
+        .bind(page)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap()
+}
+
+/// Less is owed since a moment ago, and nobody waited for the provider. The link leads to the page no more, and the regular
+/// work closes it.
+async fn is_closed_after(w: &World, secret: &str, page: Uuid, way: &str, says: &str) {
+    assert_eq!(closing(w, page).await, (false, false), "{way}: nobody waited for the provider");
+    let now = on_page(w, "read", secret).await;
+    assert_eq!((now["state"].as_str(), &now["url"]), (Some(says), &Value::Null), "{way}");
+    pay_links::follow(&common::program(&w.app).await).await.unwrap();
+    assert_eq!(closing(w, page).await, (true, true), "{way}: the page is still open");
+    let before = tries(w).await;
+    minutes_later(w, 31).await;
+    let ended: String = sqlx::query_scalar("SELECT state FROM billing.payment WHERE id = $1").bind(page).fetch_one(&w.pool).await.unwrap();
+    assert_eq!((ended.as_str(), tries(w).await), ("missed", before), "{way}");
+    w.sound().await;
+}
+
+/// The one bill of the first member.
+async fn the_bill(w: &World) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1 AND kind = 'invoice'").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whatever_leaves_less_to_pay_closes_the_page(pool: PgPool) {
+    let app = app(pool);
+    let today = harbor::billing::settings::today("America/New_York");
+    let ways = [
+        ("all of the bill", "settled"),
+        ("a part of it", "closing"),
+        ("account credit", "closing"),
+        ("a deposit", "settled"),
+        ("a write off", "settled"),
+        ("in parts", "closing"),
+        ("a balance that was brought over", "closing"),
+        ("an old invoice with less open", "closing"),
+        ("an old invoice that is due later", "settled"),
+        ("one person", "settled"),
+    ];
+    for (n, (way, says)) in ways.into_iter().enumerate() {
+        let name = format!("s{n}x");
+        let (w, mut secret, mut page) = page_open_at(&app, &name).await;
+        if way.starts_with("an old invoice") {
+            // It is on the page that is open now.
+            w.done("POST", &format!("/v1/invoices/{}/credit", the_bill(&w).await), json!({ "reason": "Not this month" })).await;
+            pay_links::follow(&common::program(&w.app).await).await.unwrap();
+            minutes_later(&w, 31).await;
+            old_invoice(&w, &name, "40.00", today).await;
+            (secret, page) = opened(&w).await;
+        }
+        let (payer, bill) = (w.accounts[0], the_bill(&w).await);
+        match way {
+            "all of the bill" => drop(w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Closed for the month" })).await),
+            "a part of it" => drop(w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "amount_minor": 1, "reason": "Closed for a day" })).await),
+            "account credit" => {
+                let credit = json!({ "amount_minor": 2_000, "reason": "Broken shower", "something_else": true });
+                w.done("POST", &format!("/v1/billing/accounts/{payer}/credit"), credit).await;
+            }
+            "a deposit" => {
+                let wire = json!({ "club_id": w.club, "kind": "wire", "amount_minor": PRICE, "received_on": today, "reference": null, "payment_ids": [] });
+                let made = w.done("POST", "/v1/billing/deposits", wire).await;
+                w.done("POST", &format!("/v1/billing/deposits/{}/match", made["id"].as_str().unwrap()), json!({ "account_id": payer })).await;
+            }
+            "a write off" => {
+                let debts = w.get(&format!("/v1/billing/debts?club_id={}", w.club)).await;
+                let theirs = debts["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(payer)).unwrap();
+                let debt = theirs["id"].as_str().unwrap();
+                let asked = w.done("POST", &format!("/v1/billing/debts/{debt}/write-off"), json!({ "reason": "Moved abroad" })).await;
+                let path = format!("/v1/billing/write-offs/{}", asked["debt"]["write_off"]["id"].as_str().unwrap());
+                let other = with_person(&w.app, &["billing.read", "billing.refund"]).await;
+                assert_eq!(closing(&w, page).await, (false, false), "asking for it settles nothing");
+                assert_eq!(billing_help::send(&other, "POST", &path, json!({ "approve": true }), None).await.status, StatusCode::OK);
+            }
+            "in parts" => {
+                let later = |days| today + chrono::Days::new(days);
+                let parts = json!({ "parts": [{ "due_on": today, "amount_minor": 4_900 }, { "due_on": later(30), "amount_minor": 8_000 }] });
+                w.done("POST", &format!("/v1/invoices/{bill}/installments"), parts).await;
+            }
+            "a balance that was brought over" => {
+                let row = format!("id,person_id,club_id,amount,currency,as_of\nB1,P{name}0,C{name},-20.00,USD,{today}\n");
+                bring(&w, &name, &[("balances", row)]).await;
+            }
+            "an old invoice with less open" => old_invoice(&w, &name, "15.00", today).await,
+            "an old invoice that is due later" => old_invoice(&w, &name, "40.00", today + chrono::Days::new(20)).await,
+            _ => {
+                // The other record of the same person has paid ahead.
+                let ahead = json!({ "account_id": w.accounts[1], "amount_minor": 3 * PRICE, "how": "cash", "more_than_owed": true });
+                w.done("POST", "/v1/payments", ahead).await;
+                let people: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = ANY($1) ORDER BY array_position($1, id)")
+                    .bind(&w.accounts)
+                    .fetch_all(&w.pool)
+                    .await
+                    .unwrap();
+                let desk = with_person(&w.app, &["people.read", "people.write"]).await;
+                let path = format!("/v1/people/{}/merge", people[0]);
+                let both = desk.get(&format!("{path}/{}", people[1])).await.body;
+                let same = json!({ "other_id": people[1], "other_version": both["other"]["version"], "reason": "Same card" });
+                let desk = desk.with("if-match", &format!("\"{}\"", both["keep"]["version"])).with("idempotency-key", common::A_NEW_KEY);
+                let done = desk.send("POST", &path, Some(same)).await;
+                assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+            }
+        }
+        is_closed_after(&w, &secret, page, way, says).await;
+    }
+}
+
+/// `ledger::post` stops in every test when a kind that is not in the list leaves less to pay.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_kind_of_posting_that_leaves_less_to_pay_is_forgotten(pool: PgPool) {
+    let ways: Vec<(&str, &str)> = ledger::LESS_TO_PAY.iter().flat_map(|kind| ["receivable", "credit"].map(|code| (*kind, code))).collect();
+    let w = world(app(pool), &vec!["declined"; ways.len()]).await;
+    w.billed().await;
+    let actor = common::actor();
+    let on = harbor::billing::settings::today("America/New_York");
+    let mut pages = Vec::new();
+    for (n, (kind, code)) in ways.into_iter().enumerate() {
+        let made = w.done("POST", &format!("/v1/billing/accounts/{}/pay-link", w.accounts[n]), json!({ "kind": "card" })).await;
+        let secret = made["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
+        assert_eq!(on_page(&w, "open", &secret).await["state"], "ready");
+        let p = ledger::Post { club: w.club, kind, source: Uuid::now_v7(), on, currency: "USD", memo: "Less to pay", actor: &actor };
+        let mut tx = w.pool.begin().await.unwrap();
+        ledger::post(&mut tx, p, &[("goodwill", None, 100), (code, Some(w.accounts[n]), -100)]).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(on_page(&w, "read", &secret).await["url"], Value::Null, "{kind} {code}");
+        pages.push((kind, code, w.last(n).await.0));
+    }
+    pay_links::follow(&common::program(&w.app).await).await.unwrap();
+    for (kind, code, page) in pages {
+        assert_eq!(closing(&w, page).await, (true, true), "{kind} {code}: the page is still open");
+    }
+}
+
+/// The books are written in one place. These two write lines of their own, and are among the ways above.
+#[test]
+fn nothing_else_writes_to_the_books() {
+    fn look(folder: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                look(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") && std::fs::read_to_string(&path).unwrap().contains("INSERT INTO billing.ledger_entry") {
+                found.push(path.strip_prefix(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap().display().to_string());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    look(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut found);
+    found.sort();
+    assert_eq!(found, ["billing/ledger.rs", "imports.rs", "merge.rs"]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_that_asks_for_no_more_than_is_owed_stays_open(pool: PgPool) {
+    let (w, secret, page) = page_open_at(&app(pool), "stays").await;
+    let locker = bill(&w, LOCKER).await;
+    minutes_later(&w, 5).await;
+    assert_eq!((state(&w, &secret).await.as_str(), closing(&w, page).await), ("ready", (false, false)), "more is owed");
+    w.done("POST", &format!("/v1/invoices/{locker}/credit"), json!({ "reason": "No locker" })).await;
+    minutes_later(&w, 5).await;
+    assert_eq!((state(&w, &secret).await.as_str(), closing(&w, page).await), ("ready", (false, false)), "the same is owed");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_settled_page_is_closed_when_the_provider_answers_again_and_a_late_payment_is_listed(pool: PgPool) {
+    let (w, m, secret, page) = at_adyen(pool).await;
+    let bill = the_bill(&w).await;
+    m.fake.books.lock().unwrap().down = true;
+    w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "reason": "Closed for the month" })).await;
+    assert_eq!((w.owes(0).await, state(&w, &secret).await.as_str()), (0, "settled"));
+    minutes_later(&w, 1).await;
+    assert_eq!(closing(&w, page).await, (true, false));
+    m.fake.books.lock().unwrap().down = false;
+    minutes_later(&w, 5).await;
+    assert_eq!((closing(&w, page).await, m.fake.books.lock().unwrap().pages[0].status.as_str()), ((true, true), "expired"));
+    assert_eq!(state(&w, &secret).await, "settled");
+    // They had begun before, and confirm it now. The provider says so twice.
+    for _ in 0..2 {
+        assert_eq!(m.notice(&[authorised(page, "YES1", true)]).await, StatusCode::OK);
+    }
+    let told = w.get(&format!("/v1/payments/{page}")).await;
+    assert_eq!((told["state"].as_str(), told["twice_minor"].as_i64()), (Some("paid"), Some(PRICE)));
+    assert!(told["look"].as_str().unwrap().starts_with("Paid twice: 129.00 USD is still on this account."));
+    assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, PRICE));
+    w.sound().await;
+}
+
+/// That credit waits for a person and pays nothing by itself, so the next bill is owed in full.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn credit_from_money_that_came_twice_closes_no_page_and_pays_no_bill(pool: PgPool) {
+    let w = club(app(pool), "twice", &["silent"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    let cash =
+        json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "even_if_open": true, "open_reason": "The provider does not answer" });
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!(w.notice(paid(payment, PRICE), "late").await, StatusCode::OK);
+    let account = format!("/v1/billing/accounts/{}", w.accounts[0]);
+    let stands = async || {
+        let a = w.get(&account).await;
+        [&a["owes_minor"], &a["credit_minor"], &a["still_owed_minor"]].map(|v| v.as_i64().unwrap())
+    };
+    assert_eq!(stands().await, [0, PRICE, 0]);
+    let sold = json!({ "account_id": w.accounts[0], "amount_minor": 3 * LOCKER, "how": "cash" });
+    let card = w.done("POST", "/v1/billing/gift-cards", sold).await;
+    bill(&w, LOCKER).await;
+    assert_eq!(stands().await, [LOCKER, PRICE, LOCKER]);
+    let used = w.done("POST", &format!("{account}/gift-card"), json!({ "code": card["code"] })).await;
+    assert_eq!((used["used_minor"].as_i64(), used["left_minor"].as_i64()), (Some(LOCKER), Some(2 * LOCKER)));
+    assert_eq!(stands().await, [0, PRICE, 0]);
+
+    bill(&w, LOCKER).await;
+    let (secret, page) = opened(&w).await;
+    minutes_later(&w, 5).await;
+    assert_eq!((state(&w, &secret).await.as_str(), closing(&w, page).await), ("ready", (false, false)));
+    w.sound().await;
+}
+
+/// A member whose month was paid in cash and came from the provider as well, so 129.00 waits for a decision.
+async fn came_twice(app: &App, name: &str) -> (World, Uuid) {
+    let w = club(app.clone(), name, &["silent"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    let cash =
+        json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "even_if_open": true, "open_reason": "The provider does not answer" });
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!(w.notice(paid(payment, PRICE), name).await, StatusCode::OK);
+    (w, payment)
+}
+
+/// Bills paid by what was kept, as Activity has them.
+async fn paid_with_kept(w: &World, payment: Uuid) -> Vec<(Uuid, i64)> {
+    sqlx::query_as(
+        "SELECT subject_id, (after ->> 'amount_minor')::bigint FROM platform.audit_log WHERE action = 'credit.used' AND subject_type = 'invoice' AND after ->> 'with_id' = $1 AND after ->> 'club_id' = $2 ORDER BY id",
+    )
+    .bind(payment.to_string())
+    .bind(w.club.to_string())
+    .fetch_all(&w.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_kept_as_credit_pays_what_is_owed_at_once(pool: PgPool) {
+    let app = app(pool);
+    for (name, bills, paid, left) in [
+        ("exactly", &[PRICE][..], &[PRICE][..], (0, 0)),
+        ("less", &[LOCKER], &[LOCKER], (0, PRICE - LOCKER)),
+        ("more", &[PRICE + 100], &[PRICE], (100, 0)),
+        ("two", &[LOCKER, 10_000], &[LOCKER, PRICE - LOCKER], (LOCKER + 10_000 - PRICE, 0)),
+        ("nothing", &[], &[], (0, PRICE)),
+    ] {
+        let (w, payment) = came_twice(&app, name).await;
+        let mut open = Vec::new();
+        for amount in bills {
+            open.push(bill(&w, *amount).await);
+        }
+        let owed: i64 = bills.iter().sum();
+        assert_eq!((w.owes(0).await, w.credit(0).await), (owed, PRICE), "{name}: it waits");
+        w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
+        assert_eq!((w.owes(0).await, w.credit(0).await), left, "{name}");
+        assert_eq!(paid_with_kept(&w, payment).await, open.into_iter().zip(paid.iter().copied()).collect::<Vec<_>>(), "{name}");
+        w.sound().await;
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_open_page_is_closed_when_kept_credit_pays_the_bill(pool: PgPool) {
+    let app = app(pool);
+    for (name, amount, says) in [("all", LOCKER, "settled"), ("part", PRICE + LOCKER, "closing")] {
+        let (w, payment) = came_twice(&app, name).await;
+        bill(&w, amount).await;
+        let (secret, page) = opened(&w).await;
+        w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
+        assert_eq!((w.owes(0).await, w.credit(0).await), ((amount - PRICE).max(0), (PRICE - amount).max(0)), "{name}");
+        is_closed_after(&w, &secret, page, name, says).await;
+    }
+}
+
+/// The mark comes off, the bills are paid and Activity says so, or nothing of it has happened.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn keeping_credit_killed_at_any_step_is_done_whole_or_not_at_all(pool: PgPool) {
+    let (w, payment) = came_twice(&app(pool), "killed").await;
+    bill(&w, LOCKER).await;
+    bill(&w, 4_000).await;
+    let path = format!("/v1/payments/{payment}/keep-credit");
+    let lines = "SELECT count(*) FROM platform.audit_log WHERE action IN ('payment.kept_as_credit', 'credit.used') AND after ->> 'club_id' = $1::text";
+    for n in 1.. {
+        let done = stops::run(n, w.ask("POST", &path, json!({ "reason": "They said so" }))).await;
+        if let Some(done) = done {
+            assert_eq!((done.status, w.owes(0).await, w.credit(0).await), (StatusCode::OK, 0, PRICE - LOCKER - 4_000));
+            assert_eq!(w.number(lines).await, 3);
+            assert!(n > 2, "it was killed at only {} places", n - 1);
+            break;
+        }
+        assert_eq!((w.owes(0).await, w.credit(0).await, w.number(lines).await), (LOCKER + 4_000, PRICE, 0), "stop {n}");
+        assert_eq!(w.get(&format!("/v1/payments/{payment}")).await["twice_minor"], PRICE, "stop {n}");
+        w.sound().await;
+    }
+    w.sound().await;
+}
+
+/// What the provider took above another payment waits for a decision of its own.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn keeping_one_payment_as_credit_leaves_another_one_apart(pool: PgPool) {
+    let (w, first) = came_twice(&app(pool), "apart").await;
+    let locker = bill(&w, LOCKER).await;
+    let second = w.done("POST", "/v1/payments", for_bill(&w, locker, "stored")).await["id"].as_str().unwrap().parse::<Uuid>().unwrap();
+    assert_eq!(w.notice(paid(second, LOCKER + 700), "more").await, StatusCode::OK);
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, PRICE + 700));
+    bill(&w, PRICE + 600).await;
+    w.done("POST", &format!("/v1/payments/{first}/keep-credit"), json!({ "reason": "They said so" })).await;
+    assert_eq!((w.owes(0).await, w.credit(0).await), (600, 700));
+    assert_eq!(w.get(&format!("/v1/payments/{second}")).await["twice_minor"], 700);
+    w.done("POST", &format!("/v1/payments/{second}/keep-credit"), json!({ "reason": "They said so" })).await;
+    assert_eq!((w.owes(0).await, w.credit(0).await), (0, 100));
     w.sound().await;
 }

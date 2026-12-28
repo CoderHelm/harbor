@@ -16,7 +16,7 @@ const open: Record<string, string> = {
 };
 
 /** The whole menu of the front desk. */
-const desk = ["/schedule", "/members"];
+const desk = ["/desk", "/entries", "/sales", "/stock", "/schedule", "/members", "/documents"];
 /** Roles that see no money of a whole club. */
 const without = ["Front desk", "Member services", "Schedule manager", "Coach"];
 
@@ -82,6 +82,9 @@ async function payer(page: Page) {
   throw new Error("Nobody owes for a membership of their own");
 }
 
+// Signing in ends the session a browser had. This one starts without the one that the other files share.
+test.use({ storageState: { cookies: [], origins: [] } });
+
 test("the menu shows a role what the server lets it read, and nothing else", async ({ browser, page }) => {
   test.setTimeout(900_000);
   await signIn(page);
@@ -105,6 +108,7 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
     const mine = await theirs.getByRole("button", { name: /^Account of/ }).boundingBox();
     expect.soft(mine!.x, `${role}: the account stands at the right`).toBeGreaterThan(1300);
     if (role === "Front desk") expect.soft(shown, role).toEqual(desk);
+    expect.soft(shown, `${role}: moves data in or takes all of it out`).not.toContain("/move");
     for (const to of shown) {
       expect.soft((await readsBoth(theirs, to, club)).refused, `${role}: ${to} is in the menu`).toEqual([]);
       expect.soft(await barred(theirs).count(), `${role}: ${to} is in the menu, and does not open`).toBe(0);
@@ -128,6 +132,13 @@ test("the menu shows a role what the server lets it read, and nothing else", asy
       await expect.soft(theirs.getByRole("link", { name: "Owing", exact: true }), role).toHaveCount(0);
       expect.soft(refused, `${role}: a member beside the list`).toEqual([]);
       theirs.off("response", hear);
+    }
+    if (shown.includes("/members")) {
+      await theirs.goto("/members");
+      await expect(theirs.getByRole("grid", { name: "Members" }).locator(".row .lead a").first()).toBeVisible();
+      await theirs.getByRole("button", { name: "More", exact: true }).click();
+      await expect(theirs.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
+      await expect.soft(theirs.getByRole("menuitem", { name: "Export these rows" }), `${role}: exports the list of members`).toHaveCount(role === "Club manager" ? 1 : 0);
     }
     if (role.startsWith("Content")) for (const to of ["/plans", "/prices"]) {
       await theirs.goto(to);

@@ -7,8 +7,8 @@ import { Button, Dialog, Effect, Failed, Field, LinkButton, List, Loading, Now, 
 import { price } from "../memberships/data";
 import { WhoPays } from "./apart";
 import { SavedTick } from "./saved-tick";
-import { match, type Move, turnWords, useDo, viewOf } from "./use";
-import { UnderWay } from "./under-way";
+import { match, type Move, turnWords, underWay, useDo, viewOf } from "./use";
+import { StillToSettle, UnderWay } from "./under-way";
 import { Why } from "./why";
 
 type Line = Schemas["SheetLine"];
@@ -27,7 +27,7 @@ export function Switch({ move: m, lost }: { move: Move; lost?: boolean }) {
   const failed = m.turns[0]?.state === "stopped" ? m.turns[0] : undefined;
   return (
     <>
-      {live && live.state !== "switched" ? <UnderWay move={m} turn={live} label="Where it stands" lost={lost} /> : live ? (
+      {live && live.state !== "switched" ? <UnderWay move={m} turn={live} label="Where it stands" title={underWay(live.state, lost)!} lost={lost} /> : live ? (
         <Now
           label="Where it stands" problem={!live.rehearsal && !live.confirmed_at}
           title={live.rehearsal ? "The rehearsal is on" : live.confirmed_at ? "Harbor runs this club" : "Switched to Harbor. Billing is not active yet."}
@@ -41,7 +41,8 @@ export function Switch({ move: m, lost }: { move: Move; lost?: boolean }) {
           {shut.length > 0 && <p><Problem>{many(shut.length, "readiness check")} still open: {shut.map((g) => g.title).join(", ")}.</Problem></p>}
           {first.map((w) => <p key={w.message}><Problem>{local(w.message)}</Problem> {w.step !== "who_pays" && <Link className="link" to={w.import_id ? `/move/${w.import_id}${w.step === "balances" ? "#balances" : ""}` : viewOf(m.id, w.step)}>{!w.import_id ? "Go to the files" : w.step === "balances" ? "Go to the balances" : "Open the last import"}</Link>}</p>)}
           {worth.map((w) => <p key={w}>{w} That does not stop the switch. <Link className="link" to={viewOf(m.id, "prices")}>Look at the prices</Link></p>)}
-          {failed && <p><Problem>The last try was stopped, and changed nothing. {failed.failure}</Problem></p>}
+          {failed && <p><Problem>The last try was stopped, and changed nothing. {local(failed.failure ?? "")}</Problem></p>}
+          <StillToSettle move={m} />
         </Now>
       )}
       {m.state === "preparing" && <WhoPays move={m} />}
@@ -77,7 +78,7 @@ export function Switch({ move: m, lost }: { move: Move; lost?: boolean }) {
             <Effect><p>Harbor does everything it will do on the day, and then you go back. No member is told and Harbor can charge nobody. Leave billing on in your current system.</p></Effect>
           )}
           {start.error && <Failed error={start.error} />}
-          <div className="actions"><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button kind="blue" busy={start.isPending} onClick={() => start.mutate(asking === "rehearse")}>{asking === "switch" ? "Switch now" : "Start the rehearsal"}</Button></div>
+          <div className="actions"><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button kind="main" busy={start.isPending} onClick={() => start.mutate(asking === "rehearse")}>{asking === "switch" ? "Switch now" : "Start the rehearsal"}</Button></div>
         </Dialog>
       )}
     </>
@@ -210,7 +211,7 @@ function Some({ move: m }: { move: Move }) {
   const [people, setPeople] = useState<Someone[]>([]);
   const [plans, setPlans] = useState<string[]>([]);
   const [out, setOut] = useState<string[]>([]);
-  const all = useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), enabled: open });
+  const all = useQuery({ queryKey: ["plans", m.club_id], queryFn: () => ask(api.GET("/v1/plans", { params: { query: { club_id: m.club_id! } } })), enabled: open && !!m.club_id });
   const who = { people: people.map((p) => p.id), plans, leave_out: out };
   const some = people.length + plans.length > 0, sold = all.data?.filter((p) => p.live > 0) ?? [];
   const coming = useQuery({ queryKey: ["move", m.id, "coming", who], enabled: open && some, queryFn: () => ask(api.POST("/v1/moves/{id}/people", { params: { path: { id: m.id } }, body: who })) });
@@ -224,7 +225,7 @@ function Some({ move: m }: { move: Move }) {
         <Dialog title="Move a group first" onClose={close} wide>
           <PersonField label="Members" value={null} onChange={(p) => p && !people.some((o) => o.id === p.id) && setPeople([...people, p])} hint="Add as many as you want." />
           {people.length > 0 && <ul className="chosen">{people.map((p) => <li key={p.id}>{p.name}<TextButton onClick={() => setPeople(people.filter((o) => o.id !== p.id))}>Remove<span className="hidden"> {p.name}</span></TextButton></li>)}</ul>}
-          <fieldset className="ticks plans-asked"><legend>Or everyone who pays for a plan</legend>{sold.map((p) => <Tick key={p.id} label={<span>{p.name}<small>{apart(p, sold)}</small></span>} checked={plans.includes(p.id)} onChange={(e) => setPlans(e.target.checked ? [...plans, p.id] : plans.filter((o) => o !== p.id))} />)}</fieldset>
+          <fieldset className="plans-asked"><legend>Or everyone who pays for a plan</legend>{sold.map((p) => <Tick key={p.id} label={<span>{p.name}<small>{apart(p, sold)}</small></span>} checked={plans.includes(p.id)} onChange={(e) => setPlans(e.target.checked ? [...plans, p.id] : plans.filter((o) => o !== p.id))} />)}</fieldset>
           {some && (coming.error ? <Failed error={coming.error} again={out.length ? () => setOut([]) : undefined} /> : !coming.data ? <Loading rows={3} /> : (
             <>
               <h3 className="along">Included members: {many(coming.data.length, "person", "people")}</h3>

@@ -77,8 +77,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     let people = acts_for(&mut db, &me, "view").await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, a.currency::text AS currency, pl.billing_cadence,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, platform.today(m.club_id))
-             AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount_minor, m.commitment_ends_on, pl.notice_days
+           coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) AS amount_minor, m.commitment_ends_on, pl.notice_days
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
          WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC, m.id",

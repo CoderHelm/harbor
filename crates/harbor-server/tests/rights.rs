@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 /// What no request and no job does, only the keeper. On AWS that is the functions Keeper and Migrate, which
 /// sign in as harbor_owner. A server of one's own has a single user, who owns every table.
-const OWNER_ONLY: [(&str, &str, &str); 8] = [
+const OWNER_ONLY: [(&str, &str, &str); 10] = [
     ("hosted/keeper.rs", "platform.place", "clear: a copy of the demo has ended and its database is dropped"),
     ("hosted/teams/keeper.rs", "platform.team_database", "clear: a team's database is dropped, which only its owner can"),
     ("hosted/teams/copies.rs", "platform.team_copy", "forget_copies: a copy is too old"),
@@ -23,11 +23,14 @@ const OWNER_ONLY: [(&str, &str, &str); 8] = [
     ("hosted/teams/ending.rs", "platform.team_log", "throw_away: a team has ended"),
     ("hosted/teams/ending.rs", "platform.team", "throw_away: a team has ended"),
     ("copy.rs", "every table", "begin: a copy is put back into a team's new database, with its triggers off, which only the owner can do"),
+    ("billing/demo/past.rs", "every table with days", "move_all: the days of a new demo are moved with the triggers off, which only the owner can do"),
+    ("zones.rs", "platform.zone", "keep: the rules of the clocks come with an update and with nothing else"),
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 17] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 22] = [
     ("copy.rs", "{}", &["every table"]),
+    ("billing/demo/past.rs", "{table}", &["every table with days"]),
     (
         "hosted/teams/ending.rs",
         "platform.{table}",
@@ -71,6 +74,10 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 17] = [
             "bookings.booking",
         ],
     ),
+    ("documents.rs", "FOR UPDATE", &["documents.template"]),
+    ("keeping.rs", "{RULES} WHERE kind = $1 FOR UPDATE", &["documents.keep_rule"]),
+    ("messages/mod.rs", "{ADAPTER} WHERE id = $1 FOR UPDATE", &["messages.adapter"]),
+    ("messages/setup.rs", "{SETUP} FOR UPDATE", &["messages.setup"]),
     ("keys.rs", "{ROW} WHERE id = $1 FOR UPDATE", &["platform.api_key"]),
     ("moves/feeds.rs", "platform.{table}", &["platform.connection", "platform.app_connection"]),
     ("moves/turn.rs", "{} WHERE id = $1 FOR UPDATE", &["platform.move"]),
@@ -80,7 +87,7 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 17] = [
     ("staff.rs", "FOR UPDATE OF r", &["platform.role"]),
 ];
 
-/// Every text in the program, with the file it is in.
+/// Every text in the program, with the file it is in. The tests that stand at the end of a file are not the program.
 fn texts(folder: &Path, root: &Path, out: &mut (Vec<String>, Vec<String>)) {
     for entry in read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -88,7 +95,7 @@ fn texts(folder: &Path, root: &Path, out: &mut (Vec<String>, Vec<String>)) {
             texts(&path, root, out);
         } else if path.extension().is_some_and(|e| e == "rs") {
             let source = read_to_string(&path).unwrap().replace("\\\"", "''");
-            for text in source.split('"') {
+            for text in source.split("\n#[cfg(test)]\nmod ").next().unwrap().split('"') {
                 out.0.push(path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/"));
                 out.1.push(text.to_string());
             }
@@ -107,16 +114,17 @@ const USED: &str = r"
       done AS (
         SELECT at, sql, m[1] AS does, m[2] AS name FROM part,
           regexp_matches(sql, '\m(DELETE\s+FROM|INSERT\s+INTO|MERGE\s+INTO|UPDATE|TRUNCATE)\s+(?:ONLY\s+)?([\w.{}]+)', 'g') m
-        WHERE m[2] <> ALL('{SET,OF,SKIP,ON,OR}')),
+        WHERE m[2] <> ALL('{SET,OF,SKIP,NOWAIT,ON,OR}')),
       held AS (SELECT at, regexp_replace(btrim(sql, E' \n'), '\s+', ' ', 'g') AS sql FROM part WHERE sql ~ '\mFOR (NO KEY UPDATE|UPDATE|SHARE|KEY SHARE)\M'),
       named AS (SELECT at, sql, m[1] AS name FROM held LEFT JOIN LATERAL regexp_matches(sql, '\m(?:FROM|JOIN) (\w+\.\w+)\M(?!\()', 'g') m ON true)
     SELECT at, CASE left(does, 6) WHEN 'TRUNCA' THEN 'TRUNCATE' ELSE left(does, 6) END, name FROM done
     UNION SELECT at, 'UPDATE', name FROM done WHERE does LIKE 'INSERT%' AND sql LIKE '%DO UPDATE%'
     UNION SELECT at, 'UPDATE', coalesce(name, sql) FROM named";
 
-/// The tables that `merge.rs` finds by itself, because they point at a person or an account.
+/// The columns that `merge.rs` finds by itself, because they point at a person or an account, and whether it may write each.
 const MERGED: &str = "
-    SELECT DISTINCT k.conrelid::regclass::text FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+    SELECT DISTINCT k.conrelid::regclass::text || '.' || a.attname, has_column_privilege($1, k.conrelid, a.attnum, 'UPDATE') FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid
+      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
     WHERE k.contype = 'f' AND cardinality(k.conkey) = 1 AND t.relkind IN ('r', 'p') AND k.conparentid = 0
       AND (k.confrelid = 'people.person'::regclass AND k.conrelid <> 'people.person_merge'::regclass
         OR k.confrelid = 'billing.account'::regclass AND k.conrelid <> 'billing.ledger_entry'::regclass)";
@@ -130,13 +138,13 @@ async fn the_program_may_do_what_it_does(pool: PgPool) {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut all = (Vec::new(), Vec::new());
     texts(&src, &src, &mut all);
-    let schemas = ["platform", "people", "catalog", "memberships", "billing", "bookings"];
+    let schemas = ["platform", "people", "catalog", "memberships", "billing", "bookings", "access", "desk", "documents", "messages", "members"];
     let used: Vec<(String, String, String)> = sqlx::query_as(USED).bind(&all.0).bind(&all.1).bind(&schemas[..]).fetch_all(&pool).await.unwrap();
-    let merged: Vec<String> = sqlx::query_scalar(MERGED).fetch_all(&pool).await.unwrap();
+    let merged: Vec<(String, bool)> = sqlx::query_as(MERGED).bind(&user).fetch_all(&pool).await.unwrap();
     assert!(used.len() > 300 && merged.len() > 20, "{} {}", used.len(), merged.len());
 
     let (mut asked, mut known, mut owners, mut wrong) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), Vec::new());
-    asked.extend(merged.into_iter().map(|table| ("merge.rs".to_string(), "UPDATE".to_string(), table)));
+    wrong.extend(merged.into_iter().filter(|m| !m.1).map(|m| format!("merge.rs needs UPDATE on {}, which src/grants.sql does not give", m.0)));
     for (at, right, name) in used {
         match PUT_TOGETHER.iter().position(|(file, text, _)| *file == at && *text == name) {
             Some(n) => {

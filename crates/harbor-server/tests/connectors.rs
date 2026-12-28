@@ -98,7 +98,7 @@ async fn a_long_read_goes_on_until_somebody_stops_it(pool: PgPool) {
     ada.get("/v1/connected-apps").await;
     assert_eq!(ada.post(THERE, json!({ "do": "read" })).await.status, 409, "nobody said that Harbor should follow it");
     let id: Uuid = sqlx::query_scalar("SELECT id FROM platform.app_connection").fetch_one(&app.pool).await.unwrap();
-    let part = format!("reading/parts/{id}.json");
+    let part = format!("reading/partial/{id}.json");
     for (keeps, came) in [(false, 0), (true, 1)] {
         // The time was over before the read was.
         let asked = Uuid::now_v7();

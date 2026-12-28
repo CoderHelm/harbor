@@ -3,24 +3,23 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::LazyLock;
+use std::sync::Arc;
 
-use axum::extract::Query;
+use axum::body::Bytes;
 use axum::http::header;
-use axum::response::{IntoResponse, Response as Answer};
-use serde::Deserialize;
+use axum::response::IntoResponse;
 use serde_json::Value;
+use tokio::sync::OnceCell;
 use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, AuthorizationCode, Flow, OAuth2, Scopes, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{Content, OpenApi, Ref, RefOr, Response, tag::Tag};
 
 use super::apps::SCOPES;
 use super::page::safe;
-use crate::error::Error;
+use crate::error::{Error, Result};
 
 const ABOUT: &str = "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\n\
-There are three ways in. A server uses a secret key in `X-Api-Key`. A club's own website or app uses its publishable key in `X-Harbor-Key`, which opens only what the club shows everybody. \
-A member signs in on Harbor's page and the app sends their access token as `Authorization: Bearer`, which opens only `/v1/me`.\n\n\
+A program sends a secret key in `X-Api-Key`, which opens what its permissions name. Keep it on a server and never in a page or an app.\n\n\
 Every change takes an `Idempotency-Key` header, so a repeat never does it twice. What moves money or changes what is owed is refused without one. A problem is always `application/problem+json` with a `type` to branch on and a `detail` to show. \
 Within `/v1` fields and routes are added, never taken away or given another meaning.";
 
@@ -29,6 +28,14 @@ const TAGS: &[(&str, &str)] = &[
     ("Member sign-in", "OAuth 2.1 with PKCE. `client_id` is the publishable key."),
     ("Me", "A signed in member and the children they are responsible for. Send `Authorization: Bearer`."),
     ("Developers", "The websites and apps that may use the two above. For staff who may change settings."),
+];
+
+/// What opens a few routes and nothing else: the name, its header, and where one gets it.
+const OWN_WAYS: &[(&str, &str, &str)] = &[
+    ("pairing_code", "X-Harbor-Pair", "The code that staff read out for a machine. It works once."),
+    ("machine", "X-Harbor-Machine", "The key a machine got when it was paired."),
+    ("signing_link", "X-Harbor-Link", "The code from a link to sign."),
+    ("sender_signature", "Harbor-Signature", "Signed with the secret of the sender."),
 ];
 
 /// Adds what is the same for many routes.
@@ -57,6 +64,9 @@ pub fn finish(mut spec: OpenApi) -> OpenApi {
             "An app's publishable key. Not a secret: it opens only what the club shows everybody, and only from the app's own origins.",
         ))),
     );
+    for (name, header, about) in OWN_WAYS {
+        all.add_security_scheme(*name, SecurityScheme::ApiKey(ApiKey::Header(key(header, about))));
+    }
     let flow = AuthorizationCode::with_refresh_url("/v1/oauth/authorize", "/v1/oauth/token", Scopes::from_iter(SCOPES.iter().copied()), "/v1/oauth/token");
     all.add_security_scheme("member", SecurityScheme::OAuth2(OAuth2::with_description([Flow::AuthorizationCode(flow)], "A signed in member.")));
     for (path, item) in &mut spec.paths.paths {
@@ -79,8 +89,8 @@ fn describe(path: &str, o: &mut Operation) {
         p if p.starts_with("/v1/oauth/") => (vec![], true),
         p if p.starts_with("/v1/public/") => (vec![SecurityRequirement::new("publishable_key", none)], true),
         p if p == "/v1/me" || p.starts_with("/v1/me/") => (vec![SecurityRequirement::new("member", scope(path))], true),
-        p if p.starts_with("/.well-known/") => (vec![], false),
         _ if for_anyone => (vec![], false),
+        _ if let Some(own) = own_way(o) => (vec![SecurityRequirement::new(own, none)], false),
         _ => (vec![SecurityRequirement::new("staff", none), SecurityRequirement::new("secret_key", none)], false),
     };
     let open = needs.is_empty();
@@ -120,6 +130,12 @@ fn describe(path: &str, o: &mut Operation) {
     }
 }
 
+/// The one that a route names among its headers.
+fn own_way(o: &Operation) -> Option<&'static str> {
+    let headers = o.parameters.as_ref()?;
+    OWN_WAYS.iter().find(|way| headers.iter().any(|h| matches!(h, RefOr::T(p) if p.name == way.1))).map(|way| way.0)
+}
+
 fn scope(path: &str) -> Vec<&'static str> {
     match path.trim_start_matches("/v1/me").split('/').nth(1).unwrap_or_default() {
         "" | "household" => vec!["profile"],
@@ -153,29 +169,47 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-/// The first page has no name.
-static PAGES: LazyLock<HashMap<String, String>> = LazyLock::new(|| render(&serde_json::to_value(crate::app::openapi()).unwrap_or_default()));
-
-#[derive(Deserialize)]
-pub struct Part {
-    #[serde(default)]
-    part: String,
+/// The description as it is sent, and the page made from it.
+struct Finished {
+    file: Bytes,
+    page: Bytes,
 }
 
-/// The reference as pages: no script, nothing from anywhere else.
-pub async fn reference(Query(asked): Query<Part>) -> Answer {
-    let Some(page) = PAGES.get(&asked.part) else { return Error::not_found("page").into_response() };
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], page.as_str()).into_response()
+/// Made when somebody first asks, away from the threads that answer: it is far too much work for one of those, and every
+/// start of the program would wait for it.
+async fn finished(spec: Arc<OpenApi>) -> Result<&'static Finished> {
+    static FINISHED: OnceCell<Finished> = OnceCell::const_new();
+    let make = || async {
+        let made = tokio::task::spawn_blocking(move || -> serde_json::Result<Finished> {
+            let spec = super::open::shown(Arc::unwrap_or_clone(spec))?;
+            Ok(Finished { file: serde_json::to_vec(&spec)?.into(), page: render(&serde_json::to_value(&spec)?).into() })
+        });
+        made.await.map_err(|e| Error::Broken(e.into()))?.map_err(|e| Error::Broken(e.into()))
+    };
+    FINISHED.get_or_try_init(make).await
+}
+
+/// The description of the API, for programs. Any website may read it.
+pub async fn file(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
+    Ok(([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CONTENT_TYPE, "application/json")], finished(spec).await?.file.clone()))
+}
+
+/// The reference as a page: no script, nothing from anywhere else.
+pub async fn reference(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], finished(spec).await?.page.clone()))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or_default()
 }
 
+/// What stands in backticks, as code.
+fn code(s: &str) -> String {
+    s.split('`').enumerate().map(|(n, part)| if n % 2 == 1 { format!("<code>{part}</code>") } else { part.to_string() }).collect()
+}
+
 /// Escaped, with `code` in backticks and a blank line between paragraphs.
 fn prose(s: &str) -> String {
-    let code =
-        |s: &str| s.split('`').enumerate().map(|(n, part)| if n % 2 == 1 { format!("<code>{part}</code>") } else { part.to_string() }).collect::<String>();
     safe(s).split("\n\n").map(code).collect::<Vec<_>>().join("</p><p>")
 }
 
@@ -268,7 +302,7 @@ fn route(out: &mut String, spec: &Value, method: &str, path: &str, o: &Value) {
         "<details id=\"{}\"><summary><span class=\"m\">{}</span><b>{}</b><code>{}</code></summary><div>",
         safe(text(o, "operationId")),
         method.to_uppercase(),
-        safe(text(o, "summary").trim_end_matches('.')),
+        code(&safe(text(o, "summary").trim_end_matches('.'))),
         safe(path)
     );
     if !text(o, "description").is_empty() {

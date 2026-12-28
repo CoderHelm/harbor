@@ -4,7 +4,8 @@
 mod common;
 mod town;
 
-use common::desk::{Place, account, agrees, email, id, keyed, member, owe, person, place};
+use common::club::{self, ADA, BEN, CAM, DOT, NORTH, SOLO, SOUTH, day};
+use common::desk::{ALLOWED, Place, account, agrees, email, id, keyed, member, owe, person, place};
 use common::{Browser, Client, with_key};
 use harbor::app::Job;
 use harbor::outside::sign;
@@ -73,21 +74,21 @@ async fn a_club_sends_nothing_until_it_begins_and_then_nothing_old(pool: PgPool)
     sql(&p, "UPDATE messages.message SET state = 'waiting'").await;
     let mut stop = p.rule();
     (stop["sends_from"], stop["version"]) = (Value::Null, json!(1));
+    assert_eq!(writer.send("PUT", "/v1/message-rules", Some(stop.clone())).await.status, 403);
     assert_eq!(p.staff.send("PUT", "/v1/message-rules", Some(stop)).await.status, 200);
     assert_eq!(log(&p).await[0].1, "not_sent");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
+async fn every_kind_that_is_shown_has_a_text_and_is_sent(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
     let kinds = p.staff.get("/v1/message-kinds").await.body;
     let kinds = kinds.as_array().unwrap();
-    assert!(kinds.len() >= 55);
+    assert!(kinds.len() >= 50);
     for k in kinds {
         let key = k["kind"].as_str().unwrap();
-        assert!(!(k["switched_on"] == true && !k["missing"].is_null()), "{key} is on and can never go");
-        if k["missing"].is_null() && !k["event"].is_null() {
+        if !k["event"].is_null() {
             assert!(harbor::events::MADE.contains(&k["event"].as_str().unwrap()), "{key}");
         }
         for dark in [false, true] {
@@ -96,15 +97,28 @@ async fn every_kind_has_a_text_and_says_what_it_lacks(pool: PgPool) {
             if k["group"] != "Around every message" {
                 let (html, text) = (r.body["mail"]["html"].as_str().unwrap(), r.body["mail"]["text"].as_str().unwrap());
                 assert!(!html.contains("{{") && !text.contains("{{"), "{key} leaves a word open");
+                assert!(k["group"] == "For staff" || !text.replace("12 Harbor Street", "").contains("Harbor"), "{key} speaks of a program members do not know");
                 assert!(html.contains("12 Harbor Street") && text.contains("12 Harbor Street"), "{key} says where the club is");
             }
         }
     }
     let on = |k: &str| kinds.iter().find(|x| x["kind"] == k).unwrap()["switched_on"].clone();
-    assert_eq!((on("receipt"), on("pay_link"), on("booking_made"), on("staff_day")), (json!(true), json!(false), json!(true), json!(false)));
-    // One that nothing sets off cannot be switched on.
+    assert_eq!((on("receipt"), on("booking_made"), on("staff_day")), (json!(true), json!(true), json!(false)));
+    // One that nothing sends is not there to be switched on, read or tried. What was written for it before stays.
+    let hidden: Vec<&str> = harbor::messages::kinds::KINDS.iter().filter(|k| !k.sent).map(|k| k.key).collect();
+    assert!(hidden.iter().all(|h| kinds.iter().all(|k| k["kind"] != *h)));
+    let Some(one) = hidden.first() else { return };
+    sqlx::query("INSERT INTO messages.text_version (id, kind, language, number, text) VALUES (gen_random_uuid(), $1, 'en', 1, '{}')")
+        .bind(one)
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
     let choice = json!({ "switched_on": true, "email": true, "sms": false, "any_hour": false, "version": 0 });
-    assert_eq!(p.staff.send("PUT", "/v1/message-kinds/pay_link", Some(choice)).await.status, 409);
+    assert_eq!(p.staff.send("PUT", &format!("/v1/message-kinds/{one}"), Some(choice)).await.status, 404);
+    assert_eq!(p.staff.get(&format!("/v1/message-kinds/{one}/text?language=en")).await.status, 404);
+    let tried = json!({ "club_id": p.club, "language": "en" });
+    assert_eq!(p.post(&format!("/v1/message-kinds/{one}/preview"), tried).await.status, 404);
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.text_version").await, 1);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -235,6 +249,15 @@ async fn an_address_that_came_back_is_left_alone(pool: PgPool) {
     let first: Uuid = p.one("SELECT id FROM messages.message WHERE kind = 'welcome'").await;
     let gone = json!({ "type": "came_back", "address": "ADA@example.com", "message_id": first, "said": "550 no such user" });
     assert_eq!(word(0, &harbor::auth::secret(), gone.clone()).await.status, 401);
+    // Signed, but nothing that could be a word about a message.
+    for (what, status) in [
+        (json!({ "type": "came_back", "address": "ada@example.com", "said": "x".repeat(70_000) }), 413),
+        (json!({ "type": "came_back", "address": "ada@example.com", "reference": "x".repeat(1_001) }), 422),
+        (json!({ "type": "came_back", "address": ["ada@example.com"] }), 422),
+        (json!({ "type": "came_back" }), 422),
+    ] {
+        assert_eq!(word(0, &say[0].1, what).await.status, status);
+    }
     assert_eq!(Client::new(&p.app).send("POST", &say[0].0, Some(gone.clone())).await.status, 401);
     for _ in 0..2 {
         assert_eq!(word(0, &say[0].1, gone.clone()).await.status, 200);
@@ -341,6 +364,234 @@ async fn every_question_for_what_comes_up_can_be_asked(pool: PgPool) {
     assert!(!card.contains("4242") && card.contains("card"));
 }
 
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_next_price_is_told_ahead_and_once(pool: PgPool) {
+    let c = club::open(pool).await;
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = common::with_person(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    p.sends().await;
+    for (who, at) in [(ADA, "ada@example.com"), (BEN, "ben@example.com"), (CAM, "cam@example.com")] {
+        email(&c.pool, of(who), at).await;
+    }
+    let price = |minor: i64, on: i64, until: Option<i64>| json!({ "kind": "price", "price_minor": minor, "price_reason": "promotion", "on": day(on), "until": until.map(day) });
+    let (ada, ben, cam) = (c.old(SOLO, ADA, 7900, -40, None).await, c.old(SOLO, BEN, 7900, -40, None).await, c.old(SOLO, CAM, 7900, -40, None).await);
+    c.made(&ada, price(8900, 20, None)).await;
+    c.made(&ben, price(4900, 0, Some(9))).await;
+    // Further ahead than the club writes.
+    c.made(&cam, price(8900, 45, None)).await;
+    let told = async || -> Vec<(String, String)> {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        sqlx::query_as("SELECT address, body FROM messages.message WHERE kind = 'price_will_change' ORDER BY address").fetch_all(&c.pool).await.unwrap()
+    };
+    let first = told().await;
+    assert_eq!(first.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["ada@example.com", "ben@example.com"]);
+    let long = |offset: i64| harbor::documents::long(day(offset).parse().unwrap());
+    for ((_, body), words) in first.iter().zip([["$79.00".to_string(), "$89.00".into(), long(20)], ["$49.00".into(), "$79.00".into(), long(10)]]) {
+        assert!(words.iter().all(|w| body.contains(w)), "{words:?}: {body}");
+    }
+    assert_eq!(told().await.len(), 2, "once for each price");
+
+    // Any other message that names the price names the next one too.
+    happens(&p, "membership.joined", ("membership", of(&ada)), json!({ "club_id": p.club })).await;
+    go(&p).await;
+    let text = newest(&p).await["text"].as_str().unwrap().to_string();
+    assert!(text.contains(&format!("$79.00 ($89.00 from {})", long(20))), "{text}");
+}
+
+/// Prices that were planned while nobody was written to go out only after a person says so.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_price_waits_for_a_person(pool: PgPool) {
+    const WAITING: &str = "/v1/message-rules/waiting-prices";
+    let c = club::open(pool).await;
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = common::with_person(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    for (who, at) in [(ADA, "ada@example.com"), (BEN, "ben@example.com"), (CAM, "cam@example.com")] {
+        email(&c.pool, of(who), at).await;
+    }
+    let price = |minor: i64, on: i64| json!({ "kind": "price", "price_minor": minor, "price_reason": "promotion", "on": day(on) });
+    let (ada, ben, cam) = (c.old(SOLO, ADA, 7900, -40, None).await, c.old(SOLO, BEN, 7900, -40, None).await, c.old(SOLO, CAM, 7900, -40, None).await);
+    c.made(&ada, price(8900, 20)).await;
+    c.made(&ben, price(9900, 45)).await;
+    assert_eq!(p.staff.get(WAITING).await.body, json!([]), "a club that sends nothing has nothing to say");
+    p.sends().await;
+    c.made(&cam, price(6900, 20)).await;
+    let told = async || -> Vec<String> {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        sqlx::query_scalar("SELECT address FROM messages.message WHERE kind = 'price_will_change' ORDER BY address").fetch_all(&c.pool).await.unwrap()
+    };
+    assert_eq!(told().await, ["cam@example.com"], "only the one planned since goes by itself");
+
+    let list = p.staff.get(WAITING).await.body;
+    let one = &list[0];
+    assert_eq!((list.as_array().unwrap().len(), &one["count"], &one["at_once"]), (1, &json!(2), &json!(1)), "{list}");
+    assert_eq!(one["prices"][0]["membership_id"], ada.as_str());
+    assert_eq!((&one["prices"][0]["now_minor"], &one["prices"][0]["next_minor"]), (&json!(7900), &json!(8900)));
+    assert_eq!((&one["prices"][0]["goes_on"], &one["prices"][1]["goes_on"]), (&json!(day(0)), &json!(day(15))));
+    let answer = |send: bool, one: &Value| json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] });
+    // A key is nobody, and another club is not theirs.
+    assert_eq!(p.by_key().await.post(WAITING, answer(true, one)).await.status, 403);
+    let south = Browser::staff(&p.app, "south@example.com", &[("Club manager", Some(vec![of(SOUTH)]))]).await;
+    assert_eq!(south.get(WAITING).await.body, json!([]));
+    assert_eq!(south.get(&format!("{WAITING}?club_id={NORTH}")).await.status, 403);
+    assert_eq!(south.post(WAITING, answer(true, one)).await.status, 403);
+
+    // Two people answer the same list, and one of them counts.
+    let kai = Browser::staff(&p.app, "kai@example.com", &[("Administrator", None)]).await;
+    let (a, b) = tokio::join!(kai.post(WAITING, answer(true, one)), kai.post(WAITING, answer(true, one)));
+    let mut said = [a.status.as_u16(), b.status.as_u16()];
+    said.sort_unstable();
+    assert_eq!(said, [200, 412], "{} {}", a.body, b.body);
+    assert_eq!(p.staff.get(WAITING).await.body, json!([]), "asked once");
+    assert_eq!(told().await, ["ada@example.com", "cam@example.com"], "and the later one goes on its own day");
+    assert_eq!(told().await.len(), 2);
+    sql(&p, "UPDATE messages.club_rule SET price_days = 60").await;
+    assert_eq!(told().await, ["ada@example.com", "ben@example.com", "cam@example.com"]);
+}
+
+/// A no holds, a price from another system waits whenever it comes, and beginning again asks again.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_about_old_prices_counts_for_what_was_known(pool: PgPool) {
+    const WAITING: &str = "/v1/message-rules/waiting-prices";
+    let c = club::open(pool).await;
+    let of = |id: &str| id.parse::<Uuid>().unwrap();
+    let staff = common::with_person(&c.app, ALLOWED).await;
+    let p = Place { app: c.app.clone(), staff, club: of(NORTH), other_club: of(SOUTH), desk: Uuid::nil(), plan: of(SOLO), ada: of(ADA), leo: of(DOT) };
+    email(&c.pool, of(ADA), "ada@example.com").await;
+    email(&c.pool, of(BEN), "ben@example.com").await;
+    let (ada, ben) = (c.old(SOLO, ADA, 7900, -40, None).await, c.old(SOLO, BEN, 7900, -40, None).await);
+    c.made(&ada, json!({ "kind": "price", "price_minor": 8900, "price_reason": "promotion", "on": day(20) })).await;
+    p.sends().await;
+    let kai = Browser::staff(&p.app, "kai@example.com", &[("Administrator", None)]).await;
+    let waits = async || -> Value {
+        let all = kai.get(WAITING).await.body;
+        all.get(0).cloned().unwrap_or_else(|| json!({ "count": 0 }))
+    };
+    let says = async |send: bool, one: &Value| {
+        let r = kai.post(WAITING, json!({ "club_id": NORTH, "send": send, "seen_at": one["seen_at"], "version": one["version"] })).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    let told = async || -> i64 {
+        p.app.run(Job::Remind, None).await.unwrap();
+        go(&p).await;
+        p.one("SELECT count(*) FROM messages.message WHERE kind = 'price_will_change'").await
+    };
+    let first = waits().await;
+    assert_eq!(first["count"], 1);
+    says(false, &first).await;
+    assert_eq!((told().await, waits().await["count"].clone()), (0, json!(0)));
+
+    // It came with the records of another system after the answer.
+    sqlx::query("INSERT INTO memberships.brought_price (id, membership_id, starts_on, amount_minor) VALUES (gen_random_uuid(), $1, $2::date, 9500)")
+        .bind(of(&ben))
+        .bind(day(10))
+        .execute(&c.pool)
+        .await
+        .unwrap();
+    assert_eq!(told().await, 0);
+    let brought = waits().await;
+    assert_eq!((&brought["count"], &brought["prices"][0]["membership_id"]), (&json!(1), &json!(ben)));
+    // While records are moved in nobody is asked, and nobody can answer for what they did not see.
+    sql(&p, "INSERT INTO platform.import_batch (id, name, state, started_by) VALUES (gen_random_uuid(), 'Move', 'loading', '{}')").await;
+    assert_eq!(waits().await["count"], 0);
+    let early = json!({ "club_id": NORTH, "send": true, "seen_at": brought["seen_at"], "version": brought["version"] });
+    assert_eq!(kai.post(WAITING, early).await.status, 409);
+    sql(&p, "UPDATE platform.import_batch SET state = 'failed'").await;
+    says(true, &waits().await).await;
+    assert_eq!(told().await, 1, "the no before it still holds");
+    assert_eq!(p.one::<String>("SELECT address FROM messages.message WHERE kind = 'price_will_change'").await, "ben@example.com");
+
+    // A message that was off and is switched on again asks about what was planned meanwhile.
+    let turn = async |on: bool| {
+        let kinds = p.staff.get("/v1/message-kinds").await.body;
+        let k = kinds.as_array().unwrap().iter().find(|k| k["kind"] == "price_will_change").unwrap().clone();
+        let r = p
+            .staff
+            .send(
+                "PUT",
+                "/v1/message-kinds/price_will_change",
+                Some(json!({ "switched_on": on, "email": true, "sms": false, "any_hour": false, "version": k["version"] })),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    turn(false).await;
+    let cam = c.old(SOLO, CAM, 7900, -40, None).await;
+    c.made(&cam, json!({ "kind": "price", "price_minor": 8900, "price_reason": "promotion", "on": day(12) })).await;
+    assert_eq!(waits().await["count"], 0, "one that is off asks nothing");
+    turn(true).await;
+    assert_eq!((told().await, waits().await["count"].clone()), (1, json!(1)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_user_hears_of_another_role_and_not_of_another_name(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let admin = Browser::staff(&p.app, "mo@example.com", &[("Administrator", None)]).await;
+    Browser::staff(&p.app, "kai@example.com", &[("Front desk", None)]).await;
+    let change = async |body: Value| {
+        let all = admin.get("/v1/staff").await.body;
+        let kai = all.as_array().unwrap().iter().find(|s| s["email"] == "kai@example.com").unwrap().clone();
+        let r = admin.send("PATCH", &format!("/v1/staff/{}", kai["id"].as_str().unwrap()), kai["version"].as_i64(), Some(body)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        go(&p).await;
+        log(&p).await
+    };
+    assert_eq!(change(json!({ "name": "Kai Reyes" })).await, []);
+    let role: Uuid = p.one("SELECT id FROM platform.role WHERE name = 'Club manager'").await;
+    let sent = change(json!({ "roles": [{ "role_id": role, "clubs": [p.club] }] })).await;
+    assert_eq!(sent, [("staff_role_changed".into(), "sent".into(), Some("kai@example.com".into()))]);
+    assert!(newest(&p).await["text"].as_str().unwrap().contains("Club manager"));
+    // A role over a region is one like any other, at the clubs that are in it.
+    let coast = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.region (id, name) VALUES ($1, 'Coast')").bind(coast).execute(&p.app.pool).await.unwrap();
+    let role: Uuid = p.one("SELECT id FROM platform.role WHERE name = 'Finance'").await;
+    change(json!({ "roles": [{ "role_id": role, "clubs": [], "regions": [coast] }] })).await;
+    assert!(newest(&p).await["text"].as_str().unwrap().contains("Finance"));
+    let hears = async |club: Option<Uuid>| {
+        let all: Vec<String> =
+            sqlx::query_scalar("SELECT email FROM platform.staff_user WHERE id IN (SELECT platform.staff_who_may('billing.read', $1)) ORDER BY email")
+                .bind(club)
+                .fetch_all(&p.app.pool)
+                .await
+                .unwrap();
+        all.contains(&"kai@example.com".to_string())
+    };
+    assert!(!hears(Some(p.club)).await, "no club is in the region yet");
+    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $2)").bind(p.club).bind(coast).execute(&p.app.pool).await.unwrap();
+    assert!(hears(Some(p.club)).await && !hears(None).await);
+}
+
+/// Everybody reads who writes to them and why, and nobody is called a member who is none.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_message_says_truthfully_why_it_comes(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let db = &p.app.pool;
+    let club: String = p.one("SELECT c.name FROM platform.club c JOIN messages.club_rule r ON r.club_id = c.id WHERE r.sends_from IS NOT NULL").await;
+    let ends = async |why: &str| {
+        go(&p).await;
+        let text = newest(&p).await["text"].as_str().unwrap().to_string();
+        assert!(text.contains(&format!("You are getting this {why}.")), "{why}: {text}");
+        assert!(!text.replace("12 Harbor Street", "").contains("Harbor"), "{text}");
+    };
+    // Somebody new, who has bought nothing yet.
+    happens(&p, "person.created", ("person", p.ada), json!({})).await;
+    ends(&format!("because you have an account at {club}")).await;
+    let m = member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    happens(&p, "membership.joined", ("membership", m), json!({ "club_id": p.club })).await;
+    ends(&format!("because you are a member of {club}")).await;
+    // A parent who is no member hears of the child.
+    sql(&p, "UPDATE memberships.membership SET state = 'ended', ends_on = starts_on").await;
+    let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
+    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
+    ends("because you are a parent or guardian of Leo").await;
+}
+
 /// A card payment of 50.00 in this state.
 async fn card(p: &Place, account: Uuid, state: &str) -> Uuid {
     let id = Uuid::now_v7();
@@ -388,7 +639,7 @@ async fn a_payment_is_written_about_once_and_by_why_it_failed(pool: PgPool) {
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE kind = 'staff_dispute' AND staff_id IS NULL").await, 0, "a dispute is for staff");
     assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "Your bank returned your payment of $20.00");
     let all: String = p.one("SELECT string_agg(subject || body || coalesce(html, ''), ' ') FROM messages.message WHERE kind <> 'way_changed'").await;
-    assert!(all.contains("$50.00") && !all.contains("4242"), "{all}");
+    assert!(all.contains("$50.00") && !all.contains("ending 4242"), "{all}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -471,7 +722,7 @@ async fn who_will_be_charged_is_told_once_a_run_is_approved_and_not_charged_befo
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn money_paid_at_the_desk_gets_one_receipt(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     p.sends().await;
     let account = account(&p.app.pool, p.ada, p.club).await;
     owe(&p.app.pool, account, 5_000).await;
@@ -492,7 +743,7 @@ async fn money_paid_at_the_desk_gets_one_receipt(pool: PgPool) {
 async fn a_class_is_reminded_of_once_and_only_while_it_is_still_so(pool: PgPool) {
     let t = Town::new(pool).await;
     let db = &t.app.pool;
-    let staff = with_key(&t.app, &["messages.send", "settings.manage"]).await;
+    let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
     let people = t.members(2).await;
     for (n, person) in people.iter().enumerate() {
         email(db, *person, &format!("member{n}@example.com")).await;
@@ -576,13 +827,9 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
     let ask = json!({ "club_id": p.club, "language": "en" });
-    assert_eq!(p.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
-    let (token, _) = harbor::auth::sign_in_link(&p.app.pool, "marta@example.com", "Marta Quill").await.unwrap();
-    let r = Client::new(&p.app).with("x-harbor-request", "1").send("POST", "/v1/session", Some(json!({ "token": token }))).await;
-    assert!(r.status.is_success(), "{}", r.body);
-    let cookie = r.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
-    let marta = Client::new(&p.app).with("cookie", &cookie).with("x-harbor-request", "1");
-    let r = marta.send("POST", "/v1/message-kinds/welcome/test", Some(ask)).await;
+    assert_eq!(p.by_key().await.post("/v1/message-kinds/welcome/test", ask.clone()).await.status, 403, "a key has no mailbox");
+    let marta = Browser::staff(&p.app, "marta@example.com", &[("Administrator", None)]).await;
+    let r = marta.post("/v1/message-kinds/welcome/test", ask).await;
     assert_eq!((r.status.as_u16(), &r.body["address"]), (201, &json!("marta@example.com")), "{}", r.body);
     p.app.run(Job::Send, None).await.unwrap();
     assert_eq!(log(&p).await, [("welcome".into(), "sent".into(), Some("marta@example.com".into()))]);
@@ -591,8 +838,8 @@ async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
     let p = place(pool).await;
-    Browser::staff(&p.app, "marta@example.com", &[]).await;
-    // Whoever does not work at the desk of this club is not told.
+    Browser::staff(&p.app, "marta@example.com", &[("Front desk", None)]).await;
+    // It counts what waits at every club, so whoever works at one of them is not told.
     Browser::staff(&p.app, "kai@example.com", &[("Front desk", Some(vec![p.other_club]))]).await;
     sql(&p, "INSERT INTO messages.message (id, person_id, kind, channel, address, subject, body, state, due_at) SELECT gen_random_uuid(), id, 'welcome', 'email', 'ada@example.com', 'Hi', 'Hi', 'failed', now() FROM people.person WHERE first_name = 'Ada'").await;
     // At noon wherever this runs.
@@ -608,10 +855,8 @@ async fn the_morning_message_to_staff_counts_and_names_nobody(pool: PgPool) {
         go(&p).await;
     }
     let all = log(&p).await;
-    assert_eq!(
-        all.iter().filter(|m| m.0 == "staff_day").collect::<Vec<_>>(),
-        [&("staff_day".to_string(), "sent".to_string(), Some("marta@example.com".to_string()))]
-    );
+    let to = |who: &str| all.iter().filter(|m| m.0 == "staff_day" && m.1 == "sent" && m.2.as_deref() == Some(who)).count();
+    assert_eq!((to("marta@example.com"), to("kai@example.com")), (1, 0), "{all:?}");
     let body: String = p.one("SELECT body FROM messages.message WHERE kind = 'staff_day'").await;
     assert!(body.contains("since yesterday: 1") && !body.contains("Ada"), "{body}");
 }

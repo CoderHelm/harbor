@@ -15,9 +15,10 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, csv_file, hold, joins, no_load, noted, one, payers, shares, steps};
+use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, csv_file, handed_out, hold, joins, no_load, noted, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::by_itself::{self, DecideByItself};
 use crate::billing::{debts, invoices, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::connected::{debits, quiet, rehearsal};
@@ -173,28 +174,105 @@ pub struct NewTurn {
     pub activities: Vec<Uuid>,
 }
 
+#[derive(FromRow)]
+struct LeftOpen {
+    file: String,
+    person: Option<String>,
+    switched_at: Option<DateTime<Utc>>,
+    open: i64,
+    owed: bool,
+    changed: bool,
+}
+
 /// What was changed in Harbor before it was given back, and is dealt with by nobody. The next switch would build on it.
 async fn left_open(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
-    let open: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
-           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END",
+    let found: Vec<LeftOpen> = sqlx::query_as(
+        "SELECT c.file, p.first_name || ' ' || p.last_name AS person, t.switched_at, count(*) OVER () AS open, bool_or(c.file = $4) OVER () AS owed, bool_or(c.file <> $4) OVER () AS changed
+         FROM platform.move_change c JOIN platform.move_turn t ON t.id = c.turn_id LEFT JOIN people.person p ON p.id = c.person_id
+         WHERE c.move_id = $1 AND c.state = 'open' AND NOT t.rehearsal
+           AND CASE $2 WHEN 'classes' THEN starts_with(c.file, 'class_') WHEN 'people' THEN c.person_id = ANY($3) ELSE true END
+         ORDER BY t.started_at DESC, t.id, p.last_name, p.first_name, c.file, c.id LIMIT 3",
     )
     .bind(about.id)
     .bind(what)
     .bind(people)
-    .fetch_one(db)
+    .bind(handback::DEBTS)
+    .fetch_all(&mut *db)
     .await?;
-    match open {
-        0 => Ok(()),
-        1 => Err(Error::conflict("One change from the last time Harbor ran this is still open. Deal with it under Changes to enter first.")),
-        n => Err(Error::conflict(format!("{n} changes from the last time Harbor ran this are still open. Deal with them under Changes to enter first."))),
-    }
+    let Some(first) = found.first() else { return Ok(()) };
+    let which: Vec<String> = found
+        .iter()
+        .map(|c| match &c.person {
+            // Who owes money is for those who may read about it.
+            _ if c.file == handback::DEBTS => "a bill owed to Harbor".into(),
+            Some(person) => format!("{person} ({})", c.file.replace('_', " ")),
+            None => c.file.replace('_', " "),
+        })
+        .collect();
+    let rest = first.open - found.len() as i64;
+    let more = if rest > 0 { format!(" and {rest} more") } else { String::new() };
+    let (head, them) = if first.open == 1 { ("One change".into(), "is still open") } else { (format!("{} changes", first.open), "are still open") };
+    let place = match (first.changed, first.owed) {
+        (true, true) => "Changes to enter and Amounts owed to Harbor",
+        (false, true) => "Amounts owed to Harbor",
+        _ => "Changes to enter",
+    };
+    let of = match first.switched_at {
+        Some(at) => format!("the switch of {}", super::clock(db, about.club_id, at).await?),
+        None => "that switch".into(),
+    };
+    Err(Error::conflict(format!(
+        "{head} from the last time Harbor ran this {them}: {}{more}. Under History open {of}, and settle this under {place}.",
+        which.join(", ")
+    )))
 }
 
 async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
     let (_, gates) = steps::now(db, about).await?;
     let shut: Vec<String> = gates.iter().filter(|g| !g.passed && g.passed_over.is_none()).map(|g| format!("{}: {}", g.title, g.evidence)).collect();
     if shut.is_empty() { Ok(()) } else { Err(Error::conflict(format!("This club cannot switch yet. {}", shut.join(" ")))) }
+}
+
+/// Refuses a switch as long as something is open that would leave somebody charged by both systems or by none. Asked when it
+/// is pressed and again when it happens, because hours can lie in between.
+async fn may_switch(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
+    // Named first, because it is what somebody has to do now.
+    left_open(db, about, what, people).await?;
+    match what {
+        "club" => {
+            quiet::no_money_open(db, about.club()?, None).await?;
+            Box::pin(closed_gates(db, about)).await?;
+            rehearsal::no_open(db, about.club()?).await?;
+            payers::settled(db, about, None).await
+        }
+        "people" => {
+            quiet::no_money_open(db, about.club()?, Some(people)).await?;
+            payers::settled(db, about, Some(people)).await?;
+            all_can_pay(db, about, people).await
+        }
+        _ => quiet::no_money_open(db, about.club()?, None).await,
+    }
+}
+
+/// Everyone who pays for these people comes along, and Harbor can charge each of them.
+async fn all_can_pay(db: &mut PgConnection, about: &MoveRow, people: &[Uuid]) -> Result<()> {
+    let club = about.club()?;
+    if let Some(o) = joins::pays_from_outside(db, club, people).await? {
+        let name = o.name;
+        return Err(Error::conflict(if o.company {
+            format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
+        } else {
+            format!("{name} pays for these people too. Bring {name} along.")
+        }));
+    }
+    let all = joins::payers(db, club, about.id).await?;
+    let short: Vec<String> = all.into_iter().filter(|p| p.person_id.is_some_and(|id| people.contains(&id)) && !p.ready()).map(|p| p.name).collect();
+    if short.is_empty() {
+        return Ok(());
+    }
+    let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
+    Err(Error::conflict(format!("Harbor cannot charge everyone yet: {shown}{more}. Match their payment methods, or give a reason.")))
 }
 
 /// Switch, or rehearse it. Read the move again until this is `switched`.
@@ -236,14 +314,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             match live {
                 Some(true) => return Err(Error::conflict("A rehearsal is still open. Go back with it first.")),
                 Some(false) => return Err(Error::conflict("This club is switching already.")),
-                None if !body.rehearsal => {
-                    // Named first, because it is what somebody has to do now.
-                    left_open(tx, &about, "club", &[]).await?;
-                    quiet::no_money_open(tx, club, None).await?;
-                    Box::pin(closed_gates(tx, &about)).await?;
-                    rehearsal::no_open(tx, club).await?;
-                    payers::settled(tx, &about, None).await?;
-                }
+                None if !body.rehearsal => may_switch(tx, &about, "club", &[]).await?,
                 None => {}
             }
             about.name.clone()
@@ -251,40 +322,23 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "people" => {
             people = coming(tx, club, &body.who).await?;
             let ids: Vec<Uuid> = people.iter().map(|p| p.person_id).collect();
-            let already: Option<String> = sqlx::query_scalar(
-                "SELECT p.first_name || ' ' || p.last_name FROM people.person p WHERE p.id = ANY($1) AND (EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL)
+            let already: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.person p WHERE p.id = ANY($1) AND (EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = p.id AND h.club_id = $2 AND h.ended_at IS NULL)
                    OR platform.runner($2, 'payments', p.id) IS DISTINCT FROM 'there') LIMIT 1",
             )
             .bind(&ids)
             .bind(club)
             .fetch_optional(&mut **tx)
             .await?;
-            if let Some(name) = already {
-                return Err(Error::conflict(format!("{name} is run by Harbor already.")));
+            if let Some((who, name)) = already {
+                let way_out = match people.iter().find(|p| p.person_id == who && p.must).and_then(|p| p.why.as_ref()) {
+                    Some(why) => format!(" {why}, so they move together. Move the whole club, or try again once that has ended."),
+                    None => String::new(),
+                };
+                return Err(Error::conflict(format!("{name} is run by Harbor already.{way_out}")));
             }
             if !body.rehearsal {
-                left_open(tx, &about, "people", &ids).await?;
-                quiet::no_money_open(tx, club, Some(&ids)).await?;
-                payers::settled(tx, &about, Some(&ids)).await?;
-            }
-            if let Some(o) = joins::pays_from_outside(tx, club, &ids).await?.filter(|_| !body.rehearsal) {
-                let name = o.name;
-                return Err(Error::conflict(if o.company {
-                    format!("{name} pays for these people too, and a company moves only with the whole club. Leave them out, or move them with the club.")
-                } else {
-                    format!("{name} pays for these people too. Bring {name} along.")
-                }));
-            }
-            let short: Vec<String> = joins::payers(tx, club, id)
-                .await?
-                .into_iter()
-                .filter(|p| p.person_id.is_some_and(|id| ids.contains(&id)) && !p.ready())
-                .map(|p| p.name)
-                .collect();
-            if !body.rehearsal && !short.is_empty() {
-                let shown = short.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-                let more = if short.len() > 3 { format!(" and {} more", short.len() - 3) } else { String::new() };
-                return Err(Error::conflict(format!("Harbor cannot charge everyone yet: {shown}{more}. Match their payment methods, or give a reason.")));
+                may_switch(tx, &about, "people", &ids).await?;
             }
             match ids.len() {
                 1 => people[0].name.clone(),
@@ -301,8 +355,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 return Err(Error::conflict(format!("{} is run by Harbor already.", k.name)));
             }
             if !body.rehearsal {
-                left_open(tx, &about, "classes", &[]).await?;
-                quiet::no_money_open(tx, club, None).await?;
+                may_switch(tx, &about, "classes", &[]).await?;
             }
             chosen.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
         }
@@ -398,7 +451,11 @@ pub async fn run(app: &App, id: Uuid) -> Result<()> {
             // Something it depends on changed since it was asked for.
             let mut tx = app.pool.begin().await?;
             alone(&mut tx, false).await?;
-            if !stop_now(&mut tx, id, &p.detail).await? {
+            if stop_now(&mut tx, id, &p.detail).await? {
+                let of: Uuid = sqlx::query_scalar("SELECT move_id FROM platform.move_turn WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+                let harbor = json!({ "kind": "system", "name": "Harbor" });
+                noted(&mut tx, &harbor, "move.switch_stopped", of, None, None, Some(json!({ "turn": id }))).await?;
+            } else {
                 sqlx::query("UPDATE platform.move_turn SET failure = $2 WHERE id = $1 AND state = 'returning'")
                     .bind(id)
                     .bind(&p.detail)
@@ -478,14 +535,9 @@ async fn change_hands(app: &App, id: Uuid) -> Result<()> {
             no_load(&mut tx, &source).await?;
             lock_schedule(&mut tx, club).await?;
             changing_hands(&mut tx).await?;
-            if work.what == "club" && !work.rehearsal {
-                Box::pin(closed_gates(&mut tx, &about)).await?;
-                rehearsal::no_open(&mut tx, club).await?;
-                left_open(&mut tx, &about, "club", &[]).await?;
-            }
-            if work.what != "classes" && !work.rehearsal {
-                let people = if let Scope::People(_, people) = &scope { Some(people.as_slice()) } else { None };
-                payers::settled(&mut tx, &about, people).await?;
+            if !work.rehearsal {
+                let people: &[Uuid] = if let Scope::People(_, people) = &scope { people } else { &[] };
+                may_switch(&mut tx, &about, &work.what, people).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;
@@ -775,10 +827,13 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
 /// Everyone the previous system must stop billing, as a spreadsheet for whoever does it there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/payers.csv", operation_id = "payersToTakeOffFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn payers_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let rows = off_payers(&mut db, &about, &at).await?;
+    handed_out(&mut db, &caller, id, "payers", Some(rows.len())).await?;
     csv_file(
         "stop-billing-these.csv",
         &["number", "name", "stop billing", "goes on there", "pays by", "last payment there"],
@@ -847,12 +902,13 @@ pub async fn last_charge(
     caller: Caller,
     Path((id, at)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    Json(body): Json<LastCharge>,
+    body: Sent<LastCharge>,
 ) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need(permission)?;
     }
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = body.reason.trim();
     if why.is_empty() {
         return Err(Error::invalid("reason", "Say how you know."));
@@ -869,8 +925,7 @@ pub async fn last_charge(
         return Err(Error::conflict("Harbor does not bill these people, so there is nothing to say."));
     }
     let club = about.club()?;
-    let (today,): (NaiveDate,) =
-        sqlx::query_as("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut **tx).await?;
+    let (today,): (NaiveDate,) = sqlx::query_as("SELECT platform.today(id) FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut **tx).await?;
     if body.until.is_some_and(|day| day < today || day > today + chrono::Days::new(90)) {
         return Err(Error::invalid("until", "Choose a day from today on, and within 90 days."));
     }
@@ -948,6 +1003,10 @@ pub struct Confirm {
     /// bills those payers only once somebody has said it. It does not wait for them with the others.
     #[serde(default)]
     pub settled: Option<String>,
+    /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
+    /// decided. It counts when the whole club moved, and takes `settings.manage`.
+    #[serde(default)]
+    pub bills_by_itself: Option<bool>,
 }
 
 /// Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.
@@ -958,6 +1017,9 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
     }
     caller.proved_person()?;
     let Json(body) = body?;
+    if body.bills_by_itself.is_some() {
+        caller.need("settings.manage")?;
+    }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/turns/{at}/confirm"));
     let tx = &mut change.tx;
     not_long(tx).await?;
@@ -1008,6 +1070,10 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         for payer in &unsaid {
             let said = (settled.is_some(), None, settled.unwrap_or("The result of their last payment there is not confirmed."));
             say_last(tx, at, payer, said, &caller.actor()).await?;
+        }
+        if let Some(bills) = body.bills_by_itself.filter(|_| now.what == "club") {
+            let choice = DecideByItself { bills: Some(bills), day: None, hour: None, limit_percent: None };
+            by_itself::decide(tx, about.club()?, &choice, &caller.actor()).await?;
         }
         noted(
             tx,
@@ -1310,19 +1376,39 @@ pub async fn billed(State(app): State<App>, caller: Caller, Path((id, at)): Path
 /// The same as a spreadsheet, for whoever bills there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/billed.csv", operation_id = "billedByHarborFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let rows = joins::billed_here(&mut db, about.club()?, about.source()?, &at).await?;
+    handed_out(&mut db, &caller, id, "billed", Some(rows.len())).await?;
     csv_file(
         "billed-by-harbor.csv",
-        &["membership number", "member numbers", "members", "payer number", "payer", "plan", "from", "to", "amount", "currency", "paid"],
+        &[
+            "membership number",
+            "member numbers",
+            "members",
+            "payer number",
+            "payer",
+            "plan",
+            "from",
+            "to",
+            "amount",
+            "currency",
+            "paid",
+            "whole bill",
+            "paid on it",
+            "written off of it",
+        ],
         rows.into_iter().map(|b| {
             let amount = harbor_core::money::format(b.amount_minor, &b.currency);
             let numbers: Vec<&str> = b.members.iter().filter_map(|m| m.old_id.as_deref()).collect();
             let names: Vec<&str> = b.members.iter().map(|m| m.name.as_str()).collect();
             let whose = [b.membership_old_id.unwrap_or_default(), numbers.join("; "), names.join("; "), b.old_id.unwrap_or_default()];
-            whose.into_iter().chain([b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state]).collect()
+            let [bill, paid, off] = [b.bill_minor, b.bill_minor.map(|_| b.paid_minor), b.bill_minor.map(|_| b.written_off_minor)]
+                .map(|minor| minor.map_or(String::new(), |m| harbor_core::money::format(m, &b.currency)));
+            whose.into_iter().chain([b.payer, b.plan, b.from.to_string(), b.to.to_string(), amount, b.currency, b.state, bill, paid, off]).collect()
         }),
     )
 }
@@ -1425,6 +1511,8 @@ fn lines(c: &ChangeBack, names: &HashMap<String, String>) -> Vec<ChangeLine> {
 /// One line for each changed value, to type into the current system by hand.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.csv", operation_id = "changesBackList", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("people.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "people.read", id).await?;
     turn(&mut db, id, at).await?;
@@ -1437,6 +1525,7 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
     let mut all = changes_of(&mut db, &caller, id, at).await?;
     // What stays owed to Harbor must not be typed in there as well.
     all.retain(|c| c.file != handback::DEBTS || c.state == "theirs");
+    handed_out(&mut db, &caller, id, "changes", Some(all.iter().map(|c| c.lines.len()).sum())).await?;
     let rows = all.iter().flat_map(|c| {
         let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
         c.lines.iter().map(move |l| {
@@ -1450,12 +1539,15 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
 /// The changed rows in the import format, for a system that can load it.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/changes.zip", operation_id = "changesBackFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "application/zip", body = Vec<u8>)))]
 pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.may_take_all()?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;
     let folder = handback::folder(&mut db, at, about.source()?).await?;
-    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip_up(&folder)?)
-        .into_response())
+    let zip = zip_up(&folder)?;
+    handed_out(&mut db, &caller, id, "changed files", None).await?;
+    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

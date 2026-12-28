@@ -18,21 +18,23 @@ The screen locks when nobody uses it, usually after 30 minutes. Sign in again to
 
 ## Find a member
 
+![What the front desk sees: a menu with Front desk, Calendar and Members, and the list of members](../images/front-desk-wide-light.webp)
+
 Press the search field at the top, or `Ctrl K` (`Cmd K` on a Mac), anywhere in Harbor. Type a part of the name, an email, a phone number or a card number, and press Enter.
 
 Read the top of the page first. If something needs you, such as money that is owed, it is there in red. [Find somebody](../using/find-somebody.md) has more.
 
 ## Let people in
 
-1. Open **Today**, **Front desk**, and choose your club the first time.
+1. Open **Front desk**, and type the name of your club the first time.
 2. Scan a card or the code on a phone, or type a name and press Enter.
-3. If it says **Come in**, you are done. **Ask first** has the reason below it, and the button that settles it.
+3. If it says **Checked in**, you are done. **Check first** and **No entry** have the reason below, and the button that settles it.
 
 [Let somebody in](../desk/let-somebody-in.md) has the rest.
 
 ## Book a class
 
-1. Open **Calendar** and press the name of the class.
+1. Open **Calendar** and press the class.
 2. Press **Book someone** and find the person.
 3. Read what Harbor says under the name. If they are covered, press **Book**.
 
@@ -48,7 +50,7 @@ Open the person, press **Add a note** and then **Save note**. Your name and the 
 
 ## Limits of the Front desk role
 
-With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. You see what one member owes, their bills and their payments, and not the money of the whole club. Buttons you may not use are not shown.
+With the role Front desk you can [sell a membership](../memberships/sell.md) at the price of the plan and [freeze](../memberships/freeze.md) one as the terms allow. If somebody wants another plan or price, or wants to leave, ask a colleague with the role Member services or Club manager. When Harbor does not let somebody in, only a colleague who may [make exceptions](../staff/roles.md) can let them in anyway. You see what one member owes, their bills and their payments, and not the money of the whole club. Buttons you may not use are not shown.
 
 Your administrator can give a role more. [Roles and permissions](../staff/roles.md) has the list.
 

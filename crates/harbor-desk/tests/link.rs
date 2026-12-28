@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use harbor::app::{App, Work, router};
 use harbor::files::Files;
+use harbor::signin::Install;
+use harbor_core::access::SignedList;
 use harbor_desk::desk::Desk;
 use harbor_desk::drivers::Simulated;
 use harbor_desk::link;
@@ -110,7 +112,7 @@ async fn person(pool: &PgPool, club: Uuid, plan: Uuid, first: &str, card: &str, 
 
 async fn place(pool: PgPool) -> Place {
     let files = Files::Folder(tempfile::tempdir().unwrap().keep());
-    let app = App::new(pool.clone(), files, Work::Caller);
+    let app = App { sign_in: Arc::new(Install { links: true, ..Install::default() }), ..App::new(pool.clone(), files, Work::Caller) };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let harbor = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move { axum::serve(listener, router(app)).await.unwrap() });
@@ -124,13 +126,16 @@ async fn place(pool: PgPool) -> Place {
     sqlx::query("INSERT INTO access.point (id, club_id, name, kind) VALUES ($1, $2, 'Side door', 'door')").bind(point).bind(club).execute(&pool).await.unwrap();
     person(&pool, club, plan, "Ada", "TW1", "active").await;
     person(&pool, club, plan, "Ben", "TW2", "frozen").await;
-    // The machine is added over the API, as staff do.
-    let key = harbor::auth::create_key(&pool, "test", &["access.manage".into()]).await.unwrap();
+    // The machine is added over the API by somebody who signed in, as staff do.
+    let (token, _) = harbor::auth::sign_in_link(&pool, "administrator@example.com", "Administrator").await.unwrap();
     let wire = Wire::to(harbor);
-    let url = format!("{}/v1/access/machines", wire.address);
+    let at = wire.address.clone();
     let made: serde_json::Value = tokio::task::spawn_blocking(move || {
-        ureq::post(url)
-            .header("x-api-key", key)
+        let signed_in = ureq::post(format!("{at}/v1/session")).header("x-harbor-request", "1").send_json(serde_json::json!({ "token": token })).unwrap();
+        let cookie = signed_in.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+        ureq::post(format!("{at}/v1/access/machines"))
+            .header("cookie", cookie)
+            .header("x-harbor-request", "1")
             .send_json(serde_json::json!({ "point_id": point, "name": "Side door", "kind": "door" }))
             .unwrap()
             .body_mut()
@@ -247,6 +252,14 @@ async fn the_door_works_while_the_link_is_down_and_every_entry_arrives_once(pool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_changed_list_opens_no_door(pool: PgPool) {
     let p = place(pool).await;
+    let long = "TW-MEMBER-0000-4417";
+    sqlx::query(
+        "INSERT INTO access.entry_credential (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'card', $1 FROM people.person WHERE first_name = 'Ada'",
+    )
+    .bind(long)
+    .execute(&p.pool)
+    .await
+    .unwrap();
     let folder = tempfile::tempdir().unwrap().keep();
     let (server, code, at) = (p.wire.address.clone(), p.code.clone(), folder.clone());
     away(move || {
@@ -258,7 +271,14 @@ async fn a_changed_list_opens_no_door(pool: PgPool) {
     p.wire.set(CUT);
     let file = folder.join("allow-list.json");
     let text = std::fs::read_to_string(&file).unwrap();
-    assert!(!text.contains("Ada") && !text.contains("TW1"), "no names and no card numbers");
+    // The salt is random letters, and three of them can spell a short word. So it is looked at apart.
+    let mut list: serde_json::Value = serde_json::from_str(serde_json::from_str::<SignedList>(&text).unwrap().list.as_str()).unwrap();
+    assert!(list["salt"].take().is_string());
+    let cards: usize = list["people"].as_array().unwrap().iter().map(|one| one["cards"].as_array().unwrap().len()).sum();
+    assert!(cards > 1, "{list}");
+    let said = list.to_string();
+    assert!(!["Ada", "Moss", "TW1", "TW-"].iter().any(|word| said.contains(word)), "no names and no card numbers: {said}");
+    assert!(!text.contains("Ada Moss") && !text.contains(long), "nor anywhere else in the file");
     std::fs::write(&file, text.replace("2020-01-01", "2019-01-01")).unwrap();
     let at = folder.clone();
     away(move || assert_eq!(start(&at).scan("TW1").unwrap().decision.reason, "not_on_list")).await;

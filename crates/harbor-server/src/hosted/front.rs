@@ -7,8 +7,9 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Query, Request, State};
+use axum::extract::{MatchedPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -20,10 +21,10 @@ use tower::ServiceExt;
 
 use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
 use crate::address::Address;
-use crate::app::{App, dress, on, routes};
+use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
 use crate::error::{Error, Result};
-use crate::{connectors, db, demo, signin, web};
+use crate::{db, demo, demo_desk, signin, web};
 
 /// How long the first request waits for a sleeping database before it says so.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -32,6 +33,7 @@ pub struct Demo {
     main: App,
     places: Places,
     routes: Router<App>,
+    outside: Router,
     limits: Limits,
     sound: OnceCell<()>,
     ready: crate::ready::Last,
@@ -39,11 +41,8 @@ pub struct Demo {
 
 impl Demo {
     pub fn new(main: App, limits: Limits, connections: u32, open: usize) -> Arc<Self> {
-        if let Err(e) = connectors::add_the_pretend_one() {
-            tracing::error!(error = %e, "the invented app is not in the list");
-        }
         let places = Places::new(main.clone(), connections, open);
-        Arc::new(Self { main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
+        Arc::new(Self { outside: outside(main.clone()), main, places, routes: routes(), limits, sound: OnceCell::new(), ready: Default::default() })
     }
 
     /// Nothing is served from a database that holds a real club.
@@ -94,21 +93,23 @@ pub(super) fn cookie_named(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// Who comes in, what they may do, how messages leave, how long papers are kept and which release
-/// runs can be looked at and never changed.
+/// runs can be looked at and never changed. So can the steps of setting Harbor up.
 /// The database of each copy refuses it as well.
-///
-/// A copy is not there for other websites or for members, so what those call answers nobody.
 fn is_off(method: &Method, path: &str) -> bool {
     let area = path.strip_prefix("/v1/").and_then(|p| p.split('/').next()).unwrap_or_default();
-    if matches!(area, "public" | "me" | "oauth") || path.starts_with("/elements/") || path.starts_with("/.well-known/") {
-        return true;
-    }
     !method.is_safe()
-        && (matches!(area, "staff" | "roles" | "keys" | "apps" | "sign-in" | "member-sign-in" | "help" | "email-changes" | "updates")
+        && (matches!(area, "staff" | "roles" | "regions" | "keys" | "sign-in" | "help" | "updates" | "setup")
             || matches!(area, "message-adapters" | "message-setup" | "message-rules" | "document-keeping" | "document-rules")
             || area == "people" && (path.contains("/hold") || path.contains("/papers/forget"))
             // Signing out stays, and so does ending one of your own sessions.
             || area == "session" && *method != Method::DELETE)
+}
+
+/// Answers whoever has no copy: an address that nobody has is not there for them either, and every other one asks
+/// them to come in first. Nothing behind it is reached.
+fn outside(app: App) -> Router {
+    let say = |path: MatchedPath, _: Request, _: Next| async move { if path.as_str() == NOBODYS { Error::not_found("page") } else { Error::signed_out() } };
+    routes().route_layer(from_fn(say)).with_state(app)
 }
 
 async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
@@ -123,12 +124,29 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
         // The same for everyone, and read from no database.
         demo.main.clone()
     } else {
-        let found = demo.find(request.headers()).await?;
-        demo.places.app(found.ok_or_else(Error::signed_out)?)
+        let Some(place) = demo.find(request.headers()).await? else {
+            return Ok(demo.outside.clone().oneshot(request).await.unwrap_or_else(|never| match never {}));
+        };
+        let app = demo.places.app(place);
+        if matches!(path, "/v1/desk/floor" | "/v1/access/machines") {
+            hear_machines(&app).await?;
+        }
+        app
     };
     request.extensions_mut().insert(app.clone());
     // The answer is always one, because a router turns every failure into an answer.
     Ok(on(demo.routes.clone(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
+}
+
+/// Nobody runs the invented machines, so those that worked when the copy was made are heard from as long as somebody looks.
+async fn hear_machines(app: &App) -> Result<()> {
+    sqlx::query(
+        "UPDATE access.machine SET last_seen_at = now() WHERE key_hash IS NOT NULL AND last_seen_at < now() - interval '1 minute'
+           AND last_seen_at > (SELECT max(last_seen_at) FROM access.machine WHERE key_hash IS NOT NULL) - interval '1 hour'",
+    )
+    .execute(&app.pool)
+    .await?;
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -217,6 +235,12 @@ async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, role: &str, secre
     let who =
         place.staff.iter().find(|s| s.role == role).map(|s| s.id).ok_or_else(|| Error::Broken(anyhow::anyhow!("a copy of the demo has nobody for {role}")))?;
     let app = demo.places.app(place);
+    if secret.is_some()
+        && let Err(e) = demo_desk::up_to_now(&app.pool, Utc::now()).await
+    {
+        // The visitor goes in all the same, to a desk where it has been quiet.
+        tracing::error!(error = %e, "nobody came in since this copy was made");
+    }
     let mut tx = app.pool.begin().await?;
     if let Some(old) = Cookie::Session.read(&app, headers) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL")

@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 import { fetch } from "./release";
@@ -32,7 +32,7 @@ export const unknown = (e: unknown) => e instanceof Failure && (e.status === 405
 /** Too much at once, in Harbor or in front of it. */
 const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
 
-type Reply<T> = { data?: T; error?: unknown; response: Response };
+export type Reply<T> = { data?: T; error?: unknown; response: Response };
 
 /** A club may still work in another system, which was asked and has not answered. Then nobody knows yet, and it is not a no. */
 function stillOpen(data: unknown) {
@@ -85,7 +85,9 @@ export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });
 export const onceFor = (id: string, version: number): Key => ({ "idempotency-key": `${id}-${version}` });
 export type Key = { "idempotency-key": string };
 
-export const queries = new QueryClient({
+export const queries: QueryClient = new QueryClient({
+  // Any change may finish a step of setting up Harbor. Only a page that shows the steps asks for them again.
+  mutationCache: new MutationCache({ onSuccess: () => void queries.invalidateQueries({ queryKey: ["setup"] }) }),
   defaultOptions: {
     queries: {
       staleTime: 15_000,

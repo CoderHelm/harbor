@@ -17,6 +17,8 @@ use uuid::Uuid;
 /// One rush at a time, so that all of them fit into the connections a database allows.
 static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+const BLOCK: &str = "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES";
+
 /// How many can be at it in one moment, and how many come. Never more than that reach for a place at once, so the others only wait.
 const AT_ONCE: u32 = 40;
 const CROWD: i32 = 200;
@@ -36,8 +38,6 @@ async fn until_told(t: &Town, body: &Value) -> Reply {
     }
     panic!("never got an answer about {body}")
 }
-
-const BLOCK: &str = "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES";
 
 /// Everybody asks for something of one session. It is held until every connection waits for it, so on any machine they all
 /// reach for the same place. Answers how many were told what, by status and type.
@@ -327,7 +327,10 @@ async fn a_pack_pays_and_gets_back_what_the_rules_say(pool: PgPool) {
     let gone = cancel(&t, &b, json!({})).await;
     assert_eq!((gone["late"].clone(), gone["penalty"].clone(), used(&t).await), (json!(true), json!("lose_session"), 1));
     let b = book(&t, &s, p).await;
-    let gone = cancel(&t, &b, json!({ "waive": "Train was late" })).await;
+    let waived = json!({ "waive": "Train was late" });
+    t.refused(&format!("/v1/bookings/{}/cancel", id(&b)), waived.clone(), 403).await;
+    let desk = common::with_person(&t.app, &["bookings.write"]).await.with("idempotency-key", "the train");
+    let gone = desk.send("POST", &format!("/v1/bookings/{}/cancel", id(&b)), Some(waived)).await.body;
     assert_eq!((gone["penalty"].clone(), gone["reason"].clone(), used(&t).await), (Value::Null, json!("Train was late"), 1));
 
     // The club cancels: it always comes back.

@@ -9,14 +9,15 @@ import { type ClubLine, how, OneClub, useCan, useDo, WhoCan, wrong, Wrong } from
 
 type Line = Schemas["PayoutLine"];
 type Deposit = Schemas["DepositRow"];
+const what: Record<string, string> = { payment: "Payment", refund: "Refund", dispute: "Dispute", fee: "Fee", other: "Other" };
+const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
+
 /** Something to bring to the bank: a payment, or money from the desk. */
 type Bring = { id: string; desk: boolean; name: string; how: string; reference?: string | null; amount_minor: number; currency: string; taken_on: string };
 const toBring = (m: Schemas["Matching"]): Bring[] => [
   ...m.desk.map((d) => ({ ...d, desk: true, name: d.number ? `Sale ${d.number}` : `Drawer at ${d.desk ?? "the desk"}` })),
   ...m.by_hand.map((p) => ({ ...p, id: p.payment_id, desk: false, name: p.payer ?? "Unknown" })),
 ].sort((a, b) => a.taken_on.localeCompare(b.taken_on));
-const what: Record<string, string> = { payment: "Payment", refund: "Refund", dispute: "Dispute", fee: "Fee", other: "Other" };
-const problem: Record<string, string> = { unknown: "Harbor does not know this payment", amount: "Another amount than Harbor recorded", again: "Paid out before", not_paid_here: "Not paid in Harbor", sum: "The lines do not add up to the payout" };
 
 /** With all clubs chosen: what is not matched yet at each. */
 const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
@@ -117,7 +118,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
         {accounts.data && (account ? <p>{account.owes_minor > 0 ? `Owes ${money(account.owes_minor, account.currency)}.` : "Owes nothing. It is kept as credit."}</p> : <p className="problem">There is no account to put it on.</p>)}
         {there && <p className="problem">Record this in your current system. It bills this person, and would charge the same amount again.</p>}
         <Wrong error={save.error} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={save.isPending} disabled={!account || there}>Put it on the account</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!account || there}>Put it on the account</Button></footer>
       </form>
     </Dialog>
   );

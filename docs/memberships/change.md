@@ -17,7 +17,7 @@ Every change works the same way. A box asks for a first day and a reason, and sa
 4. If they have the code of an offer, type it.
 5. Write a reason, read **What changes** and press **Change to** the new plan.
 
-![Changing from One Club to All Clubs: the new price, the commitment and the next payment](../images/change-plan-light.webp)
+![Changing from One Club to All Clubs: the new price, the commitment and the next payment](../images/change-plan-wide-light.webp)
 
 The new price is the one published for the club on that first day. A plan without one is not in the list, and the box says why.
 

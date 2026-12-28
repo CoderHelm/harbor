@@ -30,9 +30,9 @@ pub struct Posting {
     pub account: Option<Uuid>,
 }
 
-/// Whether Harbor can take this method yet. One that is not ready cannot be switched on.
-pub fn ready(method: &str) -> bool {
-    matches!(method, "cash" | "check" | "wire" | "on_account")
+/// Whether a desk can take money this way. Any other way is neither listed nor switched on.
+pub fn known(method: &str) -> bool {
+    matches!(method, "cash" | "check" | "wire" | "on_account" | "credit")
 }
 
 /// Takes the money. An error undoes the whole sale, so a method that moves money outside the
@@ -59,7 +59,8 @@ fn posting(t: &Tender<'_>) -> Result<Posting> {
         "wire" => Ok(Posting { ledger_code: "undeposited", account: None }),
         "on_account" if t.account.is_none() => missing("payer_id", "Choose whose account to charge."),
         "on_account" => Ok(Posting { ledger_code: "receivable", account: t.account }),
-        "card_terminal" | "gift_card" | "credit" => Err(Error::conflict("This way to pay is not connected yet. Use another one.")),
+        "credit" if t.account.is_none() => missing("payer_id", "Choose whose credit to use."),
+        "credit" => Ok(Posting { ledger_code: "credit", account: t.account }),
         _ => missing("method", "That is not a way to pay."),
     }
 }

@@ -9,6 +9,7 @@ use anyhow::{Context, bail};
 use chrono::Utc;
 use clap::Args;
 use harbor_core::connect::{Engine, Recipe};
+use harbor_core::zone::Zone;
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -76,7 +77,7 @@ pub struct Look {
     engine: Engine,
     /// Where the club is, such as America/New_York. A day begins at midnight there.
     #[arg(long)]
-    time_zone: chrono_tz::Tz,
+    time_zone: Zone,
     #[command(flatten)]
     there: There,
 }

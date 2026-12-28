@@ -13,7 +13,7 @@ pub mod memberships;
 mod my_sign_in;
 pub mod notice;
 pub mod oauth;
-pub mod own_sign_in;
+pub mod open;
 mod page;
 pub mod parts;
 mod passkeys;
@@ -22,7 +22,7 @@ pub mod proof;
 pub mod provider;
 pub mod public;
 pub mod sample;
-pub mod settings;
+pub mod shelf;
 pub mod signed_in;
 
 use sqlx::PgPool;
@@ -76,22 +76,15 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
 }
 
 /// Pages for people rather than programs, which the description leaves out.
-pub fn pages(router: axum::Router<App>) -> axum::Router<App> {
+pub fn pages(router: axum::Router<App>, spec: std::sync::Arc<utoipa::openapi::OpenApi>) -> axum::Router<App> {
     use axum::routing::{get, post};
+    let file = spec.clone();
     router
         .route("/v1/oauth/email", post(oauth::email))
         .route("/v1/oauth/code", post(oauth::code))
         .route("/v1/oauth/person", post(oauth::person))
-        .route("/v1/oauth/password", post(oauth::password))
-        .route("/v1/oauth/passkey", post(oauth::passkey))
-        .route("/v1/oauth/passkey/ask", post(oauth::passkey_ask))
-        .route("/v1/oauth/go-on", post(oauth::carry_on))
-        .route("/v1/oauth/provider", get(provider::go))
-        .route("/v1/oauth/back", get(provider::back))
-        .route("/v1/oauth/my-sign-in", get(my_sign_in::show).post(my_sign_in::act))
-        .route("/v1/oauth/my-sign-in/ask", post(my_sign_in::ask))
-        .route("/v1/oauth/not-me", get(notice::ask).post(notice::object))
-        .route("/v1/reference", get(describe::reference))
+        .route("/v1/reference", get(move || describe::reference(spec.clone())))
+        .route("/v1/openapi.json", get(move || describe::file(file.clone())))
         .route("/v1/pages/{file}", get(page::file))
         .route("/elements/{file}", get(elements::file))
 }

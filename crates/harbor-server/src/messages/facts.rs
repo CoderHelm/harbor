@@ -1,18 +1,20 @@
 //! What there is to say about something that happened: who hears of it, and the words to fill in.
-//! Health answers, card numbers and birth dates are never among them.
+//! Health answers, whole card numbers and birth dates are never among them.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::paying::{Cause, Next};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::kinds::About;
+use super::kinds::{self, About};
 use super::text::Values;
 use crate::access::Club;
-use crate::documents::{home_club, long};
+use crate::documents::{home_club, long, price_in_words};
 use crate::error::Result;
+use crate::memberships::prices_of;
 
 /// Something that happened, as a message sees it.
 #[derive(Clone)]
@@ -147,25 +149,18 @@ async fn membership(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>
         starts_on: NaiveDate,
         ends_on: Option<NaiveDate>,
         commitment_ends_on: Option<NaiveDate>,
-        currency: String,
-        price: i64,
         frozen_from: Option<NaiveDate>,
         frozen_until: Option<NaiveDate>,
         people: Vec<String>,
-        next_price: Option<i64>,
-        next_on: Option<NaiveDate>,
     }
     let Some(id) = e.subject("membership", "membership_id") else { return Ok(None) };
     let row: Option<Row> = sqlx::query_as(
-        "WITH d AS (SELECT (now() AT TIME ZONE c.time_zone)::date AS today, m.id FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id WHERE m.id = $1)
-         SELECT m.club_id, a.person_id AS payer, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, a.currency::text AS currency, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
-           coalesce((SELECT sum(amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= d.today AND (l.ends_on IS NULL OR l.ends_on >= d.today)), 0)::bigint AS price,
+        "WITH d AS (SELECT platform.today(m.club_id) AS today, m.id FROM memberships.membership m WHERE m.id = $1)
+         SELECT m.club_id, a.person_id AS payer, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
            ARRAY(SELECT coalesce(p.preferred_name, p.first_name) FROM memberships.membership_person mp JOIN people.person p ON p.id = mp.person_id
-             WHERE mp.membership_id = m.id AND (mp.ends_on IS NULL OR mp.ends_on >= d.today) ORDER BY (mp.role = 'holder') DESC, p.birth_date, p.id) AS people,
-           n.on_day AS next_on, (SELECT sum(amount_minor)::bigint FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= n.on_day AND (l.ends_on IS NULL OR l.ends_on >= n.on_day)) AS next_price
+             WHERE mp.membership_id = m.id AND (mp.ends_on IS NULL OR mp.ends_on >= d.today) ORDER BY (mp.role = 'holder') DESC, p.birth_date, p.id) AS people
          FROM d JOIN memberships.membership m ON m.id = d.id JOIN catalog.plan pl ON pl.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
-         LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND (ends_on IS NULL OR ends_on >= d.today) ORDER BY starts_on LIMIT 1) f ON true
-         LEFT JOIN LATERAL (SELECT min(starts_on) AS on_day FROM memberships.membership_price_line WHERE membership_id = m.id AND starts_on > d.today) n ON true",
+         LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id AND (ends_on IS NULL OR ends_on >= d.today) ORDER BY starts_on LIMIT 1) f ON true",
     )
     .bind(id)
     .fetch_optional(&mut *db)
@@ -175,15 +170,18 @@ async fn membership(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>
     let mut f = Facts::new(Some(r.club_id), To::Person(payer), Some(payer));
     f.say("for_whom", names(r.people.iter().map(|n| tame(n)).collect()));
     f.say("plan", tame(&r.plan));
-    f.say("price", (r.price > 0).then(|| money(r.price, &r.currency)));
+    let prices = Box::pin(prices_of(&mut *db, id)).await?;
+    if prices.iter().any(|p| p.amount_minor > 0) {
+        f.say("price", price_in_words(&prices, money));
+    }
     f.say("starts_on", long(r.starts_on));
     f.say("ends_on", r.ends_on.map(long));
     f.say("commitment_ends_on", r.commitment_ends_on.map(long));
     f.say("frozen_from", r.frozen_from.map(long));
     f.say("frozen_until", r.frozen_until.map(long));
-    f.say("old_price", money(r.price, &r.currency));
-    f.say("new_price", r.next_price.map(|p| money(p, &r.currency)));
-    f.say("changes_on", r.next_on.map(long));
+    f.say("old_price", prices.first().map(|p| money(p.amount_minor, &p.currency)));
+    f.say("new_price", prices.get(1).map(|p| money(p.amount_minor, &p.currency)));
+    f.say("changes_on", prices.get(1).map(|p| long(p.on)));
     Ok(Some(f))
 }
 
@@ -343,30 +341,30 @@ async fn guest(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     Ok(Some(f))
 }
 
-/// The card is named by what it is. No digit of it and no other detail is in a message.
+/// The card is named by what it is and its last four digits. No other detail of it is in a message.
 async fn method(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(id) = e.subject("payment_method", "payment_method_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, Option<NaiveDate>)> = sqlx::query_as(
-        "SELECT a.club_id, a.person_id, m.kind, m.expires_on FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1",
+    let row: Option<(Uuid, Option<Uuid>, String, Option<String>, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT a.club_id, a.person_id, m.kind, m.last_four, m.expires_on FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    let Some((club, Some(person), kind, ends)) = row else { return Ok(None) };
+    let Some((club, Some(person), kind, last_four, ends)) = row else { return Ok(None) };
     let mut f = Facts::new(Some(club), To::Person(person), Some(person));
-    f.say("method", if kind == "card" { "card" } else { "bank account" }.to_string());
+    f.say("method", paid_by(&kind, last_four.as_deref()));
     f.say("runs_out", ends.map(|d| d.format("%B %Y").to_string()));
     Ok(Some(f))
 }
 
-/// What was paid with, as a word. No digit of a card and no reference is in a message.
-fn paid_by(how: &str) -> String {
-    match how {
+/// What was paid with, in words, with the last four digits when they are known. No reference is in a message.
+fn paid_by(how: &str, last_four: Option<&str>) -> String {
+    let what = match how {
         "bank" => "bank account",
         "wire" => "bank transfer",
         other => other,
-    }
-    .into()
+    };
+    last_four.map_or_else(|| what.into(), |digits| format!("{what} ending in {digits}"))
 }
 
 /// A payment that arrived, is on its way, did not work or went back, for whoever pays.
@@ -376,6 +374,7 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         club_id: Uuid,
         payer: Option<Uuid>,
         how: String,
+        last_four: Option<String>,
         currency: String,
         amount: i64,
         paid_on: Option<NaiveDate>,
@@ -383,22 +382,25 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         numbers: Vec<String>,
         next_try: Option<NaiveDate>,
         at_desk: bool,
+        at_reader: bool,
+        cause: Option<String>,
         who_paid: Option<String>,
     }
     let Some(id) = e.subject("payment", "payment_id") else { return Ok(None) };
     let row: Option<Row> = sqlx::query_as(
-        "WITH d AS (SELECT p.*, (now() AT TIME ZONE c.time_zone)::date AS today, c.time_zone FROM billing.payment p JOIN platform.club c ON c.id = p.club_id WHERE p.id = $1),
-           bills AS (SELECT i.* FROM billing.invoice i, d WHERE i.kind = 'invoice' AND (i.id = d.invoice_id OR i.id IN (SELECT invoice_id FROM billing.settlement WHERE source_id = d.id)
+        "WITH d AS (SELECT p.id, p.club_id, p.account_id, p.method_id, p.invoice_id, p.run_item_id, p.terminal_id, p.how, p.currency, p.amount_minor, p.taken_minor, p.received_on,
+             platform.today(c.id) AS today, platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date AS settled_on FROM billing.payment p JOIN platform.club c ON c.id = p.club_id WHERE p.id = $1),
+           bills AS (SELECT i.id, i.number, i.prefix FROM billing.invoice i, d WHERE i.kind = 'invoice' AND (i.id = d.invoice_id OR i.id IN (SELECT invoice_id FROM billing.settlement WHERE source_id = d.id)
              OR i.id = (SELECT invoice_id FROM billing.run_item WHERE id = d.run_item_id)))
-         SELECT d.club_id, a.person_id AS payer, d.how, d.currency::text AS currency, coalesce(r.amount_minor, (SELECT amount_minor FROM billing.dispute WHERE $3 AND payment_id = d.id ORDER BY updated_at DESC, id DESC LIMIT 1), d.taken_minor, d.amount_minor) AS amount,
-           coalesce(d.received_on, (d.settled_at AT TIME ZONE d.time_zone)::date) AS paid_on,
+         SELECT d.club_id, a.person_id AS payer, d.how, (SELECT last_four FROM billing.payment_method WHERE id = d.method_id) AS last_four, d.currency::text AS currency, coalesce(r.amount_minor, (SELECT amount_minor FROM billing.dispute WHERE $3 AND payment_id = d.id ORDER BY updated_at DESC, id DESC LIMIT 1), d.taken_minor, d.amount_minor) AS amount,
+           coalesce(d.received_on, d.settled_on) AS paid_on,
            ARRAY(SELECT l.description FROM billing.invoice_line l JOIN bills b ON b.id = l.invoice_id ORDER BY b.number, l.position LIMIT 4) AS items,
            ARRAY(SELECT prefix || lpad(number::text, 5, '0') FROM bills ORDER BY number) AS numbers,
-           CASE WHEN d.try_again THEN (SELECT min(k.opened_on + s.after_days) FROM billing.debt_case k JOIN billing.debt_step s ON s.club_id = k.club_id AND s.action = 'retry' AND s.ended_at IS NULL
+           CASE WHEN f.next IN ('again', 'nobodys_fault') AND billing.cannot_charge(d.account_id, NULL, 'retry') IS NULL THEN (SELECT min(k.opened_on + s.after_days) FROM billing.debt_case k JOIN billing.debt_step s ON s.club_id = k.club_id AND s.action = 'retry' AND s.ended_at IS NULL
              WHERE k.account_id = d.account_id AND k.state = 'open' AND k.promised_on IS NULL AND k.opened_on + s.after_days > d.today) END AS next_try,
-           EXISTS (SELECT 1 FROM desk.balance_payment WHERE payment_id = d.id) AS at_desk,
+           EXISTS (SELECT 1 FROM desk.balance_payment WHERE payment_id = d.id) AS at_desk, d.terminal_id IS NOT NULL AS at_reader, f.cause,
            (SELECT concat_ws(' ', coalesce(preferred_name, first_name), last_name) FROM people.person WHERE id = a.person_id) AS who_paid
-         FROM d JOIN billing.account a ON a.id = d.account_id LEFT JOIN billing.refund r ON r.payment_id = d.id AND r.id = $2",
+         FROM d JOIN billing.account a ON a.id = d.account_id LEFT JOIN billing.refund r ON r.payment_id = d.id AND r.id = $2 LEFT JOIN billing.payment_failure f ON f.payment_id = d.id",
     )
     .bind(id)
     .bind(e.id_in("refund_id"))
@@ -412,20 +414,22 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         Some(payer) => (To::Person(payer), Some(payer)),
         None => return Ok(None),
     };
-    // The desk has a receipt of its own, and cash given back is in their hand.
+    // The desk has a receipt of its own, cash given back is in their hand, and a card reader says no by itself.
     let by_hand = ["cash", "check", "wire"].contains(&r.how.as_str());
-    if (e.kind == "payment.paid" && r.at_desk) || (e.kind == "payment.refunded" && by_hand) {
+    if (e.kind == "payment.paid" && r.at_desk) || (e.kind == "payment.refunded" && by_hand) || (e.kind == "payment.declined" && r.at_reader) {
         return Ok(None);
     }
     let mut f = Facts::new(Some(r.club_id), to, about);
     f.say("amount", money(r.amount, &r.currency));
-    f.say("method", paid_by(&r.how));
+    f.say("method", paid_by(&r.how, r.last_four.as_deref()));
     f.say("paid_on", r.paid_on.map(long));
     f.say("items", (!r.items.is_empty()).then(|| r.items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.say("number", (!r.numbers.is_empty()).then(|| r.numbers.join(", ")));
     f.say("next_try", r.next_try.map(long));
     f.say("who_paid", r.who_paid.map(|n| tame(&n)));
+    let cause = r.cause.as_deref().and_then(Cause::named);
     if e.kind == "payment.declined" {
+        f.say("what_happened", Some(kinds::happened(cause.unwrap_or_else(|| kinds::why(&e.data)), r.how == "bank")));
         f.holds = Some(json!({ "declined": id }));
     }
     Ok(Some(f))
@@ -433,18 +437,18 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 
 /// A payment that will be taken on the day a run begins.
 async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
-    type Row = (Uuid, Option<Uuid>, String, String, i64, Option<i64>, NaiveDate, Vec<String>);
+    type Row = (Uuid, Option<Uuid>, String, Option<String>, String, i64, Option<i64>, NaiveDate, Vec<String>);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT r.club_id, a.person_id, i.how, i.currency::text,
-           (i.total_minor - greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0)))::bigint,
-           (SELECT amount_minor FROM billing.payment WHERE account_id = a.id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1), r.period_start,
+        "SELECT r.club_id, a.person_id, i.how, (SELECT last_four FROM billing.payment_method WHERE id = i.method_id), i.currency::text,
+           (i.total_minor - coalesce(i.credit_used_minor, greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0))))::bigint,
+           (SELECT amount_minor FROM billing.payment WHERE account_id = a.id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1), coalesce(platform.local(r.due_at, c.zone_moments, c.zone_offsets)::date, r.period_start),
            ARRAY(SELECT l ->> 'description' FROM jsonb_array_elements(i.lines) l WHERE l ->> 'description' IS NOT NULL LIMIT 4)
-         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN billing.account a ON a.id = i.account_id WHERE i.id = $1 AND r.state = 'ready' AND i.state = 'new'",
+         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON a.id = i.account_id WHERE i.id = $1 AND r.state = 'ready' AND i.state = 'new'",
     )
     .bind(e.subject_id)
     .fetch_optional(db)
     .await?;
-    let Some((club, Some(payer), how, currency, amount, usual, on, items)) = row else { return Ok(None) };
+    let Some((club, Some(payer), how, last_four, currency, amount, usual, on, items)) = row else { return Ok(None) };
     if amount <= 0 {
         return Ok(None);
     }
@@ -452,7 +456,7 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("amount", money(amount, &currency));
     f.say("usual_amount", usual.map(|u| money(u, &currency)));
     f.say("pays_on", long(on));
-    f.say("method", paid_by(&how));
+    f.say("method", paid_by(&how, last_four.as_deref()));
     f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.holds = Some(json!({ "run_item": e.subject_id }));
     Ok(Some(f))
@@ -461,21 +465,26 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 /// What somebody is late with. A bill that is not due yet is not in it.
 async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(account) = e.subject("account", "account_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, i64, Vec<String>)> = sqlx::query_as(
-        "WITH d AS (SELECT a.*, (now() AT TIME ZONE c.time_zone)::date + 1 AS before FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1)
+    let row: Option<(Uuid, Option<Uuid>, String, i64, Vec<String>, Option<String>)> = sqlx::query_as(
+        "WITH d AS (SELECT a.id, a.club_id, a.person_id, a.currency, platform.today(a.club_id) + 1 AS before FROM billing.account a WHERE a.id = $1)
          SELECT d.club_id, d.person_id, d.currency::text, billing.overdue(d.id, d.before),
            ARRAY(SELECT l.description FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id WHERE i.account_id = d.id AND i.kind = 'invoice' AND billing.late(i.id, d.before) > 0
-             ORDER BY i.due_on, i.number, l.position LIMIT 4) FROM d",
+             ORDER BY i.due_on, i.number, l.position LIMIT 4),
+           (SELECT m.kind FROM billing.payment_method m JOIN billing.payment_failure f ON f.method_id = m.id WHERE f.account_id = d.id ORDER BY f.updated_at DESC, f.id DESC LIMIT 1) FROM d",
     )
     .bind(account)
     .fetch_optional(db)
     .await?;
-    let Some((club, Some(payer), currency, late, items)) = row else { return Ok(None) };
+    let Some((club, Some(payer), currency, late, items, how)) = row else { return Ok(None) };
     if late <= 0 {
         return Ok(None);
     }
     let mut f = Facts::new(Some(club), To::Person(payer), Some(payer));
     f.say("owes", money(late, &currency));
+    // What another try may settle needs no words. The rest is for them to put right.
+    if let Some(c) = e.data["cause"].as_str().and_then(Cause::named).filter(|c| !matches!(c.next(), Next::Again | Next::NobodysFault)) {
+        f.say("what_happened", Some(kinds::happened(c, how.as_deref() == Some("bank"))));
+    }
     f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
     f.holds = Some(json!({ "owing": account, "minor": late }));
     Ok(Some(f))
@@ -484,14 +493,15 @@ async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 /// A bill that is paid in parts.
 async fn parts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(invoice) = e.subject("invoice", "invoice_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, i64, Option<String>)> = sqlx::query_as(
-        "SELECT i.club_id, a.person_id, i.currency::text, p.total_minor, (SELECT kind FROM billing.payment_method WHERE account_id = a.id AND is_default AND ended_at IS NULL AND a.collect = 'charge')
-         FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id JOIN billing.installment_plan p ON p.invoice_id = i.id WHERE i.id = $1",
+    type Row = (Uuid, Option<Uuid>, String, i64, Option<String>, Option<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT i.club_id, a.person_id, i.currency::text, p.total_minor, m.kind, m.last_four FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id JOIN billing.installment_plan p ON p.invoice_id = i.id
+         LEFT JOIN billing.payment_method m ON m.account_id = a.id AND m.is_default AND m.ended_at IS NULL AND a.collect = 'charge' WHERE i.id = $1",
     )
     .bind(invoice)
     .fetch_optional(&mut *db)
     .await?;
-    let Some((club, Some(payer), currency, total, how)) = row else { return Ok(None) };
+    let Some((club, Some(payer), currency, total, how, last_four)) = row else { return Ok(None) };
     let all: Vec<(i64, NaiveDate)> = sqlx::query_as(
         "SELECT n.amount_minor, n.due_on FROM billing.installment n JOIN billing.installment_plan p ON p.id = n.plan_id WHERE p.invoice_id = $1 ORDER BY n.position",
     )
@@ -501,7 +511,7 @@ async fn parts(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let mut f = Facts::new(Some(club), To::Person(payer), Some(payer));
     f.say("amount", money(total, &currency));
     f.say("parts", names(all.iter().map(|(minor, on)| format!("{} on {}", money(*minor, &currency), long(*on))).collect()));
-    f.say("method", how.map(|h| paid_by(&h)));
+    f.say("method", how.map(|h| paid_by(&h, last_four.as_deref())));
     Ok(Some(f))
 }
 
@@ -519,7 +529,7 @@ async fn staff(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     }
     if e.subject_type == "staff_user" {
         let roles: Option<String> = sqlx::query_scalar(
-            "SELECT string_agg(r.name, ', ' ORDER BY r.name) FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1",
+            "SELECT string_agg(DISTINCT r.name, ', ' ORDER BY r.name) FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1",
         )
         .bind(e.subject_id)
         .fetch_one(&mut *db)
@@ -540,6 +550,15 @@ mod tests {
         assert_eq!(tame("Ada www.example.com/x"), "Ada www. example. com x");
         assert_eq!(tame("J. St.John\n# Moss"), "J. St. John # Moss");
         assert_eq!(tame("me@example.com **free**"), "me example. com free");
+    }
+
+    #[test]
+    fn a_card_is_named_by_its_last_digits_when_they_are_known() {
+        assert_eq!(paid_by("card", Some("4242")), "card ending in 4242");
+        assert_eq!(
+            (paid_by("card", None), paid_by("bank", Some("0017")), paid_by("cash", None)),
+            ("card".into(), "bank account ending in 0017".into(), "cash".into())
+        );
     }
 
     #[test]

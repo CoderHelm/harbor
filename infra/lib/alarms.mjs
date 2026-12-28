@@ -21,12 +21,12 @@ export const QUEUES = {
   Events: { name: "events", late: 1800, what: "Events for your other software" },
   UpdateRequests: { name: "update-requests", late: 1800, what: "An update that somebody asked for" },
   Hosted: { name: "hosted", late: 1800, what: "Making organizations or copies" },
+  Outgoing: { name: "outgoing", late: 1800, what: "Messages to members, and webhooks" },
   Mail: { name: "mail", late: 900, what: "Emails with sign-in links and invitations" },
   Payments: { name: "payments", late: 900, what: "Charges and refunds on their way to the payment provider" },
-  Outgoing: { name: "outgoing", late: 900, what: "Messages to members and calls to your other software" },
-  ReaderRequests: { name: "reader-requests", late: 1800, what: "Reads of another system" },
   Errands: { name: "errands", late: 300, what: "What people do in Harbor for a club that still works in another system" },
   DirectoryRequests: { name: "directory-requests", late: 300, what: "Questions to the directory staff sign in with" },
+  ReaderRequests: { name: "reader-requests", late: 1800, what: "Reads of your current system's database" },
 };
 
 /** Every function: what does not work while it fails. */
@@ -34,11 +34,11 @@ export const FUNCTIONS = {
   Api: { name: "api", what: "Pages and API requests end without an answer" },
   Worker: { name: "worker", what: "Imports, exports, billing runs or the hourly work stop before they are done" },
   Directory: { name: "directory", what: "Staff may not be able to sign in, and invitations are not sent" },
-  Courier: { name: "courier", what: "Members do not get their messages, and your other software is not called" },
-  Reader: { name: "reader", what: "Harbor cannot read the other systems it is connected to" },
   Carrier: { name: "carrier", what: "Bookings and other changes do not reach the other system a club still works in" },
   Teller: { name: "payments", what: "Charges and refunds do not reach the payment provider" },
+  Reader: { name: "reader", what: "Your current system's database is not read, so what Harbor has of it grows old" },
   Relay: { name: "relay", what: "Your other software is not told about changes" },
+  Courier: { name: "courier", what: "Messages to members and webhooks are not sent" },
   Updater: { name: "updater", what: "Harbor cannot look for updates or start one" },
   Mailer: { name: "mailer", what: "Emails with sign-in links and invitations are not sent" },
   Keeper: { name: "keeper", what: "Organizations or copies are not made, copied or thrown away" },

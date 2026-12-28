@@ -2,16 +2,19 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
+import { HOSTED } from "../../hosting";
 import { useEverywhere } from "../../session";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Page, Problem, Section, SidePanel, TextButton, toast, Views } from "../../ui";
 import { Sure, useChange, when } from "./common";
 import { Kinds, NewKind, useKinds } from "./message-kinds";
 import { ClubSending, LeftAlone, Pages, SenderDialog } from "./message-setup";
 import { MessageEditor } from "./message-text";
+import { OldPrices } from "./old-prices";
 
 type Message = Schemas["MessageRow"];
-const states: Record<string, string> = { waiting: "Waiting", sending: "On its way", sent: "Sent", failed: "Did not arrive", not_sent: "Not sent", unsure: "May not have arrived", came_back: "Came back", kept: "Kept for the morning", gathered: "Sent with others", would_send: "Would be sent" };
-const stateOf = (m: Message) => (["failed", "unsure", "came_back"].includes(m.state) ? <Problem>{states[m.state]}</Problem> : states[m.state] ?? m.state);
+const states: Record<string, string> = { waiting: "Waiting", sending: "On its way", sent: "Sent", failed: "Not delivered", not_sent: "Not sent", unsure: "May not have been delivered", came_back: "Bounced", kept: "Held until morning", gathered: "Sent in a summary", would_send: "Would be sent" };
+const trouble = ["came_back", "failed", "unsure", "not_sent"];
+const stateOf = (m: Message) => (trouble.includes(m.state) ? <Problem>{states[m.state]}</Problem> : states[m.state] ?? m.state);
 
 export const useMessages = (filter: { state?: string; person_id?: string }) => useInfiniteQuery({
   queryKey: ["messages", filter], initialPageParam: undefined as string | undefined,
@@ -28,12 +31,12 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
   if (!rows.length) return <Empty title="Nothing sent yet" />;
   return (
     <>
-      <List label="Messages" first="Subject" rows={rows} old={query.isPlaceholderData} id={(x) => x.id} name={(x) => x.subject} sub={(x) => (x.test ? "Test" : names.get(x.kind) ?? (x.kind === "way_changed" ? "To those who run Harbor" : undefined))} open={(x) => setOpen(x.id)} current={open} columns={[
+      <List label="Messages" first="Subject" rows={rows} old={query.isPlaceholderData} id={(x) => x.id} name={(x) => x.subject} sub={(x) => (x.test ? "Test" : names.get(x.kind) ?? (x.kind === "way_changed" ? "To Harbor administrators" : undefined))} open={(x) => setOpen(x.id)} current={open} columns={[
         ...(person ? [] : [{ name: "To", cell: (x: Message) => <>{x.person ?? x.address}{x.about && x.about !== x.person && <small>About {x.about}</small>}</> }]),
-        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>Goes {when(x.due_at)}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>Goes {when(x.due_at)}</small>}</> },
+        { name: "When", cell: (x) => when(x.sent_at ?? x.created_at, x.time_zone ?? undefined) }, { name: "Status", phone: true, cell: (x) => <>{stateOf(x)}{trouble.includes(x.state) && x.why && <small>{x.why}</small>}{x.state === "waiting" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}{x.state === "would_send" && new Date(x.due_at).getTime() > Date.now() + 60_000 && <small>{`Goes ${when(x.due_at, x.time_zone ?? undefined)}`.replaceAll(" ", "\u00a0")}</small>}</> },
       ]} more={query.hasNextPage ? { busy: query.isFetchingNextPage, load: () => query.fetchNextPage() } : undefined} />
       {m && (
-        <SidePanel title={m.subject} about={when(m.sent_at ?? m.created_at)} onClose={() => setOpen(undefined)}>
+        <SidePanel title={m.subject} about={when(m.sent_at ?? m.created_at, m.time_zone ?? undefined)} onClose={() => setOpen(undefined)}>
           <Facts rows={[["Status", stateOf(m)], ["Why", m.why], ["To", m.person_id ? <><Link className="link" to={`/members/${m.person_id}`}>{m.person}</Link><small>{m.address}</small></> : m.address], ["About", m.about !== m.person && m.about], ["Sent with", m.adapter]]} />
           <Section title="Text"><p className="said">{m.body}</p></Section>
         </SidePanel>
@@ -42,7 +45,6 @@ export function MessageList({ query, person }: { query: ReturnType<typeof useMes
   );
 }
 
-const trouble = ["failed", "came_back", "unsure"];
 export function Messages() {
   const { "*": view = "" } = useParams();
   const [query] = useSearchParams();
@@ -53,7 +55,7 @@ export function Messages() {
   const show = trouble.find((t) => t === query.get("show"));
   return (
     <Page title="Messages" actions={view === "texts" && everywhere && <Button kind="main" onClick={() => setAdding(true)}>Add a message</Button>}>
-      <Views label="Messages" items={[{ to: "/messages", name: "Sent", on: !view && !show }, { to: "/messages?show=came_back", name: "Did not arrive", on: !view && Boolean(show) }, { to: "/messages/texts", name: "What is sent" }, { to: "/messages/setup", name: "Setup" }]} />
+      <Views label="Messages" items={[{ to: "/messages", name: "Sent", on: !view && !show }, { to: "/messages?show=came_back", name: "Not delivered", on: !view && Boolean(show) }, { to: "/messages/texts", name: "What is sent" }, { to: "/messages/setup", name: "Setup" }]} />
       {!view ? <Log key={show ?? "all"} state={show} /> : view === "texts" ? <Kinds /> : view === "setup" ? <><ClubSending /><Pages /><Adapters /><LeftAlone /></> : <Empty title="There is nothing at this address" />}
       {adding && <NewKind onClose={() => setAdding(false)} />}
     </Page>
@@ -63,7 +65,8 @@ function Log({ state }: { state?: string }) {
   const go = useNavigate(), query = useMessages({ state });
   return (
     <>
-      {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, { replace: true })}><option value="came_back">Came back</option><option value="failed">Could not be sent</option><option value="unsure">May not have arrived</option></select></div>}
+      {state && <div className="search"><select aria-label="What happened" value={state} onChange={(e) => go(`/messages?show=${e.target.value}`, { replace: true })}><option value="came_back">Bounced</option><option value="failed">Could not be sent</option><option value="unsure">May not have been delivered</option><option value="not_sent">Not sent</option></select></div>}
+      {!state && <OldPrices />}
       <MessageList query={query} />
     </>
   );
@@ -71,7 +74,7 @@ function Log({ state }: { state?: string }) {
 
 const useAdapters = () => useQuery({ queryKey: ["adapters"], queryFn: () => ask(api.GET("/v1/message-adapters")) });
 
-const ways: Record<string, string> = { ses: "Amazon SES", webhook: "Your own program", outbox: "Files on this machine" };
+const ways: Record<string, string> = { ses: HOSTED ? "Email from Harbor" : "Amazon SES", webhook: "Your own program", outbox: "Files on this machine" };
 
 function Adapters() {
   const all = useAdapters();
@@ -86,11 +89,11 @@ function Adapters() {
     <Section title="Ways to send" aside={sets && <TextButton onClick={() => setAdding(true)}>Add one</TextButton>}>
       {turn.error && <Failed error={turn.error} />}
       {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading rows={2} /> : (
-        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `May carry links to sign, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never carries links to sign" : "May not carry links to sign yet"}</small>}</span>{a.kind === "ses" && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
+        <ul className="lines">{all.data.map((a) => <li key={a.id}><span><strong>{a.name}</strong><small>{[ways[a.kind], a.from ?? a.url, !a.switched_on && "Switched off"].filter(Boolean).join(", ")}</small>{a.channel === "email" && <small>{a.links_by ? `Can send signing links, allowed by ${a.links_by}` : a.kind === "webhook" ? "Never sends signing links" : "Cannot send signing links yet"}</small>}</span>{a.kind === "ses" && !HOSTED && <Button small onClick={() => setChecking(a)}>Check</Button>}{sets && a.kind === "ses" && <Button small onClick={() => setAsking(a)}>{a.links_by ? "Stop links" : "Allow links"}</Button>}{sets && <Button small busy={turn.busy} onClick={() => turn.go(a)}>{a.switched_on ? "Switch off" : "Switch on"}</Button>}</li>)}</ul>
       )}
       {asking && (
-        <Sure title={asking.links_by ? `Send no more links with ${asking.name}?` : `Send links to sign with ${asking.name}?`} does={asking.links_by ? "Stop links" : "Allow links"} busy={links.busy} onDo={() => links.go(asking)} onClose={() => setAsking(undefined)}>
-          <p>{asking.links_by ? "Links that are waiting do not go." : "Whoever opens such a link signs as the person it was sent to. Allow it only when you know who can read this mail on the way."} Everybody who runs Harbor is told.</p>
+        <Sure title={asking.links_by ? `Stop sending signing links with ${asking.name}?` : `Send signing links with ${asking.name}?`} does={asking.links_by ? "Stop links" : "Allow links"} busy={links.busy} onDo={() => links.go(asking)} onClose={() => setAsking(undefined)}>
+          <p>{asking.links_by ? "Links that are waiting will not be sent." : "Whoever opens such a link signs as the person it was sent to. Only allow it if you know who else can read this email."} Every Harbor administrator is notified.</p>
           {links.error && <Failed error={links.error} />}
         </Sure>
       )}
@@ -103,8 +106,8 @@ function Adapters() {
 
 export function SecretDialog({ secret, onClose, children }: { secret?: string; onClose: () => void; children?: React.ReactNode }) {
   return (
-    !secret ? <Dialog title="The secret was shown once" onClose={onClose}><p>Harbor does not show it again. Make a new one if you lost it.</p><footer><Button kind="main" onClick={onClose}>Done</Button></footer></Dialog> :
-    <Dialog title="Keep this secret now" onClose={onClose}>
+    !secret ? <Dialog title="The secret was shown once" onClose={onClose}><p>Harbor will not show it again. Create a new one if you lost it.</p><footer><Button kind="main" onClick={onClose}>Done</Button></footer></Dialog> :
+    <Dialog title="Save this secret now" onClose={onClose}>
       <p>It proves that a call comes from Harbor. It is shown once.</p>{children}
       <p><code className="command">{secret}</code></p>
       <footer><Button onClick={() => navigator.clipboard.writeText(secret).then(() => toast("Copied."))}>Copy</Button><Button kind="main" onClick={onClose}>Done</Button></footer>
@@ -118,9 +121,9 @@ function NewAdapter({ onClose, onMade }: { onClose: () => void; onMade: (made: S
   return (
     <Dialog title="Add a way to send" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
-        <Choose label="Through" value={kind} onChange={(e) => setKind(e.target.value)}><option value="ses">Amazon SES, for email</option><option value="webhook">Your own program, for text messages or email</option></Choose>
+        <Choose label="Through" value={kind} onChange={(e) => setKind(e.target.value)}><option value="ses">{HOSTED ? "Harbor, for email" : "Amazon SES, for email"}</option><option value="webhook">Your own program, for text messages or email</option></Choose>
         <Field label="Name" name="name" error={add.wrong("name")} autoComplete="off" />
-        {kind === "ses" ? <Field label="From" name="from" hint="An address that Amazon SES has checked, such as Tidewater <hello@example.com>" error={add.wrong("from")} autoComplete="off" />
+        {kind === "ses" ? <Field label={HOSTED ? "Club and address for replies" : "From"} name="from" hint={HOSTED ? "Members see the name and reply to the address, such as Tidewater <hello@example.com>" : "An address verified in Amazon SES, such as Tidewater <hello@example.com>"} error={add.wrong("from")} autoComplete="off" />
           : <><Choose label="Sends" name="channel"><option value="sms">Text messages</option><option value="email">Email</option></Choose><Field label="Address" name="url" type="url" hint="Starts with https://" error={add.wrong("url")} autoComplete="off" /></>}
         {add.error && !["name", "from", "url"].some(add.wrong) && <Failed error={add.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Add</Button></footer>

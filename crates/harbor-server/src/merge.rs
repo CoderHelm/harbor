@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::schedule::{By, joining};
 use crate::{keeping, memberships};
 
@@ -231,11 +231,13 @@ async fn snapshot(db: &mut PgConnection, id: Uuid) -> Result<Value> {
     Ok(row)
 }
 
-/// Make two records one. Everything of the other record moves to this one, and its id goes on working.
+/// Make two records one. Everything of the other record moves to this one, also what it owes, and its id goes on working. Only a person can.
 #[utoipa::path(post, path = "/v1/people/{id}/merge", operation_id = "mergePeople", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Merge,
     responses((status = 200, body = Merged), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Merge>) -> Result<Answer> {
+pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Merge>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let reason = body.reason.trim().to_string();
     if reason.is_empty() || reason.chars().count() > 500 {
@@ -443,6 +445,7 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
     .fetch_all(&mut *db)
     .await?;
     let columns = pointing_at(db, "billing.account").await?;
+    let mut both = Vec::new();
     for (old, kept) in list {
         let Some(kept) = kept else {
             sqlx::query("UPDATE billing.account SET person_id = $1 WHERE id = $2").bind(id).bind(old).execute(&mut *db).await?;
@@ -454,6 +457,21 @@ async fn accounts(db: &mut PgConnection, moved: &mut BTreeMap<String, u64>, acto
             .bind(old)
             .execute(&mut *db)
             .await?;
+        both.push((old, kept));
+    }
+    // One card can be at several clubs and never with two payers, so these change hands together.
+    let (old, kept): (Vec<Uuid>, Vec<Uuid>) = both.iter().copied().unzip();
+    let ways =
+        sqlx::query("UPDATE billing.payment_method m SET account_id = x.kept FROM unnest($1::uuid[], $2::uuid[]) x (old, kept) WHERE m.account_id = x.old")
+            .bind(old)
+            .bind(kept)
+            .execute(&mut *db)
+            .await?
+            .rows_affected();
+    if ways > 0 {
+        *moved.entry("billing.payment_method".into()).or_default() += ways;
+    }
+    for (old, kept) in both {
         for (table, column) in &columns {
             // The ledger is only added to, an opening balance belongs to its entry, and a billing run keeps who was in it.
             if !["billing.account", "billing.ledger_entry", "billing.opening_balance", "billing.run_item"].contains(&table.as_str()) {

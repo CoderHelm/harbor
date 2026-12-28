@@ -34,10 +34,7 @@ export function NeverBilled({ import: i }: { import: Schemas["Import"] }) {
 function Say({ id, memberships, onClose, onSaid }: { id: string; memberships: Schemas["NeverBilled"][]; onClose: () => void; onSaid: () => void }) {
   const client = useQueryClient();
   const [name, setName] = useState("");
-  const say = useKept(
-    (_: void, key) => sure(() => api.POST("/v1/imports/{id}/never-billed", { params: { path: { id } }, headers: key, body: { name: name.trim(), memberships: memberships.map((m) => m.id) } })),
-    (i) => { client.setQueryData(["import", id], i); for (const k of ["move", "moves"]) client.invalidateQueries({ queryKey: [k] }); onSaid(); },
-  );
+  const say = useKept((_: void, key) => sure(() => api.POST("/v1/imports/{id}/never-billed", { params: { path: { id } }, headers: key, body: { name: name.trim(), memberships: memberships.map((m) => m.id) } })), (i) => { client.setQueryData(["import", id], i); for (const k of ["move", "moves"]) client.invalidateQueries({ queryKey: [k] }); onSaid(); });
   const send = (e: FormEvent) => { e.preventDefault(); say.mutate(); };
   return (
     <Dialog title="Never billed" onClose={onClose}>

@@ -1,7 +1,7 @@
 //! Looks at the tables of a database nobody wrote a recipe for, and proposes one.
 
-use chrono_tz::Tz;
 use harbor_core::connect::{Engine, Found, FoundColumn, Select, propose};
+use harbor_core::zone::Zone;
 
 use super::{Failure, Reader, Result, Take};
 
@@ -24,7 +24,7 @@ impl Take for Rows {
 
 impl Reader {
     /// A first recipe, for a person to read and correct. None when no table looks like members or memberships.
-    pub async fn look(&mut self, source: &str, engine: Engine, zone: Tz) -> Result<Option<String>> {
+    pub async fn look(&mut self, source: &str, engine: Engine, zone: Zone) -> Result<Option<String>> {
         let mut listed = Rows::default();
         self.source.begin().await?;
         self.source.columns(&mut listed).await?;

@@ -96,7 +96,7 @@ impl What {
 }
 
 fn errand_at(id: Uuid) -> String {
-    format!("reading/errands/{id}.json")
+    format!("reading/to-deliver/{id}.json")
 }
 fn reply_at(id: Uuid) -> String {
     format!("reading/replies/{id}.json")
@@ -289,16 +289,16 @@ impl Outside {
     /// Does what an errand file asks and leaves the reply. A queue may hand over one file twice, also at the same moment,
     /// and hands it over again when this stops halfway. The first to write the mark of an act sends it, and nobody after.
     pub async fn carry_file(&self, files: &Files, key: &str) -> anyhow::Result<()> {
-        let name = key.strip_prefix("reading/errands/").ok_or_else(|| anyhow::anyhow!("not an errand"))?;
+        let name = key.strip_prefix("reading/to-deliver/").ok_or_else(|| anyhow::anyhow!("not an errand"))?;
         if let Some((team, name)) = name.split_once('/') {
             let team: Uuid = team.parse()?;
             let its = Files::Within { files: Box::new(files.clone()), place: team.to_string(), kinds: TEAM_KINDS };
-            return Box::pin(self.of_team(team).carry_file(&its, &format!("reading/errands/{name}"))).await;
+            return Box::pin(self.of_team(team).carry_file(&its, &format!("reading/to-deliver/{name}"))).await;
         }
         let Some(file) = files.get(key).await? else { return Ok(()) };
         let errand: Errand = serde_json::from_slice(&file)?;
         let id = errand.id;
-        if errand.what.act().is_some() && !files.put_new(&format!("reading/begun/{id}"), Vec::new()).await? {
+        if errand.what.act().is_some() && !files.put_new(&format!("reading/started/{id}"), Vec::new()).await? {
             // Somebody has sent it, or stopped halfway. What came of it is looked up.
             return files.remove(key).await;
         }

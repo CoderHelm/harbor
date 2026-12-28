@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
+use harbor_core::zone::Zone;
 use serde_json::Value;
 use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
@@ -16,6 +17,7 @@ use super::{ClubRule, after_quiet, agreed, club_rule, reader};
 use crate::access::Club;
 use crate::auth;
 use crate::error::{Error, Result};
+use crate::schedule::time;
 
 /// A kind of message as it is set up here.
 #[derive(Clone)]
@@ -47,13 +49,14 @@ struct Rule {
     version: i32,
 }
 
-/// Every kind, as shipped and as this club group changed it.
+/// Every kind that is sent, as shipped and as this club group changed it. What was written for one that nothing sends
+/// yet stays where it is.
 pub async fn live(db: &mut PgConnection) -> Result<Vec<Live>> {
     let rules: Vec<Rule> = sqlx::query_as("SELECT kind, switched_on, email, sms, any_hour, ahead, version FROM messages.kind_rule").fetch_all(&mut *db).await?;
     let mut rules: HashMap<String, Rule> = rules.into_iter().map(|r| (r.kind.clone(), r)).collect();
     let own: Vec<(String, String, String, bool)> =
         sqlx::query_as("SELECT kind, name, event_type, news FROM messages.own_kind WHERE ended_at IS NULL ORDER BY created_at").fetch_all(db).await?;
-    let shipped = KINDS.iter().map(|k| Live {
+    let shipped = KINDS.iter().filter(|k| k.sent).map(|k| Live {
         key: k.key.into(),
         name: k.name.into(),
         event: k.event.into(),
@@ -61,8 +64,8 @@ pub async fn live(db: &mut PgConnection) -> Result<Vec<Live>> {
         needs: k.needs,
         urgent: k.urgent,
         staff: k.for_staff(),
-        news: false,
-        on: k.from_start && k.missing().is_none(),
+        news: k.news,
+        on: k.from_start,
         email: true,
         sms: false,
         any_hour: k.urgent,
@@ -106,7 +109,8 @@ pub async fn text_for(db: &mut PgConnection, key: &str, club: Option<Uuid>, lang
         // An empty text was published to go back to the one a step more general.
         let written: Option<(Json<MessageText>,)> = sqlx::query_as(
             "SELECT text FROM (SELECT DISTINCT ON (club_id) club_id, text FROM messages.text_version
-               WHERE kind = $1 AND language = $2 AND published_at IS NOT NULL AND (club_id IS NULL OR club_id = $3) ORDER BY club_id, number DESC) t
+               WHERE kind = $1 AND language = $2 AND published_at IS NOT NULL AND (club_id IS NULL OR club_id = $3) AND (starts_on IS NULL OR starts_on <= platform.today($3))
+                 AND id NOT IN (SELECT version_id FROM messages.text_called_off) ORDER BY club_id, number DESC) t
              WHERE text IS NOT NULL ORDER BY club_id NULLS LAST LIMIT 1",
         )
         .bind(key)
@@ -137,6 +141,8 @@ pub async fn setup(db: &mut PgConnection) -> Result<Setup> {
 /// Everything around one message: whose it is, where its buttons lead and how it ends.
 pub struct Around {
     pub club: Option<Club>,
+    /// Whose message it is: the club, or all clubs together by the name they share.
+    pub house: String,
     pub rule: Option<ClubRule>,
     pub setup: Setup,
     pub links: HashMap<String, String>,
@@ -147,12 +153,27 @@ pub async fn around(db: &mut PgConnection, club: Option<Uuid>) -> Result<Around>
         Some(id) => (Some(Club::read(&mut *db, id).await?), Some(club_rule(&mut *db, id).await?)),
         None => (None, None),
     };
+    let house = match &club {
+        Some(c) => c.name.clone(),
+        None => shared_name(&sqlx::query_scalar::<_, String>("SELECT name FROM platform.club ORDER BY created_at, id").fetch_all(&mut *db).await?),
+    };
     let setup = setup(db).await?;
     let mut links = setup.links.clone();
     if let Some(a) = &setup.address {
         links.insert("office".into(), a.clone());
     }
-    Ok(Around { club, rule, setup, links })
+    Ok(Around { club, house, rule, setup, links })
+}
+
+/// The words the names of all clubs begin with: `Tidewater` for Tidewater North and Tidewater Foundry.
+fn shared_name(clubs: &[String]) -> String {
+    let Some((first, others)) = clubs.split_first() else { return "Your club".into() };
+    let mut words: Vec<&str> = first.split_whitespace().collect();
+    for name in others {
+        let same = words.iter().zip(name.split_whitespace()).take_while(|(a, b)| **a == *b).count();
+        words.truncate(same);
+    }
+    if words.is_empty() { "Your clubs".into() } else { words.join(" ") }
 }
 
 impl Around {
@@ -172,6 +193,7 @@ impl Around {
             v.insert("club", tame(&c.name));
             v.insert("today", crate::documents::long(c.today()));
         }
+        v.insert("why_you", format!("You are getting this from {}.", tame(&self.house)));
         if let Some(p) = self.rule.as_ref().and_then(|r| r.phone.clone()) {
             v.insert("phone", p);
         }
@@ -196,7 +218,7 @@ impl Around {
             }
         }
         let frame = Frame {
-            club: self.club.as_ref().map_or("Harbor", |c| &c.name),
+            club: &self.house,
             postal: self.rule.as_ref().and_then(|r| r.postal.as_deref()),
             phone: self.rule.as_ref().and_then(|r| r.phone.as_deref()),
             footer: &footer,
@@ -299,7 +321,7 @@ pub async fn way(db: &mut PgConnection, channel: &str, has_link: bool) -> Result
             .await?;
     match row {
         Some((_, false)) if has_link => Err(Error::conflict(format!(
-            "{} may not carry links that sign or pay yet. An owner can allow it under Messages, Ways to send.",
+            "{} cannot send links to sign or pay yet. An owner can allow it under Messages, Ways to send.",
             if channel == "sms" { "Texts" } else { "Email" }
         ))),
         row => Ok(row.map(|r| r.0)),
@@ -317,6 +339,39 @@ pub async fn send(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: &Ar
     Ok(made)
 }
 
+/// The sentence under a message that says why this reader gets it. Not everybody who hears from a club is a member.
+async fn why_you(db: &mut PgConnection, kind: &Live, facts: &Facts, around: &Around, r: &Reader) -> Result<String> {
+    let house = tame(&around.house);
+    let because = match r.person {
+        _ if r.staff.is_some() => format!("you work at {house}"),
+        None => match (facts.values.get("host"), kind.about) {
+            (Some(host), _) => format!("{host} invited you to {house}"),
+            (None, About::Guest) => format!("you are a guest at {house}"),
+            _ => return Ok(format!("You are getting this from {house}.")),
+        },
+        Some(person) => {
+            let member: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+                   WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)) AND m.state IN ('pending', 'active', 'frozen') AND ($2::uuid IS NULL OR m.club_id = $2))",
+            )
+            .bind(person)
+            .bind(around.club.as_ref().map(|c| c.id))
+            .fetch_one(&mut *db)
+            .await?;
+            match facts.about.filter(|about| *about != person) {
+                _ if member => format!("you are a member of {house}"),
+                Some(child) => {
+                    let name: String =
+                        sqlx::query_scalar("SELECT coalesce(preferred_name, first_name) FROM people.person WHERE id = $1").bind(child).fetch_one(db).await?;
+                    format!("you are a parent or guardian of {}", tame(&name))
+                }
+                None => format!("you have an account at {house}"),
+            }
+        }
+    };
+    Ok(format!("You are getting this because {because}."))
+}
+
 async fn one_message(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: &Around, e: Option<&Happened>, channel: &str, r: &Reader) -> Result<usize> {
     let club = around.club.as_ref().map(|c| c.id);
     let Some((text, language)) = text_for(tx, &kind.key, club, &around.languages(r.language.as_deref())).await? else { return Ok(0) };
@@ -325,6 +380,7 @@ async fn one_message(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: 
         values.insert("first_name", n.clone());
     }
     values.extend(facts.values.iter().map(|(k, v)| (*k, v.clone())));
+    values.insert("why_you", why_you(tx, kind, facts, around, r).await?);
     let mut links = around.links.clone();
     links.extend(facts.links.clone());
     let stop = if kind.news
@@ -347,7 +403,7 @@ async fn one_message(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: 
         (
             says.clone()
                 .map(|body| Mail { subject: text.subject.clone(), preview: String::new(), html: String::new(), text: body })
-                .ok_or("This message has no text for a phone.".to_string()),
+                .ok_or("This message has no text message version.".to_string()),
             says,
         )
     } else {
@@ -356,17 +412,17 @@ async fn one_message(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: 
     };
     let purpose = if kind.news { "news" } else { "service" };
     let mut why = match &r.address {
-        None => Some(format!("There is no {} on record.", if sms { "phone" } else { "email" })),
+        None => Some(format!("There is no {} on file.", if sms { "phone" } else { "email" })),
         Some(a) => stopped(tx, channel, a).await?,
     };
     if why.is_none()
         && let Some(person) = r.person
         && !agreed(tx, person, channel, purpose).await?
     {
-        why = Some("They did not agree to it.".into());
+        why = Some("They have not agreed to get these messages.".into());
     }
     if why.is_none() && kind.news && stop.is_none() {
-        why = Some("News needs a link that stops it. Set Harbor's own address first.".into());
+        why = Some("News needs an unsubscribe link. Set Harbor's own address first.".into());
     }
     let (mail, why) = match made {
         Ok(m) => (m, why),
@@ -477,12 +533,11 @@ async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club
     one_at_a_time(db, person).await?;
     let (sent,): (i64,) = sqlx::query_as(
         "SELECT count(*) FROM messages.message WHERE person_id = $1 AND channel = 'email' AND NOT test AND state IN ('waiting', 'sending', 'sent', 'unsure', 'kept', 'would_send') AND NOT kind = ANY($2)
-           AND (created_at AT TIME ZONE $3)::date = ($4 AT TIME ZONE $3)::date",
+           AND created_at >= $3",
     )
     .bind(person)
     .bind(urgent)
-    .bind(&club.time_zone)
-    .bind(now)
+    .bind(crate::desk::day_start(club, club.clock(now).date()))
     .fetch_one(db)
     .await?;
     Ok(sent >= i64::from(rule.most_a_day))
@@ -490,9 +545,8 @@ async fn over_the_limit(db: &mut PgConnection, person: Option<Uuid>, club: &Club
 
 /// When the quiet hours end tomorrow.
 fn next_morning(rule: &ClubRule, club: &Club, now: DateTime<Utc>) -> DateTime<Utc> {
-    let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
     let day = club.clock(now).date() + chrono::Days::new(1);
-    day.and_time(rule.quiet_until).and_local_timezone(zone).earliest().map_or(now + Duration::hours(12), |t| t.with_timezone(&Utc))
+    time::moment(Zone::of_club(&club.time_zone), day.and_time(rule.quiet_until))
 }
 
 /// Puts what was kept for a person into one message, once its morning has come.
@@ -597,12 +651,10 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
         .await?);
     }
     if let Some(account) = id("owing") {
-        let late: i64 = sqlx::query_scalar(
-            "SELECT billing.overdue(a.id, (now() AT TIME ZONE c.time_zone)::date + 1) FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $1",
-        )
-        .bind(account)
-        .fetch_one(db)
-        .await?;
+        let late: i64 = sqlx::query_scalar("SELECT billing.overdue(a.id, platform.today(a.club_id) + 1) FROM billing.account a WHERE a.id = $1")
+            .bind(account)
+            .fetch_one(db)
+            .await?;
         return Ok(Some(late) == h["minor"].as_i64());
     }
     Ok(true)
@@ -627,6 +679,19 @@ pub async fn write_now(tx: &mut PgConnection, key: &str, facts: &Facts) -> Resul
     match made {
         Some((Some(address), state, _)) if state == "waiting" => Ok(address),
         Some((_, _, why)) => Err(Error::conflict(why.unwrap_or_else(|| "It could not be written.".into()))),
-        None => Err(Error::conflict("There is nobody to write to.")),
+        None => Err(Error::conflict("There is no one to send it to.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clubs_together_go_by_the_name_they_share() {
+        let name = |clubs: &[&str]| shared_name(&clubs.iter().map(|c| (*c).to_string()).collect::<Vec<_>>());
+        assert_eq!(name(&["Tidewater North"]), "Tidewater North");
+        assert_eq!(name(&["Tidewater North", "Tidewater South", "Tidewater Foundry"]), "Tidewater");
+        assert_eq!((name(&["Pier One", "Tidewater"]), name(&[])), ("Your clubs".into(), "Your club".into()));
     }
 }

@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, csv_file, hold, joins, noted, one};
+use super::{MoveRow, Why, csv_file, handed_out, hold, joins, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
@@ -132,7 +132,7 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
              o.currency::text AS currency, (SELECT platform.today($1)) AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
            FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), ($4::timestamptz AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = $1))::date))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), (SELECT platform.local($4::timestamptz, zone_moments, zone_offsets)::date FROM platform.club WHERE id = $1)))
              AND CASE WHEN $2 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = o.person_id)
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = o.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END) x
          WHERE shared ORDER BY member, membership_id, own DESC, sorted_by, payer, starts_on",
@@ -184,14 +184,18 @@ pub async fn list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
 /// The same as a spreadsheet, for whoever types them in there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/shares.csv", operation_id = "sharedBillsFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let day = |d: Option<NaiveDate>| d.map(|d| d.to_string()).unwrap_or_default();
+    let shares = told(&mut db, &about, &at).await?.shares;
+    handed_out(&mut db, &caller, id, "shared bills", Some(shares.len())).await?;
     csv_file(
         "shared-bills.csv",
         &["membership", "plan", "number", "payer", "pays", "amount", "of", "currency", "from", "to"],
-        told(&mut db, &about, &at).await?.shares.into_iter().map(|s| {
+        shares.into_iter().map(|s| {
             let (part, whole) = (money::format(s.amount_minor, &s.currency), money::format(s.whole_minor, &s.currency));
             vec![s.membership_id.to_string(), s.plan, s.old_id.unwrap_or_default(), s.payer, s.pays, part, whole, s.currency, day(s.from), day(s.to)]
         }),

@@ -5,8 +5,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
 use harbor_core::connect::{Engine, Recipe};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -389,7 +389,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(source): Path<Str
             return Err(Error::invalid("recipe", "This recipe is for another kind of database."));
         }
     }
-    if body.time_zone.as_ref().is_some_and(|z| z.parse::<Tz>().is_err()) {
+    if body.time_zone.as_ref().is_some_and(|z| z.parse::<Zone>().is_err()) {
         return Err(Error::invalid("time_zone", "Use the name of a time zone, such as America/New_York."));
     }
     let id = was.as_ref().map_or_else(Uuid::now_v7, |w| w.id);

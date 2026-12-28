@@ -1,10 +1,11 @@
 use serde_json::json;
 
-use super::Asks::{Any, Bills, May};
-use super::Where::Every;
+use super::Asks::{Any, Bills, Both, May};
+use super::Where::{Every, Its};
 use super::{Route, none, person};
 
-/// Moving a club reaches what every club shares, so all of it takes the permission at every club.
+/// Moving a club reaches what every club shares, so it takes the permission at every club. Who pays at one club is
+/// settled there.
 pub fn routes() -> Vec<Route> {
     vec![
         ("listFeeds", May("imports.run", Every), none()),
@@ -70,20 +71,20 @@ pub fn routes() -> Vec<Route> {
         ("switchToHarbor", person(May("imports.run", Every)), json!({"what": "x"})),
         ("switchBack", person(May("imports.run", Every)), json!({"reason": "x"})),
         ("listBilledByHarbor", May("billing.read", Every), none()),
-        ("billedByHarborFile", May("billing.read", Every), none()),
+        ("billedByHarborFile", person(May("billing.read", Every)), none()),
         ("listChangesBack", May("people.read", Every), none()),
-        ("changesBackList", May("people.read", Every), none()),
-        ("changesBackFile", May("export.read", Every), none()),
+        ("changesBackList", person(May("people.read", Every)), none()),
+        ("changesBackFile", person(Both("export.read", "settings.manage")), none()),
         ("sayBillingIsOff", person(Bills(Every)), json!({"payers": 1})),
         ("confirmOffBilling", person(Bills(Every)), json!({"payers": 1})),
         ("listPayersToTakeOff", May("billing.read", Every), none()),
-        ("payersToTakeOffFile", May("billing.read", Every), none()),
+        ("payersToTakeOffFile", person(May("billing.read", Every)), none()),
         ("listSharedBills", May("billing.read", Every), none()),
-        ("sharedBillsFile", May("billing.read", Every), none()),
+        ("sharedBillsFile", person(May("billing.read", Every)), none()),
         ("goOnWithSwitch", person(May("imports.run", Every)), none()),
         ("stopSwitch", person(May("imports.run", Every)), none()),
-        ("listPayersApart", May("billing.read", Every), none()),
-        ("sayHarborIsRight", person(Bills(Every)), json!({"keys": [], "reason": "x"})),
+        ("listPayersApart", May("billing.read", Its), none()),
+        ("sayHarborIsRight", person(Bills(Its)), json!({"keys": [], "reason": "x"})),
         ("listUnbilled", May("billing.read", Every), none()),
         ("sayLastCharge", person(Bills(Every)), json!({"payers": [], "settled": true, "reason": "x"})),
         ("sayWhoBilled", person(Bills(Every)), json!({"memberships": [], "reason": "x"})),

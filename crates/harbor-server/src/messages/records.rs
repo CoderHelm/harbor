@@ -162,7 +162,7 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
         Some(all) => match all.as_slice() {
             [] => say("SPF", "missing", "The domain does not say who may send for it. Add a TXT record that starts with v=spf1."),
             [one] if one.split_whitespace().any(|w| w == "+all" || w == "all") => {
-                say("SPF", "weak", "It lets everybody send for this domain. End it with ~all or -all.")
+                say("SPF", "weak", "It lets anyone send for this domain. End it with ~all or -all.")
             }
             [one] if ses && !one.contains("include:amazonses.com") => say("SPF", "weak", "It does not name Amazon SES. Add include:amazonses.com."),
             [_] => say("SPF", "good", "The domain names who may send for it."),
@@ -170,7 +170,7 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
         },
     };
     let dkim = match dkim {
-        None => say("DKIM", "unknown", "Write down the name of the key your sender gave you, and Harbor looks for it."),
+        None => say("DKIM", "unknown", "Enter the name of the key your sender gave you, and Harbor will look for it."),
         Some(None) => unread("DKIM"),
         Some(Some(all)) => match all.iter().find_map(|t| part(t, "p")) {
             Some(key) if !key.is_empty() => say("DKIM", "good", "The key that signs your mail is there."),
@@ -180,8 +180,8 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
     };
     let dmarc = match dmarc.map(|all| all.iter().find(|t| is_dmarc(t)).map(|t| part(t, "p").unwrap_or_default())) {
         None => unread("DMARC"),
-        Some(None) => say("DMARC", "missing", "The domain does not say what happens to mail that only pretends to be yours. Add a TXT record at _dmarc."),
-        Some(Some(p)) if p == "reject" || p == "quarantine" => say("DMARC", "good", "Mail that only pretends to be yours is stopped."),
+        Some(None) => say("DMARC", "missing", "The domain does not say what happens to email that only pretends to be yours. Add a TXT record at _dmarc."),
+        Some(Some(p)) if p == "reject" || p == "quarantine" => say("DMARC", "good", "Email that only pretends to be yours is stopped."),
         Some(Some(_)) => say("DMARC", "weak", "It only watches. Once SPF and DKIM are good, change it to p=quarantine."),
     };
     vec![spf, dkim, dmarc]

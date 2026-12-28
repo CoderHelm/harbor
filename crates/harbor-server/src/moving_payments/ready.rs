@@ -22,7 +22,7 @@ use crate::billing::invoices::reason;
 use crate::billing::ledger::PAYER;
 use crate::change::{Answer, audit, begin_change};
 use crate::db::{fixed, one_moment};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct RuleCount {
@@ -120,6 +120,8 @@ struct Member {
     expired: bool,
     finished: bool,
     merchant_differs: bool,
+    /// The card is good at another club of the payer, which collects somewhere else.
+    not_here: bool,
     provider_on: bool,
 }
 
@@ -127,7 +129,7 @@ const MEMBERS: &str = "SELECT m.id, m.account_id, w.method_id, w.rule, a.collect
     memberships.pays_from(m.id, $2) AS pays,
     -- one that runs out before the next run is no matter when the usual one can take over
     CASE WHEN x.proof = 'expiring' AND EXISTS (SELECT 1 FROM billing.payment_method u WHERE u.account_id = a.id AND u.id <> x.id AND u.is_default AND u.proof = 'matched' AND billing.usable(u, $2)) THEN 'matched' ELSE x.proof END AS proof, x.finished IS NOT NULL AS finished,
-    coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on
+    coalesce(x.expires_on < $2, false) AS expired, coalesce(x.merchant_account <> (v.settings ->> 'merchant_account'), false) AS merchant_differs, v.id IS NOT NULL AS provider_on, coalesce(billing.stored_elsewhere(x), false) AS not_here
   FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id CROSS JOIN LATERAL billing.pays_with(m.id) w
     LEFT JOIN billing.payment_method x ON x.id = w.method_id
     LEFT JOIN billing.provider_account v ON v.club_id = m.club_id AND v.state = 'on' AND v.provider = x.provider AND x.kind = ANY(v.kinds)
@@ -159,6 +161,7 @@ impl Member {
             Some("several_usual") => Some("several_usual"),
             Some("other_payer") => Some("other_payer"),
             _ if !self.provider_on => Some("no_provider"),
+            _ if self.not_here => Some("not_here"),
             _ if self.merchant_differs => Some("wrong_account"),
             _ if self.finished => Some("finished"),
             // It may have run out since it was looked up.
@@ -169,7 +172,7 @@ impl Member {
 }
 
 /// Problems that go away when the payer stores another card. For the others somebody has to decide.
-const NEEDS_ANOTHER: [&str; 6] = ["no_method", "expired", "finished", "expiring", "not_found", "not_for_subscriptions"];
+const NEEDS_ANOTHER: [&str; 7] = ["no_method", "not_here", "expired", "finished", "expiring", "not_found", "not_for_subscriptions"];
 
 /// The payers of a club who have to store a way to pay.
 pub(super) async fn need_another(db: &mut PgConnection, club: Uuid) -> Result<Vec<Uuid>> {
@@ -489,9 +492,10 @@ pub async fn exceptions(State(app): State<App>, caller: Caller, Path(id): Path<U
 /// Take on listed people by name, so that they no longer stop the switch. Needs `billing.refund`.
 #[utoipa::path(post, path = "/v1/clubs/{id}/moving/exceptions", operation_id = "acceptSwitchExceptions", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = NewExceptions,
     responses((status = 201, body = [SwitchException]), (status = 422, body = Problem)))]
-pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewExceptions>) -> Result<Answer> {
+pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewExceptions>) -> Result<Answer> {
     caller.need_at("billing.refund", id)?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Say why this is fine, or who takes care of it."));
@@ -551,9 +555,10 @@ pub async fn accept(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Take an exception back, so that it stops the switch again.
+/// Take an exception back, so that it stops the switch again. Only a person can.
 #[utoipa::path(delete, path = "/v1/switch-exceptions/{id}", operation_id = "withdrawSwitchException", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 204)))]
 pub async fn withdraw(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<StatusCode> {
+    caller.person()?;
     caller.need_any(&["billing.refund"])?;
     let mut tx = app.pool.begin().await?;
     let row: Option<(Uuid, String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
@@ -643,9 +648,10 @@ pub struct SettleUnseen {
 /// Say that the old system charges nobody of a club any more, so that nobody has to compare. Needs `billing.refund`.
 #[utoipa::path(post, path = "/v1/switch-exceptions/{id}/settle", operation_id = "settleUnseenCharges", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = SettleUnseen,
     responses((status = 200, body = SettleUnseen), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleUnseen>) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettleUnseen>) -> Result<Answer> {
     caller.need_any(&["billing.refund"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.switch_exception WHERE id = $1 AND problem = $2")
         .bind(id)

@@ -3,7 +3,8 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Duration, NaiveTime, Utc};
+use chrono::{DateTime, NaiveTime, Utc};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -14,14 +15,16 @@ use crate::access::Club;
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::outside::check_url;
 use crate::people;
+use crate::schedule::time;
 
 pub mod editor;
 pub mod facts;
 pub mod kinds;
 pub mod prepare;
+pub mod prices;
 pub mod records;
 pub mod remind;
 pub mod setup;
@@ -77,11 +80,13 @@ pub struct MadeAdapter {
     pub secret: Option<Secret>,
 }
 
-/// Add a way out for messages.
+/// Add a way out for messages. Only a person can do this.
 #[utoipa::path(post, path = "/v1/message-adapters", operation_id = "addMessageAdapter", tag = "Messages", request_body = NewAdapter,
     responses((status = 201, body = MadeAdapter), (status = 422, body = Problem)))]
-pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAdapter>) -> Result<Answer> {
+pub async fn add_adapter(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewAdapter>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name."));
     }
@@ -151,7 +156,7 @@ fn described(a: &Adapter) -> String {
 async fn tell_owners(tx: &mut PgConnection, ways: Vec<Uuid>, caller: &Caller, did: &str) -> Result<()> {
     let actor = caller.actor();
     let who = actor["name"].as_str().unwrap_or("Somebody");
-    let text = format!("{who} {did}.\n\nIf nobody agreed to this, switch it off under Messages and end their access.");
+    let text = format!("{who} {did}.\n\nIf no one approved this, switch it off under Messages and remove their access.");
     let owners: Vec<(String,)> =
         sqlx::query_as("SELECT email FROM platform.staff_user WHERE id IN (SELECT platform.staff_who_may('settings.manage', NULL)) ORDER BY id")
             .fetch_all(&mut *tx)
@@ -175,17 +180,13 @@ pub struct AdapterChange {
     pub switched_on: bool,
 }
 
-/// Switch a way out on or off. What waits for one that is off goes out when it is on again.
+/// Switch a way out on or off. What waits for one that is off goes out when it is on again. Only a person can do this.
 #[utoipa::path(put, path = "/v1/message-adapters/{id}", operation_id = "changeMessageAdapter", tag = "Messages", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AdapterChange,
     responses((status = 200, body = Adapter), (status = 412, body = Problem)))]
-pub async fn change_adapter(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<AdapterChange>,
-) -> Result<Answer> {
+pub async fn change_adapter(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AdapterChange>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id} {expected}"));
     let tx = &mut change.tx;
@@ -227,17 +228,16 @@ pub struct LinkApproval {
 /// can, and never for a program of your own: it would read every link.
 #[utoipa::path(put, path = "/v1/message-adapters/{id}/links", operation_id = "approveMessageLinks", tag = "Messages", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = LinkApproval,
     responses((status = 200, body = Adapter), (status = 403, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LinkApproval>) -> Result<Answer> {
+pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<LinkApproval>) -> Result<Answer> {
     caller.need("settings.manage")?;
-    let Caller::Staff { .. } = &caller else {
-        return Err(Error::forbidden("Only a person who signed in can do this. A key cannot."));
-    };
+    caller.proved_person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-adapters/{id}/links {expected}"));
     let tx = &mut change.tx;
     let had = held(tx, id, expected).await?;
     if had.kind == "webhook" {
-        return Err(Error::conflict("Your own program never gets links that sign for somebody."));
+        return Err(Error::conflict("Your own program never gets signing links."));
     }
     let actor = caller.actor();
     sqlx::query("UPDATE messages.adapter SET links_by = $2, version = version + 1 WHERE id = $1")
@@ -257,7 +257,7 @@ pub async fn approve_links(State(app): State<App>, caller: Caller, Path(id): Pat
     )
     .await?;
     event(tx, &actor, "adapter.changed", ("message_adapter", id), now.version, json!({})).await?;
-    let did = format!("{} links to sign to leave Harbor by: {}", if body.approved { "allowed" } else { "no longer allows" }, described(&now));
+    let did = format!("{} signing links to be sent with: {}", if body.approved { "allowed" } else { "no longer allows" }, described(&now));
     let ways = ways_to_tell(tx).await?;
     tell_owners(tx, ways, &caller, &did).await?;
     let answer = change.finish(&app, Answer::new(StatusCode::OK, now.version, &now)?).await?;
@@ -316,8 +316,7 @@ fn after_quiet(q: &ClubRule, club: &Club, now: DateTime<Utc>) -> DateTime<Utc> {
         return now;
     }
     let day = if t < until { clock.date() } else { clock.date() + chrono::Days::new(1) };
-    let zone: chrono_tz::Tz = club.time_zone.parse().unwrap_or(chrono_tz::UTC);
-    day.and_time(until).and_local_timezone(zone).earliest().map_or(now + Duration::hours(1), |t| t.with_timezone(&Utc))
+    time::moment(Zone::of_club(&club.time_zone), day.and_time(until))
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
@@ -363,8 +362,9 @@ pub struct NewConsent {
 /// Write down a yes or a no. The ones before stay in the record.
 #[utoipa::path(post, path = "/v1/people/{id}/consents", operation_id = "addConsent", tag = "Messages", params(("id" = Uuid, Path)), request_body = NewConsent,
     responses((status = 201, body = NewConsent), (status = 422, body = Problem)))]
-pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewConsent>) -> Result<Answer> {
+pub async fn add_consent(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewConsent>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     if !["email", "sms"].contains(&body.channel.as_str()) || !["service", "news"].contains(&body.purpose.as_str()) {
         return Err(Error::invalid("channel", "Use email or sms, and service or news."));
     }
@@ -454,11 +454,13 @@ pub struct MessageRow {
     pub due_at: DateTime<Utc>,
     pub sent_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// The clock of the club it is from. Empty when no club sent it.
+    pub time_zone: Option<String>,
 }
 // A link that does something for whoever holds it is never shown again, to staff neither. Nor is a code.
 const MESSAGE: &str = "SELECT m.id, m.person_id, p.first_name || ' ' || p.last_name AS person, CASE WHEN m.about_id <> m.person_id THEN o.first_name || ' ' || o.last_name END AS about, m.channel, m.address,
-    m.subject, CASE WHEN m.kind IN ('sign_code', 'sign_in_code') THEN 'The code is not shown.' ELSE regexp_replace(m.body, '(/[a-z]+)#\\S+', '\\1 (the link is not shown)', 'g') END AS body, m.kind, a.name AS adapter, m.test, m.state, m.why, m.due_at, m.sent_at, m.created_at
-  FROM messages.message m LEFT JOIN messages.adapter a ON a.id = m.adapter_id
+    m.subject, CASE WHEN m.kind IN ('sign_code', 'sign_in_code') THEN 'The code is not shown.' ELSE regexp_replace(m.body, '(/[a-z]+)#\\S+', '\\1 (the link is not shown)', 'g') END AS body, m.kind, a.name AS adapter, m.test, m.state, m.why, m.due_at, m.sent_at, m.created_at, z.time_zone
+  FROM messages.message m LEFT JOIN messages.adapter a ON a.id = m.adapter_id LEFT JOIN platform.club z ON z.id = m.club_id
   LEFT JOIN people.person p ON p.id = m.person_id LEFT JOIN people.person o ON o.id = m.about_id";
 
 #[derive(Deserialize, IntoParams)]

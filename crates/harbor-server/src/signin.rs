@@ -21,8 +21,9 @@ use crate::app::App;
 use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::providers;
+use crate::setup;
 use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
@@ -639,7 +640,7 @@ async fn may_add(db: &mut PgConnection, session: &Here, attempt: &Attempt, who: 
         return Ok(());
     }
     let (waits,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1 AND r.needs_directory)",
+        "SELECT EXISTS (SELECT 1 FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND h.identity_id IS NULL AND r.needs_directory)",
     )
     .bind(session.staff)
     .fetch_one(db)
@@ -1006,8 +1007,12 @@ pub struct Session {
     pub notices: Vec<EmergencyNotice>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
+    /// How far this Harbor is set up, only for somebody who may do it. Null also until it is known.
+    pub setup: Option<setup::SetupLeft>,
     /// Whether this person teaches, so that they have a day of their own.
     pub coach: bool,
+    /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
+    pub has: Vec<String>,
 }
 
 /// Who is signed in, and what they may do.
@@ -1021,6 +1026,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
         _ => vec![],
     };
     let team = app.team.as_ref().map(|t| t.name.clone());
+    let has = ["bulk", "views"].map(String::from).to_vec();
     match caller {
         Caller::Key { id, name, .. } => Ok(Json(Session {
             id,
@@ -1036,7 +1042,9 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             waiting_roles,
             notices,
             team,
+            setup: None,
             coach: false,
+            has,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
@@ -1053,6 +1061,11 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 _ if by_link => None,
                 _ => Some(password_way()),
             };
+            let setup = match permissions.get("settings.manage") {
+                // The emergency administrator only repairs how staff sign in.
+                Some(None) if !emergency => setup::left(&mut *app.pool.acquire().await?).await?,
+                _ => None,
+            };
             Ok(Json(Session {
                 id,
                 name,
@@ -1067,7 +1080,9 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 waiting_roles,
                 notices,
                 team,
+                setup,
                 coach,
+                has,
             }))
         }
     }
@@ -1146,6 +1161,8 @@ pub struct OwnRole {
     pub about: String,
     /// Null is every club.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region it is over, which these clubs are in.
+    pub region: Option<String>,
     /// The directory group it came from.
     pub group: Option<String>,
 }
@@ -1167,10 +1184,9 @@ pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result
     let staff = caller.person()?;
     let Caller::Staff { session, name, email, .. } = caller else { return Err(Error::signed_out()) };
     let roles = sqlx::query_as(
-        "SELECT r.name, r.about, g.clubs, NULL::text AS \"group\" FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
-         UNION ALL SELECT r.name, r.about, g.clubs, COALESCE(NULLIF(g.label, ''), g.group_value) FROM platform.staff_session s
-         JOIN platform.staff_identity i ON i.id = s.identity_id JOIN platform.group_rule g ON g.provider_id = i.provider_id AND g.group_value = ANY(i.groups)
-         JOIN platform.role r ON r.id = g.role_id WHERE s.id = $2 ORDER BY 1",
+        "SELECT r.name, r.about, h.clubs, g.name AS region, h.by_group AS \"group\" FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         LEFT JOIN platform.region g ON g.id = h.region_id WHERE h.staff_user_id = $1
+           AND (h.identity_id IS NULL OR h.identity_id = (SELECT identity_id FROM platform.staff_session WHERE id = $2)) ORDER BY 1, 4 NULLS FIRST, 5 NULLS FIRST",
     )
     .bind(staff)
     .bind(session)
@@ -1241,11 +1257,12 @@ pub async fn settings(State(app): State<App>, caller: Caller) -> Result<Response
 
 #[utoipa::path(put, path = "/v1/sign-in/settings", operation_id = "saveSignInSettings", tag = "Administration", request_body = SignInSettings,
     params(("If-Match" = String, Header)), responses((status = 200, body = SignInSettings), (status = 412, body = Problem)))]
-pub async fn save_settings(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SignInSettings>) -> Result<crate::change::Answer> {
+pub async fn save_settings(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SignInSettings>) -> Result<crate::change::Answer> {
     use crate::change::{self, Begin};
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     if !(5..=240).contains(&body.idle_minutes) {
         return Err(Error::invalid("idle_minutes", "Choose from 5 to 240 minutes."));
     }

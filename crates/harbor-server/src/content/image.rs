@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 
 pub const MAX_IMAGE: usize = 15_000_000;
@@ -192,8 +192,9 @@ fn alt(text: &str) -> Result<&str> {
 /// Announce an image. PUT the file to the address in the answer, then finish it.
 #[utoipa::path(post, path = "/v1/content/images", operation_id = "addImage", tag = "Content", request_body = NewImage,
     responses((status = 201, body = Sending), (status = 422, body = Problem)))]
-pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewImage>) -> Result<Answer> {
+pub async fn add_image(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewImage>) -> Result<Answer> {
     caller.need_any(&["content.write"])?;
+    let Json(body) = body?;
     let alt = alt(&body.alt)?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
@@ -310,8 +311,9 @@ pub struct ImageChange {
 /// Say better what an image shows. It is used wherever the image is, at once.
 #[utoipa::path(patch, path = "/v1/content/images/{id}", operation_id = "changeImage", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ImageChange,
     responses((status = 200, body = ImageRow), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ImageChange>) -> Result<Answer> {
+pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ImageChange>) -> Result<Answer> {
     caller.need("content.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let alt = alt(&body.alt)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/content/images/{id} {expected}")).await? {
@@ -362,7 +364,7 @@ pub async fn published_image(State(app): State<App>, Path((id, width)): Path<(Uu
     // Out for everyone once its version has started, and not a day before.
     let out: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM catalog.standing_version v JOIN catalog.kind k ON k.code = v.kind WHERE (k.definition ->> 'public')::boolean AND v.body::text LIKE '%' || $1::text || '%'
-           AND (v.starts_on IS NULL OR v.starts_on <= (SELECT max((now() AT TIME ZONE time_zone)::date) FROM platform.club)))",
+           AND (v.starts_on IS NULL OR v.starts_on <= (SELECT max(platform.local(now(), zone_moments, zone_offsets)::date) FROM platform.club)))",
     )
     .bind(id)
     .fetch_one(&app.pool)

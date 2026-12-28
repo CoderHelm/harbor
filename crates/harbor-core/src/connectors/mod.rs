@@ -292,7 +292,7 @@ pub fn settle(about: &About, typed: &Settings) -> Result<Settings, Stop> {
             AsksFor::Name => plain_id(text),
             AsksFor::Currency => text.len() == 3 && text.bytes().all(|b| b.is_ascii_uppercase()),
             AsksFor::Country => text.len() == 2 && text.bytes().all(|b| b.is_ascii_uppercase()),
-            AsksFor::TimeZone => text.parse::<chrono_tz::Tz>().is_ok(),
+            AsksFor::TimeZone => text.parse::<crate::zone::Zone>().is_ok(),
         };
         if !good {
             let like = match a.kind {

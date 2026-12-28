@@ -3,13 +3,16 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useClub } from "../../club";
-import { ago, count, date, many, moment, money } from "../../format";
+import { ago, count, date, local, many, moment, money } from "../../format";
+import { takesAll, useSession } from "../../session";
 import { Area, Button, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, More, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { addDays } from "../../ui/dates";
+import { useCan } from "../billing/shared";
 import { WhoPays } from "./apart";
+import { GetFile } from "./get-file";
 import { Held, HeldNow, LastOnes, usePayers } from "./held";
-import { failure, match, type Move, other, type Turn, turnWords, useDo } from "./use";
-import { UnderWay } from "./under-way";
+import { failure, match, type Move, other, type Turn, underWay, useDo } from "./use";
+import { StillToSettle, UnderWay } from "./under-way";
 import { Why } from "./why";
 
 /** One switch, of the club, some people or some classes: what is left to do about it, and the way back. */
@@ -21,8 +24,8 @@ export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string
   const what = t.what === "club" ? "The whole club" : t.name;
   const live = t.state === "switched", bills = live && !t.rehearsal && t.what !== "classes";
   const waits = ["switched", "closed"].includes(t.state) && !t.rehearsal && t.what !== "classes" && t.confirmed_at !== null;
-  const title = `${t.rehearsal ? "Rehearsal" : what}: ${turnWords[t.state]?.replace(/^./, (first) => first.toLowerCase())}`;
-  if (["switching", "returning"].includes(t.state)) return <UnderWay move={m} turn={t} label="Where it stands" name={t.rehearsal ? "Rehearsal" : what} lost={lost} />;
+  const title = `${t.rehearsal ? "Rehearsal" : what}: ${underWay(t.state, lost)?.replace(/^./, (first) => first.toLowerCase())}`;
+  if (["switching", "returning"].includes(t.state)) return <UnderWay move={m} turn={t} label="Where it stands" title={title} lost={lost} />;
   return (
     <>
       <Now
@@ -30,8 +33,9 @@ export function TurnView({ move: m, turn: id, lost }: { move: Move; turn: string
         action={live && <Button onClick={() => setBack(true)}>Go back</Button>}
       >
         <p>
-          {[t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${t.failure} Nothing changed.`].filter(Boolean).join(" ")}
+          {[t.switched_at && `Switched ${ago(t.switched_at)} by ${t.started_by}.`, t.returned_at && `Went back ${ago(t.returned_at)}: ${t.why_back}`, t.state === "stopped" && `${local(t.failure ?? "")} Nothing changed.`].filter(Boolean).join(" ")}
         </p>
+        {t.state === "stopped" && m.state === "preparing" && <StillToSettle move={m} />}
         {bills && !t.confirmed_at && <p><Problem>{t.off_at ? "Harbor charges none of them until an export made after your current system stopped agrees with it." : "Harbor charges none of them until your current system has stopped."}</Problem></p>}
         {bills && t.confirmed_at && <p>{t.off_by} said that your current system bills none of them, and {t.confirmed_by} let Harbor charge them {ago(t.confirmed_at)}.</p>}
         {waits && <HeldNow move={m.id} turn={t.id} />}
@@ -78,7 +82,7 @@ function GoBack({ move: m, turn: t, onClose }: { move: Move; turn: Turn; onClose
       </Effect>
       {bills && (q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : list.length > 0 && (
         <>
-          <p>These bills are shared by several payers. Set up in your current system who pays what, before it bills again. <a className="link" href={`/v1/moves/${m.id}/turns/${t.id}/shares.csv`} download>Download the list</a></p>
+          <p>These bills are shared by several payers. Set up in your current system who pays what, before it bills again. <GetFile name="shared-bills.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/shares.csv", { params, parseAs: "blob" })}>Download the list</GetFile></p>
           <List headed label="Shared bills" first="Payer" rows={list} id={(s) => `${s.membership_id}${s.payer_id}${s.from}`} name={(s) => s.payer} sub={(s) => [s.plan, s.old_id && `number ${s.old_id}`, s.to && `until ${date(s.to)}`].filter(Boolean).join(", ")} columns={[
             { name: "Pays", phone: true, cell: (s) => s.pays }, { name: "Amount", phone: true, right: true, cell: (s) => <>{money(s.amount_minor, s.currency)}<small>of {money(s.whole_minor, s.currency)}</small></> },
           ]} />
@@ -96,7 +100,7 @@ function Off({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const off = useDo((payers: number, key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/off", { params: { path: { id: m.id, turn: t.id } }, headers: key, body: { payers } })), () => setAsking(false));
   if (t.confirmed_at) return null;
   return (
-    <Section title="Payers to stop in the old system" aside={<a href={`/v1/moves/${m.id}/turns/${t.id}/payers.csv`} download>Download the list</a>}>
+    <Section title="Payers to stop in the old system" aside={<GetFile name="stop-billing-these.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/payers.csv", { params: { path: { id: m.id, turn: t.id } }, parseAs: "blob" })}>Download the list</GetFile>}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : (
         <>
           <p>In your current system, stop the billing of each of these {many(q.data.length, "payer")}. Take out planned runs, retries and payment links too. Then say so here.</p>
@@ -128,6 +132,8 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const [day, setDay] = useState<string | null>(null);
   const [time, setTime] = useState("");
   const [settled, setSettled] = useState("");
+  const [itself, setItself] = useState(true);
+  const club = useCan(null)("settings.manage") && t.what === "club";
   const begin = useDo((body: Schemas["Confirm"], key) => sure(() => api.POST("/v1/moves/{id}/turns/{turn}/confirm", { params, headers: key, body })), () => setAsking(false));
   if (!t.off_at) return null;
   const last = apart.data?.compared_with, unsaid = last && !last.time_known;
@@ -135,7 +141,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!payers.data || (unsaid && (!day || !time))) return;
-    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null, settled: settled.trim() || null });
+    begin.mutate({ payers: payers.data.length, made_at: unsaid ? new Date(`${day}T${time}`).toISOString() : null, settled: settled.trim() || null, bills_by_itself: club ? itself : null });
   };
   return (
     <Section title="Final comparison before charging">
@@ -153,6 +159,7 @@ function Begin({ move: m, turn: t }: { move: Move; turn: Turn }) {
         <Dialog title="Start charging in Harbor" onClose={() => setAsking(false)}>
           <form onSubmit={submit}>
             <Effect><p>Harbor may charge these {many(payers.data.length, "payer")} from now on. Everything on this page has to be settled first.</p></Effect>
+            {club && <><Tick label="Harbor bills this club by itself after the first run" checked={itself} onChange={(e) => setItself(e.target.checked)} /><p className="quiet">{itself ? "A person starts the first run with a small group. After it, Harbor bills on the 1st at 6:00 AM and charges what is stored. You can change the day under Billing setup." : "A person works out each month and starts it."}</p></>}
             {unsaid && (
               <>
                 <p>The files of {last.name} do not say when they were made. They came on {moment(last.taken_at)}.</p>
@@ -265,17 +272,24 @@ function Parts({ move: m, here }: { move: Move; here: boolean }) {
   );
 }
 
+/** What became of a bill. What was paid is only said beside it where that is not all of it. */
+function became(b: Schemas["BilledHere"]) {
+  const parts = b.state === "paid" || b.state === "credited" ? [] : [b.paid_minor > 0 && `${money(b.paid_minor, b.currency)} paid`, b.written_off_minor > 0 && `${money(b.written_off_minor, b.currency)} written off`].filter(Boolean);
+  const whole = parts.length && b.bill_minor !== b.amount_minor ? ` of ${money(b.bill_minor ?? 0, b.currency)}` : "";
+  return `${b.state.charAt(0).toUpperCase()}${b.state.slice(1)}${parts.length ? `: ${parts.join(" and ")}${whole}` : ""}`;
+}
+
 function Billed({ move: m, turn: t }: { move: Move; turn: Turn }) {
   const q = useQuery({ queryKey: ["move", m.id, "billed", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/billed", { params: { path: { id: m.id, turn: t.id } } })) });
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={2} />;
   return (
-    <Section title="Bills from Harbor" aside={q.data.length > 0 && <a href={`/v1/moves/${m.id}/turns/${t.id}/billed.csv`} download>Download</a>}>
+    <Section title="Bills from Harbor" aside={q.data.length > 0 && <GetFile name="billed-by-harbor.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/billed.csv", { params: { path: { id: m.id, turn: t.id } }, parseAs: "blob" })}>Download</GetFile>}>
       {!q.data.length ? <p className="quiet">Nothing. Your current system can bill as before.</p> : (
         <>
           <p><Problem>Set these paid through dates in your current system before you turn its billing on.</Problem></p>
           <List headed label="Bills from Harbor" first="Paid for" rows={q.data} id={(b) => `${b.membership_old_id}${b.old_id}${b.payer}${b.plan}${b.from}`} name={(b) => b.members.map((p) => p.name).join(", ") || b.payer} sub={(b) => [b.plan, b.membership_old_id && `number ${b.membership_old_id}`, `paid by ${b.payer}`].filter(Boolean).join(", ")} columns={[
-            { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: (b) => b.state },
+            { name: "Paid through", phone: true, cell: (b) => date(b.to) }, { name: "Amount", right: true, cell: (b) => money(b.amount_minor, b.currency) }, { name: "Payment", right: true, cell: became },
           ]} />
         </>
       )}
@@ -292,17 +306,19 @@ const debts = "debts";
 const byHand = (c: Change) => c.file.startsWith("class_") || c.file === "membership_changes";
 
 function Changes({ move: m, turn: t }: { move: Move; turn: Turn }) {
+  const session = useSession().data;
   const q = useQuery({ queryKey: ["move", m.id, "changes", t.id], queryFn: () => ask(api.GET("/v1/moves/{id}/turns/{turn}/changes", { params: { path: { id: m.id, turn: t.id } } })) });
   const [numbering, setNumbering] = useState<Change>();
   const settle = useDo(({ c, state, source_key }: { c: Change; state: string; source_key?: string }, key) => ask(api.PUT("/v1/moves/{id}/changes/{change}", { params: { path: { id: m.id, change: c.id } }, headers: { ...key, ...match(c.version) }, body: { state, source_key } })), () => setNumbering(undefined));
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={5} />;
   const all = q.data.filter((c) => c.file !== debts);
+  const file = { params: { path: { id: m.id, turn: t.id } }, parseAs: "blob" as const };
   const words: Record<string, string> = { open: "To enter", entered: "Entered", harbor: "Only in Harbor", theirs: "The old system's value is used" };
   const kinds: Record<string, string> = { added: "New", changed: "Changed", removed: "Taken out" };
   const open = all.filter((c) => c.state === "open").length;
   return (
-    <Section title="Changes to enter" aside={all.length > 0 && <><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.csv`} download>Download the list</a><a href={`/v1/moves/${m.id}/turns/${t.id}/changes.zip`} download>As files</a></>}>
+    <Section title="Changes to enter" aside={all.length > 0 && <><GetFile name="changed-in-harbor.csv" get={() => api.GET("/v1/moves/{id}/turns/{turn}/changes.csv", file)}>Download the list</GetFile>{takesAll(session) && <GetFile name="changed-in-harbor.zip" get={() => api.GET("/v1/moves/{id}/turns/{turn}/changes.zip", file)}>As files</GetFile>}</>}>
       {!all.length ? <p className="quiet">Nothing was changed in Harbor while it ran this.</p> : (
         <>
           <p>{open ? `${many(open, "change is", "changes are")} not in your current system yet. Enter each there. Harbor ticks it when the next export has it, and no export writes over it before.` : "Every change is dealt with."}</p>

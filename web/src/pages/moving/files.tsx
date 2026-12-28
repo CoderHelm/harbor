@@ -112,9 +112,9 @@ function Refusals({ move: m }: { move: Move }) {
   return (
     <Section title="Refused rows">
       {nobody && <p><Problem>{nobody.message}</Problem> <Link className="link" to={viewOf(m.id, "switch")}>Go to Switch</Link></p>}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None in the last complete import."}</p> : (
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.length ? <p className="quiet">{nobody ? "No other rows in the last complete import." : "None for this club in the last complete import."}</p> : (
         <List
-          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => r.key} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message), r.everywhere > 0 && `${many(r.everywhere, "row")} without a club`].filter(Boolean).join(", ")}
+          headed label="Refused rows" first="What is wrong" rows={q.data} id={(r) => `${r.file} ${r.key}`} name={(r) => plainly(r.message)} sub={(r) => [`${r.file}, line ${r.lines.join(", ")}${r.rows > r.lines.length ? " and more" : ""}`, columnOf(r.message), r.everywhere > 0 && `${many(r.everywhere, "row")} without a club, so every club waits`].filter(Boolean).join(", ")}
           columns={[
             { name: "Rows", right: true, cell: (r) => count(r.rows) },
             { name: "Reason", phone: true, wraps: true, cell: (r) => (

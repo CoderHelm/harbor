@@ -16,6 +16,8 @@ import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags, when } fr
 
 /** Only on a server with many teams. Elsewhere it is not part of the policy at all. */
 export const ifMany = (statement) => when("HoldsMany", statement);
+/** Only the program that deletes a team for good. A role that something puts on keeps its own name here. */
+export const isKeeper = { Condition: { ArnEquals: { "aws:PrincipalArn": sub(iam(`role/${NAME}-keeper`)) } } };
 /** What makes and looks after a team's own pool of accounts. Each pool carries the install's tag. */
 export const POOLS = ["cognito-idp:SetUserPoolMfaConfig", "cognito-idp:CreateUserPoolDomain", "cognito-idp:ListUserPoolClients", "cognito-idp:CreateUserPoolClient", "cognito-idp:CreateManagedLoginBranding", "cognito-idp:DeleteUserPoolDomain", "cognito-idp:DeleteUserPool"];
 export const PEOPLE = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"];
@@ -39,10 +41,12 @@ export function access() {
     allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:DeleteBucket"], ["release", "files"].flatMap((k) => [s3(k), s3(k, "/*")])),
     allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"], [s3("kept"), s3("kept", "/*")]),
     allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"], arn("sqs", `${NAME}-*`)),
+    // The account is the club's own, and it sends from any address it has proved there.
     allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
     allow("events:PutEvents", arn("events", `event-bus/${NAME}`)),
     allow("rds-db:connect", [arn("rds-db", "dbuser:*/harbor_app"), arn("rds-db", "dbuser:*/harbor_owner")]),
-    allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
+    allow(["rds-data:ExecuteStatement", "rds:DescribeDBClusters"], arn("rds", `cluster:${NAME}`)),
+    allow("sns:ListSubscriptionsByTopic", arn("sns", `${NAME}-alerts`)),
     // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
@@ -58,7 +62,7 @@ export function access() {
     ifMany(allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_team_*"))),
     ifMany(allow("sts:AssumeRole", iam(`role/${NAME}-team-files`))),
     ifMany(allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))),
-    ifMany(allow("ses:SendEmail", arn("ses", "identity/*"))),
+    ifMany(allow("s3:BypassGovernanceRetention", s3("kept", "/kept/*"), isKeeper)),
     ...makesPools().map(ifMany),
   );
 
@@ -86,6 +90,8 @@ export function access() {
     allow(["cognito-idp:DescribeUserPoolDomain"], "*"),
     allow(["cloudfront:*"], iam("distribution/*").replace(":iam:", ":cloudfront:"), { Condition: tagged }),
     allow(["cloudfront:*"], iam(`function/${NAME}-*`).replace(":iam:", ":cloudfront:")),
+    // AWS lets nobody narrow this one. It makes a new function and touches no other.
+    allow("cloudfront:CreateFunction", "*"),
     // The certificate and records for the host name, and no other name in that zone.
     allow(["acm:RequestCertificate", "acm:AddTagsToCertificate"], arn("acm", "*"), { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
     allow(["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate"], arn("acm", "certificate/*"), { Condition: tagged }),

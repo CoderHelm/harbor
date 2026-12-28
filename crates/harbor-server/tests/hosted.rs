@@ -12,10 +12,12 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, header};
+use chrono::{DateTime, Utc};
 use common::{Client, Reply, actor, app, folder, with_key};
-use harbor::address::Address;
+use harbor::address::{Address, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Job, Work};
 use harbor::demo;
+use harbor::demo_desk;
 use harbor::demo_memberships::WAITING;
 use harbor::hosted::front::{self, Demo};
 use harbor::hosted::keeper::keep;
@@ -475,9 +477,10 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
 
     // Without a copy there is nothing to see but the page, and it says what it is.
     let mut nobody = Visitor::new(&demo, "192.0.2.9");
-    for path in ["/v1/demo", "/v1/people", "/v1/exports/1", "/v1/nothing"] {
+    for path in ["/v1/demo", "/v1/people", "/v1/exports/1"] {
         assert_eq!(nobody.get(path).await.status, 401, "{path}");
     }
+    assert_eq!(nobody.get("/v1/nothing").await.status, 404);
     assert_eq!(nobody.get("/v1/health").await.status, 200);
     assert_eq!(&nobody.get("/v1/demo/old-system.zip").await.bytes[..2], b"PK");
     end(&main).await;
@@ -492,7 +495,7 @@ async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
     let mut a = Visitor::new(&demo, "192.0.2.1");
     a.enter().await;
     let there = "/v1/feeds/old-system/connection";
-    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": "seven-green-boats" });
+    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": Uuid::new_v4() });
     let acts = ["try", "keep", "read", "stop"].map(|act| ("POST", there, json!({ "do": act })));
     let rest = [("PUT", there, typed), ("DELETE", there, json!({})), ("PUT", "/v1/connections/address", json!({ "on": true }))];
     for (method, path, body) in acts.into_iter().chain(rest) {
@@ -565,6 +568,30 @@ async fn a_copy_reads_the_invented_app_and_no_other(pool: PgPool) {
     assert_eq!(asked, Vec::<String>::new());
     assert_eq!(a.send("DELETE", there, json!({})).await.status, 200);
     end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
+    let main = app(pool);
+    let small = Limits { ready: 3, from_one_address: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut states = Vec::new();
+    let key = Uuid::now_v7().to_string();
+    // What the edge writes, and what the visitor sends beside it.
+    for (saw, sent) in [("192.0.2.1", "192.0.2.1"), ("192.0.2.1", "10.0.0.1"), ("192.0.2.1", "192.0.2.2, 10.0.0.2"), ("192.0.2.2", "192.0.2.1")] {
+        let mut r = Request::post("/v1/demo")
+            .header("x-harbor-request", "1")
+            .header("x-forwarded-for", sent)
+            .header(EDGE_SAW, saw)
+            .header(EDGE_RAN, &key)
+            .body(Body::empty())
+            .unwrap();
+        let from = Address::from_the_edge(r.headers(), &key);
+        r.extensions_mut().insert(from);
+        states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
+    }
+    assert_eq!(states, [200, 429, 429, 200]);
 }
 
 /// Each role is a real session of one person, with the rights that person has anywhere.
@@ -705,7 +732,10 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     // The provider's books are in the copy's own folder, and no question or event was written for anything outside.
     let files = stored(&main);
     assert!(files.contains(&format!("payments/demo/{name}/charges/{payment}.json")));
-    for file in &files {
+    // What its runs started is written down as in any install. It says nothing to anybody outside, and goes with the copy.
+    let started = format!("moves/{name}/by-itself/{club}.json");
+    assert!(files.contains(&started), "{files:?}");
+    for file in files.iter().filter(|file| **file != started) {
         assert!(file.starts_with("hosted/") || file.starts_with(&format!("jobs/{name}/")) || file.starts_with(&format!("payments/demo/{name}/")), "{file}");
     }
     assert_eq!(count(&of_b, payments).await, before);
@@ -901,7 +931,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff, site) = (first(0), first(8), first(9), first(10));
+    let (role, key, staff) = (first(0), first(8), first(9));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -917,10 +947,12 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
         // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
-        // new club, card readers and the test of a connection. The address databases are read from is refused in words of
-        // its own, which `a_copy_connects_to_no_database_and_calls_no_address` looks at.
+        // new club, a set of clubs, card readers and the test of a connection. Websites are closed on every server. The address
+        // databases are read from is refused in words of its own, which `a_copy_connects_to_no_database_and_calls_no_address` looks at.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || ["/v1/clubs/", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/connections/"].iter().any(|of| path.starts_with(of))
+            || ["/v1/clubs/", "/v1/club-sets", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps", "/v1/connections/"]
+                .iter()
+                .any(|of| path.starts_with(of))
             || *name == "addClub"
         {
             continue;
@@ -930,8 +962,6 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
             &role
         } else if path.starts_with("/v1/keys") {
             &key
-        } else if path.starts_with("/v1/apps") {
-            &site
         } else {
             &staff
         };
@@ -940,9 +970,8 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
             read += 1;
-            // The website of the demo's club has no sign-in of its own, and a demo is run by nobody else, so there is nobody to let in.
-            let there = if ["readOwnSignIn", "readHelp"].contains(name) { 404 } else { 200 };
-            assert_eq!(reply.status, there, "{name}: {}", reply.body);
+            // A demo is run by nobody else, so there is nobody to let in.
+            assert_eq!(reply.status, if *name == "readHelp" { 404 } else { 200 }, "{name}: {}", reply.body);
         } else {
             refused += 1;
             assert_eq!(reply.status, 403, "{name}: {}", reply.body);
@@ -965,6 +994,9 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         "UPDATE platform.api_key SET revoked_at = now()",
         "UPDATE members.app SET origins = ARRAY['https://www.example.com']",
         "DELETE FROM members.app",
+        "INSERT INTO messages.adapter (id, name, kind, channel) VALUES (gen_random_uuid(), 'x', 'outbox', 'email')",
+        "UPDATE messages.adapter SET switched_on = NOT switched_on",
+        "UPDATE messages.setup SET address = 'https://elsewhere.example.com'",
     ] {
         let error = sqlx::query(sql).execute(&of_a.pool).await.unwrap_err().to_string();
         assert!(error.contains("cannot be changed in the demo"), "{sql}: {error}");
@@ -996,37 +1028,28 @@ async fn no_website_and_no_member_comes_into_a_copy(pool: PgPool) {
     let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
     let site = "http://127.0.0.1:4620";
 
-    // The key every copy shows works in an install that is no demo.
+    // Behind the door the key every copy shows works, so it is the door that refuses.
     demo::fill(&main, 12, false).await.unwrap();
     let own = Client::new(&main).with("x-harbor-key", harbor::developer::demo::KEY).with("origin", site);
     assert_eq!(own.get("/v1/public/clubs").await.status, 200);
 
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut asked: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        if path == "/v1/me" || ["/v1/me/", "/v1/public/", "/v1/oauth/"].iter().any(|p| path.starts_with(p)) {
-            let path = path.replace("{id}", NOBODY);
-            asked.push(("OPTIONS".into(), path.clone()));
-            asked.extend(methods.as_object().unwrap().keys().map(|m| (m.to_uppercase(), path.clone())));
-        }
-    }
-    assert!(asked.len() > 25, "{asked:?}");
-    asked.push(("GET".into(), "/elements/harbor.js".into()));
     // From a club's own website there is no cookie. A visitor who tries it by hand has one.
     let elsewhere = Visitor::new(&demo, "192.0.2.2");
     for mut who in [a, elsewhere] {
         who.extra = vec![("x-harbor-key".into(), harbor::developer::demo::KEY.into()), ("origin".into(), site.into())];
-        for (method, path) in &asked {
-            let reply = who.send(method, &format!("{path}?club_id={club}"), json!({ "email": "ada@example.com" })).await;
-            assert_eq!(reply.status, 403, "{method} {path}: {}", reply.body);
-            assert!(!reply.headers.contains_key("access-control-allow-origin"), "{method} {path}");
+        for (method, path) in &common::closed(club) {
+            let reply = who.send(method, path, json!({ "email": "ada@example.com" })).await;
+            assert_eq!(reply.status, 404, "{method} {path}: {}", reply.body);
+            let nobodys = who.send(method, "/v1/nothing-here", json!({})).await;
+            assert_eq!((nobodys.status, nobodys.body), (reply.status, reply.body), "{method} {path}");
+            assert!(!["access-control-allow-origin", "allow"].iter().any(|h| reply.headers.contains_key(*h)), "{method} {path}");
         }
         assert_eq!(who.get("/v1/reference").await.status, 200);
     }
     let left: i64 =
         sqlx::query_scalar("SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session)").fetch_one(&of_a.pool).await.unwrap();
     assert_eq!(left, 0);
-    // Past that refusal, the database says no and a code has no way out.
+    // Past the door, the database says no and a code has no way out.
     let one = sqlx::query(
         "INSERT INTO members.app (id, name, key, origins, redirects, scopes, made_by) SELECT gen_random_uuid(), 'x', 'hbp_x', origins, redirects, scopes, made_by FROM members.app",
     );
@@ -1063,6 +1086,16 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
         assert_eq!(count(&of_a, table).await, before[before.len() - 1], "{table}");
     }
 
+    // Nobody runs the invented machines. Those that worked still do hours later, and the one that was quiet stays quiet.
+    let quiet = "SELECT array_agg(name ORDER BY name) FROM access.machine WHERE key_hash IS NOT NULL AND last_seen_at < now() - interval '5 minutes'";
+    sqlx::query("UPDATE access.machine SET last_seen_at = last_seen_at - interval '2 hours'").execute(&of_a.pool).await.unwrap();
+    let some: Uuid = sqlx::query_scalar("SELECT club_id FROM access.machine WHERE key_hash IS NOT NULL LIMIT 1").fetch_one(&of_a.pool).await.unwrap();
+    let all: Vec<String> = sqlx::query_scalar(quiet).fetch_one(&of_a.pool).await.unwrap();
+    assert!(all.len() > 3, "{all:?}");
+    assert_eq!(a.get(&format!("/v1/desk/floor?club_id={some}")).await.status, 200);
+    let still: Vec<String> = sqlx::query_scalar(quiet).fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(still, ["Pool door controller"]);
+
     // The door.
     let (point, club): (Uuid, Uuid) = sqlx::query_as(
         "SELECT p.id, p.club_id FROM access.point p JOIN platform.club c ON c.id = p.club_id WHERE p.kind = 'desk' AND c.name = 'Tidewater Harbour'",
@@ -1081,7 +1114,9 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
     let water: Uuid = sqlx::query_scalar("SELECT id FROM desk.item WHERE name = 'Water, half litre'").fetch_one(&of_a.pool).await.unwrap();
     let lines = json!([{ "item_id": water, "quantity": 2, "unit_minor": 250 }]);
     let sale = json!({ "club_id": club, "point_id": point, "lines": lines, "payments": [{ "method": "cash", "amount_minor": 500 }] });
+    a.extra = vec![("idempotency-key".into(), "two waters".into())];
     let sale = a.send("POST", "/v1/desk/sales", sale).await;
+    a.extra.clear();
     assert_eq!(sale.status, 201, "{}", sale.body);
     let sale = format!("/v1/desk/sales/{}", id(&sale));
     assert_eq!((a.get(&sale).await.status.as_u16(), b.get(&sale).await.status.as_u16()), (200, 404));
@@ -1148,6 +1183,73 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
     end(&main).await;
 }
 
+/// Who was let in and who was refused at a club in the half hour before a moment, and how many entries lie after it.
+async fn just_before(db: &PgPool, club: Uuid, at: DateTime<Utc>) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE let_in AND happened_at BETWEEN $2 - interval '30 minutes' AND $2), count(*) FILTER (WHERE NOT let_in AND happened_at BETWEEN $2 - interval '30 minutes' AND $2),
+           count(*) FILTER (WHERE happened_at > $2) FROM access.entry WHERE club_id = $1",
+    )
+    .bind(club)
+    .bind(at)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_opens_a_copy_finds_people_at_the_desk_at_any_hour(pool: PgPool) {
+    let main = app(pool);
+    let one = Limits { ready: 1, ..limits() };
+    keep(&main, &one, true).await.unwrap();
+    // This copy was made hours ago, and nobody came in since.
+    let name: String = sqlx::query_scalar("SELECT name FROM platform.place WHERE state = 'spare'").fetch_one(&main.pool).await.unwrap();
+    let copy = PgPool::connect_with(main.pool.connect_options().as_ref().clone().database(&name)).await.unwrap();
+    sqlx::query("ALTER TABLE access.entry DISABLE TRIGGER USER").execute(&copy).await.unwrap();
+    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '30 hours'").execute(&copy).await.unwrap();
+    sqlx::query("ALTER TABLE access.entry ENABLE TRIGGER USER").execute(&copy).await.unwrap();
+    let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater Harbour'").fetch_one(&copy).await.unwrap();
+    assert_eq!(just_before(&copy, club, Utc::now()).await, (0, 0, 0));
+
+    let demo = Demo::new(main.clone(), one, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let (came, refused, ahead) = just_before(&copy, club, Utc::now()).await;
+    assert!(came >= 5 && refused >= 1 && ahead == 0, "{came} came in, {refused} did not, {ahead} are ahead of the clock");
+    let floor = a.get(&format!("/v1/desk/floor?club_id={club}")).await;
+    assert_eq!(floor.status, 200, "{}", floor.body);
+    assert!(floor.body["waiting"].as_array().unwrap().iter().any(|w| w["reason"] == "frozen"), "{}", floor.body["waiting"]);
+
+    // Three in the morning at the club, when nobody of the invented day comes.
+    let night: DateTime<Utc> = sqlx::query_scalar("SELECT ((now() AT TIME ZONE 'America/New_York')::date + 2 + time '03:00') AT TIME ZONE 'America/New_York'")
+        .fetch_one(&copy)
+        .await
+        .unwrap();
+    assert_eq!(just_before(&copy, club, night).await, (0, 0, 0));
+    demo_desk::up_to_now(&copy, night).await.unwrap();
+    assert_eq!(just_before(&copy, club, night).await, (5, 1, 0));
+    demo_desk::up_to_now(&copy, night).await.unwrap();
+    assert_eq!(just_before(&copy, club, night).await, (5, 1, 0), "nobody comes twice");
+
+    // Whatever the hour, somebody whose plan really is frozen was refused, also right after the invented day refused another.
+    for minutes in (0..24 * 60).step_by(20) {
+        let at = night + chrono::Duration::minutes(24 * 60 + minutes);
+        demo_desk::up_to_now(&copy, at).await.unwrap();
+        let frozen: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM access.entry e WHERE e.club_id = $1 AND NOT e.let_in AND e.happened_at BETWEEN $2 - interval '30 minutes' AND $2
+               AND (SELECT bool_and(m.state = 'frozen') FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+                 WHERE mp.person_id = e.person_id AND mp.ends_on IS NULL AND m.state IN ('active', 'frozen')))",
+        )
+        .bind(club)
+        .bind(at)
+        .fetch_one(&copy)
+        .await
+        .unwrap();
+        assert!(frozen, "{at}");
+    }
+    copy.close().await;
+    end(&main).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
     ALLOW_PRIVATE.store(true, Ordering::SeqCst);
@@ -1200,8 +1302,14 @@ async fn a_copy_sends_no_mail_and_calls_no_webhook(pool: PgPool) {
         assert!(of_a.files.put(&format!("{kind}/1.json"), vec![]).await.is_err(), "{kind}");
     }
     // Nor when something asks the sender itself.
-    assert!(harbor::routing::send(&of_a).await.is_err());
-    assert!(!folder.join("outgoing").exists());
+    let another = mail().await;
+    harbor::routing::send(&of_a).await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM messages.message WHERE id = $1").bind(another).fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(state, "would_send");
+    let tries: Vec<(String, i32)> =
+        sqlx::query_as("SELECT state, tries FROM platform.webhook_delivery WHERE endpoint_id = $1").bind(hook).fetch_all(&of_a.pool).await.unwrap();
+    assert!(!tries.is_empty() && tries.iter().all(|t| *t == ("waiting".into(), 0)), "{tries:?}");
+    assert!(!folder.join("outgoing").exists() && !folder.join("outbox").exists());
     assert!(tokio::time::timeout(Duration::from_secs(1), listener.accept()).await.is_err(), "somebody called");
 
     // The same two do leave a Harbor that is no copy, so this would notice.

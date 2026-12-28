@@ -11,6 +11,10 @@ Before you press it for the first time, [make a snapshot of the database](backup
 
 Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
+## Prices that were planned before
+
+If a price change was planned before your club began to send messages about prices, Harbor writes to nobody about it by itself. **Messages** says how many of these messages wait for you, and they go only after somebody presses **Send them**.
+
 ## What a club sees after the update that moves payments
 
 - Payments that failed or were disputed before the update are read by the rules that hold now. A card that was reported stolen, an account that was closed and a permission that was taken back are not charged again, and the payer is asked for another way to pay.
@@ -27,6 +31,10 @@ Roles and API keys that could only see members or memberships no longer see bala
 - `provider` of a stored way to pay can be `null`. It has a name only with `billing.read` or `billing.write`.
 - `look` of a payment has short words for the front desk, unless the caller has `billing.write`. They say what happened and whether the member may pay another way now. This goes for a key with only `billing.read` too, so do not compare these words with fixed text.
 - `to_do` of a payment is there only with `billing.write`.
+
+## Months that nobody was billed for
+
+After the update, **Billing runs** also names months that lie between two bills of a member and are on neither. Bill each of them, or decide not to, under **Months not billed**. Nobody is billed for them by the update or by a run.
 
 ## Automatic updates
 
@@ -47,6 +55,14 @@ If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a
 ## Releases that need more permission
 
 The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
+
+## Time zones
+
+Countries change their clocks, sometimes with a few weeks' notice. Harbor carries the rules of every time zone with it, so new ones come with an ordinary update, and **Settings**, **Updates** shows which release of them it goes by. The program and the database use the same ones, whatever your database server knows. If an update is taken back, the newer rules stay.
+
+Until an install is updated, both go on with the rules they have. If your country announces a change, install the newest release before the day it takes effect. Otherwise Harbor is off by the difference from that day on: days begin at the wrong time, and so do bills and classes.
+
+Once an hour Harbor compares the clock of every club in the program and in the database. If they do not agree, the page names them, you get the alarm `zone_rules`, and nothing is billed at those clubs until they do. The front desk and the doors stay open: nobody is refused there because of a day, an hour or a late payment, and the front desk says why. Installing the newest update brings them together again. If there is none, [open an issue](https://github.com/CoderHelm/harbor/issues).
 
 ## Failed updates
 

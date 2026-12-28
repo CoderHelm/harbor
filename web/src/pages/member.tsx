@@ -19,12 +19,12 @@ import { wrongIn } from "./memberships/saving";
 import { RunBy } from "./moving/run-by";
 import { AppointmentForm } from "./schedule/appointment";
 import { MemberBookings, NextBookings } from "./schedule/member";
-import { Needs } from "./settings/entry";
 import { SignedIn } from "./signed-in";
+import { Needs } from "./settings/entry";
 
 type Person = Schemas["Person"];
 /** What the views of a member need beside the right to see members. */
-const needs: Record<string, string[]> = { bookings: ["schedule.read"], payments: ["accounts.read"], history: ["memberships.read"], visits: ["desk.use"], documents: ["documents.read"], merge: ["people.write"] };
+const needs: Record<string, string[]> = { bookings: ["schedule.read"], payments: ["accounts.read"], visits: ["desk.use"], documents: ["documents.read"], history: ["memberships.read"], merge: ["people.write"] };
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 
 export function Member() {
@@ -66,7 +66,7 @@ export function Member() {
   if (view === "merge") return <Merge person={p.id} name={name} />;
   return (
     <Page title={name} initials={name} standing={standing} actions={<>{more.length > 0 && <Menu label={`More for ${name}`} look="button plain icon-only dots" words={<Icon name="more" size={18} />} items={more} />}{(owing || joins) && book(false)}{owing ? <>{join(false)}<TakeOwed main person={id} account={owing.id} /></> : next}</>}>
-      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(may(session, needs.visits!) ? [{ to: `/members/${id}/visits`, name: "Visits" }] : []), ...(sees && calendar ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(reads ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(may(session, needs.documents!) ? [{ to: `/members/${id}/documents`, name: "Documents" }] : []), { to: `/members/${id}/messages`, name: "Messages" }, ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
+      <Views label="Member" items={[{ to: `/members/${id}`, name: "Overview", on: !view || view === "household" }, ...(may(session, ["desk.use"]) ? [{ to: `/members/${id}/visits`, name: "Visits" }] : []), ...(sees && calendar ? [{ to: `/members/${id}/bookings`, name: "Bookings" }] : []), ...(reads ? [{ to: `/members/${id}/payments`, name: "Payments" }] : []), ...(may(session, ["documents.read"]) ? [{ to: `/members/${id}/documents`, name: "Documents" }] : []), { to: `/members/${id}/messages`, name: "Messages" }, ...(sees ? [{ to: `/members/${id}/history`, name: "History" }] : [])]} />
       {!view && may(session, ["imports.run"]) && <RunBy person={id} club={p.home_club_id} />}
       {view === "history" ? <History person={id} /> : view === "household" ? <Household person={p.id} name={name} /> : view === "bookings" ? <MemberBookings person={p} /> : view === "payments" ? <MemberPayments person={p.id} /> : view === "visits" ? <MemberVisits person={p} /> : view === "documents" ? <MemberPapers person={p} /> : view === "messages" ? <MemberMessages person={p} /> : view ? <Empty title="There is nothing at this address" /> : (
         <Columns aside={<Beside person={p} onEdit={writes ? () => setDoing("edit") : undefined} />}>

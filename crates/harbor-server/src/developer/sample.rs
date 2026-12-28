@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{Datelike, Days, Duration, Months, NaiveDate, NaiveTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use harbor_core::zone::Zone;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
@@ -72,7 +72,7 @@ fn runs(day: NaiveDate, slot: usize) -> bool {
 
 struct Where {
     id: Uuid,
-    zone: Tz,
+    zone: Zone,
     zone_name: String,
 }
 
@@ -163,7 +163,7 @@ async fn plan(db: &mut PgConnection, id: Uuid) -> Result<Terms> {
 }
 
 async fn today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
-    Ok(sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1").bind(club).fetch_one(db).await?)
+    Ok(sqlx::query_scalar("SELECT platform.today($1)").bind(club).fetch_one(db).await?)
 }
 
 fn day(d: NaiveDate) -> String {

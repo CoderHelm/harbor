@@ -20,7 +20,7 @@ Switch the club to Harbor with one press. You can [go back](going-back.md) until
 
 ![Before the switch: which readiness checks are still open, and what Harbor saw for each](../images/move-switch-light.webp)
 
-What opens your doors today has to go on working, because Harbor does not open them. [Find that out](questions.md#doors) before you choose a date.
+From here on your staff [let people in at the front desk](../desk/let-somebody-in.md) in Harbor. A door that opens by itself is a question of its own. [Settle it](questions.md#doors) before you choose a date.
 
 ## Stop the old billing, then let Harbor charge
 
@@ -30,7 +30,7 @@ Harbor charges nobody until your current system has stopped and one more export 
 2. In your current system, stop the billing of each. Take out planned runs, retries and payment links too. Do not end their memberships there, because Harbor would read that as the end of the membership.
 3. Press **Confirm billing has stopped**, then **I have checked, they are off**.
 4. Make one more complete export **after that**, and send it. It has whatever changed there until the end: a price, a freeze, somebody who left.
-5. Settle what the page still lists, then press **Start charging in Harbor**. If your files do not say when they were made, Harbor asks you for the day and the time.
+5. Settle what the page still lists, then press **Start charging in Harbor**. If your files do not say when they were made, Harbor asks you for the day and the time. Here you also choose whether Harbor bills the club by itself after the first run.
 
 ![The payers to take off the old billing, and what each of them pays for](../images/move-off-light.webp)
 
@@ -70,7 +70,7 @@ On the first evening, decide together whether to stay or to go back. Going back 
 | One balance did not come in. | Import it again corrected, or open the last import and [decide about it](04-trial.md#a-balance-that-did-not-come-in). Skipping a check does not pass this over. |
 | Harbor and the files do not agree. | Stop, and find out why. You can switch tomorrow. |
 | 3 things about their payments are still to be looked at. | Press **See them**, and [settle each](payments.md#proving-it). |
-| It stands still. | Harbor begins it again by itself, twice, within ten minutes each, or within an hour on a server that many teams share. Until it is done your current system goes on. If Harbor gives up, the start page and the switch say why. Press **Go on**. |
+| It stands still. | Harbor begins it again by itself, twice, within ten minutes each, or within an hour on a server that many teams share. Until it is done your current system goes on. Harbor asks everything again that it asked when you pressed **Switch**, and stops if something is open by then. If Harbor gives up, the start page and the switch say why. Press **Go on**. |
 | There are 212 payers on the list now, not 210. | A payer was added. Open the list again, and go through what is new. |
 | This list is from Monday, before billing stopped there. | The last export is older than your **Confirm billing has stopped**. Make a new one, and send it. |
 

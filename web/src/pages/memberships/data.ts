@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import api, { ask, onceFor, type Schemas, sure } from "../../api";
 import { date, every, money } from "../../format";
-import { toast } from "../../ui";
 
 export type Held = Schemas["HeldMembership"];
 export type Entry = Schemas["MembershipEntry"];
@@ -27,7 +26,7 @@ export const seen = (id: string, version: number) => ({ path: { id }, header: { 
 /** Everything that shows people or memberships is read again. */
 export function useFresh() {
   const client = useQueryClient();
-  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "plans-for-sale"]) void client.invalidateQueries({ queryKey: [key] }); };
+  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "list", "plans-for-sale"]) void client.invalidateQueries({ queryKey: [key] }); };
 }
 
 export function useUndo() {
@@ -38,18 +37,12 @@ export function useUndo() {
   };
 }
 
-/** Takes back a planned change from a list, and says so. */
-export function useTakeBack() {
-  const undo = useUndo();
-  return async (e: Entry) => {
-    try {
-      await undo({ id: e.id, version: e.version! });
-      toast(`${e.title} on ${date(e.on)} will not happen.`);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "That could not be undone.");
-    }
-  };
-}
+/** What a change is called, everywhere it is said that it happens. */
+export const changeNames: Record<string, string> = {
+  freeze: "Freeze", unfreeze: "End of freeze", free_days: "Free days", change_plan: "Plan change", price: "Price change", transfer_club: "Club move", cancel: "Leaving", buy_out: "Leaving early", extend: "New last day",
+  transfer_person: "New holder", change_payer: "New payer", add_person: "Person joins", remove_person: "Person leaves", add_addon: "Extra starts", end_addon: "Extra ends", start_share: "Company pays", end_share: "Company stops paying",
+};
+export const nameOf = (e: { kind: string; title: string }) => changeNames[e.kind] ?? e.title;
 
 /** What was typed last, once it has been still for a moment. */
 export function useSettled<T>(value: T, wait = 250): T {

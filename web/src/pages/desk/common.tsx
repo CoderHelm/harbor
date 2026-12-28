@@ -1,9 +1,10 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import api, { ask, Failure, type Key } from "../../api";
 import { useClub } from "../../club";
 import { moment, momentIn } from "../../format";
 import { useKept } from "../../kept";
+import { useScope } from "../../scope";
 import { Button, Dialog, lettersOf } from "../../ui";
 
 /** A change with one key for one intention, so a press that is repeated does nothing twice. `fresh` names what has to be read again. */
@@ -17,12 +18,14 @@ export function useChange<I, O>(send: (input: I, key: Key) => Promise<O>, { fres
   return { go, busy: change.isPending, error: change.error, wrong, clear: change.reset };
 }
 
-/** Things that belong to one club need one, also when somebody looks at all of them. */
+/** Things that belong to one club need one, also when someone looks at all of them. */
 export function useOneClub() {
   const { clubs, club, choose } = useClub();
   return { clubs, club: club ?? (clubs.length === 1 ? clubs[0] : undefined), choose };
 }
 
+/** Which desk something is done at, also while the list of them is on its way. */
+export type Here = () => Promise<string | undefined>;
 export const pointsOf = (club?: string) => queryOptions({ queryKey: ["points", club], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
 export const usePoints = (club?: string) => useQuery({ ...pointsOf(club), enabled: Boolean(club) });
 
@@ -40,12 +43,26 @@ export const clockThere = (text: string, zone?: string) => inZone(zone, { timeSt
 /** A time of today is a time, and any other has its day. */
 export const when = (text: string, zone?: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere(text, zone) : zone ? momentIn(text, zone) : moment(text));
 
-/** A question before something that cannot be taken back. */
-export function Sure({ title, children, does, busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; busy?: boolean; onDo: () => void; onClose: () => void }) {
-  return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;
+const zoneOf = (text: string, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(text)).find((p) => p.type === "timeZoneName")?.value.replace(/^GMT\+0$/, "GMT") ?? "";
+/** Each club has its own clock. With clubs of more than one time zone in sight, a time says which one it is of. */
+export function useWhen() {
+  const { clubs } = useScope();
+  const several = useMemo(() => { const now = new Date().toISOString(); return new Set([...new Set(clubs.map((c) => c.time_zone))].map((z) => zoneOf(now, z))).size > 1; }, [clubs]);
+  return useCallback((text: string, zone: string) => (several ? `${when(text, zone)} ${zoneOf(text, zone)}` : when(text, zone)), [several]);
+}
+type When = ReturnType<typeof useWhen>;
+/** Columns that show a time, made again only when it is said another way. */
+export function useTimed<T>(columns: (at: When) => T): T {
+  const at = useWhen();
+  return useMemo(() => columns(at), [columns, at]);
 }
 
-const words: Record<string, string> = { "membership.joined": "A membership starts", "membership.state_changed": "A membership changes state", "membership.state_changed:frozen": "A membership is frozen", "membership.state_changed:ended": "A membership ends", "person.created": "Somebody is added", "person.updated": "Somebody's record changes", "booking.made": "A place is booked", "booking.cancelled": "A booking is cancelled", "sale.made": "Something is sold at a desk", "sale.returned": "Something is returned at a desk", "payment.taken": "Money is taken at a desk", "entry.let_in": "Somebody comes in", "entry.refused": "Somebody is not let in" };
+/** A question before something that cannot be taken back. */
+export function Sure({ title, children, does, keep = "Cancel", busy, onDo, onClose }: { title: string; children: React.ReactNode; does: string; /** The other button, where what is done is a cancelling itself. */ keep?: string; busy?: boolean; onDo: () => void; onClose: () => void }) {
+  return <Dialog title={title} onClose={onClose}>{children}<footer><Button onClick={onClose}>{keep}</Button><Button kind="main" busy={busy} onClick={onDo}>{does}</Button></footer></Dialog>;
+}
+
+const words: Record<string, string> = { "membership.joined": "A membership starts", "membership.state_changed": "A membership changes status", "membership.state_changed:frozen": "A membership is frozen", "membership.state_changed:ended": "A membership ends", "person.created": "A person is added", "person.updated": "A person's details change", "booking.made": "A class is booked", "booking.cancelled": "A booking is cancelled", "sale.made": "A sale is made at the desk", "sale.returned": "Items are returned at the desk", "payment.taken": "A payment is taken at the desk", "entry.let_in": "Someone checks in", "entry.refused": "Someone is not let in" };
 /** One without words of its own reads as Letter: filed. */
 export function eventWords(type: string) {
   const [thing = "", what = ""] = type.split(".");

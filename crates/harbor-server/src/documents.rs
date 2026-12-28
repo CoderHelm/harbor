@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use axum::Json;
 use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -20,11 +21,13 @@ use crate::access::{AtClub, Club, need_for};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version, looked, refused};
-use crate::demo_desk;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::keeping::{self, Signer};
+use crate::memberships::{Priced, prices_of};
 use crate::pdf;
 use crate::people;
+use crate::texts::{self, PaperReview};
+use crate::{demo, demo_desk};
 
 /// Something a form asks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -51,16 +54,25 @@ pub struct TemplateRow {
     pub kind: String,
     /// The number of the published version. Empty when it never was.
     pub live: Option<i32>,
+    /// When that was published.
     pub live_since: Option<DateTime<Utc>>,
+    /// The first day it counted, when it was published for a day.
+    pub live_on: Option<NaiveDate>,
+    /// The number of a published version whose day is still to come, and that day.
+    pub next: Option<i32>,
+    pub next_on: Option<NaiveDate>,
     /// Whether there are changes that are not published.
     pub draft: bool,
     pub signed_count: i64,
 }
-const TEMPLATES: &str = "SELECT t.id, t.name, t.kind, v.number AS live, v.published_at AS live_since,
+const TEMPLATES: &str =
+    "SELECT t.id, t.name, t.kind, v.number AS live, v.published_at AS live_since, v.starts_on AS live_on, n.number AS next, n.starts_on AS next_on,
     EXISTS (SELECT 1 FROM documents.template_version WHERE template_id = t.id AND published_at IS NULL) AS draft,
     (SELECT count(*) FROM documents.document d WHERE d.template_id = t.id AND ($2::uuid[] IS NULL OR d.club_id = ANY($2))) AS signed_count
   FROM documents.template t
-  LEFT JOIN LATERAL (SELECT number, published_at FROM documents.template_version WHERE template_id = t.id AND published_at IS NOT NULL ORDER BY number DESC LIMIT 1) v ON true";
+  LEFT JOIN documents.template_version v ON v.id = documents.live_version(t.id, platform.last_today())
+  LEFT JOIN LATERAL (SELECT number, starts_on FROM documents.template_version WHERE template_id = t.id AND starts_on > platform.last_today()
+    AND id NOT IN (SELECT version_id FROM documents.text_called_off) ORDER BY starts_on, number DESC LIMIT 1) n ON true";
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -93,9 +105,17 @@ pub struct Version {
     /// Empty for a draft. A published version never changes.
     pub published_at: Option<DateTime<Utc>>,
     pub published_by: Option<String>,
+    /// The first day it counts, by the clock of each club. Empty is the moment it was published.
+    pub starts_on: Option<NaiveDate>,
+    /// `draft`, `waits` for its day, `live`, `earlier` or `called_off`.
+    pub state: String,
     pub version: i32,
 }
-const VERSION: &str = "SELECT id, number, title, body, questions, published_at, published_by->>'name' AS published_by, version FROM documents.template_version";
+const VERSION: &str = "SELECT v.id, v.number, v.title, v.body, v.questions, v.published_at, v.published_by->>'name' AS published_by, v.starts_on, v.version,
+    CASE WHEN v.published_at IS NULL THEN 'draft' WHEN EXISTS (SELECT 1 FROM documents.text_called_off WHERE version_id = v.id) THEN 'called_off'
+      WHEN v.starts_on > platform.last_today() THEN 'waits'
+      WHEN v.id IN (documents.live_version(v.template_id, platform.today(NULL)), documents.live_version(v.template_id, platform.last_today())) THEN 'live' ELSE 'earlier' END AS state
+  FROM documents.template_version v";
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct Template {
@@ -104,14 +124,19 @@ pub struct Template {
     pub kind: String,
     /// Newest first.
     pub versions: Vec<Version>,
+    /// How far the draft is with a second person. Empty without a draft.
+    pub review: Option<PaperReview>,
+    /// A second person has to approve it before it is published.
+    pub second_person: bool,
 }
 
-async fn read_template(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Template> {
+pub(crate) async fn read_template(db: &mut PgConnection, id: Uuid, lock: bool) -> Result<Template> {
     let sql = format!("SELECT name, kind FROM documents.template WHERE id = $1 AND retired_at IS NULL {}", if lock { "FOR UPDATE" } else { "" });
     let head: Option<(String, String)> = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_optional(&mut *db).await?;
     let (name, kind) = head.ok_or_else(|| Error::not_found("template"))?;
-    let versions = sqlx::query_as(crate::db::fixed(format!("{VERSION} WHERE template_id = $1 ORDER BY number DESC"))).bind(id).fetch_all(db).await?;
-    Ok(Template { id, name, kind, versions })
+    let versions = sqlx::query_as(crate::db::fixed(format!("{VERSION} WHERE v.template_id = $1 ORDER BY v.number DESC"))).bind(id).fetch_all(&mut *db).await?;
+    let review = texts::review_of(&mut *db, id).await?;
+    Ok(Template { id, name, kind, versions, review, second_person: texts::rule(db).await?.second_person })
 }
 
 /// A template with every version it had.
@@ -126,7 +151,7 @@ pub async fn template(State(app): State<App>, caller: Caller, Path(id): Path<Uui
 pub struct Text {
     /// The heading of a paper, or the subject of a message.
     pub title: String,
-    /// Paragraphs with an empty line between. `# ` starts a heading and `- ` a list line. `{{first_name}}` and the like are filled in.
+    /// Paragraphs with an empty line between. `# ` starts a heading, `- ` a list line, and `**two stars**` around words make them bold. `{{first_name}}` and the like are filled in.
     pub body: String,
     #[serde(default)]
     pub questions: Vec<Question>,
@@ -163,7 +188,7 @@ pub fn fill(text: &str, values: &HashMap<&str, String>) -> String {
     for part in parts {
         match part.split_once("}}") {
             Some((word, rest)) => {
-                let value = values.get(word.trim()).map(|v| v.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|v| !v.is_empty());
+                let value = values.get(word.trim()).map(|v| v.replace("**", "*").split_whitespace().collect::<Vec<_>>().join(" ")).filter(|v| !v.is_empty());
                 out.push_str(value.as_deref().unwrap_or("not recorded"));
                 out.push_str(rest);
             }
@@ -196,7 +221,7 @@ fn check(kind: &str, text: &Text) -> Result<()> {
             return Err(Error::invalid("questions", "Each question needs its own key of small letters, digits and _."));
         }
         if q.label.trim().is_empty() {
-            return Err(Error::invalid("questions", "A question has no words."));
+            return Err(Error::invalid("questions", "Write each question."));
         }
         if !["yes_no", "text", "choice", "date", "number"].contains(&q.kind.as_str()) {
             return Err(Error::invalid("questions", "A question is yes_no, text, choice, date or number."));
@@ -220,8 +245,9 @@ pub struct NewTemplate {
 /// Start a template. It is a draft until it is published.
 #[utoipa::path(post, path = "/v1/document-templates", operation_id = "addDocumentTemplate", tag = "Documents", request_body = NewTemplate,
     responses((status = 201, body = Template), (status = 422, body = Problem)))]
-pub async fn add_template(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTemplate>) -> Result<Answer> {
+pub async fn add_template(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewTemplate>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     if body.name.trim().is_empty() {
         return Err(Error::invalid("name", "Give it a name staff will know."));
     }
@@ -238,22 +264,23 @@ pub async fn add_template(State(app): State<App>, caller: Caller, headers: Heade
         .bind(&body.kind)
         .execute(&mut **tx)
         .await?;
-    insert_draft(tx, id, 1, &body.text).await?;
-    let made = read_template(tx, id, false).await?;
     let actor = caller.actor();
+    insert_draft(tx, id, 1, &body.text, &actor).await?;
+    let made = read_template(tx, id, false).await?;
     audit(tx, &actor, "template.added", ("template", id), None, None, Some(json!({ "name": made.name }))).await?;
     event(tx, &actor, "template.added", ("template", id), 1, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
-async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: &Text) -> Result<()> {
-    sqlx::query("INSERT INTO documents.template_version (id, template_id, number, title, body, questions) VALUES ($1, $2, $3, $4, $5, $6)")
+async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: &Text, actor: &Value) -> Result<()> {
+    sqlx::query("INSERT INTO documents.template_version (id, template_id, number, title, body, questions, writers) VALUES ($1, $2, $3, $4, $5, $6, jsonb_build_array($7::jsonb))")
         .bind(Uuid::now_v7())
         .bind(template)
         .bind(number)
         .bind(text.title.trim())
         .bind(text.body.trim())
         .bind(sqlx::types::Json(&text.questions))
+        .bind(texts::writer(actor))
         .execute(tx)
         .await?;
     Ok(())
@@ -262,33 +289,40 @@ async fn insert_draft(tx: &mut PgConnection, template: Uuid, number: i32, text: 
 /// Save the draft of a template. Send `If-Match` with the draft's version, or 0 for the first draft.
 #[utoipa::path(put, path = "/v1/document-templates/{id}/draft", operation_id = "saveDraft", tag = "Documents", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     request_body = Text, responses((status = 200, body = Template), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Text>) -> Result<Answer> {
+pub async fn save_draft(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Text>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/document-templates/{id}/draft {expected}"));
     let tx = &mut change.tx;
     let now = read_template(tx, id, true).await?;
     check(&now.kind, &body)?;
     let newest = now.versions.first();
+    let actor = caller.actor();
     let version = match newest.filter(|v| v.published_at.is_none()) {
         Some(draft) if draft.version == expected => {
-            sqlx::query("UPDATE documents.template_version SET title = $2, body = $3, questions = $4, version = version + 1 WHERE id = $1")
-                .bind(draft.id)
-                .bind(body.title.trim())
-                .bind(body.body.trim())
-                .bind(sqlx::types::Json(&body.questions))
-                .execute(&mut **tx)
-                .await?;
+            sqlx::query(
+                // What a second person was asked to read is what they read, so other words are asked for again.
+                "UPDATE documents.template_version SET title = $2, body = $3, questions = $4, version = version + 1,
+                   asked = CASE WHEN title = $2 AND body = $3 AND questions = $4 THEN asked END,
+                   writers = CASE WHEN writers @> jsonb_build_array($5::jsonb) THEN writers ELSE writers || jsonb_build_array($5::jsonb) END WHERE id = $1",
+            )
+            .bind(draft.id)
+            .bind(body.title.trim())
+            .bind(body.body.trim())
+            .bind(sqlx::types::Json(&body.questions))
+            .bind(texts::writer(&actor))
+            .execute(&mut **tx)
+            .await?;
             expected + 1
         }
         None if expected == 0 => {
-            insert_draft(tx, id, newest.map_or(1, |v| v.number + 1), &body).await?;
+            insert_draft(tx, id, newest.map_or(1, |v| v.number + 1), &body, &actor).await?;
             1
         }
         _ => return Err(Error::stale()),
     };
     let after = read_template(tx, id, false).await?;
-    let actor = caller.actor();
     audit(tx, &actor, "template.draft_saved", ("template", id), None, None, Some(json!({ "name": after.name }))).await?;
     event(tx, &actor, "template.draft_saved", ("template", id), version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, version, &after)?).await
@@ -304,6 +338,7 @@ pub struct PublishEffect {
 #[utoipa::path(get, path = "/v1/document-templates/{id}/publish", operation_id = "previewPublish", tag = "Documents", params(("id" = Uuid, Path)), responses((status = 200, body = PublishEffect)))]
 pub async fn publish_effect(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<PublishEffect>> {
     caller.need("documents.read")?;
+    read_template(&mut *app.pool.acquire().await?, id, false).await?;
     let sign_again = sqlx::query_scalar(
         "SELECT count(DISTINCT d.person_id) FROM documents.document d JOIN documents.template_version v ON v.id = d.template_version_id
          JOIN people.person p ON p.id = d.person_id AND p.status = 'active'
@@ -313,31 +348,6 @@ pub async fn publish_effect(State(app): State<App>, caller: Caller, Path(id): Pa
     .fetch_one(&app.pool)
     .await?;
     Ok(Json(PublishEffect { sign_again }))
-}
-
-/// Publish the draft. From then on it is fixed, and everybody new signs this text.
-#[utoipa::path(post, path = "/v1/document-templates/{id}/publish", operation_id = "publishTemplate", tag = "Documents",
-    params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Template), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn publish(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("documents.write")?;
-    let expected = expected_version(&headers)?;
-    let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/document-templates/{id}/publish {expected}"));
-    let tx = &mut change.tx;
-    let before = read_template(tx, id, true).await?;
-    let draft = before.versions.first().filter(|v| v.published_at.is_none()).ok_or_else(|| Error::conflict("There is no draft to publish."))?;
-    if draft.version != expected {
-        return Err(Error::stale());
-    }
-    let actor = caller.actor();
-    sqlx::query("UPDATE documents.template_version SET published_at = now(), published_by = $2 WHERE id = $1")
-        .bind(draft.id)
-        .bind(&actor)
-        .execute(&mut **tx)
-        .await?;
-    let after = read_template(tx, id, false).await?;
-    audit(tx, &actor, "template.published", ("template", id), None, None, Some(json!({ "name": after.name, "number": draft.number }))).await?;
-    event(tx, &actor, "template.published", ("template", id), draft.number, json!({ "version_id": draft.id })).await?;
-    change.finish(&app, Answer::new(StatusCode::OK, expected, &after)?).await
 }
 
 /// Stop using a template. What was signed stays, and nothing may still ask for it.
@@ -356,7 +366,7 @@ pub async fn retire_template(State(app): State<App>, caller: Caller, Path(id): P
     .fetch_one(&mut **tx)
     .await?;
     if used.0 {
-        return Err(Error::conflict("Something still uses it: a paper to sign or a letter. End that first."));
+        return Err(Error::conflict("A signature or a letter still uses it. Stop that first."));
     }
     sqlx::query("UPDATE documents.template SET retired_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     let actor = caller.actor();
@@ -419,13 +429,15 @@ fn own() -> String {
 /// Ask for a paper to be signed.
 #[utoipa::path(post, path = "/v1/document-requirements", operation_id = "addRequirement", tag = "Documents", request_body = NewRequirement,
     responses((status = 201, body = Requirement), (status = 422, body = Problem)))]
-pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewRequirement>) -> Result<Answer> {
+pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRequirement>) -> Result<Answer> {
+    caller.need_any(&["documents.write"])?;
+    let Json(body) = body?;
     need_for(&caller, "documents.write", body.club_id)?;
     if !["self", "payer"].contains(&body.signer.as_str()) {
         return Err(Error::invalid("signer", "Use self or payer."));
     }
     if body.age_from.is_some_and(|a| a < 0) || matches!((body.age_from, body.age_to), (Some(a), Some(b)) if b < a) {
-        return Err(Error::invalid("age_to", "The ages are the wrong way round."));
+        return Err(Error::invalid("age_to", "The first age has to be lower than the second."));
     }
     if body.renew_months.is_some_and(|m| m <= 0) {
         return Err(Error::invalid("renew_months", "Use at least one month, or leave it empty."));
@@ -440,7 +452,7 @@ pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: He
     if !matches!(template.kind.as_str(), "waiver" | "contract" | "form") {
         return Err(Error::invalid("template_id", "This is not something people sign."));
     }
-    if template.versions.iter().all(|v| v.published_at.is_none()) {
+    if !template.versions.iter().any(Version::counts) {
         return Err(Error::invalid("template_id", "Publish it first."));
     }
     let id = Uuid::now_v7();
@@ -515,15 +527,15 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
            r.stops_entry AND NOT EXISTS (SELECT 1 FROM documents.club_rule c WHERE c.club_id = $2 AND c.lets_in_until >= $3) AS stops_entry, coalesce(last.day, lost.day) AS last_signed_on,
            CASE WHEN last.day IS NULL THEN coalesce(lost.why, 'never') WHEN last.day + make_interval(months => r.renew_months) <= $3 THEN 'ran_out' ELSE 'new_text' END AS why
          FROM documents.requirement r JOIN documents.template t ON t.id = r.template_id
-         JOIN LATERAL (SELECT id, title FROM documents.template_version WHERE template_id = t.id AND published_at IS NOT NULL ORDER BY number DESC LIMIT 1) v ON true
-         JOIN people.person p ON p.id = ANY($1)
-         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, d.template_version_id FROM documents.document d
+         JOIN documents.template_version v ON v.id = documents.live_version(t.id, $3)
+         JOIN people.person p ON p.id = ANY($1) JOIN platform.club z ON z.id = $2
+         LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, d.template_version_id FROM documents.document d
            WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL AND NOT (d.signed_as = 'guardian' AND coalesce(people.of_age(p.birth_date), false))
              AND NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) ORDER BY d.created_at DESC LIMIT 1) last ON true
-         LEFT JOIN LATERAL (SELECT (d.created_at AT TIME ZONE $4)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
+         LEFT JOIN LATERAL (SELECT platform.local(d.created_at, z.zone_moments, z.zone_offsets)::date AS day, CASE WHEN w.document_id IS NOT NULL THEN 'taken_back' ELSE 'grown_up' END AS why
            FROM documents.document d LEFT JOIN documents.withdrawal w ON w.document_id = d.id WHERE d.person_id = p.id AND d.template_id = t.id AND d.signed_name IS NOT NULL
            ORDER BY d.created_at DESC LIMIT 1) lost ON true
-         WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND (r.activity IS NULL OR lower(r.activity) = lower($5))
+         WHERE r.ended_at IS NULL AND (r.club_id IS NULL OR r.club_id = $2) AND (r.activity IS NULL OR lower(r.activity) = lower($4))
            AND (r.age_from IS NULL OR p.birth_date <= $3::date - make_interval(years => r.age_from))
            AND (r.age_to IS NULL OR p.birth_date > $3::date - make_interval(years => r.age_to + 1))
            AND (r.plan_id IS NULL OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
@@ -534,7 +546,6 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
     .bind(people)
     .bind(club.id)
     .bind(today)
-    .bind(&club.time_zone)
     .bind(activity)
     .fetch_all(db)
     .await?;
@@ -547,6 +558,18 @@ pub async fn needed(db: &mut PgConnection, club: &Club, people: &[Uuid], activit
         }
     }
     Ok(out)
+}
+
+/// What these people have signed and has to be signed again on `day` or before it, and not yet today.
+pub(crate) async fn running_out(db: &mut PgConnection, club: &Club, people: &[Uuid], today: NaiveDate, day: NaiveDate) -> Result<HashMap<Uuid, Vec<Needed>>> {
+    let now = needed(&mut *db, club, people, None, today).await?;
+    let mut then = needed(db, club, people, None, day).await?;
+    then.retain(|person, papers| {
+        let already = now.get(person);
+        papers.retain(|p| p.why == "ran_out" && !already.is_some_and(|a| a.iter().any(|n| n.requirement_id == p.requirement_id)));
+        !papers.is_empty()
+    });
+    Ok(then)
 }
 
 #[derive(Serialize, ToSchema)]
@@ -598,7 +621,10 @@ pub struct DocumentRow {
     pub kind: String,
     pub title: String,
     pub club: Option<String>,
+    /// The name as it was typed or drawn.
     pub signed_name: Option<String>,
+    /// Whoever the link was made for, by the name on record.
+    pub signer: Option<String>,
     /// `self`, `guardian` or `payer`.
     pub signed_as: Option<String>,
     /// `email` when Harbor sent the link, `by_hand` when staff passed it on, `desk` on a screen at the desk, `before`
@@ -608,8 +634,10 @@ pub struct DocumentRow {
     pub proven_by: Option<String>,
     /// A paper from before: the name of the system it was signed in.
     pub signed_in: Option<String>,
-    /// Who wrote a paper from before down.
+    /// Who wrote a paper from before down, or the name of the key that brought it in.
     pub recorded_by: Option<String>,
+    /// `staff` or `key`.
+    pub recorded_through: Option<String>,
     /// Taken back or found wrong: it does not count from then on.
     pub taken_back_at: Option<DateTime<Utc>>,
     pub taken_back_why: Option<String>,
@@ -624,10 +652,10 @@ pub struct DocumentRow {
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, d.recorded_by->>'kind' AS recorded_through, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
   FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id
-  LEFT JOIN documents.withdrawal w ON w.document_id = d.id";
+  LEFT JOIN documents.withdrawal w ON w.document_id = d.id LEFT JOIN people.person s ON s.id = d.signer_person_id";
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Attachment {
@@ -754,7 +782,9 @@ pub(crate) async fn locked_file(app: &App, id: Uuid) -> Result<(String, Vec<u8>)
 /// A file as it was stored. The invented papers a demo starts with are written again, since each copy keeps only its own.
 pub(crate) async fn stored(app: &App, id: Uuid, key: &str) -> Result<Option<Vec<u8>>> {
     match app.files.get(key).await? {
-        None if app.place.is_some() => Ok(demo_desk::paper(&mut *app.pool.acquire().await?, id).await?),
+        None if app.place.is_some() || (app.team.is_some() && demo::was_filled(&app.pool).await?) => {
+            Ok(demo_desk::paper(&mut *app.pool.acquire().await?, id).await?)
+        }
         found => Ok(found),
     }
 }
@@ -764,7 +794,7 @@ async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
     let bytes = stored(app, id, key).await?.ok_or_else(|| Error::not_found("file"))?;
     if hex::encode(Sha256::digest(&bytes)) != print {
         tracing::error!(file = %id, "a file does not match its fingerprint");
-        return Err(Error::conflict("This file is not the one that was filed. Tell whoever looks after Harbor before anyone relies on it."));
+        return Err(Error::conflict("This file is not the one that was filed. Tell the person who manages Harbor before anyone relies on it."));
     }
     Ok(bytes)
 }
@@ -899,17 +929,20 @@ pub struct FileName {
     pub private: bool,
 }
 
+type AskedName = std::result::Result<Query<FileName>, QueryRejection>;
+
 /// Keep a file on a person: a PDF, JPEG or PNG of up to 4 MB. The body is the file itself.
 #[utoipa::path(post, path = "/v1/people/{id}/attachments", operation_id = "addAttachment", tag = "Documents", params(("id" = Uuid, Path), FileName),
     request_body(content = Vec<u8>, content_type = "application/octet-stream"), responses((status = 201, body = Attachment), (status = 422, body = Problem)))]
-pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<FileName>, bytes: Bytes) -> Result<Answer> {
+pub async fn attach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, q: AskedName, bytes: Bytes) -> Result<Answer> {
     let clubs = caller.clubs("documents.write")?;
+    let Query(q) = q.map_err(|e| Error::invalid("name", e.body_text()))?;
     app.may_keep_files()?;
     let name = q.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "The file needs a name."));
     }
-    let kind = kind_of(&bytes, FILES).ok_or_else(|| Error::invalid("file", "Keep a PDF, a JPEG or a PNG here."))?;
+    let kind = kind_of(&bytes, FILES).ok_or_else(|| Error::invalid("file", "Add a PDF, a JPEG or a PNG."))?;
     if bytes.len() > 4_000_000 {
         return Err(Error::invalid("file", "This file is larger than 4 MB."));
     }
@@ -979,9 +1012,10 @@ pub struct TakeOff {
 /// Take an attached file off a person. The audit log keeps who did it.
 #[utoipa::path(post, path = "/v1/attachments/{id}/remove", operation_id = "removeAttachment", tag = "Documents", params(("id" = Uuid, Path)), request_body = TakeOff,
     responses((status = 204), (status = 404, body = Problem)))]
-pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TakeOff>) -> Result<Answer> {
+pub async fn detach(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TakeOff>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
-    let why = keeping::words("why", &body.why, "Say why it is taken off.")?;
+    let Json(body) = body?;
+    let why = keeping::words("why", &body.why, "Give a reason for removing it.")?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/attachments/{id}/remove"));
     let tx = &mut change.tx;
     let actor = caller.actor();
@@ -1043,29 +1077,31 @@ pub async fn values(
     }
     #[derive(FromRow)]
     struct Plan {
+        id: Uuid,
         plan: String,
         starts_on: NaiveDate,
         ends_on: Option<NaiveDate>,
         commitment_ends_on: Option<NaiveDate>,
-        amount: i64,
-        currency: String,
         frozen_from: Option<NaiveDate>,
         frozen_until: Option<NaiveDate>,
     }
     let plan: Option<Plan> = sqlx::query_as(
-        "SELECT pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, a.currency::text AS currency, f.starts_on AS frozen_from, f.ends_on AS frozen_until,
-           coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= platform.today(m.club_id))), 0)::bigint AS amount
-         FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN billing.account a ON a.id = m.account_id
+        "SELECT m.id, pl.name AS plan, m.starts_on, m.ends_on, m.commitment_ends_on, f.starts_on AS frozen_from, f.ends_on AS frozen_until
+         FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id
          LEFT JOIN LATERAL (SELECT starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = m.id ORDER BY starts_on DESC LIMIT 1) f ON true
          WHERE m.id = $2 OR ($2 IS NULL AND m.id IN (SELECT membership_id FROM memberships.membership_person WHERE person_id = $1))
          ORDER BY array_position(ARRAY['active', 'frozen', 'pending', 'ended'], m.state), m.starts_on DESC LIMIT 1",
     )
     .bind(person)
     .bind(membership)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?;
     if let Some(p) = plan {
-        out.insert("price", format!("{} {}", harbor_core::money::format(p.amount, &p.currency), p.currency));
+        let price =
+            price_in_words(&Box::pin(prices_of(db, p.id)).await?, |minor, currency| format!("{} {currency}", harbor_core::money::format(minor, currency)));
+        if let Some(price) = price {
+            out.insert("price", price);
+        }
         out.insert("plan", p.plan);
         out.insert("starts_on", long(p.starts_on));
         for (word, day) in
@@ -1077,6 +1113,15 @@ pub async fn values(
         }
     }
     Ok(out)
+}
+
+/// A price that will be another one says so itself, so no text can leave that out:
+/// `79.00 USD (89.00 USD from February 1, 2027)`.
+pub fn price_in_words(prices: &[Priced], money: impl Fn(i64, &str) -> String) -> Option<String> {
+    let (now, later) = prices.split_first()?;
+    let now = money(now.amount_minor, &now.currency);
+    let later: Vec<String> = later.iter().map(|p| format!("{} from {}", money(p.amount_minor, &p.currency), long(p.on))).collect();
+    Some(if later.is_empty() { now } else { format!("{now} ({})", later.join(", then ")) })
 }
 
 pub fn long(day: NaiveDate) -> String {
@@ -1114,16 +1159,17 @@ pub struct NewLetterRule {
 /// File a letter on the person whenever something happens.
 #[utoipa::path(post, path = "/v1/letter-rules", operation_id = "addLetterRule", tag = "Documents", request_body = NewLetterRule,
     responses((status = 201, body = LetterRule), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewLetterRule>) -> Result<Answer> {
+pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewLetterRule>) -> Result<Answer> {
     caller.need("documents.write")?;
+    let Json(body) = body?;
     let kind = body.event_type.trim();
     if !crate::events::MADE.contains(&kind.split(':').next().unwrap_or_default()) {
-        return Err(Error::invalid("event_type", "Choose what sets it off."));
+        return Err(Error::invalid("event_type", "Choose when it is written."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/letter-rules");
     let tx = &mut change.tx;
     let template = read_template(tx, body.template_id, true).await?;
-    if template.kind != "letter" || template.versions.iter().all(|v| v.published_at.is_none()) {
+    if template.kind != "letter" || !template.versions.iter().any(Version::counts) {
         return Err(Error::invalid("template_id", "Choose a letter that is published."));
     }
     let id = Uuid::now_v7();
@@ -1133,7 +1179,7 @@ pub async fn add_letter_rule(State(app): State<App>, caller: Caller, headers: He
         .bind(body.template_id)
         .execute(&mut **tx)
         .await
-        .map_err(refused("letter_rule_live", "This letter is filed for that already."))?;
+        .map_err(refused("letter_rule_live", "This letter is already written for that."))?;
     let made: LetterRule = sqlx::query_as(crate::db::fixed(format!("{LETTER_RULE} WHERE r.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     let actor = caller.actor();
     audit(tx, &actor, "letter_rule.added", ("letter_rule", id), None, None, Some(serde_json::to_value(&made)?)).await?;
@@ -1167,19 +1213,19 @@ pub async fn file_letters(
     membership: Option<Uuid>,
     club: Option<Uuid>,
 ) -> Result<()> {
+    let club = match club.or(home_club(&mut *tx, person).await?) {
+        Some(id) => Some(Club::read(&mut *tx, id).await?),
+        None => None,
+    };
     let versions: Vec<Version> = sqlx::query_as(crate::db::fixed(format!(
-        "{VERSION} WHERE id IN (SELECT DISTINCT ON (v.template_id) v.id FROM documents.letter_rule r JOIN documents.template_version v ON v.template_id = r.template_id
-           WHERE r.event_type IN ($1, $1 || ':' || $2) AND r.ended_at IS NULL AND v.published_at IS NOT NULL ORDER BY v.template_id, v.number DESC)"
+        "{VERSION} WHERE v.id IN (SELECT documents.live_version(r.template_id, platform.today($3)) FROM documents.letter_rule r WHERE r.event_type IN ($1, $1 || ':' || $2) AND r.ended_at IS NULL)"
     )))
     .bind(event_type)
     .bind(to)
+    .bind(club.as_ref().map(|c| c.id))
     .fetch_all(&mut *tx)
     .await?;
     for v in versions {
-        let club = match club.or(home_club(&mut *tx, person).await?) {
-            Some(id) => Some(Club::read(&mut *tx, id).await?),
-            None => None,
-        };
         let values = values(&mut *tx, person, None, membership, club.as_ref()).await?;
         let (title, body, id, now) = (fill(&v.title, &values), fill(&v.body, &values), Uuid::now_v7(), Utc::now());
         let print = print_of(&title, &body, &[])?;

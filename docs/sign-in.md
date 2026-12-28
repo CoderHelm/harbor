@@ -34,6 +34,8 @@ The steps are the same for each one:
 4. Press **Try it**. You sign in for real, and Harbor shows what came back.
 5. Switch it on. Until then nobody else sees it.
 
+![The settings for signing in: what is on, the providers to connect, and who can sign in](images/sign-in-wide-light.webp)
+
 The client secret goes to an encrypted place that only one function can read. It is never in the database, in a log or on a screen again.
 
 ### Microsoft Entra
@@ -97,7 +99,7 @@ You can ask it of everyone, or only of the roles that can do the most.
 ### For everyone
 
 1. Sign in with the directory yourself. Harbor asks for a sign in from the last ten minutes.
-2. Open **Settings, Sign-in** and find **Who can sign in**.
+2. Open **Settings, Sign in** and find **Who can sign in**.
 3. Choose **With the company directory only**.
 4. Choose the **emergency administrator**: an administrator who has signed in with a password before. It can be you.
 5. If the page says that people have only a password, press **See who**. Search for somebody and invite them to the directory, or invite all of them at once. They keep their account and their roles. Harbor sends them no email, so tell them to sign in with the directory.
@@ -154,9 +156,9 @@ Everyone can see where they are signed in under their own name, and end it there
 
 ## API keys
 
-Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
+Make them under **Settings, API keys**, with a name, a day it expires, its clubs and its permissions. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
-Reading balances, bills and payments, taking payments, and giving money back are choices of their own, off by default and marked as sensitive. A key that may read one member at a time can read all of them, one after another. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
+A key stands for a program, so it cannot sell or change a membership, charge a card or give money back. Only a person who signed in can. A new key can only see the schedule, at one club, until you tick more. One that can change something or see something sensitive expires within a year. It can send a bill only to an account that Harbor does not charge by itself. [What only a person can do](developers/keys-and-rules.md#what-only-a-person-can-do) has the whole list. Reading balances, bills, payments and reports is marked as sensitive. A key that may read one member at a time can read all of them, one after another. **Activity** shows what a key did under its name, with who made it.
 
 ## Troubleshooting
 

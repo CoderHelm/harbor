@@ -77,14 +77,11 @@ export function NewMembers() {
   const toAsk = prices.filter((p) => p.not_publish && p.may_change && p.status === "writing");
   const asking = useMutation({
     mutationFn: async () => { for (const p of toAsk) await act.ask(p.id, p.version, "A price for new members after the move."); },
-    onSuccess: () => toast(`${many(toAsk.length, "price")} ${toAsk.length === 1 ? "waits" : "wait"} for somebody else under Changes.`),
+    onSuccess: () => toast(`${many(toAsk.length, "price")} ${toAsk.length === 1 ? "waits" : "wait"} for somebody else under Approvals.`),
     onSettled: fresh,
   });
   const drop = useMutation({ mutationFn: (p: Price) => act.drop(p.id, p.version), onSuccess: (_, p) => toast(`${p.plan} at ${p.club} has no price, so nobody can join on it.`), onSettled: fresh });
-  const publish = useKept(
-    (_: void, key) => ask(api.POST("/v1/prices-for-new-members/publish", { headers: key, body: { prices: mine.map((p) => ({ id: p.id, version: p.version })) } })),
-    () => toast(`${many(mine.length, "price")} published.`),
-  );
+  const publish = useKept((_: void, key) => ask(api.POST("/v1/prices-for-new-members/publish", { headers: key, body: { prices: mine.map((p) => ({ id: p.id, version: p.version })) } })));
   const title = "Prices for new members";
   const about = "What somebody who joins now would pay. Members who came along keep the price they pay, whatever you publish here.";
   if (q.error) return <Page title={title}><Failed error={q.error} again={() => q.refetch()} /></Page>;
@@ -129,7 +126,10 @@ export function NewMembers() {
       )}
       {sure && (
         <Sure title={`Publish ${many(mine.length, "price")}`} button="Publish" onClose={() => setSure(false)} run={async () => {
-          try { await publish.mutateAsync(); } finally { await fresh(); }
+          try {
+            await publish.mutateAsync();
+            toast(`${many(mine.length, "price")} published.`);
+          } finally { await fresh(); }
         }}>
           You approve {mine.length === 1 ? "it" : "them"}, and new members can join at {mine.length === 1 ? "it" : "them"} from now. Members who are here already keep the price they pay.
         </Sure>

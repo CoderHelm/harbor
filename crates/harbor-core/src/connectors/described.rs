@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{About, Asks, Call, Connector, Kind, Lacks, Later, One, Page, Path, Report, Row, Settings, SignIn, Stop, Told, Wire, plain_id};
 use crate::format;
+use crate::zone::Zone;
 
 const VERSION: u32 = 1;
 
@@ -241,7 +241,7 @@ fn value(column: &str, spec: &Column, record: &Value, settings: &Settings, file:
         return Ok(text);
     }
     if let Some(name) = &full.day_in {
-        let zone: Tz = asked(name)?.parse().map_err(|_| Stop::shape(file, "the time zone is not known"))?;
+        let zone: Zone = asked(name)?.parse().map_err(|_| Stop::shape(file, "the time zone is not known"))?;
         let at = DateTime::parse_from_rfc3339(&text).map_err(|_| Stop::shape(file, format!("\"{text}\" in {column} is not a time with its zone")))?;
         text = at.with_timezone(&zone).format("%Y-%m-%d").to_string();
     }

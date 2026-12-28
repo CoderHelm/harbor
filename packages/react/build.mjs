@@ -1,6 +1,6 @@
 // Two outputs from the same source: the package for React, and one script for sites without it.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { build } from "vite";
 
@@ -20,7 +20,8 @@ const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", "tsconfig.build.json"], { stdio: "inherit" });
 copyFileSync("src/styles.css", "dist/styles.css");
 copyFileSync("src/font.css", "dist/font.css");
-copyFileSync("../../crates/harbor-server/src/developer/figtree.woff2", "dist/figtree.woff2");
+for (const f of readdirSync("../../web/src/fonts")) if (f.endsWith(".woff2")) copyFileSync(`../../web/src/fonts/${f}`, `dist/${f}`);
+copyFileSync("../../web/public/inter-LICENSE.txt", "dist/inter-LICENSE.txt");
 
 await build({
   ...quiet,

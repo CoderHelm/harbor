@@ -1,9 +1,11 @@
 //! Changes to a membership: worked out against its terms, shown before they are saved, and undone before they happen.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{Duration, Months, NaiveDate};
+use chrono::{Datelike, Duration, Months, NaiveDate};
 use harbor_core::membership::{Built, Cadence, Change, Life, State as Standing, Term, What, build, due};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,7 +25,7 @@ use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::connected::command::SentRequest;
 use crate::connected::{self, Link, reply};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 /// Selling at the price of the plan, and freezing as the terms allow.
@@ -165,6 +167,8 @@ pub(super) struct Worked {
     pub says: Vec<Says>,
     /// The published price it takes.
     pub price: Option<PlanPrice>,
+    /// Said of a fee that is higher than what it can be for.
+    pub too_much: Option<String>,
 }
 
 pub(super) fn reason(text: &str) -> Result<String> {
@@ -208,8 +212,8 @@ pub(super) async fn account(db: &mut PgConnection, person: Uuid, club: Uuid, cur
 }
 
 /// Someone a form names has to be someone the caller may see.
-pub(super) async fn named(db: &mut PgConnection, caller: &Caller, right: &str, field: &str, id: Uuid) -> Result<()> {
-    people::seen(db, caller, right, id).await.map(|_| ()).map_err(people::no_such(field))
+pub(super) async fn named(db: &mut PgConnection, caller: &Caller, may: &str, field: &str, id: Uuid) -> Result<()> {
+    people::seen(db, caller, may, id).await.map(|_| ()).map_err(people::no_such(field))
 }
 
 pub(super) async fn person_name(db: &mut PgConnection, id: Uuid, field: &str) -> Result<String> {
@@ -313,10 +317,34 @@ pub(super) fn earliest_end(life: &Life, today: NaiveDate) -> NaiveDate {
     life.ends_on.map_or(first, |e| e.min(first))
 }
 
-pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, terms: &Terms) -> i64 {
+/// What the days from a last day until the end of the commitment would cost.
+fn left_of(life: &Life, last_day: NaiveDate) -> i64 {
     let Some(end) = life.commitment().filter(|c| *c > last_day) else { return 0 };
-    let left: i64 = due(life, last_day + Duration::days(1), end, 1).iter().map(|l| l.amount_minor).sum();
-    (left * terms.buy_out_percent).div_euclid(100)
+    due(life, last_day + Duration::days(1), end, 1).iter().map(|l| l.amount_minor).sum()
+}
+
+pub(super) fn buy_out_price(life: &Life, last_day: NaiveDate, terms: &Terms) -> i64 {
+    (left_of(life, last_day) * terms.buy_out_percent).div_euclid(100)
+}
+
+/// The first day of the month before.
+fn month_before(day: NaiveDate) -> NaiveDate {
+    day.with_day(1).unwrap_or(day) - Months::new(1)
+}
+
+/// Refuses a day that has passed when a bill of this membership was made after it, since that bill has settled the day.
+async fn no_bill_since(db: &mut PgConnection, r: &Record, day: NaiveDate, field: &'static str) -> Result<()> {
+    let made: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "SELECT max(greatest(d.created_at, k.created_at)) FROM billing.billed_days d LEFT JOIN billing.correction k ON k.billed_days_id = d.id WHERE d.membership_id = $1 AND d.last_day >= $2",
+    )
+    .bind(r.row.id)
+    .bind(day)
+    .fetch_one(db)
+    .await?;
+    match made.map(|at| store::today_in(&r.row.time_zone, at)).filter(|made| *made > day) {
+        Some(made) => Err(Error::invalid(field, format!("These days are on the bill of {}. Choose a later day.", crate::documents::long(made)))),
+        None => Ok(()),
+    }
 }
 
 /// Works a request out against the terms, into a change that has everything decided.
@@ -330,7 +358,9 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     let currency = &term.currency;
     let mut says = Vec::new();
     let mut says_if = |ok: bool, text: String| says.push(Says { ok, text });
-    let mut backdate = 0;
+    let (mut backdate, mut too_much) = (0, None);
+    // One that was wrong and undone can be entered again for the days it was for.
+    let back = month_before(today);
     let mut takes_effect = on;
     let mut listed = None;
     let holder = life.people_on(on).find(|p| p.role == "holder").map(|p| r.known(p.person_id));
@@ -354,6 +384,16 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             }
             if fee < asked {
                 says_if(false, format!("The terms ask {} for each month of a freeze.", amount(asked, currency)));
+            }
+            // Not being there cannot cost more than being there. A plan that costs nothing has only what the terms ask.
+            let price = life.price_on(on).max(life.base_on(on).map_or(0, |p| p.amount_minor));
+            let most = match term.cadence {
+                Cadence::Yearly => (price + 11) / 12,
+                _ => price,
+            };
+            let most = if most > 0 { most } else { asked };
+            if fee > most {
+                too_much = Some(format!("A month of this freeze can cost {} at most, which is the price of a month.", amount(most, currency)));
             }
             if counts && let Some(most) = terms.freeze_most_days {
                 let counted: Vec<(String,)> = sqlx::query_as("SELECT code FROM memberships.freeze_kind WHERE counts").fetch_all(&mut *db).await?;
@@ -391,8 +431,13 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
             let first = if buying { notice_end } else { earliest_end(life, today) };
             let pending = today < life.starts_on;
             let last = last_day.unwrap_or(if pending { today } else { first });
-            if last < today {
+            if last < today && !(buying && last >= back) {
                 return Err(Error::invalid("last_day", "Choose today or a later day."));
+            }
+            if last < today {
+                no_bill_since(db, r, last, "last_day").await?;
+                backdate = (today - last).num_days();
+                says_if(false, "That day has passed.".into());
             }
             takes_effect = last + Duration::days(1);
             if pending {
@@ -420,6 +465,10 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                     let fee = fee_minor.unwrap_or(asked);
                     if fee < 0 {
                         return Err(Error::invalid("fee_minor", "A fee cannot be below zero."));
+                    }
+                    let left = left_of(life, last);
+                    if fee > left {
+                        too_much = Some(format!("Leaving early can cost {} at most, which is what is left until {end}.", amount(left, currency)));
                     }
                     says_if(
                         fee >= asked,
@@ -580,9 +629,16 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
     };
     if takes_effect < today - Duration::days(backdate) {
         let how_far = if backdate == 0 { "Choose today or a later day.".into() } else { format!("This kind may begin up to {} back.", days(backdate)) };
-        return Err(Error::invalid("on", how_far));
+        if !matches!(ask.change, Wanted::Freeze { .. }) || on < back {
+            return Err(Error::invalid("on", how_far));
+        }
+        no_bill_since(db, r, on, "on").await?;
+        says.push(Says { ok: false, text: how_far });
     }
-    Ok(Worked { on: takes_effect, what, says, price: listed })
+    if let Some(text) = &too_much {
+        says.push(Says { ok: false, text: text.clone() });
+    }
+    Ok(Worked { on: takes_effect, what, says, price: listed, too_much })
 }
 
 /// Tries a change with every other one, and says in full why it cannot be.
@@ -616,18 +672,18 @@ pub(super) fn may_touch(r: &Record) -> Result<()> {
     Ok(())
 }
 
-/// Everything up to saving. The same steps make the preview and the change, so they cannot differ.
-pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, id: Uuid, ask: &NewChange) -> Result<Prepared> {
+/// Everything up to saving. The same steps make the preview and the change, so they cannot differ. `may` is the permission it takes.
+pub(super) async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, id: Uuid, ask: &NewChange) -> Result<Prepared> {
     let record = store::open(db, id).await?;
-    caller.need_of(ask.change.right(), record.row.club_id, "membership")?;
+    caller.need_of(may, record.row.club_id, "membership")?;
     match &ask.change {
-        Wanted::TransferClub { club_id, .. } => caller.need_at(WRITE, *club_id)?,
-        Wanted::AddPerson { person_id } => named(db, caller, WRITE, "person_id", *person_id).await?,
-        Wanted::ChangePayer { payer_id } => named(db, caller, WRITE, "payer_id", *payer_id).await?,
+        Wanted::TransferClub { club_id, .. } => caller.need_at(may, *club_id)?,
+        Wanted::AddPerson { person_id } => named(db, caller, may, "person_id", *person_id).await?,
+        Wanted::ChangePayer { payer_id } => named(db, caller, may, "payer_id", *payer_id).await?,
         Wanted::TransferPerson { person_id, payer_id } => {
-            named(db, caller, WRITE, "person_id", *person_id).await?;
+            named(db, caller, may, "person_id", *person_id).await?;
             if let Some(payer) = payer_id {
-                named(db, caller, WRITE, "payer_id", *payer).await?;
+                named(db, caller, may, "payer_id", *payer).await?;
             }
         }
         _ => {}
@@ -697,11 +753,12 @@ fn other_payer(r: &Record, life: &Life, on: NaiveDate, what: &What) -> bool {
 /// See exactly what a change would do. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<NewChange>) -> Result<Json<Effect>> {
-    caller.need_any(&[body.change.right()])?;
+pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<NewChange>) -> Result<Json<Effect>> {
+    caller.need_any(&["memberships.read"])?;
+    let Json(body) = body?;
     // Dropped at the end, with anything it had to make on the way.
     let mut tx = app.pool.begin().await?;
-    let mut p = prepare(&mut tx, &caller, id, &body).await?;
+    let mut p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
     let mut current_system = None;
     if let Some((link, row, payer)) = passed_on(&mut tx, &caller, body.change.right(), id).await? {
         // What cannot be asked for there is said now. Its terms count, and nobody here knows them for certain.
@@ -714,11 +771,14 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     Ok(Json(Effect { plan_price: p.worked.price, current_system, ..effect }))
 }
 
-/// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`, which no key has. Needs `If-Match` with the version its preview gave. Only a person can change who pays.
+/// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes", operation_id = "changeMembership", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewChange,
     responses((status = 201, body = Made), (status = 202, description = "The club's current system was asked, and its answer is not here yet", body = SentRequest),
         (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewChange>) -> Result<Answer> {
+pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewChange>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&[SELL, WRITE])?;
+    let Json(mut body) = body?;
     caller.need_any(&[body.change.right()])?;
     let expected = change::expected_version(&headers)?;
     body.reason = reason(&body.reason)?;
@@ -731,12 +791,15 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         let asked = connected::members::change(tx, &link, &row, payer, &body, &caller.actor(), None).await?;
         return reply::finish(&app, change, &[asked]).await;
     }
-    let p = prepare(tx, &caller, id, &body).await?;
+    let p = prepare(tx, &caller, body.change.right(), id, &body).await?;
     if other_payer(&p.record, &p.before.life, p.worked.on, &p.worked.what) {
         caller.proved_person()?;
     }
     if p.record.row.version != expected {
         return Err(Error::stale());
+    }
+    if let Some(text) = p.worked.too_much.as_ref().filter(|_| !body.waive) {
+        return Err(Error::invalid("fee_minor", text.clone()));
     }
     if let Some(no) = p.worked.says.iter().find(|s| !s.ok).filter(|_| !body.waive) {
         return Err(Error::Told(Box::new(Problem { kind: "terms".into(), status: 409, detail: no.text.clone(), field: Some("waive".into()) })));
@@ -751,6 +814,10 @@ pub async fn make(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         price.was_shown(shown.as_ref())?;
     }
     let made = save(tx, &caller.actor(), &p, None).await?;
+    // A person just decided on this fee against the terms, so the billing run does not ask about it again.
+    if p.worked.says.iter().any(|s| !s.ok) {
+        crate::billing::slips::decided(tx, p.record.row.club_id, id, &p.worked.what, &caller.actor()).await?;
+    }
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
@@ -849,15 +916,90 @@ pub(super) async fn tell_state(tx: &mut PgConnection, actor: &Value, r: &Record,
     Ok(())
 }
 
-/// Whether a change can still be taken back: before its day, or on the day it was made.
-pub(super) fn can_undo(r: &Record, c: &store::Stored) -> bool {
-    (c.state == "scheduled" && c.effective_on > r.today) || (c.state == "done" && store::today_in(&r.row.time_zone, c.made_at) == r.today)
+/// Whether a change can still be taken back: before its day, or on the day it was made. What `on_no_bill` finds can be until it is on a bill.
+pub(super) fn can_undo(r: &Record, c: &store::Stored, on_no_bill: &HashSet<Uuid>) -> bool {
+    (c.state == "scheduled" && c.effective_on > r.today)
+        || (c.state == "done" && store::today_in(&r.row.time_zone, c.made_at) == r.today)
+        || on_no_bill.contains(&c.id)
 }
 
-/// Undo a change that has not taken effect yet, or one made today. Needs `If-Match` with the membership's version. Only a person can change who pays.
+/// The new prices, extras, freezes with a fee and early ends of these memberships that no bill has. Days that were billed
+/// before a price was typed were billed without it, so they do not count.
+pub(super) async fn on_no_bill(db: &mut PgConnection, memberships: &[Uuid]) -> Result<HashSet<Uuid>> {
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT c.id FROM memberships.membership_change c JOIN memberships.membership m ON m.id = c.membership_id
+         WHERE c.membership_id = ANY($1) AND c.state IN ('scheduled', 'done') AND (c.kind IN ('price', 'add_addon', 'buy_out') OR c.kind = 'freeze' AND (c.details ->> 'fee_minor')::bigint > 0)
+           AND c.effective_on >= coalesce(billing.harbor_from(m.id), '-infinity')
+           AND CASE c.kind WHEN 'buy_out' THEN NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || c.id)
+             WHEN 'add_addon' THEN NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id = (c.details ->> 'addon_id')::uuid)
+             ELSE NOT EXISTS (SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.last_day >= c.effective_on
+                 AND (d.created_at > c.made_at OR EXISTS (SELECT 1 FROM billing.correction k WHERE k.billed_days_id = d.id AND k.created_at > c.made_at)))
+               AND (m.billed_through IS NULL OR m.billed_through < c.effective_on OR EXISTS (SELECT 1 FROM billing.billed_days d
+                 WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor' AND c.effective_on BETWEEN d.first_day AND d.last_day)) END",
+    )
+    .bind(memberships)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
+struct Undo {
+    record: Record,
+    names: Names,
+    undone: store::Stored,
+    before: Built,
+    after: Built,
+}
+
+/// A membership as it is without one of its changes. Nothing is written. Without a version somebody only looks.
+async fn without(db: &mut PgConnection, caller: &Caller, id: Uuid, expected: Option<i32>) -> Result<Undo> {
+    let found: Option<(Uuid,)> =
+        sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
+    let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
+    let mut r = store::open(db, membership).await?;
+    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
+    let undone = r.changes[at].clone();
+    let may = if expected.is_some() { right_to_undo(&undone.details.0) } else { "memberships.read" };
+    caller.need_of(may, r.row.club_id, "change")?;
+    if expected.is_some_and(|v| v != r.row.version) {
+        return Err(Error::stale());
+    }
+    if undone.state == "undone" {
+        return Err(Error::conflict("This was undone already."));
+    }
+    if !can_undo(&r, &undone, &on_no_bill(db, &[membership]).await?) {
+        return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));
+    }
+    let names = Names::load(db, std::slice::from_ref(&r)).await?;
+    let before = r.built()?;
+    r.changes[at].state = "undone".into();
+    let after = fold(&r, &names, &r.live_changes(), None)?;
+    Ok(Undo { record: r, names, undone, before, after })
+}
+
+/// How a membership goes on once a change is undone.
+#[derive(Serialize, ToSchema)]
+pub struct Undoing {
+    pub currency: String,
+    pub outlook: effect::Outlook,
+}
+
+/// What undoing a change would do. Nothing is saved.
+#[utoipa::path(get, path = "/v1/membership-changes/{id}/undo", operation_id = "previewUndo", tag = "Memberships", params(("id" = Uuid, Path)),
+    responses((status = 200, body = Undoing), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn undoing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Undoing>> {
+    caller.need_any(&["memberships.read"])?;
+    let mut tx = app.pool.begin().await?;
+    let Undo { record: r, after, .. } = without(&mut tx, &caller, id, None).await?;
+    let next = ahead::of(&mut tx, &r.known_as(&after.life)).await?.next;
+    Ok(Json(Undoing { currency: r.row.currency.clone(), outlook: effect::outlook(&r.current(after.life), r.today, next) }))
+}
+
+/// Undo a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Needs `If-Match` with the membership's version. Only a person can.
 #[utoipa::path(post, path = "/v1/membership-changes/{id}/undo", operation_id = "undoMembershipChange", tag = "Memberships", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Made), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&[SELL, WRITE])?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), &format!("POST /v1/membership-changes/{id}/undo {expected}")).await? {
@@ -865,26 +1007,7 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let found: Option<(Uuid,)> =
-        sqlx::query_as("SELECT membership_id FROM memberships.membership_change WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
-    let (membership,) = found.ok_or_else(|| Error::not_found("change"))?;
-    let mut r = store::open(tx, membership).await?;
-    let at = r.changes.iter().position(|c| c.id == id).ok_or_else(|| Error::not_found("change"))?;
-    let undone = r.changes[at].clone();
-    caller.need_of(right_to_undo(&undone.details.0), r.row.club_id, "change")?;
-    if r.row.version != expected {
-        return Err(Error::stale());
-    }
-    if undone.state == "undone" {
-        return Err(Error::conflict("This was undone already."));
-    }
-    if !can_undo(&r, &undone) {
-        return Err(Error::conflict(format!("This took effect on {} and is part of the record now. Make a new change instead.", undone.effective_on)));
-    }
-    let names = Names::load(tx, std::slice::from_ref(&r)).await?;
-    let before = r.built()?;
-    r.changes[at].state = "undone".into();
-    let after = fold(&r, &names, &r.live_changes(), None)?;
+    let Undo { record: r, names, undone, before, after } = without(tx, &caller, id, Some(expected)).await?;
     if other_payer(&r, &after.life, undone.effective_on, &undone.details.0) {
         caller.proved_person()?;
     }
@@ -934,7 +1057,7 @@ pub(crate) async fn end_share(tx: &mut PgConnection, actor: &Value, membership: 
     if r.state() == Standing::Ended || before.life.share_on(on).is_none() || before.life.state_on(on) == Standing::Ended {
         return Ok(());
     }
-    let p = place(tx, r, before, Worked { on, what: What::EndShare, says: vec![], price: None }, reason, actor).await?;
+    let p = place(tx, r, before, Worked { on, what: What::EndShare, says: vec![], price: None, too_much: None }, reason, actor).await?;
     save(tx, actor, &p, None).await?;
     Ok(())
 }

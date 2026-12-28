@@ -9,6 +9,7 @@ use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours};
 use harbor_core::phone_code::is_phone_code;
+use harbor_core::zone::Zone;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
@@ -19,11 +20,14 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::debts::{self, Overdue};
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
 use crate::connected::{command, door, pass};
 use crate::documents;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
+use crate::schedule::time;
+use crate::zones;
 
 /// A club, and the clock its business dates are read from.
 #[derive(Clone, FromRow)]
@@ -43,8 +47,7 @@ impl Club {
             .ok_or_else(|| Error::not_found("club"))
     }
     pub fn clock(&self, when: DateTime<Utc>) -> chrono::NaiveDateTime {
-        let zone: chrono_tz::Tz = self.time_zone.parse().unwrap_or(chrono_tz::UTC);
-        when.with_timezone(&zone).naive_local()
+        time::local(Zone::of_club(&self.time_zone), when)
     }
     pub fn today(&self) -> NaiveDate {
         self.clock(Utc::now()).date()
@@ -54,7 +57,7 @@ impl Club {
 #[derive(Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct EntryRule {
     pub club_id: Uuid,
-    /// Owing more than this stops someone. Empty never does.
+    /// More than this overdue stops someone, once the club's days of grace are over. With 0 it is any sum. Empty never stops anyone.
     pub owes_limit_minor: Option<i64>,
     /// How long a code on a phone lasts.
     pub code_seconds: i32,
@@ -62,6 +65,10 @@ pub struct EntryRule {
     pub allow_list_hours: i32,
     /// Guests each member may bring in a month.
     pub guest_passes_month: i32,
+    /// How many letters and digits a card of this club has, such as 8. More than one when there are several kinds.
+    /// With it Harbor can tell a card that was not read completely from one that nobody has.
+    #[serde(default)]
+    pub card_lengths: Vec<i32>,
     pub version: i32,
 }
 
@@ -69,30 +76,39 @@ pub struct EntryRule {
 /// also where a club saved more before that was so.
 pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
     let found = sqlx::query_as(
-        "SELECT club_id, owes_limit_minor, code_seconds, least(allow_list_hours, 24) AS allow_list_hours, guest_passes_month, version FROM access.club_rule WHERE club_id = $1",
+        "SELECT club_id, owes_limit_minor, code_seconds, least(allow_list_hours, 24) AS allow_list_hours, guest_passes_month, card_lengths, version FROM access.club_rule WHERE club_id = $1",
     )
     .bind(club)
     .fetch_optional(db)
     .await?;
-    Ok(found.unwrap_or(EntryRule { club_id: club, owes_limit_minor: None, code_seconds: 30, allow_list_hours: 24, guest_passes_month: 2, version: 0 }))
+    Ok(found.unwrap_or(EntryRule {
+        club_id: club,
+        owes_limit_minor: None,
+        code_seconds: 30,
+        allow_list_hours: 24,
+        guest_passes_month: 2,
+        card_lengths: vec![],
+        version: 0,
+    }))
 }
 
 /// Whether this person may come in to this club at this moment, and why.
 pub async fn may_enter(db: &mut PgConnection, person: Uuid, club: Uuid, when: DateTime<Utc>) -> Result<EntryDecision> {
     let club = Club::read(db, club).await?;
     let facts = facts(db, &club, &[person], when).await?;
-    Ok(facts.get(&person).map_or(EntryDecision::no("unknown", "Nobody we know."), |f| rules::decide(f, club.clock(when))))
+    Ok(facts.get(&person).map_or(EntryDecision::no("unknown", "Not found in Harbor."), |f| rules::decide(f, club.clock(when))))
 }
 
 /// What the decision rests on, for many people at once.
 pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: DateTime<Utc>) -> Result<HashMap<Uuid, Facts>> {
     let today = club.clock(when).date();
+    let clock_unsure = clock_unsure(&mut *db, club.id).await?;
     let mut out: HashMap<Uuid, Facts> = sqlx::query_as("SELECT id, status = 'closed' FROM people.person WHERE id = ANY($1)")
         .bind(people)
         .fetch_all(&mut *db)
         .await?
         .into_iter()
-        .map(|(id, closed)| (id, Facts { closed, ..Default::default() }))
+        .map(|(id, closed)| (id, Facts { closed, clock_unsure, ..Default::default() }))
         .collect();
     for (person, why) in blocked(&mut *db, club.id, people, "enter", today).await? {
         if let Some(f) = out.get_mut(&person) {
@@ -151,37 +167,71 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     }
 
     // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
-    // It counts over the club's limit, or once the steps for a debt came to the door, for as long as the club has that step.
+    // Only what is late after the days of grace counts: over the club's limit, or any of it once the steps for a debt came to the
+    // door, for as long as the club has that step.
     let limit = rule(&mut *db, club.id).await?.owes_limit_minor;
-    let rows: Vec<(Uuid, i64, String, bool)> = sqlx::query_as(
-        "SELECT person_id, owed, currency, asked FROM (
-           SELECT who.person_id, sum(l.amount_minor)::bigint AS owed, min(l.currency)::text AS currency,
-             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $3 AND action = 'block' AND ended_at IS NULL) AS asked
+    let rows: Vec<(Uuid, Uuid, String, bool)> = sqlx::query_as(
+        "SELECT who.person_id, who.account_id, min(l.currency)::text,
+             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $2 AND action = 'block' AND ended_at IS NULL)
            FROM (
              SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
              UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
                WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
-           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $3 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           GROUP BY who.person_id, who.account_id) o
-         WHERE owed > 0 AND (asked OR owed > $2::bigint) ORDER BY owed",
+           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $2 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+           GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > 0",
     )
     .bind(people)
-    .bind(limit)
     .bind(club.id)
     .fetch_all(&mut *db)
     .await?;
-    for (person, owed, currency, asked) in rows {
-        if let Some(f) = out.get_mut(&person) {
-            let why = if asked { "A bill has not been paid. " } else { "" };
-            f.owes = Some(format!("{why}{} {currency} is owed.", harbor_core::money::format(owed, &currency)));
+    // A club without a limit asks only about those whose steps came to the door.
+    // Whether something is late depends on the day, so nobody is asked while that is not certain.
+    let accounts: Vec<Uuid> = rows.iter().filter(|r| !clock_unsure && (r.3 || limit.is_some())).map(|r| r.1).collect();
+    let overdue: HashMap<Uuid, Overdue> = debts::overdue_of(&mut *db, club.id, &accounts, today).await?.into_iter().map(|l| (l.account_id, l)).collect();
+    let mut most: HashMap<Uuid, i64> = HashMap::new();
+    for (person, account, currency, asked) in rows {
+        let Some(l) = overdue.get(&account).filter(|l| (asked && l.late_minor > 0) || limit.is_some_and(|m| l.late_minor > m)) else { continue };
+        if let Some(f) = out.get_mut(&person)
+            && most.get(&person).is_none_or(|m| l.minor > *m)
+        {
+            most.insert(person, l.minor);
+            let since = l.since.map(|d| format!(" since {d}")).unwrap_or_default();
+            f.owes = Some(format!("Overdue: {} {currency}{since}.", harbor_core::money::format(l.minor, &currency)));
         }
     }
     for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {
         if let Some(f) = out.get_mut(&person) {
-            f.unsigned = papers.into_iter().filter(|p| p.stops_entry).map(|p| p.title).collect();
+            let counts = |why: &str| !clock_unsure || matches!(why, "never" | "taken_back");
+            f.unsigned = papers.into_iter().filter(|p| p.stops_entry && counts(&p.why)).map(|p| p.title).collect();
         }
     }
     Ok(out)
+}
+
+/// The plans by which somebody is a member here today, so they pay a member's price. Not while a membership is frozen, and a plan of
+/// another club counts where it opens the door.
+pub async fn member_of(db: &mut PgConnection, person: Uuid, club: &Club) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT m.plan_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN people.person p ON p.id = mp.person_id
+         WHERE mp.person_id = $1 AND p.status <> 'closed' AND m.state = 'active' AND greatest(m.starts_on, mp.starts_on) <= $3 AND coalesce(least(m.ends_on, mp.ends_on), $3) >= $3
+           AND (m.club_id = $2 OR EXISTS (SELECT 1 FROM access.plan_access a WHERE a.plan_id = m.plan_id AND a.every_club))
+           AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND coalesce(f.ends_on, $3) >= $3)
+         ORDER BY m.plan_id",
+    )
+    .bind(person)
+    .bind(club.id)
+    .bind(club.today())
+    .fetch_all(db)
+    .await?)
+}
+
+/// Whether the program and the database disagree about the clock of this club.
+async fn clock_unsure(db: &mut PgConnection, club: Uuid) -> Result<bool> {
+    match zones::certain(db, club).await {
+        Ok(()) => Ok(false),
+        Err(Error::Told(p)) if p.kind == zones::UNSURE => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 /// Who is stopped from this at the club on this day, and why.
@@ -251,11 +301,12 @@ pub fn picture(text: &str) -> Result<String> {
     Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(320, 320).build())
 }
 
-/// The code a member shows at the door. It changes every short while, so ask again before it ends.
+/// The code a member shows at the door. It changes every short while, so ask again before it ends. Only a person can do this.
 #[utoipa::path(get, path = "/v1/people/{id}/entry-code", operation_id = "readEntryCode", tag = "Access", params(("id" = Uuid, Path)),
     responses((status = 200, body = EntryCode), (status = 404, body = Problem)))]
 pub async fn entry_code(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<EntryCode>> {
     let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
     let mut db = app.pool.acquire().await?;
     let id = people::known_at(&mut db, id, &clubs).await?;
     let home: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT home_club_id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
@@ -286,6 +337,40 @@ pub enum Found {
     Person(Uuid, &'static str),
     Guest(Uuid),
     No(Option<Uuid>, EntryDecision),
+}
+
+/// Whether this is the beginning or the end of a card somebody carries.
+async fn part_of_a_card(db: &mut PgConnection, text: &str) -> Result<bool> {
+    // The highest letter there is, so that everything that begins with the text lies between the two.
+    Ok(sqlx::query_scalar(
+        "WITH t AS (SELECT lower($1) AS a, lower($1) || U&'\\+10FFFF' AS z, reverse(lower($1)) AS ra, reverse(lower($1)) || U&'\\+10FFFF' AS rz)
+         SELECT EXISTS (SELECT 1 FROM access.entry_credential c, t WHERE ended_at IS NULL AND lower(c.value) ~>~ t.a AND lower(c.value) ~<~ t.z)
+             OR EXISTS (SELECT 1 FROM access.entry_credential c, t WHERE ended_at IS NULL AND reverse(lower(c.value)) ~>~ t.ra AND reverse(lower(c.value)) ~<~ t.rz)
+             OR EXISTS (SELECT 1 FROM people.person_external_ref r, t WHERE lower(r.value) ~>~ t.a AND lower(r.value) ~<~ t.z
+                  AND r.system IN (SELECT system FROM access.card_system))
+             OR EXISTS (SELECT 1 FROM people.person_external_ref r, t WHERE reverse(lower(r.value)) ~>~ t.ra AND reverse(lower(r.value)) ~<~ t.rz
+                  AND r.system IN (SELECT system FROM access.card_system))",
+    )
+    .bind(text)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Who a scan belongs to, when it may have been cut short on its way. A part of one card can be the whole of another, and must
+/// not let that person in. `sure` is a number that came the same way twice, or was typed by hand. Nothing found is always said
+/// as what it is: a card nobody has, or one that was not read completely.
+/// `first` is what `who` said, which is asked once only: a code from a phone opens a door once.
+pub async fn read(db: &mut PgConnection, first: Option<Found>, text: &str, club: Uuid, sure: bool) -> Result<Found> {
+    let (text, lengths) = (text.trim(), rule(&mut *db, club).await?.card_lengths);
+    let whole = sure || lengths.contains(&(text.chars().count() as i32));
+    match first {
+        Some(Found::Person(_, "card")) if !whole && part_of_a_card(&mut *db, text).await? => Ok(Found::No(None, rules::cut_short())),
+        Some(found) => Ok(found),
+        None if rules::is_part(text, if sure { &[] } else { &lengths }) => Ok(Found::No(None, rules::cut_short())),
+        None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Nothing matches that code."))),
+        None if part_of_a_card(db, text).await? => Ok(Found::No(None, rules::cut_short())),
+        None => Ok(Found::No(None, EntryDecision::no("not_read", "This card may not have been read completely. Scan it again."))),
+    }
 }
 
 /// `reader` is the desk or the door that read it, and nothing where a number is only looked up.
@@ -372,11 +457,13 @@ fn card() -> String {
     "card".into()
 }
 
-/// Give a person a card.
+/// Give a person a card. Only a person can do this.
 #[utoipa::path(post, path = "/v1/people/{id}/cards", operation_id = "addCard", tag = "Access", params(("id" = Uuid, Path)), request_body = NewCard,
     responses((status = 201, body = Card), (status = 409, body = Problem)))]
-pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCard>) -> Result<Answer> {
+pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCard>) -> Result<Answer> {
     let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
+    let Json(body) = body?;
     let value = body.value.trim();
     if value.is_empty() || value.len() > 100 {
         return Err(Error::invalid("value", "Scan the card or type its number."));
@@ -427,14 +514,16 @@ pub struct EndCard {
     pub reason: String,
 }
 
-/// Switch a card off, so it opens nothing.
+/// Switch a card off, so it opens nothing. Only a person can do this.
 #[utoipa::path(post, path = "/v1/people/{id}/cards/end", operation_id = "endCard", tag = "Access", params(("id" = Uuid, Path)), request_body = EndCard,
     responses((status = 200, body = Card), (status = 404, body = Problem)))]
-pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndCard>) -> Result<Answer> {
+pub async fn end_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EndCard>) -> Result<Answer> {
     let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
+    let Json(body) = body?;
     let why = body.reason.trim();
     if why.is_empty() {
-        return Err(Error::invalid("reason", "Say why, such as lost."));
+        return Err(Error::invalid("reason", "Give a reason, such as lost."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards/end"));
     let tx = &mut change.tx;
@@ -483,16 +572,20 @@ pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<A
     Ok(Json(rule(&mut db, q.club_id).await?))
 }
 
-/// Change what a club chose. Send back the version you read, or 0 when it never chose.
+/// Change what a club chose. Send back the version you read, or 0 when it never chose. Only a person can do this.
 #[utoipa::path(put, path = "/v1/access/rules", operation_id = "changeEntryRules", tag = "Access", request_body = EntryRule,
     responses((status = 200, body = EntryRule), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<EntryRule>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<EntryRule>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     let bounds = [
         ("owes_limit_minor", body.owes_limit_minor.is_none_or(|v| v >= 0), "This cannot be below zero."),
         ("code_seconds", (10..=300).contains(&body.code_seconds), "Use 10 to 300 seconds."),
         ("allow_list_hours", (1..=24).contains(&body.allow_list_hours), "Use 1 to 24 hours."),
         ("guest_passes_month", body.guest_passes_month >= 0, "This cannot be below zero."),
+        ("card_lengths", body.card_lengths.len() <= 8 && body.card_lengths.iter().all(|l| (4..=100).contains(l)), "Use up to eight numbers from 4 to 100."),
     ];
     if let Some((field, _, words)) = bounds.iter().find(|b| !b.1) {
         return Err(Error::invalid(field, *words));
@@ -502,12 +595,12 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     Club::read(tx, body.club_id).await?;
     let before = rule(tx, body.club_id).await?;
     let saved: Option<EntryRule> = sqlx::query_as(
-        "INSERT INTO access.club_rule (club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month)
-         SELECT $1, $2, $3, $4, $5 WHERE $6 = 0 OR EXISTS (SELECT 1 FROM access.club_rule WHERE club_id = $1)
+        "INSERT INTO access.club_rule (club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths)
+         SELECT $1, $2, $3, $4, $5, $7 WHERE $6 = 0 OR EXISTS (SELECT 1 FROM access.club_rule WHERE club_id = $1)
          ON CONFLICT (club_id) DO UPDATE SET owes_limit_minor = excluded.owes_limit_minor, code_seconds = excluded.code_seconds,
-           allow_list_hours = excluded.allow_list_hours, guest_passes_month = excluded.guest_passes_month,
+           allow_list_hours = excluded.allow_list_hours, guest_passes_month = excluded.guest_passes_month, card_lengths = excluded.card_lengths,
            version = access.club_rule.version + 1, updated_at = now() WHERE access.club_rule.version = $6
-         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, version",
+         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version",
     )
     .bind(body.club_id)
     .bind(body.owes_limit_minor)
@@ -515,6 +608,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(body.allow_list_hours)
     .bind(body.guest_passes_month)
     .bind(body.version)
+    .bind(&body.card_lengths)
     .fetch_optional(&mut **tx)
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;
@@ -566,7 +660,7 @@ pub struct PlanAccessChange {
     pub stretches: Vec<Stretch>,
 }
 
-/// Say where and when a plan opens the door. Replaces what was there.
+/// Say where and when a plan opens the door. Replaces what was there. Only a person can do this.
 #[utoipa::path(put, path = "/v1/access/plans/{id}", operation_id = "changePlanAccess", tag = "Access", params(("id" = Uuid, Path)), request_body = PlanAccessChange,
     responses((status = 200, body = PlanAccessChange), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn save_plan_access(
@@ -574,9 +668,11 @@ pub async fn save_plan_access(
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<PlanAccessChange>,
+    body: Sent<PlanAccessChange>,
 ) -> Result<Answer> {
     caller.need("access.manage")?;
+    caller.person()?;
+    let Json(body) = body?;
     for s in &body.stretches {
         if s.days.is_empty() || s.days.iter().any(|d| !(1..=7).contains(d)) {
             return Err(Error::invalid("days", "Choose at least one day."));
@@ -657,7 +753,9 @@ pub struct NewPoint {
 /// Add a desk or a door.
 #[utoipa::path(post, path = "/v1/access/points", operation_id = "addPoint", tag = "Access", request_body = NewPoint,
     responses((status = 201, body = Point), (status = 409, body = Problem)))]
-pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPoint>) -> Result<Answer> {
+pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPoint>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
     let name = body.name.trim();
     if name.is_empty() {
@@ -683,11 +781,12 @@ pub async fn add_point(State(app): State<App>, caller: Caller, headers: HeaderMa
     change.finish(&app, Answer::new(StatusCode::CREATED, 1, &made)?).await
 }
 
-/// Take a desk or a door out of use. Its machines must be off first.
+/// Take a desk or a door out of use. Its machines must be off first. Only a person can do this.
 #[utoipa::path(post, path = "/v1/access/points/{id}/close", operation_id = "closePoint", tag = "Access",
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Point), (status = 409, body = Problem)))]
 pub async fn close_point(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["access.manage"])?;
+    caller.person()?;
     let version = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/access/points/{id}/close {version}"));
     let tx = &mut change.tx;

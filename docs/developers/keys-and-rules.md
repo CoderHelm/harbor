@@ -17,46 +17,80 @@ Send your key in the header `X-Api-Key`:
 curl -H "X-Api-Key: $HARBOR_KEY" $HARBOR/v1/clubs
 ```
 
-Make one under **Settings**, **API keys**. Say what it is for, what it can do, for which clubs and until when. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
+Make one under **Settings**, **API keys**. Give it the name of the program, a day it expires, its clubs and its permissions. A new key starts with one club and can only see the schedule. Tick more only when the program needs it. You see the key once, because Harbor does not keep it. To stop a key, press **Turn off** beside it. It stops at once.
 
-![Making a key: what it is for, how long it works and the clubs](../images/key-light.webp)
+![Making a key: its name, when it expires and the clubs](../images/key-wide-light.webp)
+
+A key that can change something or see something sensitive needs a last day, at most one year away. Make a new one before that day and swap it in. Any other key can go without. The form marks what is sensitive. A key made before this rule keeps working until you turn it off, and the list shows it with **No end date**.
 
 Everything a key does is under **Activity**, with its name.
 
 ## Permissions
 
-A key has the permissions you give it, at the clubs you give it. Give it as few as it needs. Each route in the reference says what it asks for. Without it the answer is `403`.
+A key has the permissions you give it, at the clubs you give it. A club that joins a region later is not added to it. Give it as few as it needs. Each route in the reference says what it asks for. Without it the answer is `403`.
 
 | Permission | What it allows |
 | --- | --- |
 | `people.read` | See members and contact details |
-| `people.write` | Edit members, families and blocks. With `memberships.write` also companies |
-| `memberships.read` | See memberships |
-| `memberships.sell` | Sell and freeze memberships |
-| `memberships.write` | Change terms, prices and end memberships |
+| `people.write` | Edit members, families and blocks |
+| `memberships.read` | See memberships, and preview a sale or a change |
 | `accounts.read` | See one member's balance, bills and payments, without the provider's numbers and words |
 | `billing.read` | See billing for the whole club, with what `accounts.read` allows |
 | `billing.books` | See the books |
-| `billing.write` | Send bills and take payments, also from a card on file |
-| `billing.refund` | Give money back, up to the limit of the club |
+| `billing.write` | Send bills to accounts that Harbor does not charge by itself, and record cash, checks and wires |
 | `schedule.read` | See the schedule |
 | `schedule.write` | Change the schedule |
 | `bookings.write` | Book, cancel and check in |
-| `desk.use` | Work at the front desk: entries, guests, sales and drawers |
-| `access.manage` | Change who may come in, doors and machines |
+| `desk.use` | See the front desk: who came in, sales and stock. Count the stock, write down deliveries, and make guest passes |
+| `access.manage` | See entry rules, doors and machines, and add a door |
 | `documents.read` | See signed papers |
 | `documents.write` | Ask for signatures, and add or take off files |
 | `messages.send` | Write and send messages |
 | `webhooks.manage` | Choose the addresses that hear events |
-| `imports.run` | Move data in |
-| `export.read` | Take a copy of everything |
+| `imports.run` | Move data in. What changes what somebody pays at a club that Harbor charges is loaded by a person |
+| `export.read` | Take a copy of everything. A person with it exports lists, and needs `settings.manage` as well for the copy |
 | `audit.read` | See activity |
 | `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
 | `settings.manage` | See keys and sign-in |
 | `health.read` | See answers about health. Only an administrator can give it to a key |
 
-**Some things a key can never do**, whatever it was given: invite staff, change roles, make keys, change how people sign in, start an update, approve or start a billing run, approve a write off, change the payment provider, change who pays for a membership, or go against the terms of one. The reference says so at each of these routes.
+## What only a person can do
+
+A key stands for a program, never for a person. So it cannot do what a member or a colleague has to answer for. These routes answer a key with `403` and `Only a person who signed in can do this. A key cannot.`, before anything is written:
+
+- **Memberships.** Selling one, and every change to one: freeze, end, plan, price, people and who pays, and going against the terms. Undoing a change, and price increases.
+- **Taking money.** Charging a card or bank account on file, charging a debt, a card reader, paying with a gift card, installments, and which payment method is charged. Marking a payment as reviewed.
+- **Giving money back.** Refunds, credit, credit notes, gift cards as a present, waiving a fee, and keeping money that came twice as credit.
+- **What somebody owes.** Billing a booking fee, merging two people, companies with their agreements and lists, tax and the other billing settings, and who shares a bill.
+- **The club itself.** Its name and address, staff, roles, regions, keys, how staff sign in, the emergency administrator, the steps of setting Harbor up, updates, billing runs, switching on monthly billing by itself, confirming an amount or a price far above the usual, write offs, the payment provider, how messages leave, and how long papers are kept.
+
+A key can preview a sale or a change, record a payment that was taken elsewhere, and pause the monthly billing. A machine at a door reads codes with [a key of its own](../spec/04-api-and-events.md#permissions), not with an API key.
+
+Where it depends on the account, the answer is `403` too, and says why:
+
+- **A bill.** A key can send one only for an account that is billed by invoice. Harbor charges the others by itself, so a person has to make the bill.
+- **A gift card.** The same goes for one that is put on a bill. An account with credit needs a person, because the credit would pay for the card.
+- **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
+- **Cash beside another payment.** While a card or bank payment has no final answer, a key records no cash, check or wire for the account. The answer is `409`, also with `even_if_open`, and `open_reason` is refused with `403`.
+- **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
+
+A key never exports what Harbor holds about one person. `POST /v1/people/{id}/export` and the file it makes are for a person who signed in within the last ten minutes, with `export.read` and `health.read` at every club. A key gets `403`.
+
+What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
+
+## At the front desk
+
+| | A key with the right | A person |
+| --- | --- | --- |
+| Coming in | Reads entries, guests and who waits. Makes a guest pass | Scans, lets in or turns away, undoes an entry, and reads the entry code of a member |
+| Sales and money | Reads sales and drawers | Sells, asks how a sale ended, takes a payment, takes items back, opens and counts a drawer |
+| Stock | Counts it, and writes down deliveries | Sets prices, adds and retires items, writes off, and moves stock to another club |
+| Doors | Reads the rules and the doors, and adds a door | Changes the rules, cards and machines, and closes a door |
+| Papers | Asks for a signature, adds files, and writes down papers signed in the system before | Says that somebody is an adult or may sign for a child, and approves a text |
+| Messages | Writes and sends them | Decides how they leave and in whose name |
+
+A paper that a key writes down names the key, and says that it was signed elsewhere. It cannot be dated after today, and a key adds none for a text the person signed in Harbor.
 
 ## Repeat a request safely
 
@@ -73,7 +107,7 @@ curl -X POST $HARBOR/v1/bookings \
 - A repeat within 24 hours gets the first answer, and nothing happens twice.
 - Any text of up to 200 characters will do. Use a new one for each thing you want done.
 - The same one with a different request is refused with `key_reused`.
-- **Where money moves it is not optional.** Taking a payment, selling or changing a membership and the like are refused without it, with `key_needed`.
+- **Where money moves it is not optional.** Recording a payment, sending a bill and the like are refused without it, with `key_needed`.
 
 ## Avoid overwriting changes
 

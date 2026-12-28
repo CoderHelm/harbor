@@ -145,7 +145,7 @@ async fn a_message_goes_once_to_the_one_who_agreed(pool: PgPool) {
     sqlx::query("UPDATE messages.message SET due_at = now() WHERE state = 'waiting'").execute(&p.app.pool).await.unwrap();
     go(&p).await;
     let log = p.staff.get(&format!("/v1/messages?person_id={}&kind=welcome", p.ada)).await.body;
-    assert_eq!((&log["messages"][0]["state"], &log["messages"][0]["why"]), (&json!("not_sent"), &json!("They did not agree to it.")));
+    assert_eq!((&log["messages"][0]["state"], &log["messages"][0]["why"]), (&json!("not_sent"), &json!("They have not agreed to get these messages.")));
     assert_eq!(r.got.lock().unwrap().len(), 1);
     assert!(sqlx::query("UPDATE messages.consent SET agreed = true").execute(&p.app.pool).await.is_err());
 }
@@ -159,10 +159,11 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
     // As on AWS: this side cannot call out, so it leaves a file for the function that can.
     p.app.work = Work::Queue;
     go(&p).await;
-    let id: Uuid = p.one("SELECT id FROM messages.message").await;
+    // Owners hear of the new way to send too, so this is about the one to Ada.
+    let id: Uuid = p.one("SELECT id FROM messages.message WHERE kind = 'welcome'").await;
     let parcel: Value = serde_json::from_slice(&p.app.files.get(&format!("outgoing/{id}-1.json")).await.unwrap().unwrap()).unwrap();
     assert_eq!((&parcel["way"]["email"]["to"], &parcel["way"]["email"]["from"]), (&json!("ada@example.com"), &json!("Tidewater <desk@example.com>")));
-    let state = async || p.one::<String>("SELECT state FROM messages.message").await;
+    let state = async || p.one::<String>("SELECT state FROM messages.message WHERE kind = 'welcome'").await;
     assert_eq!(state().await, "sending");
     // No word comes back: nobody knows, so it is not sent again.
     sqlx::query("UPDATE messages.message SET sending_since = now() - interval '20 minutes'").execute(&p.app.pool).await.unwrap();
@@ -190,6 +191,8 @@ async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool
     assert!(p.one::<String>("SELECT body FROM messages.message").await.contains("https://harbor.example.com/sign#"), "whatever address a program names");
     let token = p.one::<String>("SELECT substring(body FROM '/sign#(\\S+)') FROM messages.message").await;
     let log = p.staff.get("/v1/messages").await;
+    let zone: Option<String> = p.one("SELECT (SELECT c.time_zone FROM platform.club c WHERE c.id = m.club_id) FROM messages.message m").await;
+    assert!(zone.is_some() && log.body["messages"][0]["time_zone"].as_str() == zone.as_deref(), "by the clock of the club it is from");
     assert!(token.len() > 20 && !String::from_utf8(log.bytes).unwrap().contains(&token));
     p.app.run(Job::Send, None).await.unwrap();
     let id: Uuid = p.one("SELECT id FROM messages.message").await;

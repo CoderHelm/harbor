@@ -2,7 +2,8 @@ import { useState } from "react";
 import { date, dayOf, local, moment } from "../../format";
 import { may, useSession } from "../../session";
 import { Empty, Failed, Loading, Section, TextButton } from "../../ui";
-import { type Entry, rightToUndo, useTakeBack, useTimeline } from "./data";
+import { type Entry, nameOf, rightToUndo, useTimeline } from "./data";
+import { useTakeBack } from "./take-back";
 
 /** Everything that was done for one person, by whom and why, and what is still to come. */
 export function History({ person }: { person: string }) {
@@ -24,8 +25,9 @@ export function History({ person }: { person: string }) {
 }
 
 function Rows({ entries, when }: { entries: Entry[]; when: string }) {
-  const takeBack = useTakeBack(), session = useSession().data;
+  const [takeBack, sure] = useTakeBack(), session = useSession().data;
   return (
+    <>
     <table className="log headed">
       <thead><tr><th scope="col">{when}</th><th scope="col">What</th><th scope="col">By</th><th scope="col"><span className="hidden">Undo</span></th></tr></thead>
       <tbody>
@@ -33,7 +35,7 @@ function Rows({ entries, when }: { entries: Entry[]; when: string }) {
           <tr key={e.id + e.kind + e.title}>
             <td>{date(e.on)}</td>
             <td>
-              {e.state === "undone" ? <s>{e.title}</s> : e.title}
+              {e.state === "undone" ? <s>{nameOf(e)}</s> : nameOf(e)}
               {e.text && <small>{local(e.text)}</small>}
               {e.reason && <small>Reason: {e.reason}{e.waived && ". Against the terms"}</small>}
               {e.state === "undone" && <small>Undone{e.undone_by ? ` by ${e.undone_by}` : ""}</small>}
@@ -41,10 +43,12 @@ function Rows({ entries, when }: { entries: Entry[]; when: string }) {
             </td>
             {/* On the same day the day is said already, and one that comes by itself has no moment. */}
             <td>{e.by}{e.by !== "Moved in" && (when === "When" || e.version != null) && dayOf(e.at) !== e.on && <small>{moment(e.at)}</small>}</td>
-            <td className="right">{may(session, [rightToUndo(e.kind)]) && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}</td>
+            <td className="right">{may(session, [rightToUndo(e.kind)]) && e.can_undo && <TextButton aria-label={`Undo ${nameOf(e)} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}</td>
           </tr>
         ))}
       </tbody>
     </table>
+    {sure}
+    </>
   );
 }

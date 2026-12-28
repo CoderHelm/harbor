@@ -10,7 +10,7 @@ use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::changes::SELL;
+use super::changes::{SELL, WRITE};
 use super::words::amount;
 use crate::app::App;
 use crate::auth::Caller;
@@ -274,6 +274,13 @@ pub async fn price(db: &mut PgConnection, plan: Uuid, club: Uuid, holder: Option
     Ok(with)
 }
 
+/// The currency of a club, and what each of these plans costs there somebody nothing is known about. None is not for sale.
+pub async fn listed(db: &mut PgConnection, club: Uuid, on: NaiveDate, plans: &[Uuid]) -> Result<(String, Vec<Option<i64>>)> {
+    let place = place(db, club, on).await?;
+    let prices = plans.iter().map(|p| place.price(*p, "", None, None).ok().map(|p| p.price_minor)).collect();
+    Ok((place.currency, prices))
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SaleAt {
@@ -300,7 +307,9 @@ pub struct PlanForSale {
 #[utoipa::path(get, path = "/v1/plans-for-sale", operation_id = "listPlansForSale", tag = "Memberships", params(SaleAt),
     responses((status = 200, body = [PlanForSale]), (status = 422, body = Problem)))]
 pub async fn for_sale(State(app): State<App>, caller: Caller, Query(q): Query<SaleAt>) -> Result<Json<Vec<PlanForSale>>> {
-    caller.need_at(SELL, q.club_id)?;
+    if caller.clubs_of(&["memberships.read", SELL, WRITE])?.is_some_and(|mine| !mine.contains(&q.club_id)) {
+        return Err(Error::not_found("club"));
+    }
     let mut db = app.pool.acquire().await?;
     let on = match q.on {
         Some(day) => day,

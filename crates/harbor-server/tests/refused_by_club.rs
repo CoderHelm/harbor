@@ -91,6 +91,15 @@ impl World {
         assert_eq!(r.status, 201, "{}", r.body);
     }
 
+    /// Memberships that are answered one by one under Switch, and hold up the club there.
+    async fn one_by_one(&self, club: &str) -> Vec<String> {
+        let all = self.boss.get(&format!("/v1/moves/{club}/who-pays")).await.body;
+        let open = all["memberships"].as_array().unwrap().iter().filter(|m| m["reason"].is_null());
+        let mut numbers: Vec<String> = open.map(|m| m["old_id"].as_str().unwrap().to_string()).collect();
+        numbers.sort();
+        numbers
+    }
+
     async fn held(&self) -> (bool, bool) {
         (!self.free(&self.north).await, !self.free(&self.south).await)
     }
@@ -172,7 +181,9 @@ async fn a_membership_that_moved_holds_up_the_old_club_and_the_new_one(pool: PgP
     let w = world(&pool).await;
     w.load(&[("memberships", "m3,solo,S,di,active,2020-01-01,80.00,USD,2030-01-31")]).await;
     w.load(&[("memberships", "m3,solo,N,di,active,2020-02-31,80.00,USD,2030-01-31")]).await;
-    assert_eq!(w.held().await, (true, true));
+    // The new club has a row to correct. At the old one Harbor would go on billing it.
+    assert_eq!(w.held().await, (true, false));
+    assert_eq!((w.one_by_one(&w.north).await.len(), w.one_by_one(&w.south).await), (0, vec!["m3".to_string()]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -261,4 +272,39 @@ async fn a_refused_part_of_a_bill_holds_up_the_club_of_its_membership(pool: PgPo
         w.load(&[part]).await;
         assert_eq!(w.held().await, held, "{what}");
     }
+}
+
+/// Where Harbor charges already, what the files change of a membership waits for somebody.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_change_that_waits_for_an_answer_holds_up_its_own_club_only(pool: PgPool) {
+    let w = world(&pool).await;
+    let billed = day() - chrono::Days::new(1);
+    let load = async |own: [u32; 3], prices: &[(&str, &str)]| {
+        let mut f = files(&[]);
+        let mut memberships = "id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n".to_string();
+        for ((id, club, payer), price) in [("m1", "N", "ada"), ("m2", "S", "di"), ("m3", "N", "ada")].into_iter().zip(own) {
+            let from = if id == "m3" { "2021-01-01" } else { "2020-01-01" };
+            memberships += &format!("{id},solo,{club},{payer},active,{from},{billed},{price}.00,USD\n");
+        }
+        f.insert("memberships.csv".into(), memberships.into_bytes());
+        let later: String = prices.iter().map(|(id, membership)| format!("{id},{membership},2040-01-01,95.00,USD\n")).collect();
+        f.insert("price_changes.csv".into(), format!("id,membership_id,starts_on,amount,currency\n{later}").into_bytes());
+        let done = run_folder(&w.app, &f, "export", false, &actor()).await.unwrap();
+        assert_eq!(done.state, "done", "{:?}", done.failure);
+    };
+    let both = [("r1", "m1"), ("r2", "m2")];
+    load([80, 80, 60], &both).await;
+    assert_eq!(w.held().await, (false, false));
+    sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() WHERE area = 'payments'").execute(&pool).await.unwrap();
+
+    // Two dearer ones are answered one by one, and are in no group beside that.
+    load([90, 80, 65], &both).await;
+    assert_eq!((w.one_by_one(&w.north).await, w.one_by_one(&w.south).await), (vec!["m1".to_string(), "m3".to_string()], vec![]));
+    assert_eq!((w.groups(&w.north).await.len(), w.groups(&w.south).await.len()), (0, 0));
+
+    // A price that the files no longer have is on no line of them, and still about one club.
+    load([80, 80, 60], &both[1..]).await;
+    let n = w.groups(&w.north).await;
+    assert_eq!((n.len(), &n[0]["file"], &n[0]["everywhere"], &n[0]["values"]), (1, &json!("price_changes"), &json!(0), &json!(["r1"])), "{n:?}");
+    assert_eq!(w.held().await, (true, false));
 }

@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// What Harbor would say to a request.
 pub struct Would {
@@ -128,10 +128,11 @@ pub async fn look(
     caller: Caller,
     Path((club, request)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
-    Json(body): Json<LookedAt>,
+    body: Sent<LookedAt>,
 ) -> Result<Answer> {
     caller.need_any(&["imports.run"])?;
     caller.need_of("imports.run", club, "club")?;
+    let Json(body) = body?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Enter the reason for the difference."));

@@ -12,7 +12,7 @@ The person signs on their own phone, without an account, or at the desk. The sig
 
 ## By email
 
-1. Open **Members**, **Documents**. **To sign** lists everybody with something left to sign.
+1. Open **Members**, **Signatures**. **To sign** lists everybody with something left to sign.
 2. Press **Send link** beside the person.
 
 The link works once and for a few days.
@@ -30,11 +30,17 @@ A child does not sign. A guardian does, and has to be on record first with the r
 
 A PDF with the text, the name, the time and a fingerprint that shows whether the file was changed. It is under **Documents** on the person's page.
 
+If somebody typed another name than the one on record, the paper and the person's page show both.
+
+## Before it runs out
+
+Two weeks before a paper has to be signed again, Harbor sends a link to do it. Change the days, or switch it off, under **Members**, **Messages**, **Signature expires soon**.
+
 ## What can go wrong
 
 | What you see | What to do |
 | --- | --- |
 | No email | Write the email on the person's page, or sign at the desk. |
 | Harbor asks whether the person is an adult | There is no birth date on record. Add it. |
-| **This link has ended** on the phone | The link was used or is too old. Send a new one. |
-| The wrong person signed | Open the paper on the member's page and press **Stop counting it**, with a reason. It is asked for again. |
+| **This link has expired** on the phone | The link was used or is too old. Send a new one. |
+| The wrong person signed | Open the paper on the member's page and press **Mark as not valid**, with a reason. It is asked for again. |

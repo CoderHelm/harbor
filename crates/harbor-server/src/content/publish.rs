@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Publishes these drafts as one. The caller holds them, and has checked nothing yet. With `part_of`, the
 /// caller writes the line in the log that stands for all of them.
@@ -28,8 +28,8 @@ pub(super) async fn go(
     release: Option<Uuid>,
     part_of: Option<Uuid>,
 ) -> Result<NaiveDate> {
-    let on = first_day(tx, set, asked).await?;
     let kinds = by_code(tx).await?;
+    let on = first_day(tx, &kinds, set, asked).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
     let actor = caller.actor();
     for d in set {
@@ -93,7 +93,7 @@ pub(super) async fn alone(tx: &mut PgConnection) -> Result<()> {
 pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
     // The row goes with the event in one transaction, so nobody else can say it again.
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= (now() AT TIME ZONE c.time_zone)::date RETURNING d.version_id, d.club_id",
+        "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date RETURNING d.version_id, d.club_id",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -145,8 +145,9 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
 /// Needs `If-Match` with the version of the draft you read.
 #[utoipa::path(post, path = "/v1/content/{id}/publish", operation_id = "publishContent", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Going,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Going>) -> Result<Answer> {
+pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Going>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/publish {expected}")).await? {
         Begin::New(change) => change,
@@ -175,8 +176,9 @@ pub struct CallOff {
 /// Call off a published version before its day. What is in effect stays.
 #[utoipa::path(post, path = "/v1/content/{id}/call-off", operation_id = "callOffContent", tag = "Content", params(("id" = Uuid, Path)), request_body = CallOff,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem)))]
-pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CallOff>) -> Result<Answer> {
+pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CallOff>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/call-off")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -191,7 +193,7 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     covers(&caller, "content.publish", &old.clubs)?;
     // Its day may have come at one club and not yet at another. From then on it stands.
     let begun: bool = sqlx::query_scalar(
-        "SELECT v.starts_on IS NULL OR EXISTS (SELECT 1 FROM platform.club c WHERE (v.clubs = '{}' OR c.id = ANY(v.clubs)) AND v.starts_on <= (now() AT TIME ZONE c.time_zone)::date)
+        "SELECT v.starts_on IS NULL OR EXISTS (SELECT 1 FROM platform.club c WHERE (v.clubs = '{}' OR c.id = ANY(v.clubs)) AND v.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date)
          FROM catalog.version v WHERE v.id = $1",
     )
     .bind(old.version_id)

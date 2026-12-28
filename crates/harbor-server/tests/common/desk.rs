@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Client, app, with_key};
+use super::{Client, app, with_key, with_person};
 
 pub struct Place {
     pub app: App,
@@ -29,6 +29,7 @@ pub const ALLOWED: &[&str] = &[
     "messages.send",
     "webhooks.manage",
     "settings.manage",
+    "memberships.except",
 ];
 
 pub async fn person(db: &PgPool, club: Uuid, first: &str, born: &str) -> Uuid {
@@ -89,7 +90,11 @@ pub async fn member(db: &PgPool, payer: Uuid, people: &[Uuid], club: Uuid, plan:
 }
 
 pub async fn place(pool: PgPool) -> Place {
-    let app = app(pool);
+    place_in(app(pool)).await
+}
+
+/// The same club in a Harbor that is there already.
+pub async fn place_in(app: App) -> Place {
     let db = &app.pool;
     let clubs = [Uuid::now_v7(), Uuid::now_v7()];
     for (id, name) in clubs.iter().zip(["Tidewater North", "Tidewater South"]) {
@@ -117,7 +122,8 @@ pub async fn place(pool: PgPool) -> Place {
         .execute(db)
         .await
         .unwrap();
-    let staff = with_key(&app, ALLOWED).await;
+    let staff = with_person(&app, ALLOWED).await;
+    sqlx::query("UPDATE platform.staff_user SET name = 'Jo Ek' WHERE email LIKE 'person-%'").execute(&app.pool).await.unwrap();
     let desk = staff.send("POST", "/v1/access/points", Some(json!({ "club_id": club, "name": "Front desk", "kind": "desk" }))).await;
     assert_eq!(desk.status, 201, "{}", desk.body);
     let desk = id(&desk.body);
@@ -140,6 +146,14 @@ pub async fn agrees(phone: &Client) {
 }
 
 impl Place {
+    /// The same club with somebody else at the desk.
+    pub async fn signed_in(&self) -> Place {
+        Place { app: self.app.clone(), staff: with_person(&self.app, ALLOWED).await, ..*self }
+    }
+    /// The same club, asked by a program.
+    pub async fn by_key(&self) -> Place {
+        Place { app: self.app.clone(), staff: with_key(&self.app, ALLOWED).await, ..*self }
+    }
     pub async fn post(&self, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);
         c.headers.clone_from(&self.staff.headers);
@@ -191,18 +205,28 @@ impl Place {
 }
 
 pub async fn owe(db: &PgPool, account: Uuid, amount: i64) {
+    owe_since(db, account, amount, 10).await;
+}
+
+/// The same, put on the account so many days ago by the club's clock.
+pub async fn owe_since(db: &PgPool, account: Uuid, amount: i64, days: i32) {
     let mut tx = db.begin().await.unwrap();
     let txn = Uuid::now_v7();
     for (code, a, n) in [("receivable", Some(account), amount), ("opening", None, -amount)] {
-        sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
-            .bind(Uuid::now_v7())
-            .bind(txn)
-            .bind(code)
-            .bind(a)
-            .bind(n)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+             SELECT $1, $2, platform.today(a.club_id) - $7, $3, $4, $5, 'USD', '{}' FROM billing.account a WHERE a.id = $6",
+        )
+        .bind(Uuid::now_v7())
+        .bind(txn)
+        .bind(code)
+        .bind(a)
+        .bind(n)
+        .bind(account)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     }
     tx.commit().await.unwrap();
 }

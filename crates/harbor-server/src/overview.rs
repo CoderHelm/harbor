@@ -11,8 +11,8 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
 use crate::moves::again::{self, StandsStill};
-use crate::moving_payments::nobody::{self, NobodyCharges};
-use crate::people_find::{self, looked_after};
+use crate::moving_payments::nobody::{self, NobodyCharges, billed_by, billed_monthly};
+use crate::people_find::{self, Attention, looked_after};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -31,7 +31,7 @@ pub struct ClubStanding {
     pub name: String,
     pub active: i64,
     pub frozen: i64,
-    /// What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+    /// What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club.
     pub monthly_minor: Option<i64>,
     pub currency: String,
 }
@@ -41,16 +41,6 @@ pub struct Month {
     pub month: NaiveDate,
     pub started: i64,
     pub ended: i64,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct Attention {
-    /// The `standing` that finds these people.
-    pub code: String,
-    /// The `where` that finds them in `/v1/people/page`.
-    pub filter: String,
-    /// How many people it finds.
-    pub count: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -101,12 +91,12 @@ async fn totals(pool: &PgPool, mine: &Clubs) -> Result<Totals> {
 /// What they are billed is counted for each plan already.
 async fn standings(pool: &PgPool, mine: &Clubs, bills: &Clubs) -> Result<Vec<ClubStanding>> {
     Ok(sqlx::query_as(
-        "SELECT c.id, c.name, coalesce(m.active, 0) AS active, coalesce(m.frozen, 0) AS frozen,
-           CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN coalesce(b.month_minor, 0) END AS monthly_minor, c.currency::text AS currency
-         FROM platform.club c
+        concat!("SELECT c.id, c.name, coalesce(m.active, 0) AS active, coalesce(m.frozen, 0) AS frozen,
+           CASE WHEN h.billed_by IN ('harbor', 'some_members') AND ($2::uuid[] IS NULL OR c.id = ANY($2)) THEN coalesce(b.month_minor, 0) END AS monthly_minor, c.currency::text AS currency
+         FROM platform.club c JOIN ", billed_by!(), " h ON h.club_id = c.id
          LEFT JOIN (SELECT club_id, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen FROM memberships.membership GROUP BY club_id) m ON m.club_id = c.id
-         LEFT JOIN (SELECT club_id, currency, sum(month_minor)::bigint AS month_minor FROM catalog.plan_counts(platform.today(NULL)) GROUP BY club_id, currency) b ON b.club_id = c.id AND b.currency = c.currency
-         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY active DESC, c.name",
+         LEFT JOIN ", billed_monthly!("platform.today(NULL)"), " b ON b.club_id = c.id AND b.currency = c.currency
+         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY active DESC, c.name"),
     )
     .bind(mine)
     .bind(bills)
@@ -133,7 +123,7 @@ async fn months(pool: &PgPool, mine: &Clubs) -> Result<Vec<Month>> {
 pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
     let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
-    let (totals, clubs, months, counts, nobody_charges, stands_still) = tokio::try_join!(
+    let (totals, clubs, months, attention, nobody_charges, stands_still) = tokio::try_join!(
         totals(&app.pool, &mine),
         standings(&app.pool, &mine, &bills),
         months(&app.pool, &mine),
@@ -141,7 +131,6 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
         async { nobody::found(&mut *app.pool.acquire().await?, bills.as_deref()).await },
         async { again::standing(&mut *app.pool.acquire().await?, mine.as_deref()).await },
     )?;
-    let attention = counts.into_iter().filter(|c| c.2 > 0).map(|(code, filter, count)| Attention { code: code.into(), filter: filter.into(), count }).collect();
     Ok(Json(Overview { totals, clubs, months, attention, nobody_charges, stands_still }))
 }
 
@@ -176,14 +165,17 @@ pub struct AuditFind {
     pub person_id: Option<Uuid>,
     /// The id of the last entry you have.
     pub after: Option<Uuid>,
+    /// `false` leaves out who signed in and out.
+    pub sign_ins: Option<bool>,
     pub limit: Option<i64>,
 }
 
 /// Who did what, newest first.
 #[utoipa::path(get, path = "/v1/audit-log", operation_id = "readAuditLog", tag = "Audit", params(AuditFind), responses((status = 200, body = AuditPage)))]
 pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<AuditFind>) -> Result<Json<AuditPage>> {
-    // Someone at some clubs sees what was done to people there. The rest reaches every club.
+    // Someone at some clubs sees what was done to people there, and the cash drawers there if the billing is theirs to see. The rest reaches every club.
     let mine = caller.clubs("audit.read")?;
+    let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
     // The emergency administrator sees no members and no money, so nothing that was done to them either.
     let only = caller.in_an_emergency().then_some(crate::sign_in_rule::EMERGENCY_SUBJECTS);
@@ -197,18 +189,24 @@ pub async fn audit_log(State(app): State<App>, caller: Caller, Query(q): Query<A
              WHEN 'staff_user' THEN (SELECT name FROM platform.staff_user WHERE id = a.subject_id)
              WHEN 'role' THEN (SELECT name FROM platform.role WHERE id = a.subject_id)
              WHEN 'sign_in_provider' THEN (SELECT name FROM platform.sign_in_provider WHERE id = a.subject_id)
+             WHEN 'region' THEN (SELECT name FROM platform.region WHERE id = a.subject_id)
+             WHEN 'club_set' THEN (SELECT name FROM platform.club_set WHERE id = a.subject_id)
              WHEN 'api_key' THEN (SELECT name FROM platform.api_key WHERE id = a.subject_id) END, a.after->>'name', a.before->>'name') AS subject_name, a.person_id,
            (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS person_name, a.before, a.after
          FROM platform.audit_log a
-         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4))
-           AND ($5::text[] IS NULL OR (a.subject_type = ANY($5) AND a.person_id IS NULL))
+         WHERE ($1::uuid IS NULL OR a.person_id = $1) AND ($4::uuid[] IS NULL OR people.at_clubs(a.person_id, $4)
+             OR (a.subject_type = 'drawer' AND EXISTS (SELECT 1 FROM desk.drawer d WHERE d.id = a.subject_id AND ($6::uuid[] IS NULL OR d.club_id = ANY($6)))))
+           AND ($7::text[] IS NULL OR (a.subject_type = ANY($7) AND a.person_id IS NULL))
            AND ($2::uuid IS NULL OR (a.occurred_at, a.id) < (SELECT occurred_at, id FROM platform.audit_log WHERE id = $2))
+           AND ($5 OR a.action <> ALL(ARRAY['session.started', 'session.ended', 'session.proved_again', 'member.signed_in', 'member.signed_out']))
          ORDER BY a.occurred_at DESC, a.id DESC LIMIT $3",
     )
     .bind(q.person_id)
     .bind(q.after)
     .bind(limit + 1)
     .bind(mine)
+    .bind(q.sign_ins.unwrap_or(true))
+    .bind(bills)
     .bind(only)
     .fetch_all(&app.pool)
     .await?;

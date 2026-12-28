@@ -20,7 +20,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, etag, event, expected_version};
 use crate::connectors::AppFound;
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::moves::owner::AREAS;
 use crate::moves::{MOVE, MoveRow, joins, steps};
 
@@ -403,9 +403,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
 /// Choose what Harbor sends to the current system. Everything else is only imported from it, as before.
 #[utoipa::path(put, path = "/v1/clubs/{id}/front", operation_id = "saveClubFront", tag = "Connected systems", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     request_body = ClubFrontChoice, responses((status = 200, body = ClubFront), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>, headers: HeaderMap, Json(body): Json<ClubFrontChoice>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>, headers: HeaderMap, body: Sent<ClubFrontChoice>) -> Result<Answer> {
     caller.need_any(&["imports.run"])?;
     caller.need_of("imports.run", club, "club")?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let d = &body.doors;
     let bad = |field: &str, words: &str| Err(Error::invalid(field, words));

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import api, { ask, Failure, provesWith } from "../../api";
+import api, { ask, provesWith } from "../../api";
 import { keepSession, type Session } from "../../session";
 import { unused } from "../../use";
 import { Button, Dialog, Failed } from "../../ui";
@@ -44,10 +44,15 @@ export function Door({ session }: { session: Session }) {
     return () => provesWith(undefined);
   }, []);
   useEffect(() => {
-    const heard = (e: Event) => {
+    // It may be this very question that was refused. Asked again before it has ended, it would never end, and nobody would get to the sign in.
+    const who = () => client.invalidateQueries({ queryKey: ["session"] }, { cancelRefetch: false });
+    const heard = async (e: Event) => {
       const kind = (e as CustomEvent<string>).detail;
-      if (kind === "locked" || kind === "checking") setShut(kind);
-      else client.invalidateQueries({ queryKey: ["session"] });
+      if (kind === "locked" || kind === "checking") return setShut(kind);
+      const before = client.isFetching({ queryKey: ["session"] }) > 0;
+      await who();
+      // One that was under way may have been answered while there still was a session.
+      if (before && client.getQueryState(["session"])?.status === "success") await who();
     };
     window.addEventListener("harbor-door", heard);
     return () => window.removeEventListener("harbor-door", heard);
@@ -78,7 +83,8 @@ export function Door({ session }: { session: Session }) {
     if (shut !== "checking") return;
     const look = () => ask(api.GET("/v1/session")).then(
       () => { setShut(undefined); client.invalidateQueries(); },
-      (e) => { if (e instanceof Failure && e.kind === "signed_out") client.invalidateQueries({ queryKey: ["session"] }); },
+      // Whoever is signed out by now is heard above.
+      () => undefined,
     );
     const timer = setInterval(look, 3_000);
     return () => clearInterval(timer);

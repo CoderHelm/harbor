@@ -276,8 +276,8 @@ pub async fn connect(State(app): State<App>, caller: Caller, Path(source): Path<
     let begins: Vec<_> = theirs.iter().filter(|c| saved[&c.id].move_id.is_none()).collect();
     // Each club has a day of its own. One that is not in Harbor yet goes by the time zone it has there.
     let early: bool = sqlx::query_scalar(
-        "SELECT coalesce(bool_or($3 <= CASE WHEN x.club IS NULL AND z.name IS NOT NULL THEN (now() AT TIME ZONE z.name)::date ELSE platform.today(x.club) END), false)
-         FROM unnest($1::uuid[], $2::text[]) x (club, zone) LEFT JOIN pg_timezone_names z ON z.name = x.zone",
+        "SELECT coalesce(bool_or($3 <= CASE WHEN x.club IS NULL AND z.name IS NOT NULL THEN platform.local(now(), z.moments, z.offsets)::date ELSE platform.today(x.club) END), false)
+         FROM unnest($1::uuid[], $2::text[]) x (club, zone) LEFT JOIN platform.zone z ON z.name = x.zone",
     )
     .bind(begins.iter().map(|c| saved[&c.id].club_id).collect::<Vec<_>>())
     .bind(begins.iter().map(|c| c.time_zone.clone()).collect::<Vec<_>>())

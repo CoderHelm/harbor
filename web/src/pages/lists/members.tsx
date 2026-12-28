@@ -58,6 +58,8 @@ function useBills() {
 export function Members() {
   const [params] = useSearchParams(), at = useClubAsked(), bills = useBills();
   const asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
+  // What is filtered stays, once the club is chosen.
+  if (at && params.has("own")) { const rest = new URLSearchParams(params); rest.delete("club"); return <Navigate to={`/members?${rest}`} replace />; }
   if (at || asked || search) return <Navigate to={`/members?${standing ? standings[standing] ?? "" : search ? new URLSearchParams({ own: "1", search }) : ""}`.replace(/\?$/, "")} replace />;
   return <Everyone />;
 }
@@ -89,7 +91,7 @@ function Beside({ row: r, onClose }: { row: Person; onClose: () => void }) {
   const reads = useMay("accounts.read");
   return (
     <Panel title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}`} follows onClose={onClose}>
-      {reads && r.owes_minor !== 0 && <Balances person={r.id} />}
+      {reads && r.owes_minor !== 0 && <Balances of={r.id} />}
       <Contact row={r} more={[["Status", statuses[r.status]], ["Club", r.club], ["Age", r.age], ["Company", r.company], ["Joined", r.joined && date(r.joined)], ["Missing", r.needs && needs[r.needs]]]} />
     </Panel>
   );

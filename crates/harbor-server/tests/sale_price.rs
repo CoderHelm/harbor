@@ -6,6 +6,8 @@ mod common;
 
 use chrono::{Months, NaiveDate, Utc};
 use common::club::{ADA, BEN, CAM, Club, DOT, FAMILY, NORTH, SOLO, SOUTH, STAFF, day, open};
+use common::with_person;
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -68,6 +70,11 @@ async fn a_plan_without_a_published_price_is_not_sold(pool: PgPool) {
     assert_eq!(of(&list, SOLO)["price"]["price_minor"], 4900);
     let list = c.desk.get(&format!("/v1/plans-for-sale?club_id={SOUTH}")).await.body;
     assert_eq!(of(&list, NEW)["price"]["price_minor"], 4000);
+    let front = with_person(&c.app, &["desk.use"]).await;
+    for (club, new) in [(NORTH, Value::Null), (SOUTH, json!(4000))] {
+        let desk = front.get(&format!("/v1/desk/plans?club_id={club}")).await.body["plans"].clone();
+        assert_eq!((&of(&desk, NEW)["price_minor"], &of(&desk, SOLO)["price_minor"]), (&new, &json!(4900)), "{desk}");
+    }
 
     // Nor is one in the money of another country.
     c.publish("price", "Mornings in euros", &[NORTH], &day(-1), json!({ "product": NEW, "amount": { "amount_minor": 4000, "currency": "EUR" } })).await;
@@ -104,8 +111,8 @@ async fn a_price_begins_at_midnight_where_the_club_is(pool: PgPool) {
     for (club, zone) in [(NORTH, "Pacific/Kiritimati"), (SOUTH, "Pacific/Pago_Pago")] {
         sqlx::query("UPDATE platform.club SET time_zone = $2 WHERE id = $1::uuid").bind(club).bind(zone).execute(&c.pool).await.unwrap();
     }
-    let today = |zone: chrono_tz::Tz| Utc::now().with_timezone(&zone).date_naive();
-    let (ahead, behind) = (today(chrono_tz::Pacific::Kiritimati), today(chrono_tz::Pacific::Pago_Pago));
+    let today = |zone: &str| Utc::now().with_timezone(&zone.parse::<Zone>().unwrap()).date_naive();
+    let (ahead, behind) = (today("Pacific/Kiritimati"), today("Pacific/Pago_Pago"));
     assert!(ahead > behind);
     let name = format!("Price of {SOLO} at []");
     c.publish("price", &name, &[], &ahead.to_string(), json!({ "product": SOLO, "amount": amount(5900) })).await;

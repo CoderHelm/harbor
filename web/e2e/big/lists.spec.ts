@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
+import { answer } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -51,6 +52,27 @@ test("rows are chosen one by one, by a range and all that match", async ({ page 
   await expect(dialog.getByText("No email, and no phone")).toBeVisible();
 });
 
+test("a reminder says how many companies are left out before it goes to people", async ({ page }) => {
+  await world(page);
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" });
+  const left = dialog.getByRole("button", { name: /^A company, and this goes to people/ });
+  // With companies alone there is nobody to send it to.
+  await page.goto("/owed?own=1&where=kind:any:company");
+  await expect(page.locator(".how-many")).toHaveText(/^\d+ payers$/);
+  const companies = (await page.locator(".how-many").textContent())!.split(" ")[0]!;
+  await row(page, 1).locator(".pick").click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  await expect(left).toContainText("1 left out");
+  await expect(dialog.getByRole("button", { name: /^Send/ })).toBeDisabled();
+  // Among everybody who owes, all of them are left out and counted.
+  await page.goto("/owed?view=all");
+  await row(page, 1).locator(".pick").click();
+  await page.getByRole("button", { name: /^Choose all/ }).click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  await expect(left).toContainText(`people${companies} left out`);
+  await expect(dialog.getByRole("button", { name: /^Send to [\d,]+$/ })).toBeEnabled();
+});
+
 test("a press after a lost answer reminds nobody twice", async ({ page }) => {
   await world(page);
   const keys: (string | undefined)[] = [];
@@ -88,7 +110,10 @@ test("a million rows scroll to the last, and a letter is found", async ({ page }
 
 test("a server that cannot do things to many shows no button for it", async ({ page }) => {
   await world(page);
-  for (const missing of ["**/v1/bulk", "**/v1/views?*"]) await page.route(missing, (r) => r.fulfill({ status: 404, contentType: "application/json", body: "{}" }));
+  // One that says nothing of them is not asked for them either.
+  const asked: string[] = [];
+  page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
+  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -96,6 +121,40 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
+  expect(asked).toEqual([]);
+});
+
+test("what is done right after typing stays when the search comes", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  /** Types and presses in the same moment, sooner than the search is asked for. */
+  const typeAndPress = (field: string, text: string, press: string) => page.evaluate(async ([field, text, press]) => {
+    const input = document.querySelector<HTMLInputElement>(field!)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    document.querySelector<HTMLElement>(press!)!.click();
+  }, [field, text, press]);
+  await page.goto("/settings/staff");
+  await expect(row(page, 1).locator(".lead a")).toBeVisible();
+  await typeAndPress(".tool-row input[type=search]", "mo", '[aria-rowindex="2"] .lead a');
+  await expect(page).toHaveURL(/search=mo/);
+  await expect(page).toHaveURL(/open=/);
+  await expect(panel(page)).toBeVisible();
+  await page.goto("/?view=balances");
+  await expect(page.getByRole("grid", { name: "Clubs" }).locator(".row").first()).toBeVisible();
+  await typeAndPress("#clubs-search", "a", '.list-part [role=columnheader][data-col="owing"] button');
+  await expect(page).toHaveURL(/search=a/);
+  await expect(page).toHaveURL(/sort=-?owing/);
+  // The numbers of the day are searched on the page itself, so that stays in its field.
+  await page.goto("/");
+  await expect(page.getByRole("grid", { name: "Clubs" }).locator(".row").first()).toBeVisible();
+  const field = page.getByRole("searchbox", { name: "Search clubs" });
+  await typeAndPress('.tool-row[aria-label="Clubs"] input[type=search]', "king", '[role=columnheader][data-col="joined"] button');
+  await expect(page).toHaveURL(/sort=-?joined/);
+  await expect(field).toHaveValue("king");
+  const names = page.getByRole("grid", { name: "Clubs" }).locator(".row .lead a");
+  await expect(names.first()).toContainText(/king/i);
+  expect((await names.allTextContents()).filter((n) => !/king/i.test(n))).toEqual([]);
 });
 
 test("one of 6,000 staff is found by name, and who waits for a role is one view", async ({ page }) => {
@@ -164,7 +223,8 @@ test("a page that was seen comes back at once", async ({ page }) => {
     history.back();
     look();
   }));
-  expect(took).toBeLessThan(100);
+  // Every answer is held for 1500 ms here, so what comes sooner was kept.
+  expect(took).toBeLessThan(500);
 });
 
 test("the search of the top bar has a name on a phone too", async ({ page }) => {
@@ -259,7 +319,7 @@ test("the panel says what is owed at which club, and takes the payment", async (
 test("those to call come by the hundreds as one looks further", async ({ page }) => {
   await world(page);
   await page.goto("/owed?filter=person");
-  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people$/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people/ })).toBeVisible();
   await page.locator(".row .lead a").first().click();
   await expect(panel(page).locator('a[href^="tel:"]')).toBeVisible();
   await page.keyboard.press("Escape");
@@ -295,6 +355,19 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   await page.goto("/prices/all?own=1&where=state:any:gone");
   await expect(page.locator(".row:not(.wait)").first()).toContainText("Not offered any more");
   expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
+});
+
+test("an empty list has one button for the first of it", async ({ page }) => {
+  await world(page);
+  await page.goto("/discounts");
+  const add = page.getByRole("button", { name: "New discount", exact: true });
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(add).toHaveCount(1);
+  await page.route((url) => url.pathname === "/v1/content/page", (route) => route.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.reload();
+  await expect(page.locator(".state").getByRole("heading", { name: "No discounts yet" })).toBeVisible();
+  await expect(page.locator(".state").getByRole("button", { name: "New discount" })).toBeVisible();
+  await expect(add).toHaveCount(1);
 });
 
 test("one holiday is set for several clubs at once", async ({ page }) => {
@@ -351,7 +424,7 @@ test("prices are one row a product, and the clubs without one are named", async 
 
 test("what is for every club stands above what is for some of them", async ({ page }) => {
   await world(page);
-  for (const path of ["/rules", "/paperwork"]) {
+  for (const path of ["/rules", "/kept"]) {
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").first()).toContainText("Every club");
   }
@@ -377,43 +450,114 @@ test("every line of the overview leads to the list with its filter on, and to as
   for (const at of [undefined, "club-0-3"]) {
     await world(page, { role: "administrator", at });
     await page.goto("/");
-    const lines = page.getByRole("list", { name: "Needs attention" }).getByRole("link");
-    await expect(lines.first()).toContainText(at ? /(person owes|people owe) money/ : "people owe money");
+    const lines = page.getByRole("list", { name: "Needs attention" }).locator('a:is([href^="/members"], [href^="/owed"])');
+    await expect(lines.first()).toContainText(at ? /payers? owes? money/ : "payers owe money");
+    await page.getByRole("button", { name: /^Show all \d+$/ }).click();
     const said = await lines.evaluateAll((all) => all.map((a) => ({ to: a.getAttribute("href")!, n: a.querySelector("b")!.textContent! })));
     expect(said.length).toBeGreaterThan(at ? 2 : 5);
     for (const { to, n } of said) {
       expect(n).not.toBe("0");
       await page.goto(to);
-      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people)$`));
+      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people|payers?)$`));
     }
   }
 });
 
 test("the overview says what is overdue at each club, and each row opens that club", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await world(page, { role: "administrator" });
-  await page.goto("/");
+  await page.goto("/?view=balances");
   const table = page.getByRole("grid", { name: "Clubs" });
   await expect(table.getByRole("columnheader", { name: "Overdue" })).toContainText("USD first");
-  const amounts = await table.locator('.row [data-col="overdue"] span').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
+  const amounts = await table.locator('.row [data-col="overdue"] span[title^="$"]').evaluateAll((all) => all.map((a) => [a.textContent!, a.getAttribute("title")!]));
   expect(amounts).toHaveLength(25);
   const minor = amounts.map(([, full]) => Number(full!.replace(/[^\d]/g, "")));
   expect(minor).toEqual([...minor].sort((a, b) => b - a));
   for (const [short, full] of amounts) { expect(short).toMatch(/^\$[\d,]+$/); expect(full).toMatch(/^\$[\d,]+\.\d\d$/); }
-  // The last page has the currency that few clubs use.
-  await page.goto("/?page=10");
-  await expect(table.locator('.row [data-col="overdue"]').last()).toContainText("€");
-  await page.goto("/");
-  const first = table.locator(".row").first(), club = (await first.locator(".lead a").textContent())!, frozen = (await first.locator('[data-col="frozen"]').textContent())!;
+  // Money that is open in Harbor is there, also where the other system bills some of the members or all of them.
+  const some = table.locator('.row [data-col="overdue"]').filter({ hasText: "Some members" });
+  await expect(some).toHaveCount(1);
+  await expect(some).toContainText("$99,200");
+  await expect(table.locator('.row [data-col="overdue"]').nth(1)).toHaveText("$98,100");
+  await expect(table.locator('.row [data-col="monthly"]').nth(1)).toHaveText("Billed in your other system");
+  const [amount, words] = await some.locator(".worded > *").evaluateAll((all) => all.map((e) => e.getBoundingClientRect()));
+  expect(words!.top).toBeGreaterThanOrEqual(amount!.bottom - 2);
+  expect((await table.locator(".row").first().boundingBox())!.height).toBe(36);
+  await expect(some.locator(".worded")).toHaveAttribute("title", /^Harbor bills some members of this club\./);
+  // The words fit in the column of what is billed as well.
+  expect(await table.locator('.row [data-col="monthly"] .quiet').first().evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth)).toBe(true);
+  // The last page has the currency that few clubs use, and after it the clubs that Harbor does not bill.
+  await page.goto("/?view=balances&page=10");
+  const last = table.locator(".row");
+  await expect(last.nth(-3).locator('[data-col="overdue"]')).toContainText("€");
+  for (const says of ["Billed in your other system", "Nobody has said who bills"]) {
+    const row = last.filter({ hasText: says });
+    await expect(row).toHaveCount(1);
+    await expect(row).not.toContainText(/[$€£]/);
+    await expect(row.locator('[data-col="monthly"]')).toHaveText("");
+    expect(await row.locator('[data-col="overdue"] .quiet').evaluate((e) => e.scrollWidth <= e.parentElement!.clientWidth)).toBe(true);
+  }
+  // On a phone the words stand below the name, which is there whole.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 900 });
+  const phone = last.filter({ hasText: "Nobody has said who bills" });
+  await expect(phone).toHaveCount(1);
+  expect(await phone.locator(".lead a").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // A laptop has no room for the frozen ones.
+  await page.setViewportSize({ width: 1440, height: wide.height });
+  await page.goto("/?view=balances");
+  const first = table.locator(".row").first(), frozen = (await first.locator('[data-col="frozen"]').textContent())!;
   await first.locator('[data-col="frozen"] a').click();
   await expect(page).toHaveURL(/\/members\?view=frozen$/);
   await expect(page.locator(".how-many")).toHaveText(`${frozen} people`);
-  await page.goto("/");
+  await page.goto("/?view=balances");
   await page.getByRole("button", { name: /^Shown: / }).click();
   await page.getByRole("option", { name: /^All/ }).first().click();
-  await first.locator(".lead a").click();
-  await expect(page.getByRole("button", { name: `Shown: ${club}. Change` })).toBeVisible();
+  // The first two are set by hand in the invented answers, and nobody stands behind their numbers.
+  const another = table.locator(".row").nth(2).locator(".lead a"), its = (await another.textContent())!;
+  await another.click();
+  await expect(page.getByRole("button", { name: `Shown: ${its}. Change` })).toBeVisible();
+  // One club has its numbers and no table, and each number opens exactly those it counts.
+  await expect(page.getByRole("list", { name: "Balances" }).locator("li")).toHaveCount(6);
   await expect(table).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
+  for (const name of ["Payers who owe", "No payment method", "Frozen"]) {
+    await page.goto("/?view=balances");
+    const its = page.getByRole("list", { name: "Balances" }).getByRole("link", { name }), n = (await its.locator("b").textContent())!;
+    await its.click();
+    await expect(page.locator(".how-many")).toHaveText(new RegExp(`^${n} (person|people|payers?)$`));
+  }
+});
+
+test("a sum that takes long comes after the rows, and is never shown as nothing", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  let answer = "sums", go = () => {};
+  const until = new Promise<void>((ok) => { go = ok; });
+  await page.route((u) => u.searchParams.get("only") === "sums", async (r) => { await until; return answer === "none" ? r.fulfill({ json: { rows: [], next: null, prev: null, total: null, sums_later: false } }) : answer === "failed" ? r.fulfill({ status: 500, json: {} }) : r.fallback(); });
+  await page.goto("/invoices?view=paid");
+  const foot = page.locator(".table-foot");
+  await expect(row(page, 1)).toContainText("TW-");
+  await expect(foot).toContainText(/^[\d,]+ invoices, total:Adding up$/);
+  const tall = (await foot.boundingBox())!.height;
+  go();
+  await expect(foot).toContainText(/total:\$[\d,.]+£/);
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  await expect(foot.locator("[aria-live]")).toHaveText(/^\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  answer = "failed";
+  await page.goto("/invoices?view=paid");
+  await expect(foot).toContainText(/total:Not added up\. Try again$/, { timeout: 60_000 });
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  answer = "none";
+  await foot.getByRole("button", { name: "Try again" }).click();
+  await expect(foot).toContainText(/total:Too many to add up\. Filter the list for a sum\.$/);
+  expect((await foot.boundingBox())!.height).toBe(tall);
+  // Beside an open person there is even less room.
+  await page.goto("/owed");
+  await expect(foot).toContainText(/owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await row(page, 1).locator(".lead a").click();
+  await expect(panel(page)).toBeVisible();
+  expect((await foot.boundingBox())!.height).toBe(tall);
 });
 
 test("an overdue invoice says for how long, and the foot what is not paid", async ({ page }) => {
@@ -428,6 +572,9 @@ test("an overdue invoice says for how long, and the foot what is not paid", asyn
   await expect(foot).toContainText(/^[\d,]+ invoices, not paid:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   await page.goto("/invoices?view=paid");
   await expect(foot).toContainText(/^[\d,]+ invoices, total:\$/);
+  await page.goto("/invoices?view=written_off");
+  await expect(row(page, 1)).toContainText("Written off");
+  await expect(page.locator('.row [data-col="status"]', { hasText: "Written off, $29.00 paid" }).first()).toBeVisible();
   await page.goto("/invoices");
   await expect(foot).toContainText(/^200,000 invoices, not paid:\$/);
   await expect(page.locator(".how-many")).toHaveText("200,000 invoices");
@@ -440,7 +587,7 @@ test("an overdue invoice says for how long, and the foot what is not paid", asyn
 
 test("nothing in a column is cut, and every table ends at its right edge", async ({ page }) => {
   await world(page, { role: "administrator" });
-  for (const path of ["/", "/members", "/owed", "/invoices?view=overdue", "/companies", "/settings/clubs", "/settings/roles", "/coaches/pay", "/billing"]) for (const width of [1440, 2560]) {
+  for (const path of ["/", "/?view=balances", "/members", "/owed", "/invoices?view=overdue", "/companies", "/settings/clubs", "/settings/roles", "/coaches/pay", "/billing"]) for (const width of [1440, 2560]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(path);
     await expect(page.locator(".row:not(.wait)").nth(5)).toBeVisible();
@@ -463,7 +610,7 @@ test("who owes stands by currency, with the sums in one line below", async ({ pa
   await page.goto("/owed");
   await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("USD first");
   const foot = page.locator(".table-foot"), many = page.locator(".how-many");
-  await expect(foot).toContainText(/^[\d,]+ people owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await expect(foot).toContainText(/^[\d,]+ payers owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   // The same number above and below.
   expect(await many.textContent()).toBe((await foot.textContent())!.split(" owe:")[0]);
   expect((await foot.boundingBox())!.height).toBeLessThan(48);
@@ -491,6 +638,26 @@ test("what a role can do is on one screen", async ({ page }) => {
   await expect(page.getByRole("row", { name: /^See members and contact details/ })).toBeVisible();
 });
 
+test("a key takes its rights from the same table, and a long list of clubs is searched", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/settings/keys/new");
+  await expect(page.getByRole("heading", { name: "Can do 1 of 24" })).toBeVisible();
+  const members = page.getByRole("group", { name: "Members", exact: true });
+  await expect(members.getByText("Sensitive. Edit members")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
+  await members.getByRole("checkbox", { name: "Edit" }).check();
+  await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
+  await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
+  const clubs = page.getByRole("button", { name: "At these clubs" });
+  await clubs.click();
+  await page.keyboard.type("quayside");
+  await page.getByRole("option", { name: "Tidewater Quayside", exact: true }).click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(clubs).toHaveText("Tidewater Harbour, Tidewater Quayside");
+  expect(await problems(page)).toEqual([]);
+});
+
 test("a tick stands on the middle of the first line of its words", async ({ page }) => {
   await world(page, { role: "administrator" });
   for (const width of [1440, 390]) for (const path of ["/settings/roles/role-finance", "/settings/keys/new"]) {
@@ -505,21 +672,6 @@ test("a tick stands on the middle of the first line of its words", async ({ page
     }));
     expect(Math.max(...off), `${path} at ${width}`).toBeLessThanOrEqual(1);
   }
-});
-
-test("at 1024 a class without a coach says who is free, and its buttons are in view", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 900 });
-  await world(page);
-  await page.goto("/coaches/cover");
-  const first = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Choose coach" }) }).first();
-  const button = (await first.getByRole("button", { name: "Not needed" }).boundingBox())!, last = (await first.getByRole("button", { name: "Choose coach" }).boundingBox())!, free = (await first.locator("[data-col=candidates]").boundingBox())!;
-  expect(last.x + last.width).toBeLessThanOrEqual(1024);
-  expect(free.x + free.width).toBeLessThanOrEqual(button.x + 1);
-  // All clubs have the same first word. It is left out, and the whole name shows on hover.
-  const club = first.locator("[data-col=club]"), at = (await club.boundingBox())!;
-  await expect(club).not.toContainText("Tidewater");
-  await expect(club.locator("[title^='Tidewater ']")).toBeVisible();
-  expect(at.x + at.width).toBeLessThanOrEqual(button.x + 1);
 });
 
 test("four roles are compared side by side at 1024", async ({ page }) => {
@@ -559,7 +711,7 @@ test("at 1024 the money is in view, and a column that had no room comes back whe
   await page.setViewportSize({ width: 1024, height: 900 });
   await world(page, { role: "administrator" });
   const beyond = () => page.locator(".table").first().evaluate((t) => t.scrollWidth - t.clientWidth);
-  for (const [path, name, gone] of [["/", "Billed a month", "Frozen"], ["/billing", "Total", "Payers"], ["/companies", "Memberships paid for", "Email"], ["/owed", "Owes", "Phone"]] as const) {
+  for (const [path, name, gone] of [["/?view=balances", "Memberships a month", "Frozen"], ["/billing", "Total", "Payers"], ["/companies", "Memberships paid for", "Email"], ["/owed", "Owes", "Phone"]] as const) {
     await page.goto(path);
     await expect(row(page, 1).locator(".lead a")).toBeVisible();
     await expect(page.getByRole("columnheader", { name }), path).toBeInViewport({ ratio: 1 });
@@ -610,4 +762,72 @@ test("whatever a club waits for has its words, also where only that waits", asyn
   const says = await page.locator('.row:not(.wait) [data-col="first"]').allTextContents();
   expect(kinds.filter((_, n) => !says[n]!.startsWith("2 "))).toEqual([]);
   expect(new Set(says).size).toBe(kinds.length);
+});
+
+test("the filters keep to one line, and fold into a button where the line is too short", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const lists = [
+    ["/members", ["status:none:ended", "joined:from:2001-01-01", "age:over:3", "age:under:98", "club_id:any:club-0-3,club-0-4"]],
+    ["/owed", ["late_days:over:1", "owes:over:100", "told_on:from:2020-01-01", "club_id:any:club-0-3,club-0-4"]],
+    ["/invoices", ["issued_on:from:2020-01-01", "due_on:from:2020-01-01", "total:over:100", "club_id:any:club-0-3,club-0-4"]],
+  ] as const;
+  const filters = page.getByRole("group", { name: "Filters", exact: true }), folded = filters.getByRole("button", { name: "Filter 4" });
+  const looks = async (what: string) => {
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await expect.poll(() => page.locator(".tool-row").first().evaluate((bar) => {
+      const box = bar.getBoundingClientRect(), beside = document.querySelector("#beside > .panel")?.getBoundingClientRect(), end = beside ? Math.min(box.right, beside.left) : box.right, all = [...bar.querySelectorAll(".conditions > :not(.pop), .right-tools button, .search-in")].filter((e) => e.getClientRects().length).map((e) => e.getBoundingClientRect());
+      const line = [...bar.querySelectorAll(".conditions > :not(.pop)")].map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2));
+      return { cut: all.filter((r) => r.left < box.left || r.right > end + 0.5).length, lines: Math.max(...line) - Math.min(...line) < 4 ? 1 : 2 };
+    }), what).toEqual({ cut: 0, lines: 1 });
+  };
+  for (const [path, where] of lists) {
+    const query = `${path}?own=1${where.map((w) => `&where=${encodeURIComponent(w)}`).join("")}`;
+    for (const width of [1440, 1024, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(query);
+      await looks(`${path} at ${width}`);
+      if (width === 390) await expect(folded).toBeVisible();
+      // An invoice opens as a page of its own, and on a phone a panel takes the whole screen.
+      if (width === 390 || path === "/invoices") continue;
+      await page.locator(".row:not(.wait)").first().click();
+      await expect(panel(page)).toBeVisible();
+      await looks(`${path} at ${width} with the panel`);
+      await page.screenshot({ path: `shots/big-filters${path.replace("/", "-")}-${width}.png` });
+    }
+  }
+  // Each is changed and taken away in the list behind the button, and the focus comes back to it.
+  await folded.click();
+  const all = page.getByRole("dialog", { name: "Filters of this list" });
+  await expect(all.getByRole("button", { name: /^Remove / })).toHaveCount(4);
+  expect(await problems(page)).toEqual([]);
+  await all.getByRole("button", { name: /^Date/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(all).toBeVisible();
+  await all.getByRole("button", { name: "Remove Date" }).click();
+  const three = filters.getByRole("button", { name: "Filter 3" });
+  await expect(three).toBeFocused();
+  await three.click();
+  await all.getByRole("button", { name: "Add a filter" }).click();
+  await expect(page.getByRole("dialog", { name: "Add a filter" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(three).toBeFocused();
+  // On a wide screen they stand open again.
+  await page.setViewportSize({ width: 1728, height: 900 });
+  await expect(filters.getByRole("button", { name: "Remove Due" })).toBeVisible();
+  await filters.getByRole("button", { name: "Save as a view" }).click();
+  await expect(page.getByRole("dialog", { name: "Save as a view" })).toBeVisible();
+});
+
+test("an amount is asked for in the currency its filter names", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  const asked: string[][] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(people|invoices)\/page$/.test(u.pathname)) asked.push(u.searchParams.getAll("where")); });
+  for (const [at, where] of [["/members?own=1&where=owes:over:5000", "owes:over:5000"], ["/invoices?own=1&where=total:under:9000", "total:under:9000"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row .lead a").first()).toBeVisible();
+    expect(asked.at(-1)).toEqual([where, "currency:any:USD"]);
+  }
+  await page.goto("/invoices?view=overdue");
+  await expect(page.locator(".row .lead a").first()).toBeVisible();
+  expect(asked.at(-1)!.join()).not.toContain("currency");
 });

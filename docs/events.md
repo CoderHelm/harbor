@@ -53,21 +53,19 @@ An event has ids and says which fields changed. It has no name, email, address o
 
 | About | Types |
 | --- | --- |
-| People | `person.created`, `person.updated`, `person.note_added`, `person.merged`, `person.blocked`, `person.unblocked` |
+| People | `person.created`, `person.updated`, `person.note_added`, `person.merged`, `person.blocked`, `person.unblocked`, `person.birthday` |
 | Families and companies | `household.changed`, `relationship.changed`, `company.added`, `company.changed` |
 | Memberships | `membership.joined`, `membership.change_made`, `membership.change_applied`, `membership.change_undone`, `membership.state_changed` |
-| Classes | `session.created`, `session.published`, `session.changed`, `session.cancelled` |
+| Classes | `session.created`, `session.published`, `session.changed`, `session.covered`, `session.cancelled` |
 | Bookings | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled`, `booking.attended`, `booking.missed` |
 | Programs | `enrolment.made`, `enrolment.waiting`, `enrolment.promoted`, `enrolment.cancelled` |
 | Cover | `cover.asked`, `cover.taken`, `cover.withdrawn` |
+| What the club sells and shows | `content.started`, `content.review_asked`, `content.published`, `content.in_effect`, `content.called_off`, `release.started`, `release.changed`, `release.published`, `image.added`, `image.described` |
 | Bills and payments | `invoice.issued`, `invoice.credited`, `payment.paid`, `payment.declined`, `payment.refunded`, `debt.opened` |
-| Coming in | `entry.let_in`, `entry.refused`, `entry.undone`, `guest.added` |
+| Coming in | `entry.let_in`, `entry.refused`, `entry.undone`, `guest.added`, `loan.given`, `loan.returned` |
 | Desk sales | `sale.made`, `sale.returned`, `drawer.opened`, `drawer.closed` |
-| Papers | `document.signed`, `document.taken_back`, `attachment.added` |
+| Papers | `document.signed`, `document.taken_back`, `document.runs_out_soon`, `template.published`, `attachment.added` |
+| Clubs | `club.added`, `club.changed`, `region.added`, `region.changed`, `region.removed` |
 | Moving in | `import.finished` |
 
 If you keep your own copy of members, listen for `person.merged` too. [API and events](spec/04-api-and-events.md#events) says what is in `data` for each, and names the rarer ones.
-
-## Webhooks
-
-Under **Webhooks** in the back office you add an address of your own and choose which events it hears. Each one is signed and tried again when your side does not answer, and you can see every try. [How to check the signature, and what is sent](spec/04-api-and-events.md#webhooks).

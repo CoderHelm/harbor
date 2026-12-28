@@ -14,8 +14,10 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use harbor::address::Address;
-use harbor::app::{App, Work, router};
+use harbor::address::{Address, EDGE_RAN, EDGE_SAW};
+use harbor::app::{App, Work, behind, router};
+use harbor::asking::Asking;
+use harbor::developer::{open, parts};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
 use harbor::reader::outside::Outside;
@@ -39,6 +41,14 @@ pub fn app(pool: PgPool) -> App {
     }
 }
 
+/// The files of a folder, by name. A file that is still being written has a name with a point before it, as in `files.rs`.
+pub fn whole(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(all) = std::fs::read_dir(folder) else { return vec![] };
+    let mut all: Vec<_> = all.map(|f| f.unwrap()).filter(|f| !f.file_name().to_string_lossy().starts_with('.')).map(|f| f.path()).collect();
+    all.sort();
+    all
+}
+
 /// Five minutes go by for every question that may still be on its way to a provider.
 pub fn marks_are_old(files: &Files) {
     marks_are(files, 301);
@@ -47,8 +57,8 @@ pub fn marks_are_old(files: &Files) {
 pub fn marks_are(files: &Files, seconds: u64) {
     let Files::Folder(root) = files else { return };
     let Ok(all) = std::fs::read_dir(root.join("payments/asking")) else { return };
-    for mark in all.flat_map(|of| std::fs::read_dir(of.unwrap().path()).unwrap()) {
-        let file = std::fs::File::options().write(true).open(mark.unwrap().path()).unwrap();
+    for mark in all.flat_map(|of| whole(&of.unwrap().path())) {
+        let file = std::fs::File::options().write(true).open(mark).unwrap();
         file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
     }
 }
@@ -136,6 +146,61 @@ pub async fn charged_elsewhere(pool: &PgPool, elsewhere: bool) {
     sqlx::query(sql).execute(pool).await.unwrap();
 }
 
+/// An id that nothing has.
+pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// A route from the description.
+pub struct Described {
+    pub method: String,
+    /// With a value of its own kind in the place of each part, so that the route can be asked.
+    pub path: String,
+    pub name: String,
+    /// The description says that it needs nobody signed in.
+    pub open: bool,
+}
+
+/// Every route there is.
+pub fn described() -> Vec<Described> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            let mut filled = path.clone();
+            for part in about["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "path") {
+                let value = match (part["schema"]["type"].as_str(), part["schema"]["format"].as_str()) {
+                    (Some("string"), None | Some("uuid")) => NOBODY,
+                    (Some("string"), Some("date")) if part["name"] == "month" => "2030-01-01",
+                    (Some("string"), Some("date")) => "2030-01-07",
+                    (Some("integer"), _) => "320",
+                    _ => panic!("say here what stands for {part} in {path}"),
+                };
+                filled = filled.replace(&format!("{{{}}}", part["name"].as_str().unwrap()), value);
+            }
+            assert!(!filled.contains('{'), "{method} {path} does not describe every part of its path");
+            let (name, open) = (about["operationId"].as_str().unwrap().to_string(), about["security"] == json!([]));
+            all.push(Described { method: method.to_uppercase(), path: filled, name, open });
+        }
+    }
+    all
+}
+
+/// Every address of members and of other websites, with every method and the question a browser asks first.
+pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all: Vec<(String, String)> = ["email", "code", "person"].map(|p| ("POST".into(), format!("/v1/oauth/{p}"))).into();
+    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|(path, _)| open::is_closed(path)) {
+        let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
+        // Also with a method it does not have.
+        assert!(!methods.as_object().unwrap().is_empty(), "{path}");
+        all.extend(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map(|m| (m.into(), path.clone())));
+    }
+    for area in ["/v1/me", "/v1/oauth/", "/v1/public/", "/v1/apps"] {
+        assert!(all.iter().any(|(_, path)| path.starts_with(area)), "{area}");
+    }
+    all.extend(["/elements/harbor.js", "/.well-known/oauth-authorization-server", "/v1/me/", "/v1/public"].map(|p| ("GET".into(), p.into())));
+    all.into_iter().map(|(method, path)| (method, format!("{path}?club_id={club}"))).collect()
+}
+
 /// As the value of `idempotency-key`: another key for each request.
 pub const A_NEW_KEY: &str = "a new key";
 
@@ -169,13 +234,16 @@ impl Client {
             None => r.body(Body::empty()),
         };
         let mut r = r.unwrap();
-        // Who the gateway says called it is the same as what it writes last.
-        let gateway_saw = r.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()?.rsplit(", ").next()).map(String::from);
-        if gateway_saw.is_some() {
-            let from = Address::behind_the_edge(r.headers(), gateway_saw.as_deref());
+        if r.headers().contains_key(EDGE_SAW) {
+            let key = uuid::Uuid::now_v7().to_string();
+            r.headers_mut().insert(EDGE_RAN, key.parse().unwrap());
+            let from = Address::from_the_edge(r.headers(), &key);
             r.extensions_mut().insert(from);
         }
-        let reply = router(program(&self.app).await).oneshot(r).await.unwrap();
+        let app = program(&self.app).await;
+        // What is closed on every server is still tested, by the tests of its own.
+        let routes = if open::is_closed(r.uri().path()) { behind(app, Arc::new(parts::NotYet)) } else { router(app) };
+        let reply = routes.oneshot(r).await.unwrap();
         let (parts, body) = reply.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes().to_vec();
         Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }
@@ -185,11 +253,22 @@ impl Client {
     }
 }
 
-/// A caller with a key that can do these things, as far as a key can be given them.
+/// A key with these permissions, also those that no new key is given. One from before that rule still has them.
+pub async fn a_key(pool: &sqlx::PgPool, permissions: &[&str]) -> String {
+    let all: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    let may: Vec<String> = all.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(&p.as_str())).cloned().collect();
+    let key = harbor::auth::create_key(pool, "test", &may).await.unwrap();
+    if may.len() < all.len() {
+        let changed =
+            sqlx::query("UPDATE platform.api_key SET permissions = $1 WHERE key_hash = $2").bind(all).bind(harbor::auth::hash(&key)).execute(pool).await;
+        assert_eq!(changed.unwrap().rows_affected(), 1);
+    }
+    key
+}
+
+/// A caller with a key that can do these things.
 pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
-    let permissions: Vec<String> = permissions.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
-    let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
-    Client::new(app).with("x-api-key", &key)
+    Client::new(app).with("x-api-key", &a_key(&app.pool, permissions).await)
 }
 
 /// A person who just signed in and may do these things at every club. Each call is somebody else.

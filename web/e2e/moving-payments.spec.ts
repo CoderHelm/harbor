@@ -59,12 +59,15 @@ const unseen: Schemas["Unseen"][] = [{
   said: "Harbor will not notice when the old system charges somebody too. Compare the payouts of both every day for the first month.",
 }];
 const paidThere: Schemas["PaidThere"][] = [
-  { ...payer(0), id: id(900), club_id: id(1), taken_at: "2030-02-01T09:00:00Z", amount_minor: 12_900, refunded_minor: 0, currency: "USD", payment_ref: "PSP000000000021", harbor_payment_id: id(901), harbor_amount_minor: 12_900 },
-  { ...payer(1), id: id(902), club_id: id(1), taken_at: "2030-02-01T09:00:00Z", amount_minor: 18_445, refunded_minor: 0, currency: "USD", payment_ref: "PSP000000000022" },
+  { ...payer(0), id: id(900), club_id: id(1), taken_at: "2030-02-01T09:00:00Z", amount_minor: 12_900, refunded_minor: 0, fits: [], fits_elsewhere: false, currency: "USD", payment_ref: "PSP000000000021", harbor_payment_id: id(901), harbor_amount_minor: 12_900 },
+  { ...payer(1), id: id(902), club_id: id(1), taken_at: "2030-02-01T09:00:00Z", amount_minor: 18_445, refunded_minor: 0, fits: [], fits_elsewhere: false, currency: "USD", payment_ref: "PSP000000000022" },
+  { id: id(903), taken_at: "2030-02-01T09:00:00Z", amount_minor: 8_900, refunded_minor: 0, currency: "USD", payment_ref: "PSP000000000023", fits_elsewhere: true, fits: [
+    { ...payer(2), club_id: id(1), club: "Tidewater North" }, { ...payer(2), account_id: id(904), club_id: id(2), club: "Tidewater South" },
+  ] },
 ];
 const failures: Schemas["Failure"][] = [
-  { ...payer(2), payment_id: id(910), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "dispute", code: "10.4", cause: "disputed", next: "stop", happened_at: "2030-02-03T09:00:00Z", answer_by: "2030-02-17T09:00:00Z", to_answer: true, held: true, to_say: "The bank asked for the money back.", method: "Visa ending 4242" },
-  { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", to_answer: false, held: true, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
+  { ...payer(2), payment_id: id(910), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "dispute", code: "10.4", cause: "disputed", next: "stop", happened_at: "2030-02-03T09:00:00Z", answer_by: "2030-02-17T09:00:00Z", to_answer: true, held: true, waits_long: false, to_say: "The bank asked for the money back.", method: "Visa ending 4242" },
+  { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", to_answer: false, held: true, waits_long: false, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
 ];
 
 /** What Harbor answers, by the end of the address. No club in the demo has all of this at once. */

@@ -116,7 +116,8 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
   await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
 });
@@ -134,7 +135,7 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await terms.check();
   await box.getByRole("button", { name: "End the membership" }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Cancel/).or(page.getByText(/: Cancel/)).first()).toBeVisible();
+  await expect(page.getByText(/^Leaving/).or(page.getByText(/: Leaving/)).first()).toBeVisible();
 });
 
 test("a household is started, somebody joins it and gets rights", async ({ page }) => {
@@ -210,7 +211,7 @@ test("somebody is blocked and the block is lifted", async ({ page }) => {
 /** Blocks somebody on their page, from one thing only. */
 async function blockFrom(page: Page, person: Row, what: string) {
   await page.goto(`/members/${person.id}`);
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Block" }).click();
   const box = page.getByRole("dialog");
   for (const each of ["Coming in", "Booking", "Buying", "Signing in online"]) await box.getByLabel(each, { exact: true }).setChecked(each === what);
@@ -232,7 +233,7 @@ const asks = {
     await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
     await page.getByRole("option", { name: person.last_name }).click();
     const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
-    await expect(card.getByRole("button", { name: "Turn away" })).toBeVisible();
+    await expect(card.getByText(blocked ? "No entry" : /^(No entry|Check first)$/)).toBeVisible();
     await expect(card.getByText("Unpaid damage")).toHaveCount(blocked ? 1 : 0);
     // Whoever is blocked is not let in with a reason either.
     await expect(card.getByRole("button", { name: "Let in anyway" })).toHaveCount(blocked ? 0 : 1);

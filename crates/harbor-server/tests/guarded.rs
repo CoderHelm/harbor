@@ -5,7 +5,7 @@
 mod common;
 
 use common::desk::{Place, agrees, id, member, person, place};
-use common::{Browser, Client, Reply, with_key};
+use common::{Browser, Client, Reply, with_key, with_person};
 use harbor::app::Job;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -92,7 +92,9 @@ async fn a_link_to_sign_never_leaves_by_a_way_nobody_approved(pool: PgPool) {
 async fn a_program_outside_is_never_allowed_to_carry_links(pool: PgPool) {
     let p = place(pool).await;
     let hook = format!("/v1/message-adapters/{}/links", only_the_program(&p).await);
-    let by_key = p.if_match(1, "PUT", &hook, json!({ "approved": true })).await.status;
+    let key = with_key(&p.app, &["settings.manage"]).await.with("if-match", "\"1\"");
+    let by_key = key.send("PUT", &hook, Some(json!({ "approved": true }))).await.status;
+    assert_eq!(p.if_match(1, "PUT", &hook, json!({ "approved": true })).await.status, 409);
     let by_hand = sqlx::query("UPDATE messages.adapter SET links_by = '{}' WHERE kind = 'webhook'").execute(&p.app.pool).await;
     assert_eq!((by_key.as_u16(), by_hand.is_err()), (403, true));
 }
@@ -101,7 +103,6 @@ async fn a_program_outside_is_never_allowed_to_carry_links(pool: PgPool) {
 async fn owners_hear_when_messages_begin_to_leave_another_way(pool: PgPool) {
     let p = place(pool).await;
     let db = &p.app.pool;
-    Browser::staff(&p.app, "owner@example.com", &[]).await;
     Browser::staff(&p.app, "desk@example.com", &[("Front desk", None)]).await;
     only_the_program(&p).await;
     // Of the one added and the one switched off, by the way that was in use before, even when that is the one now off.
@@ -111,7 +112,9 @@ async fn owners_hear_when_messages_begin_to_leave_another_way(pool: PgPool) {
             .fetch_all(db)
             .await
             .unwrap();
-    assert_eq!(told, vec![("owner@example.com".into(), "sent".into(), "outbox".into()); 2]);
+    let owner: Vec<_> = told.iter().filter(|m| m.0 == "administrator@example.com").collect();
+    assert_eq!(owner, [&("administrator@example.com".to_string(), "sent".to_string(), "outbox".to_string()); 2]);
+    assert!(told.iter().all(|m| m.0 != "desk@example.com" && m.2 == "outbox"), "{told:?}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -146,7 +149,7 @@ async fn a_paper_says_how_its_link_was_handed_over(pool: PgPool) {
     let paper = phone.get("/v1/sign").await.body["papers"][0].clone();
     assert_eq!(signs(&phone, &paper).await.status, 200);
     let doc = shown(ben).await;
-    assert_eq!((&doc["signed_through"], &doc["link_by"], &doc["sent_to"]), (&json!("by_hand"), &json!("test"), &Value::Null));
+    assert_eq!((&doc["signed_through"], &doc["link_by"], &doc["sent_to"]), (&json!("by_hand"), &json!("Jo Ek"), &Value::Null));
 
     assert_eq!(ask(&p, p.leo, json!({ "send": true })).await.status, 201);
     let phone = holder(&p, &letter(&p).await);
@@ -155,7 +158,7 @@ async fn a_paper_says_how_its_link_was_handed_over(pool: PgPool) {
         assert_eq!(signs(&phone, paper).await.status, 200);
     }
     let doc = shown(p.leo).await;
-    assert_eq!((&doc["signed_through"], &doc["link_by"], &doc["sent_to"]), (&json!("email"), &json!("test"), &json!("ada@example.com")));
+    assert_eq!((&doc["signed_through"], &doc["link_by"], &doc["sent_to"]), (&json!("email"), &json!("Jo Ek"), &json!("ada@example.com")));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -344,12 +347,12 @@ fn owed(p: &Place) -> Value {
 async fn till(p: &Place) -> (Uuid, Client) {
     let racket = thing(p, 1_000).await;
     p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 50_000 })).await;
-    (racket, with_key(&p.app, &["desk.use"]).await)
+    (racket, with_person(&p.app, &["desk.use"]).await)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn money_goes_back_the_way_it_came(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let (racket, clerk) = till(&p).await;
     let check = json!([{ "method": "check", "amount_minor": 1_000, "reference": "1042" }]);
     for pay in [owed(&p), check] {
@@ -357,14 +360,14 @@ async fn money_goes_back_the_way_it_came(pool: PgPool) {
         assert_eq!(back(&p, &clerk, &sale, cash()).await, 403, "nobody paid cash for this");
         assert_eq!(back(&p, &clerk, &sale, pay).await, 201);
     }
-    let chief = with_key(&p.app, &["desk.use", "billing.refund"]).await;
+    let chief = with_person(&p.app, &["desk.use", "billing.refund"]).await;
     let sale = sold(&p, racket, 1, owed(&p)).await;
     assert_eq!(back(&p, &chief, &sale, cash()).await, 201);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_more_goes_back_one_way_than_came_in_by_it(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let (racket, clerk) = till(&p).await;
     // Paid half and half, and given back in two returns.
     let halves = json!([{ "method": "cash", "amount_minor": 1_000 }, { "method": "on_account", "amount_minor": 1_000, "payer_id": p.ada }]);
@@ -374,14 +377,14 @@ async fn no_more_goes_back_one_way_than_came_in_by_it(pool: PgPool) {
     let now = p.staff.get(&format!("/v1/desk/sales/{}", id(&sale))).await.body;
     assert_eq!(
         now["payments"].as_array().unwrap().iter().map(|x| (x["method"].clone(), x["left_minor"].clone())).collect::<Vec<_>>(),
-        [(json!("on_account"), json!(1_000)), (json!("cash"), json!(0))]
+        [(json!("cash"), json!(0)), (json!("on_account"), json!(1_000))]
     );
     assert_eq!(back(&p, &clerk, &sale, owed(&p)).await, 201);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_way_the_club_no_longer_takes_still_gives_back(pool: PgPool) {
-    let p = place(pool).await;
+    let p = place(pool).await.signed_in().await;
     let (racket, clerk) = till(&p).await;
     let sale = sold(&p, racket, 1, owed(&p)).await;
     let ways = p.staff.send("PUT", "/v1/desk/pay-methods", Some(json!({ "club_id": p.club, "methods": ["cash"] }))).await;
@@ -453,8 +456,11 @@ async fn made_one(p: &Place, other: Uuid) {
 async fn comes_and_buys(p: &Place, who: Uuid) {
     let racket = thing(p, 1_000).await;
     let sale = json!({ "club_id": p.club, "person_id": who, "lines": [{ "item_id": racket, "quantity": 1, "unit_minor": 1_000 }], "payments": [{ "method": "on_account", "amount_minor": 1_000, "payer_id": who }] });
-    p.made("/v1/desk/sales", sale).await;
-    p.made("/v1/desk/entries", json!({ "club_id": p.club, "point_id": p.desk, "person_id": who, "let_in": true, "note": "Known here" })).await;
+    p.signed_in().await.made("/v1/desk/sales", sale).await;
+    p.signed_in()
+        .await
+        .made("/v1/desk/entries", json!({ "club_id": p.club, "point_id": p.desk, "person_id": who, "let_in": true, "note": "Known here" }))
+        .await;
 }
 
 async fn signs_a_paper(p: &Place, who: Uuid) {
@@ -567,6 +573,7 @@ async fn everything_at_the_desk_follows_a_merge(pool: PgPool) {
         .await
         .unwrap();
     comes_and_buys(&p, other).await;
+    p.made("/v1/desk/loans", json!({ "club_id": p.club, "person_id": other, "item": "Lock 14" })).await;
     says(&p, other, "news", true).await;
     made_one(&p, other).await;
 

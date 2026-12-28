@@ -39,7 +39,7 @@ export function Connect({ move: m, source, minutes }: { move: Move; source: stri
 
 function Reader({ source, minutes, onClose }: { source: string; minutes: number; onClose: () => void }) {
   const [made, setMade] = useState<string>();
-  const make = useDo((_: void, key) => sure(() => api.POST("/v1/feeds/{source}/key", { params: { path: { source } }, headers: key })), (it) => setMade(it.key ?? undefined));
+  const make = useDo((_: void, key) => sure(() => api.POST("/v1/feeds/{source}/key", { params: { path: { source } }, headers: key })), (answer) => setMade(answer.key ?? undefined));
   const every = minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
   return (
     <Dialog title="Set up the reader" onClose={onClose} wide>

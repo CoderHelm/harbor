@@ -3,12 +3,12 @@
 use std::fmt::Write;
 
 use chrono::{NaiveTime, TimeZone};
-use chrono_tz::Tz;
 
 use super::recipe::Engine;
 use super::shape::moment;
 use super::sql::Select;
 use crate::bring::{self, FieldKind, Subject, Table};
+use crate::zone::Zone;
 
 #[derive(Debug, Clone)]
 pub struct FoundColumn {
@@ -31,13 +31,13 @@ fn quoted(text: &str) -> String {
 }
 
 /// Whether every one of these times is midnight in a zone, when they are written on a clock.
-fn midnights(values: &[&str], clock: Tz, zone: Tz) -> bool {
+fn midnights(values: &[&str], clock: Zone, zone: Zone) -> bool {
     values.iter().all(|v| moment(v, Some(clock)).is_ok_and(|t| zone.from_utc_datetime(&t.naive_utc()).time() == NaiveTime::MIN))
 }
 
 /// Writes a recipe with the tables that look like members, memberships and the like. None when no table does.
 /// `zone` is the one the club lives in, where a day begins at midnight.
-pub fn propose(source: &str, engine: Engine, zone: Tz, found: &[Found]) -> Option<String> {
+pub fn propose(source: &str, engine: Engine, zone: Zone, found: &[Found]) -> Option<String> {
     let several = |f: &Found| found.iter().filter(|o| o.table == f.table).count() > 1;
     let plain = |t: &str| t.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect::<String>();
     let name = |f: &Found| if several(f) { plain(&format!("{}-{}", f.schema, f.table)) } else { plain(&f.table) };
@@ -53,6 +53,7 @@ pub fn propose(source: &str, engine: Engine, zone: Tz, found: &[Found]) -> Optio
     if kept.is_empty() {
         return None;
     }
+    let utc = Zone::of_club("UTC");
     let word = if engine == Engine::Mysql { "mysql" } else { "postgres" };
     let mut out = format!(
         "# Written by Harbor from the names and a few rows of the tables. Read it line by line before you use it.\n\
@@ -74,8 +75,8 @@ pub fn propose(source: &str, engine: Engine, zone: Tz, found: &[Found]) -> Optio
             let field = t.columns.get(&column.name).and_then(|field| bring::field(t.subject, field));
             let day = field.is_some_and(|f| f.kind == FieldKind::Date && f.name != "written_at");
             let own = midnights(&values, zone, zone);
-            let clock = if !own && midnights(&values, chrono_tz::UTC, zone) { chrono_tz::UTC } else { zone };
-            let line = |clock: Tz| format!("{} = {}", quoted(&column.name), quoted(clock.name()));
+            let clock = if !own && midnights(&values, utc, zone) { utc } else { zone };
+            let line = |clock: Zone| format!("{} = {}", quoted(&column.name), quoted(clock.name()));
             if day {
                 days.push(line(zone));
             }

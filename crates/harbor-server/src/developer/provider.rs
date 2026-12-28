@@ -26,7 +26,7 @@ use crate::app::App;
 use crate::auth::{Caller, hash, secret};
 use crate::change::{self, Answer, Begin, audit};
 use crate::directory::{self, Question};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::{providers, signin};
 
 const BACK: &str = "/v1/oauth/back";
@@ -257,8 +257,9 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Mem
 /// Let members sign in with another company that speaks OpenID Connect. Harbor asks it only who somebody is, and never for a name or an email.
 #[utoipa::path(post, path = "/v1/member-sign-in/providers", operation_id = "addMemberProvider", tag = "Developers", request_body = NewMemberProvider,
     responses((status = 201, body = MemberProvider), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewMemberProvider>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMemberProvider>) -> Result<Answer> {
     admin(&caller)?;
+    let Json(body) = body?;
     let short = |field: &'static str, text: &str, most: usize| {
         let text = text.trim().to_string();
         if text.is_empty() || text.chars().count() > most || text.chars().any(char::is_control) {

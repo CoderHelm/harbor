@@ -28,7 +28,6 @@ const columns: Col<Priced>[] = [
 ];
 const views: View[] = [{ id: "products", name: "By product" }, { id: "missing", name: "Without a price", where: ["missing:over:0"], sort: "-missing,name", order: ["club", "missing", "lowest", "highest", "clubs", "next_on", "prices"] }, { id: "changing", name: "Changing soon", where: ["next_on:empty:no"], sort: "next_on,name" }];
 const besides = [{ name: "All prices", to: "/prices/all" }];
-const afterMove = { name: "For new members", to: "/prices/new-members" };
 
 export function Prices() {
   const { kind } = useParams();
@@ -36,16 +35,16 @@ export function Prices() {
 }
 
 function ByProduct() {
-  const writes = useMay("content.write"), scope = useScope(), currency = useCurrency(), kinds = useKinds().data, price = kinds?.find((k) => k.code === "price");
+  const writes = useMay("content.write"), scope = useScope(), currency = useCurrency(), after = useNewMemberPrices(scope.clubs.length === 1 ? scope.clubs[0]!.id : undefined), kinds = useKinds().data, price = kinds?.find((k) => k.code === "price");
   const [adding, setAdding] = useState<Record<string, unknown>>();
-  const words = new Map(kinds?.map((k) => [k.code, k.name])), moved = useNewMemberPrices();
+  const words = new Map(kinds?.map((k) => [k.code, k.name]));
   const say = (m: number) => money(m, currency);
   const fields: FilterField[] = [club, { key: "kind", name: "Type", kind: "choice", options: ["plan", "pack", "service", "fee", "retail"].map((value) => ({ value, name: words.get(value) ?? value })) }, { key: "lowest", name: `Lowest, in ${currency}`, kind: "money", currency, say }, { key: "highest", name: `Highest, in ${currency}`, kind: "money", currency, say }, { key: "missing", name: "Clubs without a price", kind: "number" }, { key: "next_on", name: "Next change", kind: "day" }];
   const all = useColumns<Priced>([{ key: "kind", name: "Type", width: 130, off: true, sort: "kind", cell: (r) => words.get(r.kind) }, ...columns]);
   return (
     <>
       <ListPage<Priced>
-        list="prices" title="Prices" noun={["product", "products"]} hint="Product" sort="name,club" first={{ name: "Product", width: 220, sort: "name", cell: (r) => r.name || "Unnamed" }} columns={all} views={views} besides={moved && moved.total > 0 && !moved.done ? [...besides, afterMove] : besides} fields={fields}
+        list="prices" title="Prices" noun={["product", "products"]} hint="Product" sort="name,club" first={{ name: "Product", width: 220, sort: "name", cell: (r) => r.name || "Unnamed" }} columns={all} views={views} besides={after?.total && !after.done ? [...besides, { name: "New members", to: after.page, waits: after.total - after.published }] : besides} fields={fields}
         to={(r) => `/prices?open=${r.id}`} actions={writes && price && <Button kind="main" onClick={() => setAdding({})}>{newOne(price)}</Button>} empty={{ title: "Nothing is sold yet", children: "Add a plan or another product first." }}
         panel={(r, close) => <Panel key={r.id} title={r.name} about={`${words.get(r.kind) ?? "Product"}, ${r.where}`} follows onClose={close} foot={writes && <Button onClick={() => setAdding({ product: r.id })}>New price for {r.name}</Button>}><AtClubs of={r} onAdd={writes ? (at) => setAdding({ product: r.id, clubs: [at] }) : undefined} /></Panel>}
       />

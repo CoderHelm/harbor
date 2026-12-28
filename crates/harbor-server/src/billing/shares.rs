@@ -24,7 +24,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::{Known, known};
 
 /// The share of whoever pays everything that the others leave.
@@ -626,9 +626,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 /// Let somebody else pay a part of a membership. Its own payer pays what is left. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/splits", operation_id = "splitBill", tag = "Billing", request_body = NewSplit,
     responses((status = 201, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSplit>) -> Result<Answer> {
+pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewSplit>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/splits");
     let held = add(&mut change.tx, &caller, body).await?;
     let account = accounts::one(&mut change.tx, held.own).await?;
@@ -639,8 +640,9 @@ pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, J
 /// See what a new part, a change or an end would do to the next bills. Nothing is written.
 #[utoipa::path(post, path = "/v1/billing/splits/preview", operation_id = "previewSplit", tag = "Billing", request_body = SplitWish,
     responses((status = 200, body = MembershipShares), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<SplitWish>) -> Result<Json<MembershipShares>> {
+pub async fn preview(State(app): State<App>, caller: Caller, body: Sent<SplitWish>) -> Result<Json<MembershipShares>> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     let held = match (body.add, body.split_id, body.change, body.end) {
         (Some(new), None, None, None) => add(&mut tx, &caller, new).await?,
@@ -657,9 +659,10 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Sp
 /// Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/splits/{id}", operation_id = "changeSplit", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header, description = "The version of the part you read")),
     request_body = SplitChange, responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SplitChange>) -> Result<Answer> {
+pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SplitChange>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}"));
     let held = replace(&mut change.tx, &caller, id, Some(expected), body).await?;
@@ -671,9 +674,10 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 /// End a shared bill. From the next bill after that day its own payer pays all of it. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/splits/{id}/end", operation_id = "endSplit", tag = "Billing", params(("id" = Uuid, Path)), request_body = EndSplit,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndSplit>) -> Result<Answer> {
+pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EndSplit>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}/end"));
     let held = stop(&mut change.tx, &caller, id, body.ends_on).await?;
     let account = accounts::one(&mut change.tx, held.own).await?;

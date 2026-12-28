@@ -2,10 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { ago, count, date, many } from "../../format";
+import { ago, count, date, local, many } from "../../format";
 import { Button, Dialog, Effect, Failed, Finish, List, Loading, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { type Move, turnWords, useDo } from "./use";
-import { UnderWay } from "./under-way";
+import { StillToSettle, UnderWay } from "./under-way";
 
 type Kind = Schemas["ClassKind"];
 
@@ -29,8 +29,8 @@ export function Classes({ move: m }: { move: Move }) {
   return (
     <>
       <p className="lead">{!kinds.length ? "No class with a time ahead has come in for this club." : there.length === 0 ? "Harbor runs all classes of this club." : there.length === kinds.length ? "Your current system runs all classes. Names, descriptions and photographs are yours to write in Harbor already." : `Harbor runs ${kinds.length - there.length} of ${kinds.length} types of class.`}</p>
-      {busy && <UnderWay move={m} turn={busy} label="Progress" name={busy.name} />}
-      {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{failed.failure} Nothing changed.</Problem></p></Now>}
+      {busy && <UnderWay move={m} turn={busy} label="Progress" title={`${turnWords[busy.state]}: ${busy.name}`} />}
+      {failed && <Now label="Progress" title={`${turnWords[failed.state]}: ${failed.name}`} problem><p role="status"><Problem>{local(failed.failure ?? "")} Nothing changed.</Problem></p><StillToSettle move={m} /></Now>}
       {kinds.length > 0 && (
         <Section title="Types of class" aside={there.length > 0 && <TextButton onClick={() => setChosen(all ? [] : there.map((k) => k.activity_id))}>{all ? "Choose none" : "Choose all"}</TextButton>}>
           <List
@@ -53,7 +53,7 @@ export function Classes({ move: m }: { move: Move }) {
           <List headed label="Taken over so far" first="Classes" rows={turns} id={(t) => t.id} name={(t) => t.name} to={(t) => `/move/club/${m.id}/switch/${t.id}`} columns={[{ name: "When", cell: (t) => ago(t.switched_at ?? t.started_at) }, { name: "By", cell: (t) => t.started_by }, { name: "Status", phone: true, right: true, cell: (t) => turnWords[t.state] }]} />
         </Section>
       )}
-      {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button kind="blue" onClick={() => setAsking(true)}>Take these over</Button></>}>{many(picked.length, "type of class", "types of class")} chosen</Finish>}
+      {picked.length > 0 && <Finish actions={<><Button onClick={() => setChosen([])}>Clear</Button><Button kind="main" onClick={() => setAsking(true)}>Take these over</Button></>}>{many(picked.length, "type of class", "types of class")} chosen</Finish>}
       {asking && (
         <Dialog title="Take these classes over" onClose={() => setAsking(false)}>
           <p>{picked.map((k) => k.name).join(", ")}</p>
@@ -64,7 +64,7 @@ export function Classes({ move: m }: { move: Move }) {
           </Effect>
           <p>Stop bookings for them in your current system first, and send one more delivery.</p>
           {take.error && <Failed error={take.error} />}
-          <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="blue" busy={take.isPending} onClick={() => take.mutate(picked.map((k) => k.activity_id))}>Take over now</Button></div>
+          <div className="actions"><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={take.isPending} onClick={() => take.mutate(picked.map((k) => k.activity_id))}>Take over now</Button></div>
         </Dialog>
       )}
     </>

@@ -22,7 +22,7 @@ use super::proof::Own;
 use crate::app::App;
 use crate::auth::{Caller, hash};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 pub const EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
 pub const JWT: &str = "urn:ietf:params:oauth:token-type:jwt";
@@ -119,8 +119,9 @@ pub async fn show(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 /// Let an app hand over tokens that your own sign-in signed. The app needs a secret. Whoever can sign with these keys can be any member that is linked, so guard them well.
 #[utoipa::path(put, path = "/v1/apps/{id}/own-sign-in", operation_id = "saveOwnSignIn", tag = "Developers", params(("id" = Uuid, Path)), request_body = OwnSignInFields,
     responses((status = 200, body = OwnSignIn), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<OwnSignInFields>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<OwnSignInFields>) -> Result<Answer> {
     admin(&caller)?;
+    let Json(body) = body?;
     check_keys(&body.keys)?;
     let issuer = body.issuer.trim();
     if issuer.is_empty() || issuer.len() > 500 {

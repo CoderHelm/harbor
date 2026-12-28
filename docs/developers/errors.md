@@ -32,7 +32,8 @@ When a request is refused, nothing was changed.
 
 | `type` | Why | What to do |
 | --- | --- | --- |
-| `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. |
+| `forbidden` | The key does not have the permission, or not for this club. Or the route is only for people | Give the key what it needs. The route in the reference says what. For a route that is only for people no permission helps. |
+| `needs_person` | The files change what members pay at a club that Harbor charges | Ask a person to open the import and load it. Nothing was loaded. |
 | `prove_again` | A person has to have signed in within the last ten minutes | Only for programs that act for a person in a browser. |
 | `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
 | `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |
@@ -50,10 +51,11 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 `no_price`: the plan has no published price for that club on that day, so it cannot be sold there. `GET /v1/plans-for-sale` lists the ones that can.
 
 `price_changed`: a newer price was published since you looked at a sale, a change of plan or a move to another club. Ask for the preview again, show the new price, and send its `plan_price` back as `shown`.
-
 `full`: no place is left in the class, or on its waitlist. Offer the waitlist or another class.
 
 `in_use`: another request held the same record for ten seconds, as in a rush for one class. Nothing was changed. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
+
+`look_first`: a change of a region gives or takes roles, and that is not what was looked at. [Look again](regions.md#move-clubs-into-a-region).
 
 `terms`: the terms of the plan say no. A person can decide to do it anyway.
 
@@ -73,7 +75,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 429
 
-`too_many`: too many requests from one visitor, or for one member. `Retry-After` says how many seconds to wait. `RateLimit` says with every answer how many are left. This is for websites, apps and signing in. For a secret key it is the `403` of the firewall above.
+`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says.
 
 ## 500
 

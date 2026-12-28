@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use harbor_core::paying::{Cause, cause};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::text::{Block, MessageText, Row};
-use crate::events;
 
 /// What a message is about. It decides which words there are to fill in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -47,10 +47,14 @@ pub struct Kind {
     /// How far ahead a reminder goes: hours for a class, days for the rest.
     pub ahead: Option<i32>,
     pub from_start: bool,
+    /// Only to those who said yes to news.
+    pub news: bool,
+    /// Whether Harbor sends it at all. One that nothing sends has a text and is shown nowhere.
+    pub sent: bool,
 }
 
 const fn kind(key: &'static str, group: &'static str, name: &'static str, when: &'static str, event: &'static str, about: About) -> Kind {
-    Kind { key, group, name, when, event, only: |_| true, about, needs: &[], urgent: false, ahead: None, from_start: true }
+    Kind { key, group, name, when, event, only: |_| true, about, needs: &[], urgent: false, ahead: None, from_start: true, news: false, sent: true }
 }
 impl Kind {
     const fn needs(mut self, words: &'static [&'static str]) -> Self {
@@ -69,33 +73,47 @@ impl Kind {
         self.ahead = Some(n);
         self
     }
+    const fn news(mut self) -> Self {
+        self.news = true;
+        self
+    }
     const fn off(mut self) -> Self {
         self.from_start = false;
+        self
+    }
+    const fn none_yet(mut self) -> Self {
+        self.sent = false;
         self
     }
     pub fn for_staff(&self) -> bool {
         self.group == STAFF
     }
-    /// Whether this Harbor makes the event, and knows the facts that go with it.
-    pub fn missing(&self) -> Option<&'static str> {
-        if !self.event.is_empty() && !events::MADE.contains(&self.event) {
-            return Some("Nothing in this Harbor sets it off yet.");
-        }
-        None
-    }
 }
 
-/// Why a payment did not go through, in the three ways a member can do something about, and the rest.
-pub fn cause(code: &str) -> &'static str {
-    match code {
-        "insufficient_funds" | "withdrawal_count_limit_exceeded" | "card_velocity_exceeded" => "short",
-        "expired_card" | "lost_card" | "stolen_card" | "invalid_account" | "account_closed" | "pickup_card" | "incorrect_number" => "finished",
-        "authentication_required" | "approve_with_id" | "call_issuer" => "needs_you",
+/// Why a payment did not go through, by what the event says.
+pub fn why(data: &Value) -> Cause {
+    data["cause"].as_str().and_then(Cause::named).unwrap_or_else(|| cause("card", data["code"].as_str().unwrap_or_default()))
+}
+/// The three ways a member can do something about it, and the rest.
+fn because(data: &Value, which: &str) -> bool {
+    let is = match why(data) {
+        Cause::NoMoney => "short",
+        Cause::Expired | Cause::WrongDetails | Cause::Closed => "finished",
+        Cause::NeedsPayer => "needs_you",
         _ => "other",
+    };
+    is == which
+}
+/// What the payer is told about it. Whether it is tried again is said by the day, and only when there is one.
+pub fn happened(cause: Cause, bank: bool) -> String {
+    match cause {
+        Cause::NeedsPayer => "Your bank needs you to confirm this payment yourself.".into(),
+        _ => cause.told(bank).replace(" We will try again in a few days.", "").replace(" We will try again.", ""),
     }
 }
-fn because(data: &Value, why: &str) -> bool {
-    data["cause"].as_str().unwrap_or_else(|| cause(data["code"].as_str().unwrap_or_default())) == why
+/// The day a payment fails has a message of its own, which says why. A debt that no payment opened has none.
+fn not_told_yet(data: &Value) -> bool {
+    data["message"] != "payment_failed" || data["cause"].is_null()
 }
 fn is(data: &Value, name: &str, value: &str) -> bool {
     data[name] == value
@@ -111,54 +129,56 @@ const BOOKINGS: &str = "Classes and bookings";
 const COURSES: &str = "Courses and camps";
 const PAPERS: &str = "Papers";
 const GUESTS: &str = "Guests";
-const STAFF: &str = "To staff";
+const STAFF: &str = "For staff";
 const AROUND: &str = "Around every message";
 
 pub static KINDS: &[Kind] = &[
-    kind("welcome", ACCOUNT, "Welcome", "When somebody is added", "person.created", About::Person),
-    kind("sign_in_code", ACCOUNT, "Code to sign in", "When somebody asks for a code", "sign_in.code_asked", About::Code).needs(&["code"]).urgent(),
-    kind("password_changed", ACCOUNT, "Password changed", "After the change", "sign_in.password_changed", About::Person).urgent(),
-    kind("new_device", ACCOUNT, "New device", "When somebody signs in where they never did", "sign_in.new_device", About::Person).urgent(),
-    kind("membership_started", MEMBERSHIP, "Membership started", "When somebody joins", "membership.joined", About::Membership).needs(&["plan"]),
+    kind("welcome", ACCOUNT, "Welcome", "When a person is added", "person.created", About::Person),
+    kind("birthday", ACCOUNT, "Birthday", "In the morning, to adult members who agreed to get news", "person.birthday", About::Person).news().off(),
+    kind("sign_in_code", ACCOUNT, "Code to sign in", "When someone asks for a code", "sign_in.code_asked", About::Code).needs(&["code"]).urgent().none_yet(),
+    kind("password_changed", ACCOUNT, "Password changed", "After the change", "sign_in.password_changed", About::Person).urgent().none_yet(),
+    kind("new_device", ACCOUNT, "New device", "When someone signs in on a device for the first time", "sign_in.new_device", About::Person).urgent().none_yet(),
+    kind("membership_started", MEMBERSHIP, "Membership started", "When someone joins", "membership.joined", About::Membership).needs(&["plan"]),
     kind("membership_changed", MEMBERSHIP, "Membership changed", "When a change of plan or club takes effect", "membership.change_applied", About::Membership)
         .needs(&["plan"])
         .only(|d| ["change_plan", "transfer_club", "add_addon", "end_addon"].iter().any(|k| is(d, "kind", k))),
-    kind("membership_frozen", MEMBERSHIP, "Freeze begins", "On the first day", "membership.state_changed", About::Membership)
+    kind("membership_frozen", MEMBERSHIP, "Freeze starts", "On the first day", "membership.state_changed", About::Membership)
         .needs(&["plan", "frozen_until"])
         .only(|d| is(d, "to", "frozen")),
-    kind("freeze_ends_soon", MEMBERSHIP, "Freeze ends soon", "Some days before the last day", "membership.freeze_ends_soon", About::Membership)
+    kind("freeze_ends_soon", MEMBERSHIP, "Freeze ends soon", "A few days before the last day", "membership.freeze_ends_soon", About::Membership)
         .needs(&["frozen_until"])
         .ahead(5),
-    kind("renews_soon", MEMBERSHIP, "Commitment ends soon", "Some days before the commitment ends", "membership.commitment_ends_soon", About::Membership)
+    kind("renews_soon", MEMBERSHIP, "Commitment ends soon", "A few days before the commitment ends", "membership.commitment_ends_soon", About::Membership)
         .needs(&["commitment_ends_on"])
         .ahead(30),
-    kind("price_will_change", MEMBERSHIP, "Price will change", "As many days before as the club gives notice", "membership.price_changes_soon", About::Price)
+    kind("price_will_change", MEMBERSHIP, "Price will change", "As far ahead as the club's notice period", "membership.price_changes_soon", About::Price)
         .needs(&["old_price", "new_price", "changes_on"]),
-    kind("membership_cancelled", MEMBERSHIP, "Membership cancelled", "When somebody asks to end it", "membership.change_made", About::Membership)
+    kind("membership_cancelled", MEMBERSHIP, "Membership cancelled", "When a cancellation is made", "membership.change_made", About::Membership)
         .needs(&["plan", "ends_on"])
         .only(|d| ["cancel", "buy_out", "cool_off"].iter().any(|k| is(d, "kind", k))),
     kind("membership_ended", MEMBERSHIP, "Membership ended", "After the last day", "membership.state_changed", About::Membership)
         .needs(&["plan"])
         .only(|d| is(d, "to", "ended")),
-    kind("trial_ends_soon", MEMBERSHIP, "Trial ends soon", "Some days before", "membership.trial_ends_soon", About::Price)
+    kind("trial_ends_soon", MEMBERSHIP, "Trial ends soon", "A few days before", "membership.trial_ends_soon", About::Price)
         .needs(&["new_price", "changes_on"])
-        .ahead(3),
+        .ahead(3)
+        .none_yet(),
     kind("receipt", PAYMENTS, "Receipt", "When a payment arrives", "payment.paid", About::Payment).needs(&["amount"]),
-    kind("desk_receipt", PAYMENTS, "Receipt from the desk", "After a sale or a payment at the desk", "sale.made", About::Sale)
+    kind("desk_receipt", PAYMENTS, "Receipt from the desk", "After a sale at the front desk", "sale.made", About::Sale)
         .needs(&["amount"])
         .only(|d| !d["person_id"].is_null()),
-    kind("desk_payment", PAYMENTS, "Payment taken at the desk", "When what somebody owes is paid at the desk", "payment.taken", About::Sale).needs(&["amount"]),
-    kind("desk_return", PAYMENTS, "Money back at the desk", "When something is brought back", "sale.returned", About::Sale)
+    kind("desk_payment", PAYMENTS, "Payment taken at the desk", "When a balance is paid at the front desk", "payment.taken", About::Sale).needs(&["amount"]),
+    kind("desk_return", PAYMENTS, "Refund at the desk", "When something is returned", "sale.returned", About::Sale)
         .needs(&["amount"])
         .only(|d| !d["person_id"].is_null()),
-    kind("payment_coming", PAYMENTS, "Payment coming", "Some days before, once the billing run is worked out and approved", "payment.coming", About::Payment)
+    kind("payment_coming", PAYMENTS, "Upcoming payment", "A few days before, once the billing run is approved", "payment.coming", About::Payment)
         .needs(&["amount", "pays_on", "method"])
         .ahead(5),
     kind(
         "payment_differs",
         PAYMENTS,
-        "Payment will differ",
-        "Some days before a payment that is not what the last run took",
+        "Payment amount changes",
+        "A few days before a payment that differs from the last one",
         "payment.differs",
         About::Payment,
     )
@@ -170,30 +190,36 @@ pub static KINDS: &[Kind] = &[
     kind("payment_method_finished", PAYMENTS, "Card or account no longer works", "When the bank says so", "payment.declined", About::Payment)
         .needs(&["amount", "link:card"])
         .only(|d| because(d, "finished")),
-    kind("payment_needs_you", PAYMENTS, "Payment needs their yes", "When the bank wants to ask them", "payment.declined", About::Payment)
+    kind("payment_needs_you", PAYMENTS, "Payment needs approval", "When their bank asks them to confirm it", "payment.declined", About::Payment)
         .needs(&["amount", "link:pay"])
         .only(|d| because(d, "needs_you")),
-    kind("payment_taken_back", PAYMENTS, "Bank took it back", "When a payment that had arrived is returned", "dispute.lost", About::Payment).needs(&["amount"]),
-    kind("payment_failed", PAYMENTS, "Payment did not work", "For any other reason", "payment.declined", About::Payment)
+    kind("payment_taken_back", PAYMENTS, "Payment returned by the bank", "When a payment that went through is returned", "dispute.lost", About::Payment)
+        .needs(&["amount"]),
+    kind("payment_failed", PAYMENTS, "Payment failed", "For any other reason", "payment.declined", About::Payment)
         .needs(&["amount"])
         .only(|d| because(d, "other")),
-    kind("bank_on_its_way", PAYMENTS, "Bank payment on its way", "When a bank payment is started", "payment.pending", About::Payment).needs(&["amount"]),
-    kind("method_ends_soon", PAYMENTS, "Card runs out soon", "Some days before", "payment_method.ends_soon", About::Method).needs(&["runs_out"]).ahead(21),
-    kind("still_owed", PAYMENTS, "Still owed", "On the days the club set for debts", "debt.message_due", About::Payment).needs(&["owes"]),
-    kind("installments", PAYMENTS, "Paying in parts", "When it is agreed", "invoice.installments_agreed", About::Payment).needs(&["parts", "amount"]),
-    kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]),
-    kind("refund_done", PAYMENTS, "Refund done", "When it has arrived at the bank", "payment.refunded", About::Payment).needs(&["amount"]),
-    kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.made", About::Payment).needs(&["amount", "link:pay"]).urgent(),
-    kind("card_link", PAYMENTS, "Link to store a way to pay", "When staff send one", "method_links.made", About::Payment).needs(&["link:card"]).urgent(),
-    kind("booking_made", BOOKINGS, "Booking confirmed", "When a place is booked", "booking.made", About::Booking).needs(&["class", "starts"]),
-    kind("booking_waiting", BOOKINGS, "On the waiting list", "When a class is full", "booking.waiting", About::Booking).needs(&["class", "starts"]),
-    kind("booking_place", BOOKINGS, "Place from the waiting list", "When a place comes free", "booking.promoted", About::Booking)
+    kind("bank_on_its_way", PAYMENTS, "Bank payment processing", "When a bank payment is started", "payment.pending", About::Payment).needs(&["amount"]),
+    kind("method_ends_soon", PAYMENTS, "Card expires soon", "A few days before", "payment_method.ends_soon", About::Method).needs(&["runs_out"]).ahead(21),
+    kind("still_owed", PAYMENTS, "Unpaid balance", "On the days the club set for unpaid balances", "debt.message_due", About::Payment)
+        .needs(&["owes"])
+        .only(not_told_yet),
+    kind("installments", PAYMENTS, "Payment plan", "When it is agreed", "invoice.installments_agreed", About::Payment).needs(&["parts", "amount"]),
+    kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]).none_yet(),
+    kind("refund_done", PAYMENTS, "Refund complete", "When the bank confirms it", "payment.refunded", About::Payment).needs(&["amount"]),
+    kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent().none_yet(),
+    kind("card_link", PAYMENTS, "Link to add a way to pay", "When staff send one", "method_link.sent", About::Payment)
+        .needs(&["link:card"])
+        .urgent()
+        .none_yet(),
+    kind("booking_made", BOOKINGS, "Booking confirmed", "When a class is booked", "booking.made", About::Booking).needs(&["class", "starts"]),
+    kind("booking_waiting", BOOKINGS, "On the waitlist", "When a class is full", "booking.waiting", About::Booking).needs(&["class", "starts"]),
+    kind("booking_place", BOOKINGS, "Off the waitlist", "When a spot opens up", "booking.promoted", About::Booking)
         .needs(&["class", "starts", "cancel_by"])
         .urgent(),
-    kind("booking_cancelled", BOOKINGS, "Booking cancelled", "When a place is given up", "booking.cancelled", About::Booking)
+    kind("booking_cancelled", BOOKINGS, "Booking cancelled", "When a member cancels", "booking.cancelled", About::Booking)
         .needs(&["class", "starts"])
         .only(|d| d["by_club"] != true),
-    kind("class_cancelled", BOOKINGS, "Class cancelled", "When the club calls it off", "booking.cancelled", About::Booking)
+    kind("class_cancelled", BOOKINGS, "Class cancelled", "When the club cancels it", "booking.cancelled", About::Booking)
         .needs(&["class", "starts"])
         .only(|d| d["by_club"] == true)
         .urgent(),
@@ -201,35 +227,44 @@ pub static KINDS: &[Kind] = &[
         .needs(&["class", "starts"])
         .only(|d| !only_coach(d))
         .urgent(),
-    kind("coach_changed", BOOKINGS, "Another coach", "When only the coach changes", "booking.session_changed", About::Booking)
+    kind("coach_changed", BOOKINGS, "New coach", "When only the coach changes", "booking.session_changed", About::Booking)
         .needs(&["class", "coach"])
         .only(only_coach),
-    kind("booking_reminder", BOOKINGS, "Reminder", "Some hours before", "booking.starts_soon", About::Booking).needs(&["class", "starts"]).ahead(24),
-    kind("course_joined", COURSES, "Place in a course", "When somebody is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
-    kind("course_waiting", COURSES, "Waiting for a course", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
-    kind("course_place", COURSES, "Place from the waiting list", "When a place comes free", "enrolment.promoted", About::Course)
-        .needs(&["course", "starts_on"]),
-    kind("course_starts_soon", COURSES, "Starts soon, and what to bring", "Some days before the first day", "enrolment.starts_soon", About::Course)
+    kind("booking_reminder", BOOKINGS, "Reminder", "A few hours before", "booking.starts_soon", About::Booking).needs(&["class", "starts"]).ahead(24),
+    kind("course_joined", COURSES, "Course enrollment", "When someone is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
+    kind("course_waiting", COURSES, "Course waitlist", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
+    kind("course_place", COURSES, "Off the waitlist", "When a spot opens up", "enrolment.promoted", About::Course).needs(&["course", "starts_on"]),
+    kind("course_starts_soon", COURSES, "Starts soon, and what to bring", "A few days before the first day", "enrolment.starts_soon", About::Course)
         .needs(&["course", "starts_on"])
         .ahead(4),
-    kind("course_cancelled", COURSES, "Place given up or course called off", "When it is cancelled", "enrolment.cancelled", About::Course).needs(&["course"]),
-    kind("course_balance", COURSES, "Rest to pay", "Before it is due", "enrolment.balance_due", About::Payment).needs(&["amount", "pays_on"]).ahead(7),
+    kind("course_cancelled", COURSES, "Enrollment cancelled", "When it is cancelled", "enrolment.cancelled", About::Course).needs(&["course"]),
+    kind("course_balance", COURSES, "Remaining balance", "Before it is due", "enrolment.balance_due", About::Payment)
+        .needs(&["amount", "pays_on"])
+        .ahead(7)
+        .none_yet(),
     kind("paper_to_sign", PAPERS, "Paper to sign", "When staff send a link", "", About::Paper).needs(&["link:sign"]).urgent(),
-    kind("guardian_asked", PAPERS, "A guardian is asked to sign", "When the paper is for a child", "", About::Paper).needs(&["link:sign", "for_whom"]).urgent(),
-    kind("paper_reminder", PAPERS, "Reminder to sign", "Some days after, when it is not signed", "sign_link.waiting", About::Paper)
+    kind("guardian_asked", PAPERS, "Paper for a guardian to sign", "When the paper is for a child", "", About::Paper)
+        .needs(&["link:sign", "for_whom"])
+        .urgent(),
+    kind("paper_reminder", PAPERS, "Reminder to sign", "A few days later, if it is not signed", "sign_link.waiting", About::Paper)
         .needs(&["link:sign"])
         .ahead(3),
-    kind("paper_signed", PAPERS, "Your signed copy", "When everything is signed", "sign_link.finished", About::Paper).needs(&["link:sign"]).urgent(),
+    kind("paper_runs_out", PAPERS, "Signature expires soon", "A few days before it has to be signed again", "document.runs_out_soon", About::Paper)
+        .needs(&["link:sign", "papers", "runs_out"])
+        .ahead(14),
+    kind("paper_signed", PAPERS, "Signed copy", "When everything is signed", "sign_link.finished", About::Paper).needs(&["link:sign"]).urgent(),
     kind("sign_code", PAPERS, "Code to sign", "When the club asks for a code before signing", "", About::Code).needs(&["code"]).urgent(),
     kind("guest_pass", GUESTS, "Guest pass", "When a guest with an email is expected", "guest.added", About::Guest).needs(&["comes_on"]),
-    kind("member_referred", GUESTS, "Somebody they sent joined", "When it happens", "referral.joined", About::Person),
-    kind("staff_invited", STAFF, "Invitation", "When somebody gets access", "staff.invited", About::Staff).needs(&["link:office"]).urgent(),
-    kind("staff_role_changed", STAFF, "Access changed", "When a role is given or taken", "staff.changed", About::Staff).urgent(),
-    kind("staff_day", STAFF, "What needs somebody", "Every morning there is something", "staff.day_began", About::Day).needs(&["to_do"]).off(),
-    kind("staff_dispute", STAFF, "Payment disputed", "When a bank asks about a payment", "dispute.open", About::Payment).needs(&["amount"]),
-    kind("gathered", AROUND, "Several in one", "The morning after a day with many messages", "", About::Frame).needs(&["messages"]),
-    kind("footer", AROUND, "Under every message", "Always", "", About::Frame).needs(&["link:stop"]),
-    kind("sms_help", AROUND, "Answer to HELP", "When somebody texts HELP", "", About::Frame).needs(&["club"]).off(),
+    kind("member_referred", GUESTS, "Referral joined", "When someone they referred joins", "referral.joined", About::Person).none_yet(),
+    kind("staff_invited", STAFF, "Invitation", "When someone is given access", "staff.invited", About::Staff).needs(&["link:office"]).urgent(),
+    kind("staff_role_changed", STAFF, "Access changed", "When a role is given or taken", "staff.changed", About::Staff)
+        .only(|d| d["changed"].as_array().is_some_and(|c| c.iter().any(|w| w == "roles")))
+        .urgent(),
+    kind("staff_day", STAFF, "Daily to do list", "Every morning when something needs attention", "staff.day_began", About::Day).needs(&["to_do"]).off(),
+    kind("staff_dispute", STAFF, "Payment disputed", "When a payer disputes a payment with their bank", "dispute.open", About::Payment).needs(&["amount"]),
+    kind("gathered", AROUND, "Daily summary", "The morning after a day with many messages", "", About::Frame).needs(&["messages"]),
+    kind("footer", AROUND, "Footer", "Always", "", About::Frame).needs(&["link:stop"]),
+    kind("sms_help", AROUND, "Answer to HELP", "When someone texts HELP", "", About::Frame).needs(&["club"]).off(),
 ];
 
 pub fn find(key: &str) -> Option<&'static Kind> {
@@ -246,14 +281,14 @@ const fn w(name: &'static str, label: &'static str, example: &'static str) -> Wo
     Word { name, label, example }
 }
 
-const EVERYWHERE: &[Word] = &[w("first_name", "First name of who reads it", "Ada"), w("club", "Club", "Tidewater North"), w("today", "Today", "March 3, 2027")];
+const EVERYWHERE: &[Word] = &[w("first_name", "First name of the reader", "Ada"), w("club", "Club", "Tidewater North"), w("today", "Today", "March 3, 2027")];
 const PLAN: &[Word] = &[
     w("for_whom", "Who it is for", "Ada and Leo"),
     w("plan", "Plan", "Family"),
     w("price", "Price", "$189.00"),
     w("starts_on", "First day", "March 1, 2027"),
     w("ends_on", "Last day", "June 30, 2027"),
-    w("commitment_ends_on", "End of the commitment", "February 29, 2028"),
+    w("commitment_ends_on", "Commitment ends", "February 29, 2028"),
     w("frozen_from", "Frozen from", "April 1, 2027"),
     w("frozen_until", "Frozen until", "April 30, 2027"),
 ];
@@ -264,9 +299,9 @@ const CLASS: &[Word] = &[
     w("starts", "Day and time", "Thursday, March 4 at 4:30 PM"),
     w("room", "Room", "Pool, lanes 1 to 3"),
     w("coach", "Coach", "Marta Reyes"),
-    w("cancel_by", "Last moment to cancel for free", "Wednesday, March 3 at 4:30 PM"),
+    w("cancel_by", "Free cancellation until", "Wednesday, March 3 at 4:30 PM"),
     w("note", "Note on the class", "Bring goggles"),
-    w("reason", "Why it was cancelled", "The pool is being repaired"),
+    w("reason", "Reason it was cancelled", "The pool is being repaired"),
 ];
 const COURSE: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
@@ -276,41 +311,46 @@ const COURSE: &[Word] = &[
     w("starts_on", "First day", "July 5, 2027"),
     w("ends_on", "Last day", "July 9, 2027"),
     w("about_course", "Its description", "Bring a hat, a towel and lunch"),
-    w("reason", "Why the club called it off", "Too few signed up"),
+    w("reason", "Why the club cancelled it", "Too few signed up"),
 ];
 const SALE: &[Word] = &[
-    w("number", "Number of the receipt", "1042"),
+    w("number", "Receipt number", "1042"),
     w("items", "What it was for", "2 x Towel, Goggles"),
-    w("amount", "Sum", "$38.50"),
-    w("tax", "Tax in it", "$2.88"),
+    w("amount", "Amount", "$38.50"),
+    w("tax", "Tax included", "$2.88"),
     w("method", "How it was paid", "Cash"),
     w("paid_on", "Day", "March 3, 2027"),
-    w("reason", "Why it came back", "Wrong size"),
+    w("reason", "Reason for the return", "Wrong size"),
 ];
 const PAPER: &[Word] = &[
     w("papers", "Papers, one on each line", "Waiver for juniors"),
     w("for_whom", "Who they are for", "Leo"),
-    w("works_until", "Day the link stops", "March 10, 2027"),
+    w("works_until", "Day the link expires", "March 10, 2027"),
+    w("runs_out", "Day it has to be signed again", "March 3, 2027"),
 ];
 const GUEST: &[Word] = &[w("guest", "Guest", "Sam Okafor"), w("host", "Who invited them", "Ada"), w("comes_on", "Day", "March 6, 2027")];
-const METHOD: &[Word] = &[w("method", "Card or bank account", "card"), w("runs_out", "Month it runs out", "April 2027")];
+const METHOD: &[Word] = &[w("method", "Card or bank account", "card ending in 4242"), w("runs_out", "Month it expires", "April 2027")];
 const PAYMENT: &[Word] = &[
-    w("amount", "Sum", "$189.00"),
-    w("usual_amount", "Usual sum", "$179.00"),
+    w("amount", "Amount", "$189.00"),
+    w("usual_amount", "Usual amount", "$179.00"),
     w("pays_on", "Day it is taken", "April 1, 2027"),
     w("paid_on", "Day it was paid", "March 1, 2027"),
-    w("method", "Card or bank account", "card"),
+    w("method", "Card or bank account", "card ending in 4242"),
     w("items", "What it is for", "Family plan, March 2027"),
-    w("number", "Number of the bill", "INV-2041"),
-    w("next_try", "Day it is tried again", "March 6, 2027"),
-    w("owes", "What is late", "$189.00"),
-    w("parts", "The parts and their days", "$63.00 on April 1, May 1 and June 1"),
-    w("who_paid", "Whose payment it is", "Ada Moss"),
+    w("number", "Invoice number", "INV-2041"),
+    w("what_happened", "What happened, and what they can do", "Your bank did not accept your payment."),
+    w("next_try", "Next attempt", "March 6, 2027"),
+    w("owes", "Balance due", "$189.00"),
+    w("parts", "Installments and their dates", "$63.00 on April 1, May 1 and June 1"),
+    w("who_paid", "Who paid", "Ada Moss"),
 ];
-const CODE: &[Word] = &[w("code", "Code", "318 204"), w("minutes", "Minutes it works", "10")];
-const DAY: &[Word] = &[w("to_do", "What needs somebody, one on each line", "4 members have a paper to sign")];
-const FRAME: &[Word] =
-    &[w("messages", "The messages, one on each line", "Your booking is confirmed: Junior swim"), w("phone", "Phone of the club", "+1 212 555 0134")];
+const CODE: &[Word] = &[w("code", "Code", "318 204"), w("minutes", "Minutes until it expires", "10")];
+const DAY: &[Word] = &[w("to_do", "What needs attention, one on each line", "4 members have a paper to sign")];
+const FRAME: &[Word] = &[
+    w("messages", "The messages, one on each line", "Your booking is confirmed: Junior swim"),
+    w("phone", "Phone of the club", "+1 212 555 0134"),
+    w("why_you", "Why they get it", "You are getting this because you are a member of Tidewater North."),
+];
 const STAFF_WORDS: &[Word] = &[w("role", "Role", "Front desk")];
 
 /// The words there are for something.
@@ -396,6 +436,7 @@ pub fn shipped(key: &str, language: &str) -> Option<&'static MessageText> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::path::Path;
 
     use super::super::text;
     use super::*;
@@ -415,12 +456,54 @@ mod tests {
         }
     }
 
+    /// Every file that could send something. The list of kinds and of events, what only reads an event and the demo cannot.
+    fn sources(folder: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") && !["kinds.rs", "events.rs", "facts.rs", "demo_desk.rs"].iter().any(|f| path.ends_with(f)) {
+                let text = std::fs::read_to_string(&path).unwrap();
+                out.push(text.split("#[cfg(test)]").next().unwrap_or_default().to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn a_kind_is_shown_when_something_sends_it_and_only_then() {
+        let mut files = Vec::new();
+        sources(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut files);
+        let sends = |k: &Kind| {
+            let name = if k.event.is_empty() { k.key } else { k.event };
+            // Some names are put together from two parts, such as the state a dispute is in.
+            let parts = name.split_once('.').map(|(thing, what)| (format!("\"{thing}.{{"), format!("\"{what}\"")));
+            files.iter().any(|f| f.contains(&format!("\"{name}\"")) || parts.as_ref().is_some_and(|(thing, what)| f.contains(thing) && f.contains(what)))
+        };
+        let listed = |k: &Kind| k.event.is_empty() || crate::events::MADE.contains(&k.event);
+        let never: Vec<_> = KINDS.iter().filter(|k| k.sent && !(sends(k) && listed(k))).map(|k| k.key).collect();
+        assert_eq!(never, Vec::<&str>::new(), "shown, and no line sends it: mark it none_yet()");
+        let hidden: Vec<_> = KINDS.iter().filter(|k| !k.sent && sends(k)).map(|k| k.key).collect();
+        assert_eq!(hidden, Vec::<&str>::new(), "sent, and still marked none_yet()");
+    }
+
     #[test]
     fn a_cause_leads_to_one_message() {
         for code in ["insufficient_funds", "stolen_card", "authentication_required", "debit_not_authorized", "do_not_honor", ""] {
             let data = serde_json::json!({ "code": code });
             let sent: Vec<_> = KINDS.iter().filter(|k| k.event == "payment.declined" && (k.only)(&data)).collect();
             assert_eq!(sent.len(), 1, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_debt_is_written_about_once_a_day_and_never_promises_a_try() {
+        let still = KINDS.iter().find(|k| k.key == "still_owed").unwrap();
+        let due = |message: &str, cause: Option<&str>| (still.only)(&serde_json::json!({ "message": message, "cause": cause }));
+        assert!(!due("payment_failed", Some("no_money")), "the payment has a message of its own");
+        assert!(due("payment_failed", None) && due("still_owed", Some("no_money")));
+        for c in ["provider", "bank_away", "no_money", "bank_said_no", "too_often", "needs_payer", "unknown", "expired", "disputed", "no_permission"] {
+            let said = happened(Cause::named(c).unwrap(), c == "no_money");
+            assert!(!said.is_empty() && !said.contains("We will try"), "{c}: {said}");
         }
     }
 

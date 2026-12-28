@@ -43,11 +43,20 @@ pub struct Limits {
     pub lasts: chrono::Duration,
     /// About how many invented people are in each.
     pub people: usize,
+    /// Half a year of billing behind the clubs. It takes minutes to make, so only the public demo has it without being asked.
+    pub past: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { copies: 40, from_one_address: 4, ready: 4, lasts: chrono::Duration::hours(3), people: 1200 }
+        Self { copies: 40, from_one_address: 4, ready: 4, lasts: chrono::Duration::hours(3), people: 1200, past: false }
+    }
+}
+
+impl Limits {
+    /// The demo that is deployed for everybody.
+    pub fn public() -> Self {
+        Self { past: true, ..Self::default() }
     }
 }
 
@@ -89,6 +98,10 @@ impl Place {
 
     pub async fn allow_export(&self, tx: &mut PgConnection) -> Result<()> {
         self.allow_another(tx, "SELECT count(*) FROM platform.export").await
+    }
+
+    pub async fn allow_list_export(&self, tx: &mut PgConnection) -> Result<()> {
+        self.allow_another(tx, "SELECT count(*) FROM platform.long_job").await
     }
 
     pub async fn allow_image(&self, tx: &mut PgConnection) -> Result<()> {

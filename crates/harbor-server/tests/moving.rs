@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{actor, app, day, folder, with_key};
+use common::{actor, app, day, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::imports::{Import, preview_folder, reconcile_folder, run_folder};
 use harbor::{demo, export};
@@ -127,6 +127,30 @@ async fn a_changed_balance_posts_to_the_ledger_and_edits_nothing(pool: PgPool) {
     }
 }
 
+/// A balance that is brought along is due on the day its file gives. Brought again it keeps that day, and only what is new begins
+/// on the new one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_balance_brought_along_is_due_on_the_day_in_its_file(pool: PgPool) {
+    let app = app(pool.clone());
+    let bring = async |name: &str, amount: &str, days: u64| {
+        let on = day() - chrono::Days::new(days);
+        let files = folder(&[("balances", &format!("id,person_id,club_id,amount,currency,as_of\nB1,P1,C1,{amount},USD,{on}\n"))]);
+        assert!(run_folder(&app, &files, name, false, &actor()).await.unwrap().reconcile.unwrap().agrees, "{name}");
+    };
+    // What is late once so many days have passed since.
+    let late = async |days: i32| -> i64 {
+        sqlx::query_scalar("SELECT billing.overdue(id, $1 - $2) FROM billing.account").bind(day()).bind(days).fetch_one(&pool).await.unwrap()
+    };
+    bring("first", "40.00", 5).await;
+    assert_eq!((late(5).await, late(4).await), (0, 4_000));
+    bring("the same a day later", "40.00", 4).await;
+    assert_eq!((late(5).await, late(4).await), (0, 4_000), "no new day for the same balance");
+    bring("more of it", "55.00", 1).await;
+    assert_eq!((late(4).await, late(1).await, late(0).await), (4_000, 4_000, 5_500));
+    bring("less of it", "15.00", 0).await;
+    assert_eq!((late(4).await, late(1).await, late(0).await), (0, 0, 1_500), "the oldest is paid first");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_ledger_refuses_edits_and_lines_that_do_not_balance(pool: PgPool) {
     let line = "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, amount_minor, currency, actor) VALUES (gen_random_uuid(), gen_random_uuid(), '2030-01-01', 'opening', 5, 'USD', '{}')";
@@ -225,11 +249,16 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
     let app = app(pool.clone());
     let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
     let key = format!("imports/{}/0", done.id);
+    // A program died here while it stored a file.
+    let harbor::files::Files::Folder(root) = &app.files else { unreachable!() };
+    let half = root.join(format!("imports/{}/.{}", done.id, uuid::Uuid::now_v7()));
+    std::fs::write(&half, b"half").unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_some());
+    assert!(app.files.get(&key).await.unwrap().is_some() && half.exists());
+    std::fs::File::options().write(true).open(&half).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90_000)).unwrap();
     sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_none());
+    assert!(app.files.get(&key).await.unwrap().is_none() && !half.exists());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -273,7 +302,12 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     let of = |n: usize| (problems[n]["their_file"].as_str().unwrap(), problems[n]["their_line"].as_i64().unwrap(), problems[n]["severity"].as_str().unwrap());
     assert_eq!(of(0), ("members 05.csv", 3, "refused"));
     assert!(problems.as_array().unwrap().iter().any(|p| p["their_line"] == 4 && p["message"].as_str().unwrap().starts_with("Left out")));
-    assert_eq!(boss.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    // It is the first of a new club, so a person has to look at what the program sent.
+    let load = format!("/v1/imports/{id}/load");
+    assert_eq!(boss.send("POST", &load, Some(json!({}))).await.status, 403);
+    let sum = boss.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    let person = with_person(&app, &["imports.run"]).await;
+    assert_eq!(person.send("POST", &load, Some(json!({ "files_sum": sum }))).await.status, 202);
     crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
     let done = boss.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((&done["state"], &done["source"], &done["reconcile"]["agrees"]), (&json!("done"), &json!("tidewater-old"), &json!(true)), "{done}");

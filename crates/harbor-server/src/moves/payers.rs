@@ -19,7 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, balances, clock, explain, hold, one, reasons, shares};
+use super::{MoveRow, Why, balances, clock, explain, one_there, reasons, shares};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
@@ -112,6 +112,9 @@ pub struct PayersApart {
     pub membership_id: Option<Uuid>,
     /// The membership's number in the current system.
     pub old_id: String,
+    /// The club its rows name, when that is another one. It stands here because its payer pays here too. A reason counts for
+    /// this club, and the other one is asked by itself.
+    pub other_club: Option<String>,
     pub plan: String,
     /// The membership's own payer in Harbor. Everybody the import names when it is not in Harbor.
     pub payer: String,
@@ -200,6 +203,7 @@ pub struct Apart {
     /// The newest of each kind.
     pub newer: Vec<NewerImport>,
     pub memberships: Vec<PayersApart>,
+    /// Counted over all clubs, so it is empty for whoever sees the billing of some only.
     pub skipped: Vec<SkippedRows>,
 }
 
@@ -240,6 +244,7 @@ pub(crate) struct LeftOut {
 #[derive(FromRow)]
 struct LeftOutRow {
     it: Held<LeftOut>,
+    other_club: Option<String>,
     plan: String,
     payers: Vec<String>,
     covers: Vec<String>,
@@ -270,7 +275,7 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
            p AS (SELECT DISTINCT coalesce(their_file, file) AS file, coalesce(their_line, line) AS line, coalesce(club_keys, '{}') AS keys
              FROM platform.import_problem WHERE batch_id = (SELECT id FROM b) AND severity = 'refused'),
            k AS MATERIALIZED (SELECT keys, platform.clubs_of($2, keys) AS clubs FROM (SELECT DISTINCT keys FROM p) d)
-         SELECT u.it, coalesce(pl.name, 'Plan ' || nullif(u.it ->> 'plan', ''), 'No plan') AS plan,
+         SELECT u.it, (SELECT b.name FROM platform.club b WHERE b.id = c.target_id AND b.id <> $1) AS other_club, coalesce(pl.name, 'Plan ' || nullif(u.it ->> 'plan', ''), 'No plan') AS plan,
            ARRAY(SELECT coalesce(p.first_name || ' ' || p.last_name, co.name, 'Number ' || (w.who ->> 'key')) FROM jsonb_array_elements(u.it -> 'payers') WITH ORDINALITY w(who, at)
              LEFT JOIN platform.import_record h ON h.source = $2 AND h.file = w.who ->> 'file' AND h.source_key = w.who ->> 'key'
              LEFT JOIN people.person p ON p.id = h.target_id LEFT JOIN people.company co ON co.id = h.target_id ORDER BY w.at) AS payers,
@@ -293,7 +298,7 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
     let keys: Vec<&str> = rows.iter().map(|r| r.it.0.it.id.as_str()).collect();
     let still = still_billed(db, source, &keys).await?;
     let mut out = Vec::new();
-    for LeftOutRow { it: Held(LeftOut { it: u, why, rows }), plan, payers, covers, concerns } in rows {
+    for LeftOutRow { it: Held(LeftOut { it: u, why, rows }), other_club, plan, payers, covers, concerns } in rows {
         let billed = still.contains(&u.id);
         // One that names nobody could be anybody's.
         let nameless = payers.is_empty() && covers.is_empty();
@@ -313,6 +318,7 @@ async fn left_out(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid]
             key: format!("left out {}", hex::encode(&Sha256::digest(mark)[..12])),
             membership_id: None,
             old_id: u.id,
+            other_club,
             plan,
             payer,
             person_id: None,
@@ -399,7 +405,7 @@ async fn in_harbor(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid
     .await?;
     let known: HashMap<Listed, Uuid> = known.into_iter().map(|(file, key, id)| (Listed { file, key }, id)).collect();
 
-    let today = crate::db::today(db, Some(club)).await?;
+    let today = settings::as_it_is(db, club).await?.today;
     let mut found: Vec<(PayersApart, Sides<Uuid>)> = Vec::new();
     let mut strangers: HashMap<Uuid, String> = HashMap::new();
     for m in &memberships {
@@ -458,6 +464,7 @@ async fn in_harbor(db: &mut PgConnection, about: &MoveRow, people: Option<&[Uuid
             key: format!("{} {}", m.id, hex::encode(&Sha256::digest(mark)[..12])),
             membership_id: Some(m.id),
             old_id: m.old_id.clone(),
+            other_club: None,
             plan: m.plan.clone(),
             payer: m.payer.clone(),
             person_id: m.person_id,
@@ -533,7 +540,8 @@ fn by_nobody(open: &[&PayersApart]) -> Option<String> {
         let a = of[0];
         let number = if a.old_id.is_empty() { String::new() } else { format!(" ({})", a.old_id) };
         let at = a.rows.iter().map(|r| format!("{} line {}", r.file, r.line)).collect::<Vec<_>>().join(", ");
-        let name = format!("{} of {}{number}, {at}", a.plan, a.payer);
+        let there = a.other_club.as_ref().map(|c| format!(" at {c}")).unwrap_or_default();
+        let name = format!("{} of {}{number}{there}, {at}", a.plan, a.payer);
         if of.len() == 1 { format!("{name}: {}", a.why.as_deref().unwrap_or(cause)) } else { format!("{} for one cause, such as {name}: {cause}", of.len()) }
     };
     let shown: Vec<String> = causes.iter().take(NAMED).map(one).collect();
@@ -685,7 +693,7 @@ async fn too_old(db: &mut PgConnection, about: &MoveRow, last: &ComparedImport, 
     if made > off_at { Ok(None) } else { Ok(Some(stale(&clock(db, about.club_id, made).await?))) }
 }
 
-async fn compared(db: &mut PgConnection, about: &MoveRow, turn: Option<&Turn>) -> Result<Apart> {
+async fn compared(db: &mut PgConnection, caller: &Caller, about: &MoveRow, turn: Option<&Turn>) -> Result<Apart> {
     let compared_with = last_whole(db, about).await?;
     let old = match (&compared_with, turn.filter(|t| t.confirmed_at.is_none()).and_then(|t| t.off_at)) {
         (Some(last), Some(off_at)) => too_old(db, about, last, off_at).await?,
@@ -710,7 +718,10 @@ async fn compared(db: &mut PgConnection, about: &MoveRow, turn: Option<&Turn>) -
             all(db, about, people.as_deref()).await?
         }
     };
-    let skipped = skipped(db, about.source.as_deref()).await?;
+    let skipped = match caller.need("billing.read") {
+        Ok(()) => skipped(db, about.source.as_deref()).await?,
+        Err(_) => Vec::new(),
+    };
     Ok(Apart { compared_with, old, newer, memberships, skipped })
 }
 
@@ -718,9 +729,9 @@ async fn compared(db: &mut PgConnection, about: &MoveRow, turn: Option<&Turn>) -
 #[utoipa::path(get, path = "/v1/moves/{id}/who-pays", operation_id = "listPayersApart", tag = "Moving data", params(("id" = Uuid, Path), ApartFind), responses((status = 200, body = Apart)))]
 pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ApartFind>) -> Result<Json<Apart>> {
     let mut db = app.pool.acquire().await?;
-    let about = one(&mut db, &caller, "billing.read", id).await?;
+    let about = one_there(&mut db, &caller, &["billing.read"], id).await?;
     let at = about_turn(&mut db, id, q.turn).await?;
-    Ok(Json(compared(&mut db, &about, at.as_ref()).await?))
+    Ok(Json(compared(&mut db, &caller, &about, at.as_ref()).await?))
 }
 
 /// The most that can be answered at once.
@@ -738,9 +749,7 @@ pub struct HarborIsRight {
 /// Say for these memberships that Harbor is right and the import is not. Each is kept by itself, with your name and the reason. A key cannot say it.
 #[utoipa::path(post, path = "/v1/moves/{id}/who-pays", operation_id = "sayHarborIsRight", tag = "Moving data", params(("id" = Uuid, Path)), request_body = HarborIsRight, responses((status = 200, body = Apart), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<HarborIsRight>) -> Result<Answer> {
-    for permission in caller.bills_a_club() {
-        caller.need(permission)?;
-    }
+    caller.bills_a_club().iter().try_for_each(|p| caller.need_any(&[p]))?;
     caller.proved_person()?;
     let Json(body) = body?;
     let why = Why { reason: body.reason.clone() }.text()?.to_string();
@@ -750,9 +759,10 @@ pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): P
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/moves/{id}/who-pays"));
     let tx = &mut change.tx;
-    let about = hold(tx, &caller, "billing.write", id).await?;
+    sqlx::query("SELECT 1 FROM platform.move WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
+    let about = one_there(tx, &caller, caller.bills_a_club(), id).await?;
     let at = about_turn(tx, id, body.turn).await?;
-    let listed = compared(tx, &about, at.as_ref()).await?.memberships;
+    let listed = compared(tx, &caller, &about, at.as_ref()).await?.memberships;
     let these: Vec<&PayersApart> = listed.iter().filter(|a| keys.contains(a.key.as_str())).collect();
     if these.len() != keys.len() {
         return Err(Error::conflict("Something changed since this list was read. Read it again."));
@@ -766,8 +776,7 @@ pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): P
     let actor = caller.actor();
     let (all, together) = (these.len(), Uuid::now_v7());
     for (n, a) in these.into_iter().enumerate() {
-        let mut what =
-            json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "old_id": a.old_id, "cause": a.says.join(" ") });
+        let mut what = json!({ "about": "who_pays", "key": a.key, "reason": why, "membership_id": a.membership_id, "old_id": a.old_id, "cause": a.says.join(" "), "other_club": a.other_club });
         if all > 1 {
             what["part_of"] = json!(together);
         }
@@ -776,6 +785,6 @@ pub async fn harbor_is_right(State(app): State<App>, caller: Caller, Path(id): P
         }
         explain(tx, id, ("who_pays", &a.key, &why), a.person_id, &actor, what).await?;
     }
-    let answer = Answer::unversioned(StatusCode::OK, &compared(tx, &about, at.as_ref()).await?)?;
+    let answer = Answer::unversioned(StatusCode::OK, &compared(tx, &caller, &about, at.as_ref()).await?)?;
     change.finish(&app, answer).await
 }

@@ -8,23 +8,21 @@ type Row = { id: string };
 type Get = (path: string) => Promise<unknown>;
 const record = (kind: string, page: string, view = "") => async (get: Get) => `${page}/${kind}/${((await get(`/v1/content?kind=${kind}&limit=1`)) as { items: Row[] }).items[0]!.id}${view}`;
 const places: Record<string, string | ((get: Get) => Promise<string>)> = {
-  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", developers: "/developers", "a new website": "/developers/new", "a wrong address": "/nowhere",
+  today: "/", members: "/members", "move data": "/move", activity: "/activity", "activity with long addresses": "/activity", updates: "/updates", "setting up": "/set-up", "a step of setting up": "/set-up/payments", "a wrong address": "/nowhere",
   "a member who owes": async (get) => `/members/${((await get("/v1/people?standing=owes&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "a frozen member": async (get) => `/members/${((await get("/v1/people?standing=frozen&limit=1")) as { people: Row[] }).people[0]!.id}`,
   "the history of a member": async (get) => `/members/${((await get("/v1/people?limit=1")) as { people: Row[] }).people[0]!.id}/history`,
-  plans: "/plans", prices: "/prices", "prices after a move": "/prices/new-members", discounts: "/discounts", "club hours": "/settings/club-hours", "tax codes": "/settings/tax-codes", "automatic messages": "/settings/messages", rules: "/rules", paperwork: "/paperwork", images: "/images",
+  plans: "/plans", prices: "/prices", "prices after a move": "/prices/new-members", discounts: "/discounts", "club hours": "/settings/club-hours", "tax codes": "/settings/tax-codes", rules: "/rules", images: "/images",
   "waiting for review": "/changes", "a review with a code in its name": "/changes", releases: "/changes/releases", calendar: "/changes/calendar",
   "a release": async (get) => `/changes/releases/${((await get("/v1/content/releases")) as Row[])[0]!.id}`,
-  "a plan": record("plan", "/plans"), "a discount": record("offer", "/discounts"), "a freeze rule": record("freeze_policy", "/rules"), "a document": record("document", "/paperwork"), "a form": record("form", "/paperwork"),
-  "a message": record("message", "/settings/messages"), "a club": record("club_details", "/settings/club-hours"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
+  "a plan": record("plan", "/plans"), "a discount": record("offer", "/discounts"), "a freeze rule": record("freeze_policy", "/rules"),
+  "what is kept to read": "/kept", "a club": record("club_details", "/settings/club-hours"), "the versions of a plan": record("plan", "/plans", "/history"), "a change to look at": record("freeze_policy", "/rules", "/changes"),
   "signing in": "/sign-in", "signing in with a company account": "/sign-in",
   clubs: "/settings/clubs", "adding a club": "/settings/clubs/new", users: "/settings/staff", "inviting someone": "/settings/staff/invite", roles: "/settings/roles", "adding a role": "/settings/roles/new", "sign-in": "/settings/sign-in",
   "connecting microsoft": "/settings/sign-in/new/microsoft", "api keys": "/settings/keys", "adding a key": "/settings/keys/new", "your account": "/account",
-  "a website that is let in": async (get) => `/developers/${((await get("/v1/apps")) as Row[])[0]!.id}`,
   "a user": async (get) => `/settings/staff/${((await get("/v1/staff")) as Row[])[1]!.id}`,
   "a role": async (get) => `/settings/roles/${((await get("/v1/roles")) as { roles: Row[] }).roles[2]!.id}`,
   "what someone can do": async (get) => `/settings/roles/check?person=${((await get("/v1/staff")) as Row[])[1]!.id}`,
-  "how members sign in": "/settings/member-sign-in", "an account members have": "/settings/member-sign-in/new", "an account that needs a fix": "/settings/member-sign-in/00000000-0000-7000-8000-000000000011", "changed emails": "/changed-emails",
   "an import": async (get) => `/move/${((await get("/v1/imports")) as Row[]).at(-1)!.id}`,
 };
 
@@ -61,16 +59,6 @@ const refused = ["omar", "grace", "nadine"].map((name, n) => {
   return { id: `0000000${n}-0000-7000-8000-000000000000`, occurred_at: `2030-03-0${n + 1}T15:04:00Z`, action: "sign_in.refused", actor: { name: email }, subject_type: "session", subject_id: "00000000-0000-7000-8000-000000000009", after: { email, why: "this account is turned off" } };
 });
 
-const ways = { address: "https://harbor.tidewater.example.com", passkeys: true, password: "off", old_password: false, version: 2 };
-const accounts = ["on", "problem"].map((state, n) => ({
-  id: `00000000-0000-7000-8000-00000000001${n}`, name: n ? "Example Workplace" : "Example Mail", issuer: `https://accounts-${n}.example.com`, client_id: "tidewater-harbor", state,
-  problem: n ? "Example Workplace does not know this client ID." : null, return_address: `${ways.address}/v1/oauth/back`, people: n ? 0 : 214,
-}));
-const emails = [true, false].map((objected, n) => ({
-  id: `00000000-0000-7000-8000-00000000002${n}`, person_id: `00000000-0000-7000-8000-00000000003${n}`, name: n ? "Theo Marsh" : "Lena Ortiz", email: `${n ? "theo" : "lena"}.new@example.com`, before: [`${n ? "theo" : "lena"}@example.com`],
-  made_at: "2030-03-02T15:04:00Z", told_at: "2030-03-02T15:05:00Z", proved_at: null, objected_at: objected ? "2030-03-02T16:10:00Z" : null, changes: n + 1,
-}));
-
 const draft = (n: number, more: object) => ({
   id: `0000000${n}-0000-7000-8000-00000000000a`, version: 1, plan_id: `0000000${n}-0000-7000-8000-00000000000b`, billing_cadence: "monthly", club_id: "00000000-0000-7000-8000-00000000000c",
   club: "Tidewater Harbour", currency: "USD", status: "writing", others: [], pay_else: 0, may_change: true, ...more,
@@ -91,15 +79,11 @@ const coded = [{ id: "00000000-0000-7000-8000-000000000031", kind: "offer", titl
   asked: { by: { kind: "staff", name: "Kofi Mensah" }, at: "2030-03-01T15:04:00Z", note: "The code is the one on the voucher, so the desk can scan it." }, outdated: false, updated_at: "2030-03-01T15:04:00Z" } }];
 
 /** What the server would say, for pictures of a Harbor that is set up in another way. */
-const said: Record<string, Record<string, object>> = {
-  "signing in with a company account": { "**/v1/session/options": { links: false, not_answering: [], ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] } },
-  "activity with long addresses": { "**/v1/audit-log*": { entries: refused, next: null } },
-  "how members sign in": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
-  "an account members have": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
-  "an account that needs a fix": { "**/v1/member-sign-in": ways, "**/v1/member-sign-in/providers": accounts },
-  "changed emails": { "**/v1/email-changes": emails },
-  "prices after a move": { "**/v1/prices-for-new-members*": afterMove },
-  "a review with a code in its name": { "**/v1/content/reviews": coded },
+const said: Record<string, [path: string, answer: object]> = {
+  "signing in with a company account": ["**/v1/session/options", { links: false, not_answering: [], ways: [{ id: "microsoft", kind: "microsoft", name: "Microsoft" }, { id: "password", kind: "password", name: "Email and password" }] }],
+  "prices after a move": ["**/v1/prices-for-new-members*", afterMove],
+  "a review with a code in its name": ["**/v1/content/reviews", coded],
+  "activity with long addresses": ["**/v1/audit-log*", { entries: refused, next: null }],
 };
 
 /** Words that are split over two lines. */
@@ -122,7 +106,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     test(`${name} works for everyone on any screen, ${colorScheme}`, async ({ page }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       const path = typeof place === "string" ? place : await place(async (p) => (await page.request.get(p)).json());
-      for (const [path, json] of Object.entries(said[name] ?? {})) await page.route(path, (route) => route.fulfill({ json }));
+      const answer = said[name];
+      if (answer) await page.route(answer[0], (route) => route.fulfill({ json: answer[1] }));
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator(".loading")).toHaveCount(0);
@@ -145,3 +130,4 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
   }
 }
+

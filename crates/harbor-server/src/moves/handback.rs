@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use harbor_core::check::{Checked, Folder, Row};
 use harbor_core::format::{self, FILES, Kind};
 use harbor_core::money;
+use harbor_core::shares::billed::NEVER;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
@@ -413,7 +414,7 @@ fn natural(file: &str) -> &'static [&'static str] {
         "memberships" => &["payer_person_id", "club_id", "plan_id", "starts_on"],
         "membership_people" => &["membership_id", "person_id"],
         "freezes" | "price_changes" => &["membership_id", "starts_on"],
-        "payment_methods" => &["provider", "token_ref"],
+        "payment_methods" => &["provider", "token_ref", "payer_person_id", "club_id"],
         "payments" => &["provider", "payment_ref"],
         "balances" => &["person_id", "club_id", "currency"],
         "notes" => &["person_id", "body"],
@@ -461,6 +462,11 @@ impl Open {
     /// Harbor's value of a column, with ids as the current system writes them.
     fn ours(&self, l: &Live, name: &str, kind: Kind) -> Option<String> {
         let text = plain(l.after.get(name), kind)?;
+        if matches!(kind, Kind::DateOrNever) && text == NEVER {
+            // As a checked file has it: billed up to the day before it began.
+            let starts: NaiveDate = l.after.get("starts_on")?.as_str()?.parse().ok()?;
+            return Some(starts.pred_opt()?.to_string());
+        }
         if matches!(kind, Kind::Ref(_)) { Some(text.parse().ok().and_then(|id: Uuid| self.keys.get(&id).cloned()).unwrap_or(text)) } else { Some(text) }
     }
 
@@ -625,7 +631,7 @@ async fn take_out_freeze(db: &mut PgConnection, turn: Uuid, id: Uuid) -> Result<
     let state: Option<String> = sqlx::query_scalar(
         "UPDATE memberships.membership m SET next_on = NULL, updated_at = now(), state = CASE WHEN m.state = 'frozen' AND NOT EXISTS (
            SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= c.today AND (f.ends_on IS NULL OR f.ends_on >= c.today)) THEN 'active' ELSE m.state END
-         FROM (SELECT id, (now() AT TIME ZONE time_zone)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
+         FROM (SELECT id, platform.local(now(), zone_moments, zone_offsets)::date AS today FROM platform.club) c WHERE c.id = m.club_id AND m.id = $1 RETURNING m.state",
     )
     .bind(of)
     .fetch_optional(&mut *db)

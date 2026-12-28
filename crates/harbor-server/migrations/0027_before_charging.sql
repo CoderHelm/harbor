@@ -23,7 +23,7 @@ CREATE TABLE platform.never_billed (
   UNIQUE (source, source_key, starts_on)
 );
 -- What the last check found to ask about.
-ALTER TABLE platform.import_batch ADD COLUMN never_billed jsonb;
+ALTER TABLE platform.import_batch ADD COLUMN never_billed jsonb, ADD COLUMN other_currency jsonb;
 
 -- Ways to pay are looked up and stored here before Harbor charges anybody with them, so staff may
 -- always work on them. Only an import has to stop once Harbor runs the club's payments, and it always

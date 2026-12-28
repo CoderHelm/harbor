@@ -26,6 +26,7 @@ const FREE: &[&str] = &[
     "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
     "POST /v1/payments/{id}/found",
+    "POST /v1/payments/{id}/keep-credit",
     "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
@@ -87,8 +88,6 @@ const FREE: &[&str] = &[
     "POST /v1/feeds/{source}/connection",
     "PUT /v1/feeds/{source}/connection",
     "POST /v1/imports/{id}/never-billed",
-    // Everything that is ready is published once. The second time nothing is left.
-    "POST /v1/prices-for-new-members/publish",
     "DELETE /v1/feeds/{source}/app",
     "POST /v1/feeds/{source}/app",
     "PUT /v1/feeds/{source}/app",
@@ -138,30 +137,30 @@ const FREE: &[&str] = &[
     "PATCH /v1/content/{id}/draft",
     "POST /v1/content/{id}/draft",
     "POST /v1/content/{id}/publish",
+    "POST /v1/prices-for-new-members/publish",
     "POST /v1/content/{id}/restore",
     // No money.
-    "POST /v1/apps",
-    "PUT /v1/apps/{id}",
     "DELETE /v1/apps/{id}",
-    "PUT /v1/apps/{id}/proof",
-    "POST /v1/apps/{id}/secret",
-    "PUT /v1/apps/{id}/own-sign-in",
-    "DELETE /v1/apps/{id}/own-sign-in",
-    "PUT /v1/member-sign-in",
-    "POST /v1/member-sign-in/providers",
-    "DELETE /v1/member-sign-in/providers/{id}",
-    "POST /v1/email-changes/{id}/settle",
-    "POST /v1/me/identity",
-    "PATCH /v1/me",
+    "DELETE /v1/help",
     "DELETE /v1/me/sessions/{id}",
     "POST /v1/me/entry-cards",
+    "DELETE /v1/people/{id}/sign-ins",
+    "PATCH /v1/me",
+    "POST /v1/apps",
+    "POST /v1/clubs",
+    "PATCH /v1/clubs/{id}",
+    "POST /v1/club-sets",
+    "PUT /v1/club-sets/{id}",
+    "DELETE /v1/club-sets/{id}",
+    "POST /v1/regions",
+    "PUT /v1/regions/{id}",
+    "DELETE /v1/regions/{id}",
+    "POST /v1/regions/{id}/look",
+    "POST /v1/help",
     "POST /v1/me/sign-links",
     "POST /v1/oauth/revoke",
+    "PUT /v1/apps/{id}",
     "PUT /v1/people/{id}/adult",
-    "DELETE /v1/people/{id}/sign-ins",
-    "POST /v1/clubs",
-    "POST /v1/help",
-    "DELETE /v1/help",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
     "PUT /v1/activities/{id}/club",
@@ -177,6 +176,11 @@ const FREE: &[&str] = &[
     "POST /v1/cover/{id}/take",
     "POST /v1/cover/{id}/withdraw",
     "POST /v1/exports",
+    "DELETE /v1/jobs/{id}",
+    "POST /v1/list-exports",
+    "POST /v1/views",
+    "PATCH /v1/views/{id}",
+    "DELETE /v1/views/{id}",
     "PUT /v1/games/{id}/score",
     "PATCH /v1/household-people/{id}",
     "POST /v1/household-people/{id}/leave",
@@ -231,6 +235,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/schedule/sessions/{id}",
     "POST /v1/schedule/sessions/{id}/cancel",
     "POST /v1/schedule/sessions/{id}/cover",
+    "POST /v1/schedule/uncovered",
     "POST /v1/seasons",
     "PUT /v1/seasons/{id}",
     "POST /v1/seasons/{id}/roll",
@@ -240,6 +245,8 @@ const FREE: &[&str] = &[
     "POST /v1/session/lock",
     "DELETE /v1/session/open/{id}",
     "POST /v1/session/return",
+    "POST /v1/setup/look",
+    "PUT /v1/setup/steps/{step}",
     "POST /v1/sign-in/emergency/read",
     "POST /v1/sign-in/providers",
     "DELETE /v1/sign-in/providers/{id}",
@@ -272,9 +279,13 @@ const FREE: &[&str] = &[
     "POST /v1/desk/entries/{id}/undo",
     "POST /v1/desk/guests",
     "POST /v1/desk/guests/{id}/cancel",
+    "POST /v1/desk/loans",
+    "POST /v1/desk/loans/{id}/return",
     "POST /v1/desk/notes/{id}/done",
     "PUT /v1/desk/pay-methods",
     "POST /v1/desk/scan",
+    "POST /v1/desk/waiting/leave",
+    "POST /v1/desk/waiting/take",
     "PUT /v1/document-keeping",
     "POST /v1/document-requirements",
     "POST /v1/document-requirements/{id}/end",
@@ -283,6 +294,10 @@ const FREE: &[&str] = &[
     "PUT /v1/document-templates/{id}/draft",
     "POST /v1/document-templates/{id}/publish",
     "POST /v1/document-templates/{id}/retire",
+    "PUT /v1/document-approval",
+    "POST /v1/document-templates/{id}/answer",
+    "POST /v1/document-templates/{id}/ask",
+    "POST /v1/document-templates/{id}/call-off",
     "POST /v1/documents/signed-before",
     "POST /v1/documents/{id}/take-back",
     "POST /v1/letter-rules",
@@ -295,11 +310,13 @@ const FREE: &[&str] = &[
     "POST /v1/message-kinds",
     "PUT /v1/message-kinds/{kind}",
     "POST /v1/message-kinds/{kind}/back",
+    "POST /v1/message-kinds/{kind}/call-off",
     "PUT /v1/message-kinds/{kind}/draft",
     "POST /v1/message-kinds/{kind}/end",
     "POST /v1/message-kinds/{kind}/publish",
     "POST /v1/message-kinds/{kind}/test",
     "PUT /v1/message-rules",
+    "POST /v1/message-rules/waiting-prices",
     "PUT /v1/message-setup",
     "POST /v1/message-stops/{id}/lift",
     "POST /v1/people/{id}/attachments",
@@ -345,6 +362,10 @@ const NO_SECRET: &[(&str, &str)] = &[
     // Where a member pays. A repeat gets the same page again, so nobody pays on two.
     ("JoinedPlan", "pay_url"),
     ("Page", "url"),
+    // The answer with the codes for a door is never kept.
+    ("EntryCard", "code"),
+    // An address of Harbor's own that only answers the member who is signed in.
+    ("MyRequest", "url"),
     // The answer with a member's tokens is never kept.
     ("Tokens", "access_token"),
     ("Tokens", "refresh_token"),
@@ -362,6 +383,7 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("ProviderKind", "code"),
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
+    ("SetupStep", "code"),
     ("TaxCategory", "code"),
     ("Trip", "url"),
 ];
@@ -465,19 +487,34 @@ fn a_secret_in_an_answer_is_marked() {
         types(&spec, &what["responses"], &mut found);
     }
     let mut open = Vec::new();
-    let mut marked = 0;
+    let mut marked = Vec::new();
     for name in found {
         let mut all = Vec::new();
         fields(&spec["components"]["schemas"][name], &mut all);
         for (field, what) in all {
             let sounds = ["code", "secret", "token", "link", "url", "password"].iter().any(|s| field == *s || field.ends_with(&format!("_{s}")));
             if what.to_string().contains("\"#/components/schemas/Secret\"") {
-                marked += 1;
+                marked.push(format!("{name}.{field}"));
             } else if sounds && !NO_SECRET.contains(&(name, field)) {
                 open.push(format!("{name}.{field}"));
             }
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 14);
+    let shown_once = [
+        "ContentSending.url",
+        "DeliveryKey.key",
+        "GiftCard.code",
+        "LinkPage.url",
+        "MadeAdapter.secret",
+        "MadeKey.key",
+        "MethodLinkMade.url",
+        "PairCode.code",
+        "PayLinkMade.url",
+        "SendTo.url",
+        "SigningLink.url",
+        "StoreSetup.url",
+        "WithSecret.secret",
+    ];
+    assert_eq!(marked, shown_once);
 }

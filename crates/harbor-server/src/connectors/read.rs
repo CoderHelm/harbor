@@ -75,7 +75,7 @@ struct Kept {
 }
 
 fn kept_at(connection: Uuid) -> String {
-    format!("reading/parts/{connection}.json")
+    format!("reading/partial/{connection}.json")
 }
 
 pub(crate) async fn forget_part(files: &Files, connection: Uuid) -> anyhow::Result<()> {

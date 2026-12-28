@@ -278,7 +278,7 @@ async fn money_in_the_hand_is_refused_wherever_the_other_system_bills(pool: PgPo
     let accounts = c.person.get(&format!("/v1/billing/accounts?person_id={}", c.f.ada)).await.body;
     assert_eq!(accounts[0]["takes_at_most_minor"], 0, "{accounts}");
     assert_eq!(c.person.get(&format!("/v1/billing/matching?club_id={}", c.f.club)).await.body["billed_elsewhere"], true);
-    let today = chrono::Utc::now().with_timezone(&chrono_tz::America::New_York).date_naive();
+    let today = chrono::Utc::now().with_timezone(&harbor_core::zone::Zone::of_club("America/New_York")).date_naive();
     let deposit = json!({ "club_id": c.f.club, "kind": "check", "amount_minor": 8000, "received_on": today, "payment_ids": [] });
     let made = c.person.send("POST", "/v1/billing/deposits", Some(deposit)).await;
     assert_eq!(made.status, 201, "{}", made.body);

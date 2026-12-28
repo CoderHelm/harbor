@@ -57,10 +57,15 @@ test("a link signs in once, and never stays in the address", async ({ browser })
 test("the overview leads to the people behind a number", async () => {
   await page.goto("/");
   await page.getByRole("link", { name: /owe money/ }).click();
-  await expect(page.getByRole("link", { name: "Owing", exact: true })).toHaveAttribute("aria-current", "page");
-  await page.locator(".row .lead a").first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Unpaid" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "page");
+  // A company can come first.
+  await page.locator('.row .lead a[href^="/members/"]').first().click();
   await page.getByRole("link", { name: "Open the full page" }).click();
-  await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
+  await expect(page).toHaveURL(/\/members\/[^/]+\/payments$/);
+  await expect(page.getByRole("region", { name: "Balance" }).filter({ hasText: "Owes $" }).first()).toBeVisible();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Owes $");
 });
 
 test("anyone is found from the keyboard", async () => {
@@ -94,7 +99,8 @@ test("a person is added, put right and written about, and it is all on record", 
   await dialog.getByLabel("Note", { exact: true }).fill("Prefers mornings.");
   await dialog.getByRole("button", { name: "Save note" }).click();
   await expect(page.locator(".notes").getByText("Prefers mornings.")).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("preferred name:")).toContainText("Wrenny");
   await page.goto("/activity");
   await expect(page.getByRole("row").filter({ hasText: "Wrote a note about" }).first()).toContainText(`Wren ${last}`);
@@ -148,7 +154,7 @@ test("everything can be taken out", async () => {
   await page.goto("/move");
   await page.getByRole("button", { name: "Make a copy" }).click();
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Download the zip" }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Download the zip" }).click({ timeout: 30_000 });
   expect((await download).suggestedFilename()).toMatch(/\.zip$/);
 });
 

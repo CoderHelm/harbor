@@ -11,26 +11,27 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(() => page.close());
 
 const saved = () => expect(page.locator(".saving")).toContainText("Saved");
-// A name a club could use, and another one the next time.
-const title = `Birthdays in ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][Date.now() % 12]}`;
+const clubPage = async (name: string) => {
+  const { items } = (await (await page.request.get("/v1/content?kind=club_details")).json()) as { items: { id: string; title: string }[] };
+  return `/settings/club-hours/club_details/${items.find((i) => i.title === name)!.id}`;
+};
 
-test("a message is written beside its preview, published, changed and brought back", async () => {
-  await page.goto("/settings/messages");
-  await page.getByRole("button", { name: "New automatic message" }).click();
-  const asked = page.getByRole("dialog");
-  await asked.getByLabel("Name").fill(title);
-  await asked.getByLabel("Sent when").selectOption({ label: "It is their birthday" });
-  await asked.getByLabel("Subject").fill("Happy birthday");
-  await page.getByRole("button", { name: "Start a draft" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+test("what a club says is written beside its preview, published, changed and brought back", async () => {
+  await page.goto("/settings/club-hours");
+  await page.getByRole("grid").getByRole("link", { name: "Tidewater Foundry" }).click();
+  await page.getByRole("link", { name: "Edit hours" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tidewater Foundry");
 
   // What is missing is pointed at, and nothing goes out.
+  const name = page.getByLabel(/^Name/);
+  await name.fill("");
+  await saved();
   await page.getByRole("button", { name: "Publish" }).click();
-  const text = page.getByRole("textbox", { name: "Text", exact: true });
-  await expect(text).toBeFocused();
-  await expect(page.locator("[data-field=body] .wrong")).toBeVisible();
-
-  await text.pressSequentially("Bring a friend this week.");
+  await expect(name).toBeFocused();
+  await expect(page.locator("[data-field=name] .wrong")).toBeVisible();
+  await name.fill("Tidewater Foundry");
+  const text = page.getByRole("textbox", { name: "About the club", exact: true });
+  await text.pressSequentially("Bring a friend this week. ");
   await expect(page.getByRole("complementary", { name: "Preview" })).toContainText("Bring a friend this week.");
   await saved();
 
@@ -48,12 +49,14 @@ test("a message is written beside its preview, published, changed and brought ba
   await saved();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
-  await expect(page.locator(".top")).toContainText("live");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".top")).not.toContainText("has a draft");
 
-  await page.getByLabel("Subject").fill("Come by for a cake");
+  const telephone = page.getByLabel(/^Phone/);
+  await telephone.fill("+1 303 555 0144");
   await saved();
   await page.getByRole("link", { name: /What changed/ }).click();
-  await expect(page.locator(".changes")).toContainText("Come by for a cake");
+  await expect(page.locator(".changes")).toContainText("555 0144");
   await page.getByRole("link", { name: "Edit", exact: true }).click();
   await page.getByRole("button", { name: "Publish" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
@@ -64,26 +67,22 @@ test("a message is written beside its preview, published, changed and brought ba
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator("tbody summary:visible").first().click();
-  await expect(page.locator("tbody .changes:visible")).toContainText("Come by for a cake");
+  await expect(page.locator("tbody .changes:visible")).toContainText("555 0144");
   await page.getByRole("button", { name: "Bring back version 1" }).click();
   await page.getByRole("button", { name: "Bring it back" }).click();
   await page.setViewportSize(wide);
-  await expect(page.getByLabel("Subject")).toHaveValue("Happy birthday");
+  await expect(telephone).toHaveValue("+1 303 555 0133");
   await expect(page.locator(".top")).toContainText("has a draft");
 });
 
 test("what two people type at once is never lost", async ({ browser }) => {
-  await page.goto("/paperwork/form");
-  await page.getByRole("button", { name: "New form" }).click();
-  await page.getByRole("dialog").getByLabel("Name").fill("Before the sauna");
-  await page.getByRole("button", { name: "Start a draft" }).click();
-  const named = (on: Page) => on.getByLabel("Name", { exact: true }), why = (on: Page) => on.getByLabel("Why you ask");
-  await page.waitForURL(/\/paperwork\/form\/[^/]+$/);
-  await expect(named(page)).toHaveValue("Before the sauna");
+  await page.goto(await clubPage("Tidewater Lakeside"));
+  const named = (on: Page) => on.getByLabel(/^Name/), telephone = (on: Page) => on.getByLabel(/^Phone/);
+  await expect(named(page)).toHaveValue("Tidewater Lakeside");
   const other = await browser.newPage({ storageState: await page.context().storageState() });
   await other.goto(page.url());
-  await expect(named(other)).toHaveValue("Before the sauna");
-  await why(other).fill("So nobody faints.");
+  await expect(named(other)).toHaveValue("Tidewater Lakeside");
+  await telephone(other).fill("+1 312 555 0190");
   await expect(other.locator(".saving")).toContainText("Saved");
   // Both write the same field, and the other's words arrive first, whatever the clock does.
   let arrive = () => {};
@@ -91,25 +90,25 @@ test("what two people type at once is never lost", async ({ browser }) => {
   const draft = /\/v1\/content\/[^/]+\/draft$/;
   await page.route(draft, async (route) => { await held; await route.continue(); });
   const sending = page.waitForRequest(draft);
-  await named(page).fill("Sauna questions");
+  await named(page).fill("Lakeside and garden");
   await sending;
-  await named(other).fill("Sauna health");
+  await named(other).fill("Tidewater by the lake");
   await expect(other.locator(".saving")).toContainText("Saved");
   arrive();
   // Whoever comes second is told, keeps their words and chooses. The first has nothing to decide.
   const both = page.getByRole("alert");
-  await expect(both).toContainText("Theirs: Sauna health");
+  await expect(both).toContainText("Theirs: Tidewater by the lake");
   await expect(page.locator(".saving")).toContainText("Choose which words to keep.");
-  await expect(named(page)).toHaveValue("Sauna questions");
+  await expect(named(page)).toHaveValue("Lakeside and garden");
   await expect(other.getByRole("alert")).toHaveCount(0);
-  await expect(named(other)).toHaveValue("Sauna health");
+  await expect(named(other)).toHaveValue("Tidewater by the lake");
   // Another field from the other person comes in by itself.
-  await expect(why(page)).toHaveValue("So nobody faints.");
+  await expect(telephone(page)).toHaveValue("+1 312 555 0190");
   await both.getByRole("button", { name: "Keep mine" }).click();
   await expect(both).toHaveCount(0);
   await saved();
   await other.reload();
-  await expect(named(other)).toHaveValue("Sauna questions");
+  await expect(named(other)).toHaveValue("Lakeside and garden");
   await page.unroute(draft);
   await other.close();
 });
@@ -126,7 +125,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
+  await page.locator(".row", { hasText: "Freeze rule" }).locator(".lead a").click();
   await expect(page.locator(".changes")).toContainText("Longest freeze");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
@@ -219,7 +218,7 @@ test("a move leaves prices to look at, and members keep their own", async () => 
   await expect(row("Slow Lane")).toHaveCount(0);
   await expect(row("Fast Lane")).toHaveCount(1);
   await page.goto("/changes");
-  await expect(page.locator("tbody tr", { hasText: `Fast Lane ${n}` })).toBeVisible();
+  await expect(page.locator(".row", { hasText: `Fast Lane ${n}` })).toBeVisible();
 });
 
 test("a release says what is left to do, and the calendar shows its day", async () => {
@@ -249,7 +248,7 @@ test("an image is described before it is added", async () => {
 });
 
 test("a release whose answer was lost is started once", async () => {
-  const name = `${title}, all clubs`, keys: (string | undefined)[] = [];
+  const name = `Winter hours ${Date.now()}, all clubs`, keys: (string | undefined)[] = [];
   await page.route("**/v1/content/releases", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     keys.push(route.request().headers()["idempotency-key"]);
@@ -258,7 +257,7 @@ test("a release whose answer was lost is started once", async () => {
     return route.fulfill({ status: 504, body: "" });
   });
   await page.goto("/changes/releases");
-  await page.getByRole("button", { name: "New release" }).first().click();
+  await page.getByRole("button", { name: "Add a release" }).first().click();
   const dialog = page.getByRole("dialog"), start = dialog.getByRole("button", { name: "Start a release" });
   await dialog.getByLabel("Name").fill(name);
   await start.click();

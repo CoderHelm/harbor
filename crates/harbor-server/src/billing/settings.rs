@@ -7,6 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::{NaiveDate, Utc};
+use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -14,10 +15,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::provider::{PROVIDERS, STRIPE_EVENTS, refused};
+use super::refusals::{self, RefusedConnection};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// The steps a club starts with. It can change every one.
 const STEPS: &[(i32, &str, Option<&str>)] = &[
@@ -90,8 +92,7 @@ impl Settings {
 
 /// The day it is somewhere.
 pub fn today(time_zone: &str) -> NaiveDate {
-    let zone: chrono_tz::Tz = time_zone.parse().unwrap_or(chrono_tz::UTC);
-    Utc::now().with_timezone(&zone).date_naive()
+    Utc::now().with_timezone(&Zone::of_club(time_zone)).date_naive()
 }
 
 /// A club whose bills are worked on. One that decided nothing yet gets the settings a club starts with.
@@ -118,6 +119,12 @@ pub async fn club(db: &mut PgConnection, id: Uuid) -> Result<Club> {
         }
     }
     as_it_is(db, id).await
+}
+
+/// The same for what makes a bill, which waits until the clock of the club is certain. What was paid or given back is always written down.
+pub async fn to_bill(db: &mut PgConnection, id: Uuid) -> Result<Club> {
+    crate::zones::certain(db, id).await?;
+    club(db, id).await
 }
 
 /// The same for a read, which leaves nothing behind.
@@ -211,6 +218,19 @@ pub struct ProviderAccount {
     pub version: i32,
     /// When it last sent word.
     pub last_notice_at: Option<chrono::DateTime<Utc>>,
+    /// Set while the provider refuses the club, so that nobody is charged through it. `chargeAgain` ends it.
+    #[sqlx(skip)]
+    pub refused: Option<RefusedConnection>,
+    /// Whether nothing has arrived for three days since Harbor took a payment with it. Then its notices do not reach Harbor.
+    pub silent: bool,
+    /// When Harbor last read the provider's own list, or its report of disputes, for what never arrived.
+    pub looked_at: Option<chrono::DateTime<Utc>>,
+    /// Why that did not work the last time.
+    pub look_failed: Option<String>,
+    /// What Harbor found that way in the last 30 days, and that had never arrived.
+    pub found: i64,
+    /// All notices so far about payments that Harbor did not take. Nothing follows from them.
+    pub left_out: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -244,7 +264,7 @@ pub struct BillingSettings {
     pub provider_kinds: Vec<ProviderKind>,
 }
 
-async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
+pub(super) async fn all(app: &App, caller: &Caller, db: &mut PgConnection, id: Uuid) -> Result<BillingSettings> {
     let club = club(db, id).await?;
     let accounts = sqlx::query_as(
         "SELECT g.code, coalesce(c.name, g.name) AS name, g.kind, c.export_code, coalesce(s.sum, 0)::bigint AS balance_minor
@@ -275,13 +295,19 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
             .bind(id)
             .fetch_all(&mut *db)
             .await?;
-    let providers = sqlx::query_as(
-        "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id) AS last_notice_at
-         FROM billing.provider_account p WHERE club_id = $1 ORDER BY state DESC, provider",
+    let mut providers: Vec<ProviderAccount> = sqlx::query_as(
+        "SELECT id, provider, name, kinds, key_name, settings, state, version, (SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = p.id AND NOT found) AS last_notice_at,
+           billing.silent(p.id) AS silent, coalesce(l.worked_at, (SELECT max(r.received_at) FROM billing.provider_account b JOIN billing.provider_notice r ON r.provider_account_id = b.id
+             WHERE r.kind = 'DISPUTE_REPORT' AND b.provider = p.provider AND b.key_name = p.key_name AND b.settings ->> 'merchant_account' IS NOT DISTINCT FROM p.settings ->> 'merchant_account')) AS looked_at, l.failure AS look_failed, n.found, n.left_out
+         FROM billing.provider_account p LEFT JOIN billing.provider_look l USING (provider, key_name),
+         LATERAL (SELECT (SELECT count(*) FROM billing.provider_notice WHERE provider_account_id = p.id AND found AND outcome <> 'left_out' AND received_at > now() - interval '30 days') AS found,
+           (SELECT count(*) FROM billing.provider_notice WHERE provider_account_id = p.id AND outcome IN ('not_ours', 'left_out')) AS left_out) n
+         WHERE club_id = $1 ORDER BY state DESC, provider",
     )
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    refusals::show(db, caller, &mut providers).await?;
     let provider_kinds = PROVIDERS
         .iter()
         .filter(|p| refused(app, p.0).is_none())
@@ -313,7 +339,7 @@ async fn all(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingSettin
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need_at("billing.read", id)?;
     let mut db = app.pool.acquire().await?;
-    let found = all(&app, &mut db, id).await?;
+    let found = all(&app, &caller, &mut db, id).await?;
     let tag = change::etag(found.settings.version)?;
     Ok(([(axum::http::header::ETAG, tag)], Json(found)).into_response())
 }
@@ -348,10 +374,11 @@ fn days(field: &str, n: Option<i32>) -> Result<()> {
 /// Change a club's billing settings. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/clubs/{id}/billing", operation_id = "changeBillingSettings", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SettingsChange,
     responses((status = 200, body = BillingSettings), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettingsChange>) -> Result<Answer> {
     caller.need_at("settings.manage", id)?;
     // The refund limit is here, and no key may raise its own.
     caller.person()?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     days("terms_days", body.terms_days)?;
     days("grace_days", body.grace_days)?;
@@ -413,7 +440,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if changed == 0 {
         return Err(Error::stale());
     }
-    let after = all(&app, tx, id).await?;
+    let after = all(&app, &caller, tx, id).await?;
     let version = after.settings.version;
     let actor = caller.actor();
     audit(tx, &actor, "billing_settings.updated", ("club", id), None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&after.settings)?))
@@ -509,11 +536,13 @@ fn code(field: &str, value: &str) -> Result<()> {
     if fine { Ok(()) } else { Err(Error::invalid(field, "Use lower case letters, digits and underscores, starting with a letter.")) }
 }
 
-/// Add or replace one part of a club's billing settings. Only a person can change the payment provider and the debt steps.
+/// Add or replace one part of a club's billing settings. Only a person can.
 #[utoipa::path(post, path = "/v1/clubs/{id}/billing", operation_id = "setBillingPart", tag = "Billing", params(("id" = Uuid, Path)), request_body = SettingsPart,
     responses((status = 200, body = BillingSettings), (status = 422, body = Problem)))]
-pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettingsPart>) -> Result<Answer> {
+pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettingsPart>) -> Result<Answer> {
+    caller.person()?;
     caller.need_at("settings.manage", id)?;
+    let Json(body) = body?;
     if matches!(body, SettingsPart::Provider { .. } | SettingsPart::Steps(_)) {
         caller.proved_person()?;
     }
@@ -698,7 +727,7 @@ pub async fn set_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     let actor = caller.actor();
     audit(tx, &actor, "billing_settings.updated", ("club", id), None, None, Some(serde_json::to_value(&body)?)).await?;
-    let after = all(&app, tx, id).await?;
+    let after = all(&app, &caller, tx, id).await?;
     event(tx, &actor, "billing_settings.updated", ("club", id), after.settings.version, json!({})).await?;
     let answer = Answer::new(StatusCode::OK, after.settings.version, &after)?;
     change.finish(&app, answer).await

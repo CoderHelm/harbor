@@ -2,6 +2,7 @@
  * What a stack of Harbor asks of the roles it is deployed with. The tests hold infra/lib/deploys.mjs against
  * this list, and a deploy from GitHub holds the roles that are in AWS against it before it changes anything.
  */
+import { partOf } from "../../installer/lib/commands.mjs";
 import { may } from "./may.mjs";
 import { where } from "./where.mjs";
 
@@ -23,7 +24,7 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::ApiGatewayV2::Route": { make: [["apigateway:POST", gate(`apis/${gateway}/routes`)]] }, "AWS::ApiGatewayV2::Stage": { make: [["apigateway:POST", gate(`apis/${gateway}/stages`)], ["logs:CreateLogDelivery"]], change: [["apigateway:PATCH", gate(`apis/${gateway}/stages/$default`)]] },
     "AWS::CertificateManager::Certificate": { first: true, make: [["acm:RequestCertificate", "*", request(n)], record], change: [["acm:DescribeCertificate", at("acm", "certificate/x"), tag(n)]] },
     "AWS::CloudFront::Distribution": { first: true, make: [["cloudfront:CreateDistribution", "*", request(n)], ["cloudfront:TagResource", cf("distribution/E1"), request(n)]], change: [["cloudfront:UpdateDistribution", cf("distribution/E1"), tag(n)]] },
-    "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${account}:dashboard/${n}`]] },
+    "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]], change: [["cloudfront:UpdateFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${account}:dashboard/${n}`]] },
     "AWS::Cognito::ManagedLoginBranding": { make: [["cognito-idp:CreateManagedLoginBranding", ...pool]] }, "AWS::Cognito::UserPool": { first: true, make: [["cognito-idp:CreateUserPool", "*", request(n)]], change: [["cognito-idp:UpdateUserPool", ...pool]] },
     "AWS::Cognito::UserPoolClient": { make: [["cognito-idp:CreateUserPoolClient", ...pool]] }, "AWS::Cognito::UserPoolDomain": { make: [["cognito-idp:CreateUserPoolDomain", ...pool], ["cognito-idp:DescribeUserPoolDomain"]] }, "AWS::Cognito::UserPoolUser": { make: [["cognito-idp:AdminCreateUser", ...pool]] },
     "AWS::EC2::RouteTable": made("route-table", "RouteTable"), "AWS::EC2::SecurityGroup": made("security-group", "SecurityGroup"), "AWS::EC2::Subnet": made("subnet", "Subnet"), "AWS::EC2::VPC": made("vpc", "Vpc"), "AWS::EC2::VPCEndpoint": made("vpc-endpoint", "VpcEndpoint"),
@@ -65,20 +66,19 @@ export function toDeploy(template, stack, { making, many, unknown }) {
   });
 }
 
-/** Each call the functions of this template make at run time. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
+/** Each call the functions of this template make at run time, but for the emails of the demo, which may send none. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
 export function toRun(template, { name, account, host, secret }, stage) {
   const at = (service, rest) => `arn:aws:${service}:us-east-1:${account}:${rest}`;
   const kind = stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone"];
   const roles = Object.entries(template.Resources ?? {}).filter(([id, x]) => x.Type === "AWS::IAM::Role" && id !== "DeployRole" && (!x.Condition || kind.includes(x.Condition)));
-  // A club sends from any address it proved. The demo sends no email and hosted only from its own address, so the limit narrows this on purpose.
-  const narrowed = (action, resource) => action === "ses:SendEmail" && (stage === "demo" || JSON.stringify(resource).includes(":identity/*"));
-  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).flatMap((action) => list(s.Resource).filter((r) => !narrowed(action, r)).map((resource) => {
+  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).filter((action) => stage !== "demo" || action !== "ses:SendEmail").flatMap((action) => list(s.Resource).map((resource) => {
     // Names as this stack fills them in. An id is replaced by one of the same kind.
     const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? list(resource["Fn::Sub"])[0] : "";
     const on = text.includes("MasterUserSecret") ? secret : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
       : text.includes('"Bus"') ? at("events", `event-bus/${name}`) : resource["Fn::GetAtt"] ? at("sqs", `${name}-jobs`)
         : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", account).replaceAll("${Stage}", stage).replace(/\$\{(Hostname|Domain)\}/, host).replace(/\$\{\w+\}/, "x");
-    return { type: id, ask: [action, on, { ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
+    const as = role.Properties.RoleName?.["Fn::Sub"]?.replaceAll("${Stage}", stage);
+    return { type: id, ask: [action, on, { "aws:PrincipalArn": as && `arn:aws:iam::${account}:role/${as}`, ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
   }))));
 }
 
@@ -98,9 +98,8 @@ export async function mayDeploy(io, { role, boundary, template, host, zone, ther
     throw e;
   });
   const name = `harbor-${stage}`, wanted = JSON.parse(template);
-  const things = there ? (await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", name], { region })).StackResources : [];
   const stack = {
-    name, account, host, boundary, gateway: things.find((x) => x.LogicalResourceId === "Gateway")?.PhysicalResourceId ?? "new",
+    name, account, host, boundary, gateway: (there && (await partOf(io, name, "Gateway", region))?.PhysicalResourceId) ?? "new",
     zone: zone || there?.Parameters.find((p) => p.ParameterKey === "HostedZone")?.ParameterValue,
     // Its name is made up by RDS and only the limit has it. That the function may read one at all is what can be seen here.
     secret: parts.Statement.filter((s) => s.Effect === "Allow" && list(s.Action).includes("secretsmanager:GetSecretValue")).flatMap((s) => list(s.Resource))[0] ?? "none",

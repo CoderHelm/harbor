@@ -1,7 +1,7 @@
 //! Tidewater: an invented group of clubs with invented members. Nobody in it is real.
 //! The same size and day always give the same files.
 
-use chrono::{Datelike, Days, Months, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use harbor_core::check::Folder;
 use harbor_core::format::{self, FILES};
 use harbor_core::shares::billed::NEVER;
@@ -16,7 +16,9 @@ use crate::memberships::today_in;
 use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
-const SOURCE: &str = "tidewater-old";
+pub const SOURCE: &str = "tidewater-old";
+/// The club that has not moved to Harbor yet.
+pub const NOT_MOVED: &str = "Tidewater North Shore";
 /// The same for an invented person who was added at the desk and is in no file.
 pub const DESK: &str = "tidewater-desk";
 const CLUBS: &[(&str, &str)] = &[
@@ -89,6 +91,11 @@ const NOTES: &[&str] = &[
     "Needs step free access to the pool.",
 ];
 
+/// The day the invented data is for: the day at the club where it begins last, so nothing lies ahead of the day anywhere.
+pub fn day_at(now: DateTime<Utc>) -> NaiveDate {
+    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).min().unwrap_or_else(|| today_in("UTC", now))
+}
+
 /// Puts all of Tidewater into this database.
 pub async fn fill(app: &App, people: usize, mistakes: bool) -> Result<Import> {
     let import = clubs(app, people, mistakes, true).await?;
@@ -122,6 +129,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     }
     Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
+    demo_desk::asks_about_bills(&app.pool).await?;
     Box::pin(schedule::demo::seed(app)).await?;
     if staff {
         Box::pin(developer::demo::add(&app.pool)).await?;
@@ -416,7 +424,9 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
         }
         if live && d.chance(7) {
             let owed = if d.chance(70) { "129.00" } else { "-45.50" };
-            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &today.to_string()]);
+            // The last club asks at the door about what is overdue, so what is owed there is from a while ago.
+            let as_of = if home == CLUBS.len() - 1 { today - Days::new(40) } else { today };
+            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &as_of.to_string()]);
         }
         if d.chance(18) {
             let day = today - Days::new(d.roll(300) as u64);
@@ -529,7 +539,7 @@ mod tests {
             days.insert((row["club_id"].clone(), row["as_of"].clone()));
         }
         let days: Vec<_> = days.iter().map(|(club, day)| (&**club, &**day)).collect();
-        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-03-31")]);
+        assert_eq!(days, [("C-00001", "2030-04-01"), ("C-00002", "2030-04-01"), ("C-00003", "2030-04-01"), ("C-00004", "2030-02-19")]);
     }
 
     #[test]

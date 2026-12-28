@@ -1,43 +1,41 @@
 //! Desk sales, returns, money toward a balance, and the cash drawer. Each posts a balanced ledger entry.
 //! Money toward a balance is a payment like any other in billing, which settles the oldest bill with it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::access::{AtClub, Club, at_desk, blocked};
+use crate::access::{AtClub, Club, at_desk, blocked, member_of};
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::ledger::{self, Post, post};
-use crate::billing::payments::{ByHand, by_hand};
-use crate::billing::{invoices, settings};
-use crate::change::{Answer, audit, begin_change, event, refused};
-use crate::error::{Error, Problem, Result};
+use crate::billing::ledger::{Post, post};
+use crate::billing::payments::{self, ByHand, Meant, by_hand};
+use crate::billing::{debts, invoices, settings};
+use crate::change::{self, Answer, audit, begin_change, event, refused};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 use crate::stock;
 use crate::tender::{self, Posting, Tender};
 use crate::till;
 
-/// The account of a payer at a club, made when it is their first charge there.
+/// The account of a payer at a club, made when it is their first charge there. One that is there is not held by this.
 async fn account(tx: &mut PgConnection, payer: Uuid, club: &Club) -> Result<Uuid> {
-    Ok(sqlx::query_scalar(
-        "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (person_id, club_id, currency) DO UPDATE SET currency = excluded.currency RETURNING id",
-    )
-    .bind(Uuid::now_v7())
-    .bind(payer)
-    .bind(club.id)
-    .bind(&club.currency)
-    .fetch_one(tx)
-    .await?)
+    let made = "INSERT INTO billing.account (id, person_id, club_id, currency) VALUES ($1, $2, $3, $4) ON CONFLICT (person_id, club_id, currency) DO NOTHING";
+    sqlx::query(made).bind(Uuid::now_v7()).bind(payer).bind(club.id).bind(&club.currency).execute(&mut *tx).await?;
+    Ok(sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 AND currency = $3")
+        .bind(payer)
+        .bind(club.id)
+        .bind(&club.currency)
+        .fetch_one(tx)
+        .await?)
 }
 
 /// Tax on an amount, half a unit up.
@@ -52,30 +50,35 @@ pub struct PayMethod {
     /// What the clerk must write down, when there is something.
     pub asks: Option<String>,
     pub switched_on: bool,
-    /// Whether Harbor can take it yet.
-    #[sqlx(skip)]
-    pub ready: bool,
+}
+
+/// Whether a club takes money this way.
+pub async fn takes(db: &mut PgConnection, club: Uuid, method: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.club_pay_method WHERE club_id = $1 AND method = $2)")
+        .bind(club)
+        .bind(method)
+        .fetch_one(db)
+        .await?)
 }
 
 async fn methods_at(db: &mut PgConnection, club: Uuid) -> Result<Vec<PayMethod>> {
-    let mut rows: Vec<PayMethod> = sqlx::query_as(
+    let rows: Vec<PayMethod> = sqlx::query_as(
         "SELECT m.code, m.name, m.asks, c.method IS NOT NULL AS switched_on FROM desk.pay_method m
          LEFT JOIN desk.club_pay_method c ON c.method = m.code AND c.club_id = $1 ORDER BY m.position",
     )
     .bind(club)
     .fetch_all(db)
     .await?;
-    for m in &mut rows {
-        m.ready = tender::ready(&m.code);
-    }
-    Ok(rows)
+    Ok(rows.into_iter().filter(|m| tender::known(&m.code)).collect())
 }
 
 /// The ways to pay, and which of them a club takes.
 #[utoipa::path(get, path = "/v1/desk/pay-methods", operation_id = "listPayMethods", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<PayMethod>)))]
 pub async fn methods(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<PayMethod>>> {
     caller.need_at("desk.use", q.club_id)?;
-    Ok(Json(methods_at(&mut *app.pool.acquire().await?, q.club_id).await?))
+    let mut db = app.pool.acquire().await?;
+    Club::read(&mut db, q.club_id).await?;
+    Ok(Json(methods_at(&mut db, q.club_id).await?))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -85,13 +88,16 @@ pub struct PayMethodChoice {
     pub methods: Vec<String>,
 }
 
-/// Choose the ways to pay a club takes at its desks.
+/// Choose the ways to pay a club takes at its desks. Only a person can do this.
 #[utoipa::path(put, path = "/v1/desk/pay-methods", operation_id = "choosePayMethods", tag = "Desk sales", request_body = PayMethodChoice,
     responses((status = 200, body = Vec<PayMethod>), (status = 422, body = Problem)))]
-pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<PayMethodChoice>) -> Result<Answer> {
+pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<PayMethodChoice>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("access.manage", body.club_id)?;
-    if let Some(no) = body.methods.iter().find(|m| !tender::ready(m)) {
-        return Err(Error::invalid("methods", format!("{} is not connected yet.", no.replace('_', " "))));
+    if !body.methods.iter().all(|m| tender::known(m)) {
+        return Err(Error::invalid("methods", "That is not a way to pay."));
     }
     let mut change = begin_change!(app, caller, headers, body, "PUT /v1/desk/pay-methods");
     let tx = &mut change.tx;
@@ -123,7 +129,7 @@ pub async fn choose_methods(State(app): State<App>, caller: Caller, headers: Hea
 pub struct CartLine {
     pub item_id: Uuid,
     pub quantity: i32,
-    /// The price the clerk saw. The sale is refused if it has changed since.
+    /// The price the clerk saw, which is the member's own for a member who has one. The sale is refused if it has changed since.
     pub unit_minor: i64,
     /// Taken off the whole line.
     #[serde(default)]
@@ -136,7 +142,7 @@ pub struct PayWith {
     pub method: String,
     pub amount_minor: i64,
     pub reference: Option<String>,
-    /// Whose account is charged, for on account.
+    /// Whose account is charged or whose credit is used.
     pub payer_id: Option<Uuid>,
 }
 
@@ -158,6 +164,8 @@ pub struct SaleLine {
     pub name: String,
     pub quantity: i32,
     pub unit_minor: i64,
+    /// The usual price, when a member paid less.
+    pub list_minor: Option<i64>,
     pub off_minor: i64,
     pub off_reason: Option<String>,
     pub tax_minor: i64,
@@ -172,7 +180,7 @@ pub struct SalePayment {
     pub amount_minor: i64,
     pub reference: Option<String>,
     pub payer: Option<String>,
-    /// Whose account was charged.
+    /// Whose account was charged, or whose credit was used.
     pub payer_id: Option<Uuid>,
     /// How much of it can still go back the same way.
     #[sqlx(default)]
@@ -189,6 +197,8 @@ pub struct SaleHead {
     /// `sale`, `return` or `payment`.
     pub kind: String,
     pub returns_id: Option<Uuid>,
+    /// The receipt number of the sale it returns.
+    pub returns_number: Option<i64>,
     pub person_id: Option<Uuid>,
     pub person: Option<String>,
     pub currency: String,
@@ -208,7 +218,7 @@ pub struct Sale {
     pub payments: Vec<SalePayment>,
 }
 
-const HEAD: &str = "SELECT s.id, s.number, s.club_id, c.name AS club, s.kind, s.returns_id, s.person_id, p.first_name || ' ' || p.last_name AS person, s.currency::text AS currency,
+const HEAD: &str = "SELECT s.id, s.number, s.club_id, c.name AS club, s.kind, s.returns_id, (SELECT number FROM desk.sale WHERE id = s.returns_id) AS returns_number, s.person_id, p.first_name || ' ' || p.last_name AS person, s.currency::text AS currency,
     s.net_minor, s.tax_minor, s.total_minor, s.reason, s.actor->>'name' AS by, s.created_at
   FROM desk.sale s JOIN platform.club c ON c.id = s.club_id LEFT JOIN people.person p ON p.id = s.person_id";
 
@@ -216,7 +226,7 @@ async fn read_sale(db: &mut PgConnection, id: Uuid) -> Result<Sale> {
     let head: Option<SaleHead> = sqlx::query_as(crate::db::fixed(format!("{HEAD} WHERE s.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
     let head = head.ok_or_else(|| Error::not_found("sale"))?;
     let lines = sqlx::query_as(
-        "SELECT l.id, l.item_id, l.name, l.quantity, l.unit_minor, l.off_minor, l.off_reason, l.tax_minor,
+        "SELECT l.id, l.item_id, l.name, l.quantity, l.unit_minor, l.list_minor, l.off_minor, l.off_reason, l.tax_minor,
            coalesce((SELECT sum(quantity) FROM desk.sale_line WHERE returns_line_id = l.id), 0)::bigint AS returned
          FROM desk.sale_line l WHERE l.sale_id = $1 ORDER BY l.id",
     )
@@ -298,21 +308,64 @@ async fn insert_sale(tx: &mut PgConnection, s: &NewSaleRow<'_>, actor: &Value) -
     Ok(())
 }
 
-/// Whether all of it goes back the way it came, and no more of each than came in.
-fn same_way(paid: &[SalePayment], back: &[PayWith]) -> bool {
-    let of = |method: &str, payer: Option<Uuid>| -> (i64, i64) {
-        let left = paid.iter().filter(|p| p.method == method && p.payer_id == payer).map(|p| p.left_minor).sum();
-        (left, back.iter().filter(|p| p.method == method && payer_of(p) == payer).map(|p| p.amount_minor).sum())
-    };
-    back.iter().all(|p| {
-        let (left, asked) = of(&p.method, payer_of(p));
-        asked <= left
-    })
+/// Whether no more goes back this way than came in, over every part that names it.
+fn fits(paid: &[SalePayment], back: &[PayWith], way: &PayWith) -> bool {
+    let left: i64 = paid.iter().filter(|p| p.method == way.method && p.payer_id == payer_of(way)).map(|p| p.left_minor).sum();
+    left >= back.iter().filter(|p| p.method == way.method && payer_of(p) == payer_of(way)).map(|p| p.amount_minor).sum()
 }
 
-/// Whose account it is, for what goes on one.
+/// Whose account it is, for what goes on one or is paid from its credit.
 fn payer_of(p: &PayWith) -> Option<Uuid> {
-    p.payer_id.filter(|_| p.method == "on_account")
+    p.payer_id.filter(|_| matches!(p.method.as_str(), "on_account" | "credit"))
+}
+
+/// The accounts this money goes on or comes from, held until the sale is saved. Always in one order, so two desks never
+/// wait for each other.
+async fn hold_accounts(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWith], came: Option<&[SalePayment]>) -> Result<BTreeMap<Uuid, Uuid>> {
+    let payers: BTreeSet<Uuid> = payments.iter().filter_map(payer_of).collect();
+    let mut accounts = BTreeMap::new();
+    if payers.is_empty() {
+        return Ok(accounts);
+    }
+    let person = sale.person.ok_or_else(|| Error::invalid("payer_id", "Choose the member first."))?;
+    let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1, $2)").bind(person).bind(sale.club.today()).fetch_one(&mut *tx).await?;
+    for payer in payers {
+        // What was paid from it goes back to it, also when they no longer pay for this person.
+        let known = came.is_some_and(|c| c.iter().any(|c| c.payer_id == Some(payer)));
+        if !known && !may.contains(&payer) {
+            return Err(Error::invalid("payer_id", "That account does not pay for this person."));
+        }
+        accounts.insert(payer, account(tx, payer, sale.club).await?);
+    }
+    let all: Vec<Uuid> = accounts.values().copied().collect();
+    sqlx::query("SELECT id FROM billing.account WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(all).execute(tx).await?;
+    Ok(accounts)
+}
+
+/// Refuses more credit than somebody can spend now. Their accounts are held.
+async fn enough_credit(tx: &mut PgConnection, club: &Club, payments: &[PayWith], accounts: &BTreeMap<Uuid, Uuid>) -> Result<()> {
+    let mut asked: BTreeMap<Uuid, i64> = BTreeMap::new();
+    for p in payments.iter().filter(|p| p.method == "credit") {
+        if let Some(account) = p.payer_id.and_then(|payer| accounts.get(&payer)) {
+            *asked.entry(*account).or_default() += p.amount_minor;
+        }
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    // Who charges them stands still until this is saved.
+    sqlx::query("SELECT platform.steady()").execute(&mut *tx).await?;
+    for (account, amount) in asked {
+        if !payments::may_charge(tx, account).await? {
+            return Err(Error::conflict(payments::NOT_OURS));
+        }
+        let there = invoices::credit_to_spend(tx, account).await?;
+        if amount > there {
+            let left = harbor_core::money::format(there, &club.currency);
+            return Err(Error::conflict(format!("Only {left} {} of this credit can be spent now. Look at the member again.", club.currency)));
+        }
+    }
+    Ok(())
 }
 
 /// Takes or gives back each part of the money, and answers with the ledger's side of it. `came` is what the
@@ -326,30 +379,25 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     let on: Vec<String> = methods_at(tx, sale.club.id).await?.into_iter().filter(|m| m.switched_on).map(|m| m.code).collect();
     let mut out = Vec::new();
     // Accounts are held before the drawer everywhere, so two desks never wait for each other.
-    let mut payments: Vec<&PayWith> = payments.iter().collect();
-    payments.sort_by_key(|p| p.method == "cash");
+    let accounts = hold_accounts(tx, sale, payments, came).await?;
+    if came.is_none() {
+        enough_credit(tx, sale.club, payments, &accounts).await?;
+    }
     for p in payments {
         // What was paid with goes back with it, also when the club has stopped taking it or they no longer pay for them.
         let known = came.is_some_and(|c| c.iter().any(|c| c.method == p.method && c.payer_id == payer_of(p)));
         if !known && !on.contains(&p.method) {
-            return Err(Error::invalid("method", "This club does not take that way to pay."));
+            return Err(Error::invalid("method", "This club does not accept that way to pay."));
         }
         let reference = p.reference.as_deref().map(str::trim).filter(|r| !r.is_empty());
         if reference.is_some_and(harbor_core::check::holds_card_number) {
             return Err(Error::invalid("reference", "This looks like a payment card number. Never write one down."));
         }
         let drawer = if p.method == "cash" { open_drawer(tx, sale.point).await? } else { None };
-        let account = match (p.method.as_str(), p.payer_id) {
-            ("on_account", Some(payer)) => {
-                let person = sale.person.ok_or_else(|| Error::invalid("payer_id", "Choose the member first."))?;
-                let may: Vec<Uuid> = sqlx::query_scalar("SELECT desk.payers($1, $2)").bind(person).bind(sale.club.today()).fetch_one(&mut *tx).await?;
-                if !known && !may.contains(&payer) {
-                    return Err(Error::invalid("payer_id", "That account does not pay for this person."));
-                }
-                Some(account(tx, payer, sale.club).await?)
-            }
-            _ => None,
-        };
+        if p.method == "credit" && came.is_some_and(|c| !fits(c, payments, p)) {
+            return Err(Error::invalid("method", "Only what was paid with credit goes back as credit."));
+        }
+        let account = payer_of(p).and_then(|payer| accounts.get(&payer)).copied();
         // The very check they gave, unless it went to the bank or only part of it goes back.
         let hands_back: Option<Uuid> = if came.is_some() && matches!(p.method.as_str(), "check" | "wire") {
             sqlx::query_scalar(
@@ -392,10 +440,13 @@ async fn settle(tx: &mut PgConnection, sale: &NewSaleRow<'_>, payments: &[PayWit
     Ok(out)
 }
 
-/// Sell what is in the cart.
+/// Sell what is in the cart. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/sales", operation_id = "sell", tag = "Desk sales", request_body = NewSale,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewSale>) -> Result<Answer> {
+pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewSale>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(mut body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if body.lines.is_empty() || body.lines.len() > 200 {
         return Err(Error::invalid("lines", "Add something to the cart."));
@@ -416,6 +467,10 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     {
         return Err(Error::conflict(format!("Blocked from buying. {why}")));
     }
+    let member_of = match body.person_id {
+        Some(person) => member_of(tx, person, &club).await?,
+        None => vec![],
+    };
     let mut lines = Vec::new();
     let (mut net, mut tax) = (0i64, 0i64);
     for l in &body.lines {
@@ -423,8 +478,9 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         if !(1..=10_000).contains(&l.quantity) {
             return Err(Error::invalid("quantity", "Sell between 1 and 10,000."));
         }
-        if item.price_minor != l.unit_minor {
-            let now = harbor_core::money::format(item.price_minor, &item.currency);
+        let price = item.price_for(&member_of);
+        if price != l.unit_minor {
+            let now = harbor_core::money::format(price, &item.currency);
             return Err(Error::conflict(format!("{} now costs {now} {}. Check the cart and try again.", item.name, item.currency)));
         }
         let full = l.unit_minor * i64::from(l.quantity);
@@ -433,7 +489,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             return Err(Error::invalid("off_minor", "This is more than the price."));
         }
         if l.off_minor > 0 && why.is_none() {
-            return Err(Error::invalid("off_reason", "Say why it costs less."));
+            return Err(Error::invalid("off_reason", "Give a reason for the lower price."));
         }
         let line_tax = tax_on(full - l.off_minor, item.tax_rate);
         net += full - l.off_minor;
@@ -444,7 +500,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         NewSaleRow { id: Uuid::now_v7(), club: &club, point: body.point_id, kind: "sale", returns: None, person: body.person_id, net, tax, reason: None };
     insert_sale(tx, &sale, &actor).await?;
     for (l, item, why, line_tax) in &lines {
-        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
+        sqlx::query("INSERT INTO desk.sale_line (id, sale_id, item_id, name, quantity, unit_minor, off_minor, off_reason, tax_minor, list_minor) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)")
             .bind(Uuid::now_v7())
             .bind(sale.id)
             .bind(l.item_id)
@@ -454,6 +510,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             .bind(l.off_minor)
             .bind(why)
             .bind(line_tax)
+            .bind(Some(item.price_minor).filter(|usual| *usual > l.unit_minor))
             .execute(&mut **tx)
             .await?;
         if item.counted {
@@ -462,7 +519,7 @@ pub async fn sell(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     }
     let paid = settle(tx, &sale, &body.payments, None).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, *n)).collect();
-    entries.extend([("desk_sales", None, -net), ("sales_tax", None, -tax)]);
+    entries.extend([("desk_sales", None, -net), ("tax", None, -tax)]);
     post(tx, sale.post("desk_sale", "Desk sale", &actor), &entries).await?;
     finish_sale(app, change, &caller, &sale, "sale.made").await
 }
@@ -501,17 +558,51 @@ fn share(of: i64, back: i64, quantity: i64, already: i64) -> i64 {
     of * (already + back) / quantity - of * already / quantity
 }
 
-/// Take items back and give the money back. Never more than was sold.
+#[derive(Deserialize, ToSchema)]
+pub struct SaleAsked {
+    pub club_id: Uuid,
+    /// Who sent the sale. Nobody else hears how it ended.
+    pub sent_by: Uuid,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SaleEnded {
+    /// The sale as it was made. Null when it was not, and then it is not made later either.
+    #[schema(value_type = Option<Sale>)]
+    pub sale: Option<Value>,
+}
+
+/// How a sale ended whose answer was lost, asked with its `Idempotency-Key`. Asking makes no sale and takes no money. Only a person can do this, and only the one who sent it.
+#[utoipa::path(post, path = "/v1/desk/sales/ended", operation_id = "askAboutSale", tag = "Desk sales", request_body = SaleAsked,
+    responses((status = 200, body = SaleEnded), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn ended(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SaleAsked>) -> Result<Json<SaleEnded>> {
+    caller.need_any(&["desk.use"])?;
+    let person = caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("desk.use", body.club_id)?;
+    if person != body.sent_by {
+        return Err(Error::conflict("Somebody else sent this sale."));
+    }
+    let sale = change::ended(&app, &caller, &headers).await?;
+    if sale.as_ref().is_some_and(|s| s["club_id"] != json!(body.club_id)) {
+        return Err(Error::not_found("sale"));
+    }
+    Ok(Json(SaleEnded { sale }))
+}
+
+/// Take items back and give the money back. Never more than was sold. Only a person can.
 #[utoipa::path(post, path = "/v1/desk/sales/{id}/returns", operation_id = "returnSale", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = NewReturn,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewReturn>) -> Result<Answer> {
+pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewReturn>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["desk.use"])?;
+    let Json(mut body) = body?;
     let why = body.reason.trim().to_string();
     if why.is_empty() {
-        return Err(Error::invalid("reason", "Say why it comes back."));
+        return Err(Error::invalid("reason", "Give a reason for the return."));
     }
     if body.lines.is_empty() || body.lines.iter().any(|l| l.quantity <= 0) {
-        return Err(Error::invalid("lines", "Choose what comes back."));
+        return Err(Error::invalid("lines", "Choose what is being returned."));
     }
     body.lines.sort_by_key(|l| l.line_id);
     if body.lines.windows(2).any(|w| w[0].line_id == w[1].line_id) {
@@ -533,9 +624,9 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         let left = i64::from(was.quantity) - was.returned;
         if i64::from(l.quantity) > left {
             return Err(Error::conflict(if left == 0 {
-                format!("{} was returned already.", was.name)
+                format!("{} has already been returned.", was.name)
             } else {
-                format!("Only {left} of {} can still come back.", was.name)
+                format!("Only {left} of {} can still be returned.", was.name)
             }));
         }
         let part = |of| share(of, l.quantity.into(), was.quantity.into(), was.returned);
@@ -545,10 +636,10 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         lines.push((l, was, off, line_tax));
     }
     // What came back already leaves nothing to give back, so that is said before how it was paid.
-    if !same_way(&sold.payments, &body.payments) {
+    if !body.payments.iter().all(|p| fits(&sold.payments, &body.payments, p)) {
         caller
             .need_at("billing.refund", sold.head.club_id)
-            .map_err(|_| Error::forbidden("Give it back the way it was paid. Only someone who may refund can give it back another way."))?;
+            .map_err(|_| Error::forbidden("Refund it the way it was paid. Only someone who can issue refunds can use another way."))?;
     }
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
@@ -578,15 +669,25 @@ pub async fn take_back(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         .bind(was.id)
         .execute(&mut **tx)
         .await
-        .map_err(refused("sale_line_returned", "Someone else just returned this."))?;
+        .map_err(refused("sale_line_returned", "Someone else has just returned this."))?;
         if l.to_shelf && stock::shelf(tx, was.item_id, club.id).await?.counted {
             stock::move_stock(tx, (was.item_id, club.id), "return", l.quantity, Some(&why), (Some(sale.id), None), &actor).await?;
         }
     }
     let paid = settle(tx, &sale, &body.payments, Some(&sold.payments)).await?;
     let mut entries: Vec<(&str, Option<Uuid>, i64)> = paid.iter().map(|(p, n)| (p.ledger_code, p.account, -*n)).collect();
-    entries.extend([("desk_sales", None, net), ("sales_tax", None, tax)]);
+    entries.extend([("desk_sales", None, net), ("tax", None, tax)]);
     post(tx, sale.post("desk_return", "Desk return", &actor), &entries).await?;
+    let credited: BTreeSet<Uuid> = paid.iter().filter(|(p, _)| p.ledger_code == "credit").filter_map(|(p, _)| p.account).collect();
+    if !credited.is_empty() {
+        // Credit that came back pays what is owed meanwhile, as any credit does.
+        let billing = settings::club(tx, club.id).await?;
+        for account in credited {
+            let payer = invoices::hold(tx, account).await?;
+            invoices::use_credit(tx, &billing, &payer, &actor).await?;
+            debts::look(tx, &billing, account).await?;
+        }
+    }
     finish_sale(app, change, &caller, &sale, "sale.returned").await
 }
 
@@ -598,6 +699,29 @@ pub struct NewDeskPayment {
     pub person_id: Uuid,
     /// How it is paid. On account makes no sense here and is refused.
     pub payments: Vec<PayWith>,
+    /// What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
+    pub owed_minor: Option<i64>,
+    /// Take the same amount although it was taken from them in the last ten minutes.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// Closes the page on which they could pay the same at home.
+async fn close_page(app: &App, caller: &Caller, body: &NewDeskPayment) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let person = at_desk(&mut db, caller, body.person_id).await.map_err(people::no_such("person_id"))?;
+    let account: Option<Uuid> = sqlx::query_scalar(
+        "SELECT a.id FROM billing.account a JOIN platform.club c ON c.id = a.club_id AND c.currency = a.currency WHERE a.person_id = $1 AND a.club_id = $2",
+    )
+    .bind(person)
+    .bind(body.club_id)
+    .fetch_optional(&mut *db)
+    .await?;
+    drop(db);
+    match account {
+        Some(account) => payments::close_page_for_desk(app, account).await,
+        None => Ok(()),
+    }
 }
 
 /// The bill that money pays while another system bills this payer too. Without one it would go to what is owed there
@@ -626,38 +750,31 @@ async fn bill_here(tx: &mut PgConnection, account: Uuid, amount: i64, currency: 
     Ok(None)
 }
 
-/// Take money toward what someone owes. Never more than they owe.
+/// Take money toward what someone owes. Never more than they owe. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/payments", operation_id = "takeDeskPayment", tag = "Desk sales", request_body = NewDeskPayment,
     responses((status = 201, body = Sale), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn take_payment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewDeskPayment>) -> Result<Answer> {
+pub async fn take_payment(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewDeskPayment>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if body.payments.iter().any(|p| matches!(p.method.as_str(), "on_account" | "credit")) {
         return Err(Error::invalid("method", "A balance is not paid from the same account."));
     }
     let amount: i64 = body.payments.iter().map(|p| p.amount_minor).sum();
     if amount <= 0 {
-        return Err(Error::invalid("payments", "Say how much they pay."));
+        return Err(Error::invalid("payments", "Enter how much they are paying."));
     }
+    close_page(&app, &caller, &body).await?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/payments");
     let tx = &mut change.tx;
     let (club, actor) = (Club::read(tx, body.club_id).await?, caller.actor());
     let person = at_desk(tx, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
     let account = account(tx, person, &club).await?;
-    let payer = invoices::hold(tx, account).await?;
-    // A charge that has no answer yet may still take this money.
-    let asked: Option<i64> = sqlx::query_scalar("SELECT amount_minor FROM billing.payment WHERE account_id = $1 AND state IN ('sent', 'unknown', 'pending')")
-        .bind(account)
-        .fetch_optional(&mut **tx)
-        .await?;
-    if let Some(asked) = asked {
-        let asked = harbor_core::money::format(asked, &club.currency);
-        return Err(Error::conflict(format!("Another payment of {asked} {} is still on its way. Take nothing until it is known how it ended.", club.currency)));
-    }
-    let owes = ledger::owes(tx, account).await?;
-    if amount > owes {
-        let owes = harbor_core::money::format(owes.max(0), &club.currency);
-        return Err(Error::conflict(format!("They owe {owes} {}. Take no more than that.", club.currency)));
-    }
+    let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
+    payments::none_open_at_desk(tx, &payer).await?;
+    payments::as_seen(tx, &payer, &Meant { bill: None, amount, saw_owed: body.owed_minor, again: body.again }).await?;
+    payments::not_too_much(tx, &billing, &payer, None, amount, false, &actor).await?;
     let sale = NewSaleRow {
         id: Uuid::now_v7(),
         club: &club,
@@ -671,7 +788,6 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     };
     insert_sale(tx, &sale, &actor).await?;
     settle(tx, &sale, &body.payments, None).await?;
-    let billing = settings::club(tx, club.id).await?;
     let parts: Vec<(Uuid, String, i64, Option<String>)> =
         sqlx::query_as("SELECT id, method, amount_minor, reference FROM desk.sale_payment WHERE sale_id = $1 ORDER BY id")
             .bind(sale.id)
@@ -686,6 +802,57 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     finish_sale(app, change, &caller, &sale, "payment.taken").await
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewDeskCharge {
+    pub club_id: Uuid,
+    /// Who pays. They stand at the desk, or pay for whoever does.
+    pub person_id: Uuid,
+    /// The card or bank account on file that was named to them.
+    pub method_id: Uuid,
+    pub amount_minor: i64,
+    /// What they owed on the screen. When that has changed meanwhile, nothing is taken.
+    pub owed_minor: i64,
+    /// Take the same amount although it was taken from them in the last ten minutes.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
+/// and only by a person who is signed in. What holds a charge back elsewhere holds it back here.
+#[utoipa::path(post, path = "/v1/desk/charges", operation_id = "chargeAtDesk", tag = "Desk sales", request_body = NewDeskCharge,
+    responses((status = 201, body = payments::Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewDeskCharge>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("desk.use", body.club_id)?;
+    let mut db = app.pool.acquire().await?;
+    let person = at_desk(&mut db, &caller, body.person_id).await.map_err(people::no_such("person_id"))?;
+    let club = Club::read(&mut db, body.club_id).await?;
+    let account: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 AND currency = $3")
+        .bind(person)
+        .bind(club.id)
+        .bind(&club.currency)
+        .fetch_optional(&mut *db)
+        .await?;
+    drop(db);
+    let ask = payments::NewPayment {
+        account_id: account.ok_or_else(|| Error::invalid("person_id", "They have no account at this club."))?,
+        amount_minor: body.amount_minor,
+        how: "stored".into(),
+        method_id: Some(body.method_id),
+        invoice_id: None,
+        owed_minor: Some(body.owed_minor),
+        again: body.again,
+        reference: None,
+        received_on: None,
+        more_than_owed: false,
+        even_if_open: false,
+        open_reason: None,
+    };
+    payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
+}
+
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct SaleFilter {
@@ -696,20 +863,34 @@ pub struct SaleFilter {
     pub limit: Option<i64>,
 }
 
-/// Desk sales, returns and payments, newest first.
+/// Who may see what was sold: whoever works at the desk, and whoever follows the money of the club.
+pub const SEES: &[&str] = &["desk.use", "billing.read"];
+
+fn sees(caller: &Caller, club: Uuid, what: &str) -> Result<()> {
+    caller.need_of("desk.use", club, what).or_else(|_| caller.need_of("billing.read", club, what))
+}
+
+/// Desk sales and returns, newest first. Payments toward a balance are there for one person, or with the right to read the
+/// billing of the club.
 #[utoipa::path(get, path = "/v1/desk/sales", operation_id = "listSales", tag = "Desk sales", params(SaleFilter), responses((status = 200, body = Vec<SaleHead>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFilter>) -> Result<Json<Vec<SaleHead>>> {
-    let clubs = caller.clubs("desk.use")?;
+    let clubs = caller.clubs_of(SEES)?;
+    if let Some(club) = q.club_id {
+        sees(&caller, club, "club")?;
+        Club::read(&mut *app.pool.acquire().await?, club).await?;
+    }
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
             "{HEAD} WHERE ($1::uuid IS NULL OR s.club_id = $1) AND ($2::uuid IS NULL OR s.person_id = $2) AND ($3::bigint IS NULL OR s.number = $3)
-               AND ($4::uuid[] IS NULL OR s.club_id = ANY($4)) ORDER BY s.created_at DESC, s.id DESC LIMIT $5"
+               AND ($4::uuid[] IS NULL OR s.club_id = ANY($4)) AND (s.kind <> 'payment' OR $2 IS NOT NULL OR $6::uuid[] IS NULL OR s.club_id = ANY($6))
+             ORDER BY s.created_at DESC, s.id DESC LIMIT $5"
         )))
         .bind(q.club_id)
         .bind(q.person_id)
         .bind(q.number)
         .bind(clubs)
         .bind(q.limit.unwrap_or(30).clamp(1, 200))
+        .bind(caller.clubs_or_none("billing.read"))
         .fetch_all(&app.pool)
         .await?,
     ))
@@ -719,21 +900,25 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaleFi
 #[utoipa::path(get, path = "/v1/desk/sales/{id}", operation_id = "readSale", tag = "Desk sales", params(("id" = Uuid, Path)),
     responses((status = 200, body = Sale), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Sale>> {
-    caller.need_any(&["desk.use"])?;
+    caller.need_any(SEES)?;
     let sale = read_sale(&mut *app.pool.acquire().await?, id).await?;
-    caller.need_of("desk.use", sale.head.club_id, "sale")?;
+    sees(&caller, sale.head.club_id, "sale")?;
     Ok(Json(sale))
 }
 
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct Drawer {
     pub id: Uuid,
+    pub club_id: Uuid,
+    pub club: String,
+    /// Of the club, so the time can be read as its clock shows it.
+    pub time_zone: String,
     pub point_id: Uuid,
     pub point: String,
     pub currency: String,
     pub float_minor: i64,
-    /// Cash taken less cash given back since it was opened.
-    pub taken_minor: i64,
+    /// Cash taken less cash given back since it was opened. Null until it is counted, so that the count is a real one.
+    pub taken_minor: Option<i64>,
     pub opened_by: Option<String>,
     pub opened_at: DateTime<Utc>,
     pub expected_minor: Option<i64>,
@@ -741,23 +926,66 @@ pub struct Drawer {
     pub note: Option<String>,
     pub closed_by: Option<String>,
     pub closed_at: Option<DateTime<Utc>>,
+    /// Whether its cash is in a deposit. Null when there was none to bring, and for whoever may not read the billing of the club.
+    pub banked: Option<bool>,
+    pub banked_on: Option<NaiveDate>,
+    /// What the deposit was written down with, such as the number of its slip.
+    pub banked_as: Option<String>,
 }
-const DRAWER: &str = "SELECT d.id, d.point_id, p.name AS point, d.currency::text AS currency, d.float_minor, d.opened_by->>'name' AS opened_by, d.opened_at,
-    d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at,
-    coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint
-      - coalesce((SELECT sum(amount_minor) FROM desk.drawer_refund WHERE drawer_id = d.id), 0)::bigint AS taken_minor
-  FROM desk.drawer d JOIN access.point p ON p.id = d.point_id";
 
-/// The drawers of a club: those open now, then the last ones counted.
-#[utoipa::path(get, path = "/v1/desk/drawers", operation_id = "listDrawers", tag = "Desk sales", params(AtClub), responses((status = 200, body = Vec<Drawer>)))]
-pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<AtClub>) -> Result<Json<Vec<Drawer>>> {
-    caller.need_at("desk.use", q.club_id)?;
-    Ok(Json(
-        sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.club_id = $1 ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT 20")))
-            .bind(q.club_id)
-            .fetch_all(&app.pool)
-            .await?,
-    ))
+impl Drawer {
+    /// What the bank got is for whoever reads the billing of the club.
+    fn seen_by(self, caller: &Caller) -> Self {
+        if caller.need_at("billing.read", self.club_id).is_ok() { self } else { Self { banked: None, banked_on: None, banked_as: None, ..self } }
+    }
+}
+
+/// Cash taken less cash given back since the drawer `d` was opened.
+const TAKEN: &str = "(coalesce((SELECT sum(CASE s.kind WHEN 'return' THEN -sp.amount_minor ELSE sp.amount_minor END) FROM desk.sale_payment sp JOIN desk.sale s ON s.id = sp.sale_id WHERE sp.drawer_id = d.id), 0)::bigint
+      - coalesce((SELECT sum(amount_minor) FROM desk.drawer_refund WHERE drawer_id = d.id), 0)::bigint)";
+
+fn drawer_where(rest: &str) -> String {
+    format!(
+        "SELECT d.id, d.club_id, c.name AS club, c.time_zone, d.point_id, p.name AS point, d.currency::text AS currency, d.float_minor, d.opened_by->>'name' AS opened_by, d.opened_at,
+           d.expected_minor, d.counted_minor, d.note, d.closed_by->>'name' AS closed_by, d.closed_at, CASE WHEN d.closed_at IS NOT NULL THEN {TAKEN} END AS taken_minor,
+           CASE WHEN d.counted_minor <> d.float_minor THEN b.id IS NOT NULL END AS banked, b.received_on AS banked_on, b.reference AS banked_as
+         FROM desk.drawer d JOIN access.point p ON p.id = d.point_id JOIN platform.club c ON c.id = d.club_id
+           LEFT JOIN desk.deposit_part dp ON dp.drawer_id = d.id LEFT JOIN billing.deposit b ON b.id = dp.deposit_id WHERE {rest}"
+    )
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DrawerFilter {
+    /// Every club you may see when it is left out.
+    pub club_id: Option<Uuid>,
+    /// Only those that did not hold what they should have when they were counted.
+    #[serde(default)]
+    pub differs: bool,
+}
+
+/// The drawers: those open now, then the last ones counted. Without the right to read billing only those you opened.
+#[utoipa::path(get, path = "/v1/desk/drawers", operation_id = "listDrawers", tag = "Desk sales", params(DrawerFilter), responses((status = 200, body = Vec<Drawer>)))]
+pub async fn drawers(State(app): State<App>, caller: Caller, Query(q): Query<DrawerFilter>) -> Result<Json<Vec<Drawer>>> {
+    let clubs = caller.clubs_of(SEES)?;
+    if let Some(club) = q.club_id {
+        sees(&caller, club, "club")?;
+        Club::read(&mut *app.pool.acquire().await?, club).await?;
+    }
+    let differs = if q.differs { "AND d.counted_minor <> d.expected_minor" } else { "" };
+    let found: Vec<Drawer> =
+        sqlx::query_as(crate::db::fixed(drawer_where(&format!(
+            "($1::uuid IS NULL OR d.club_id = $1) AND ($2::uuid[] IS NULL OR d.club_id = ANY($2)) AND ($3::uuid[] IS NULL OR d.club_id = ANY($3) OR d.opened_by ->> 'id' = $4) {differs}
+             ORDER BY d.closed_at DESC NULLS FIRST, d.id DESC LIMIT $5"
+        ))))
+        .bind(q.club_id)
+        .bind(clubs)
+        .bind(caller.clubs_or_none("billing.read"))
+        .bind(caller.id().to_string())
+        .bind(if q.differs { 200_i64 } else { 20 })
+        .fetch_all(&app.pool)
+        .await?;
+    Ok(Json(found.into_iter().map(|d| d.seen_by(&caller)).collect()))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -767,11 +995,13 @@ pub struct OpenDrawer {
     pub float_minor: i64,
 }
 
-/// Open the cash drawer at a desk.
+/// Open the cash drawer at a desk. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/drawers", operation_id = "openDrawer", tag = "Desk sales", request_body = OpenDrawer,
     responses((status = 201, body = Drawer), (status = 409, body = Problem)))]
-pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<OpenDrawer>) -> Result<Answer> {
+pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<OpenDrawer>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     if body.float_minor < 0 {
         return Err(Error::invalid("float_minor", "This cannot be below zero."));
     }
@@ -784,6 +1014,13 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
     let club = club.ok_or_else(|| Error::not_found("desk"))?;
     caller.need_of("desk.use", club, "desk")?;
     let club = Club::read(tx, club).await?;
+    let by: Option<String> = sqlx::query_scalar("SELECT coalesce(opened_by ->> 'name', '') FROM desk.drawer WHERE point_id = $1 AND closed_at IS NULL")
+        .bind(body.point_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if let Some(name) = by.filter(|n| !n.is_empty()) {
+        return Err(Error::because(409, "drawer_open", format!("{name} opened this drawer. {name} or a manager counts it before it is opened again.")));
+    }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     sqlx::query("INSERT INTO desk.drawer (id, club_id, point_id, currency, float_minor, opened_by) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(id)
@@ -794,7 +1031,7 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
         .bind(&actor)
         .execute(&mut **tx)
         .await
-        .map_err(refused("drawer_open", "This drawer is open already."))?;
+        .map_err(refused("drawer_open", "This drawer is already open."))?;
     audit(
         tx,
         &actor,
@@ -806,7 +1043,7 @@ pub async fn open_one(State(app): State<App>, caller: Caller, headers: HeaderMap
     )
     .await?;
     event(tx, &actor, "drawer.opened", ("drawer", id), 1, json!({ "club_id": club.id })).await?;
-    let made: Drawer = sqlx::query_as(crate::db::fixed(format!("{DRAWER} WHERE d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
+    let made: Drawer = sqlx::query_as(crate::db::fixed(drawer_where("d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
 }
 
@@ -818,34 +1055,43 @@ pub struct CountDrawer {
     pub note: Option<String>,
 }
 
-/// Count the drawer and close it. A difference is posted to the ledger with its note.
+/// Count the drawer and close it. A difference is posted to the ledger with its note, and what it should be is said only after that.
+/// Whoever opened it counts it, or somebody who may read the billing of the club. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/drawers/{id}/count", operation_id = "countDrawer", tag = "Desk sales", params(("id" = Uuid, Path)), request_body = CountDrawer,
     responses((status = 200, body = Drawer), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CountDrawer>) -> Result<Answer> {
+pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CountDrawer>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
     if body.counted_minor < 0 {
         return Err(Error::invalid("counted_minor", "This cannot be below zero."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/desk/drawers/{id}/count"));
     let tx = &mut change.tx;
     // Held first: a sale that is taking cash finishes before the drawer is added up.
-    let drawer: Option<(Uuid, bool)> =
-        sqlx::query_as("SELECT club_id, closed_at IS NOT NULL FROM desk.drawer WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut **tx).await?;
-    let (club, counted) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
+    let drawer: Option<(Uuid, bool, Option<String>)> =
+        sqlx::query_as("SELECT club_id, closed_at IS NOT NULL, opened_by ->> 'id' FROM desk.drawer WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (club, counted, opener) = drawer.ok_or_else(|| Error::not_found("drawer"))?;
     caller.need_of("desk.use", club, "drawer")?;
+    if opener != Some(caller.id().to_string()) && caller.need_at("billing.read", club).is_err() {
+        return Err(Error::forbidden("Somebody else opened this drawer. They count it, or a manager does."));
+    }
     if counted {
-        return Err(Error::conflict("This drawer was counted already."));
+        return Err(Error::conflict("This drawer has already been counted."));
     }
     let club = Club::read(tx, club).await?;
-    let sql = format!("{DRAWER} WHERE d.id = $1");
-    let open: Drawer = sqlx::query_as(crate::db::fixed(sql.clone())).bind(id).fetch_one(&mut **tx).await?;
-    let expected = open.float_minor + open.taken_minor;
+    let (currency, expected): (String, i64) =
+        sqlx::query_as(crate::db::fixed(format!("SELECT d.currency::text, d.float_minor + {TAKEN} FROM desk.drawer d WHERE d.id = $1")))
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
     let difference = body.counted_minor - expected;
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if difference != 0 && note.is_none() {
-        let by = harbor_core::money::format(difference.abs(), &open.currency);
-        let words = if difference < 0 { "short" } else { "over" };
-        return Err(Error::invalid("note", format!("It is {by} {} {words}. Say what you know about it.", open.currency)));
+        return Err(Error::invalid("note", "This is not what should be in the drawer. Count it once more. If it stays the same, write what happened."));
     }
     let actor = caller.actor();
     sqlx::query(
@@ -860,7 +1106,7 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .await?;
     post(
         tx,
-        Post { club: club.id, kind: "drawer_count", source: id, on: club.today(), currency: &open.currency, memo: "Drawer difference", actor: &actor },
+        Post { club: club.id, kind: "drawer_count", source: id, on: club.today(), currency: &currency, memo: "Drawer difference", actor: &actor },
         &[("undeposited", None, difference), ("drawer_difference", None, -difference)],
     )
     .await?;
@@ -870,13 +1116,13 @@ pub async fn count(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "drawer.closed",
         ("drawer", id),
         None,
-        Some(json!({ "amount_minor": expected, "currency": open.currency })),
-        Some(json!({ "amount_minor": body.counted_minor, "currency": open.currency, "reason": note, "club_id": club.id })),
+        Some(json!({ "amount_minor": expected, "currency": currency })),
+        Some(json!({ "amount_minor": body.counted_minor, "currency": currency, "reason": note, "club_id": club.id })),
     )
     .await?;
     event(tx, &actor, "drawer.closed", ("drawer", id), 2, json!({ "club_id": club.id, "difference_minor": difference })).await?;
-    let now: Drawer = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_one(&mut **tx).await?;
-    change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
+    let now: Drawer = sqlx::query_as(crate::db::fixed(drawer_where("d.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &now.seen_by(&caller))?).await
 }
 
 #[cfg(test)]

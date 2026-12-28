@@ -16,12 +16,12 @@ use uuid::Uuid;
 use super::facts::tame;
 use super::records::{SenderRecord, look};
 use super::text::put;
-use super::{CLUB_RULE, ClubRule, club_rule, prepare};
+use super::{CLUB_RULE, ClubRule, club_rule, prepare, prices};
 use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::outside::{check_url, signed_by};
 use crate::people;
 
@@ -48,6 +48,18 @@ pub struct MessageSetup {
 }
 const SETUP: &str = "SELECT address, links, language, version FROM messages.setup";
 
+/// Messages lead to the address this Harbor was told, until somebody writes another. That of a team is always its own.
+pub async fn note_address(app: &App) -> Result<()> {
+    if let Some(address) = &app.address {
+        sqlx::query("UPDATE messages.setup SET address = $1 WHERE address IS NULL OR ($2 AND address <> $1)")
+            .bind(&**address)
+            .bind(app.team.is_some())
+            .execute(&app.pool)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Where the buttons in messages lead, for every club.
 #[utoipa::path(get, path = "/v1/message-setup", operation_id = "readMessageSetup", tag = "Messages", responses((status = 200, body = MessageSetup)))]
 pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<MessageSetup>> {
@@ -55,17 +67,22 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Message
     Ok(Json(sqlx::query_as(SETUP).fetch_one(&app.pool).await?))
 }
 
-/// Change where the buttons in messages lead. Send back the version you read.
+/// Change where the buttons in messages lead. Send back the version you read. Only a person can do this.
 #[utoipa::path(put, path = "/v1/message-setup", operation_id = "changeMessageSetup", tag = "Messages", request_body = MessageSetup,
     responses((status = 200, body = MessageSetup), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<MessageSetup>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<MessageSetup>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(mut body) = body?;
     language("language", &body.language)?;
     body.address = body.address.map(|a| a.trim().trim_end_matches('/').to_string()).filter(|a| !a.is_empty());
     if let Some(a) = &body.address
         && (a.contains(['#', '?']) || !(check_url(a).is_ok() || ["http://127.0.0.1:", "http://localhost:"].iter().any(|here| a.starts_with(here))))
     {
         return Err(Error::invalid("address", "Write the whole address, such as https://harbor.example.com"));
+    }
+    if app.team.is_some() {
+        body.address = app.address.as_deref().map(Into::into);
     }
     body.links.retain(|_, v| !v.trim().is_empty());
     for (name, to) in &mut body.links {
@@ -107,7 +124,9 @@ pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<A
 /// to send does so from now on: what happened before sets nothing off.
 #[utoipa::path(put, path = "/v1/message-rules", operation_id = "changeMessageRule", tag = "Messages", request_body = ClubRule,
     responses((status = 200, body = ClubRule), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ClubRule>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ClubRule>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     caller.need_at("messages.send", body.club_id)?;
     if !(1..=50).contains(&body.most_a_day) {
         return Err(Error::invalid("most_a_day", "Choose between 1 and 50."));
@@ -132,13 +151,12 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     };
     if before.sends_from.is_some() != sends_from.is_some() {
         caller.need_at("settings.manage", body.club_id)?;
-        let (loading,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM platform.import_batch WHERE state = 'loading')").fetch_one(&mut **tx).await?;
-        if loading && sends_from.is_some() {
-            return Err(Error::conflict("Records are being moved in right now. Begin once that has finished."));
+        if sends_from.is_some() && prices::loading(tx).await? {
+            return Err(Error::conflict("Records are being moved in right now. Start once that has finished."));
         }
     }
     if sends_from.is_some() && postal.is_none() {
-        return Err(Error::invalid("postal", "Write down the club's address first. It stands under every message."));
+        return Err(Error::invalid("postal", "Add the club's address first. It is shown at the bottom of every message."));
     }
     let saved: Option<ClubRule> = sqlx::query_as(crate::db::fixed(format!(
         "INSERT INTO messages.club_rule (club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone)
@@ -197,9 +215,10 @@ pub async fn save_person_language(
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<PersonLanguage>,
+    body: Sent<PersonLanguage>,
 ) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     if let Some(l) = &body.language {
         language("language", l)?;
     }
@@ -244,8 +263,8 @@ pub(crate) async fn stopped(db: &mut PgConnection, channel: &str, address: &str)
     .fetch_optional(db)
     .await?;
     Ok(why.map(|w| match w.0.as_str() {
-        "came_back" => "An earlier message to this address came back.".into(),
-        "complained" => "They reported an earlier message as unwanted.".into(),
+        "came_back" => "An earlier message to this address bounced.".into(),
+        "complained" => "They marked an earlier message as spam.".into(),
         _ => "They texted STOP.".into(),
     }))
 }
@@ -275,8 +294,9 @@ pub struct LiftStop {
 /// Write to an address again. Whoever texted STOP can only take that back themselves.
 #[utoipa::path(post, path = "/v1/message-stops/{id}/lift", operation_id = "liftAddressStop", tag = "Messages", params(("id" = Uuid, Path)), request_body = LiftStop,
     responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LiftStop>) -> Result<Answer> {
+pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<LiftStop>) -> Result<Answer> {
     let clubs = caller.clubs("messages.send")?;
+    let Json(body) = body?;
     if body.how.trim().is_empty() {
         return Err(Error::invalid("how", "Say how you know."));
     }
@@ -293,6 +313,9 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     event(tx, &actor, "address.allowed", ("address_stop", id), 2, json!({})).await?;
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
+
+/// The most a program can send at once when it tells what came back.
+pub const MAX_WORD: usize = 64 * 1024;
 
 /// What came back about an address.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -329,9 +352,12 @@ pub async fn word(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
     if !signed_by(&secret, signature, &body, Utc::now().timestamp()) {
         return Err(refused());
     }
-    let word: MessageWord = serde_json::from_slice(&body).map_err(|e| Error::invalid("body", e.to_string()))?;
+    let Json(word) = Json::<MessageWord>::from_bytes(&body).map_err(|e| Error::invalid("body", e.body_text()))?;
     if !["came_back", "complained", "stop", "start", "help"].contains(&word.kind.as_str()) {
         return Err(Error::invalid("type", "Use came_back, complained, stop, start or help."));
+    }
+    if word.reference.as_ref().is_some_and(|r| r.len() > 1_000) {
+        return Err(Error::invalid("reference", "Use at most 1,000 letters."));
     }
     if word.address.trim().is_empty() || word.address.len() > 320 {
         return Err(Error::invalid("address", "Say which address it is about."));
@@ -342,7 +368,7 @@ pub async fn word(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
 
 /// Acts on what came back. The same word twice changes nothing more.
 pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Option<String>> {
-    let (address, actor) = (word.address.trim(), json!({ "kind": "outside", "name": "Whoever got the message" }));
+    let (address, actor) = (word.address.trim(), json!({ "kind": "outside", "name": "The person who got the message" }));
     let mut tx = app.pool.begin().await?;
     if word.kind == "help" {
         return help(&mut tx, address).await;
@@ -362,7 +388,7 @@ pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Optio
         }
         tx.commit().await?;
         app.publish().await;
-        return Ok((!lifted.is_empty()).then(|| "You will get texts from us again. Text STOP to end them.".into()));
+        return Ok((!lifted.is_empty()).then(|| "You will get texts from us again. Text STOP to opt out.".into()));
     }
     let why = if word.kind == "stop" { "asked" } else { word.kind.as_str() };
     let said = word.said.as_deref().map(|s| s.chars().take(300).collect::<String>());
@@ -390,7 +416,7 @@ pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Optio
     }
     tx.commit().await?;
     app.publish().await;
-    Ok((why == "asked").then(|| "You will get no more texts from us. Text START to get them again.".into()))
+    Ok((why == "asked").then(|| "You will not get any more texts from us. Text START to get them again.".into()))
 }
 
 /// Answers HELP in the name of the club that wrote last.
@@ -406,7 +432,7 @@ async fn help(db: &mut PgConnection, address: &str) -> Result<Option<String>> {
     // HELP is always answered, also when nobody wrote down a phone or no club ever wrote.
     Ok(Some(text.and_then(|t| put(&t.0.sms, &around.common())).unwrap_or_else(|| {
         let who = around.club.as_ref().map(|c| format!("This is {}. ", tame(&c.name))).unwrap_or_default();
-        format!("{who}Ask at the desk for help. Reply STOP to end.")
+        format!("{who}Ask at the front desk for help. Reply STOP to opt out.")
     })))
 }
 
@@ -497,11 +523,13 @@ pub struct SenderAsk {
     pub key_name: Option<String>,
 }
 
-/// Look the records up again. The answer is there some seconds later.
+/// Look the records up again. The answer is there some seconds later. Only a person can do this.
 #[utoipa::path(post, path = "/v1/message-adapters/{id}/check", operation_id = "checkSender", tag = "Messages", params(("id" = Uuid, Path)), request_body = SenderAsk,
     responses((status = 202, body = SenderCheck), (status = 409, body = Problem)))]
-pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<SenderAsk>) -> Result<(StatusCode, Json<SenderCheck>)> {
+pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<SenderAsk>) -> Result<(StatusCode, Json<SenderCheck>)> {
     caller.need("settings.manage")?;
+    caller.person()?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     if let Some(key) = body.key_name.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         if key.len() > 63 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
@@ -513,7 +541,10 @@ pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
             .execute(&mut *db)
             .await?;
     }
-    sender(&mut db, id).await?;
+    let (_, _, ses) = sender(&mut db, id).await?;
+    if ses && app.team.is_some() {
+        return Err(Error::conflict("Harbor sends this from its own address, so there are no records to set up."));
+    }
     let row: SenderCheck = sqlx::query_as(
         "INSERT INTO messages.sender_check (adapter_id) VALUES ($1) ON CONFLICT (adapter_id) DO UPDATE SET asked_at = now(), read_at = NULL RETURNING asked_at, read_at, found",
     )

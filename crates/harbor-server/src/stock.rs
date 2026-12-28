@@ -14,7 +14,7 @@ use crate::access::Club;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, and, audit, begin_change, event, expected_version, refused};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people::like;
 
 /// An item as it stands at one club.
@@ -34,10 +34,40 @@ pub struct Shelf {
     pub on_hand: i32,
     pub low_at: Option<i32>,
     pub version: i32,
+    /// What members pay for it here, when that is less than the price.
+    #[sqlx(json)]
+    pub rates: Vec<ItemRate>,
+    /// How many were sold at this club in the last 30 days. Only in the list of what a club sells.
+    #[sqlx(default)]
+    #[serde(default)]
+    #[schema(required = true)]
+    pub sold_lately: i64,
 }
-const SHELF: &str =
+
+impl Shelf {
+    /// What somebody pays who is a member by these plans: the lowest of what they may have, and never more than the usual price.
+    pub fn price_for(&self, member_of: &[Uuid]) -> i64 {
+        let theirs = |r: &&ItemRate| r.plan_id.map_or(!member_of.is_empty(), |p| member_of.contains(&p));
+        self.rates.iter().filter(theirs).map(|r| r.price_minor).fold(self.price_minor, i64::min)
+    }
+}
+
+/// A price for members. It goes by the person the sale is for, not by who pays.
+#[derive(Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+pub struct ItemRate {
+    /// Empty for every member.
+    pub plan_id: Option<Uuid>,
+    #[serde(default)]
+    #[schema(read_only)]
+    pub plan: Option<String>,
+    pub price_minor: i64,
+}
+
+pub(crate) const SHELF: &str =
     "SELECT i.id, c.club_id, i.name, i.category, ARRAY(SELECT barcode FROM desk.item_barcode WHERE item_id = i.id ORDER BY barcode) AS barcodes,
-    c.price_minor, c.currency::text AS currency, c.tax_rate, i.counted, c.on_hand, c.low_at, c.version
+    c.price_minor, c.currency::text AS currency, c.tax_rate, i.counted, c.on_hand, c.low_at, c.version,
+    coalesce((SELECT jsonb_agg(jsonb_build_object('plan_id', r.plan_id, 'plan', p.name, 'price_minor', r.price_minor) ORDER BY p.name NULLS FIRST, r.id)
+      FROM desk.item_rate r LEFT JOIN catalog.plan p ON p.id = r.plan_id WHERE r.item_id = i.id AND r.club_id = c.club_id), '[]') AS rates
   FROM desk.item i JOIN desk.item_club c ON c.item_id = i.id";
 
 pub async fn shelf(db: &mut PgConnection, item: Uuid, club: Uuid) -> Result<Shelf> {
@@ -105,13 +135,16 @@ pub struct StockFilter {
 #[utoipa::path(get, path = "/v1/stock", operation_id = "listStock", tag = "Stock", params(StockFilter), responses((status = 200, body = Vec<Shelf>)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<StockFilter>) -> Result<Json<Vec<Shelf>>> {
     caller.need_at("desk.use", q.club_id)?;
+    crate::access::Club::read(&mut *app.pool.acquire().await?, q.club_id).await?;
     let search = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_lowercase);
     Ok(Json(
         sqlx::query_as(crate::db::fixed(format!(
-            "{SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL
+            "WITH lately AS MATERIALIZED (SELECT l.item_id, sum(l.quantity) AS sold FROM desk.sale s JOIN desk.sale_line l ON l.sale_id = s.id
+               WHERE s.club_id = $1 AND s.kind = 'sale' AND s.created_at > now() - interval '30 days' GROUP BY l.item_id)
+             SELECT x.*, coalesce(n.sold, 0)::bigint AS sold_lately FROM ({SHELF} WHERE c.club_id = $1 AND i.retired_at IS NULL
                AND ($2::text IS NULL OR lower(i.name) LIKE $2 OR lower(i.category) LIKE $2 OR EXISTS (SELECT 1 FROM desk.item_barcode WHERE item_id = i.id AND lower(barcode) = $3))
                AND (NOT $4 OR (i.counted AND (c.on_hand < 0 OR c.on_hand <= c.low_at)))
-             ORDER BY i.category NULLS LAST, i.name, i.id LIMIT 1000"
+             ORDER BY i.category NULLS LAST, i.name, i.id LIMIT 1000) x LEFT JOIN lately n ON n.item_id = x.id ORDER BY x.category NULLS LAST, x.name, x.id"
         )))
         .bind(q.club_id)
         .bind(search.as_deref().map(like))
@@ -135,6 +168,8 @@ pub struct ItemTerms {
     pub low_at: Option<i32>,
     /// How many are on the shelf now. Only for a new item.
     pub on_hand: Option<i32>,
+    /// What members pay here instead. Left out, it stays as it is, and an empty list ends it.
+    pub rates: Option<Vec<ItemRate>>,
 }
 
 fn check(terms: &ItemTerms) -> Result<(String, Option<String>, Vec<String>)> {
@@ -153,6 +188,16 @@ fn check(terms: &ItemTerms) -> Result<(String, Option<String>, Vec<String>)> {
     }
     if terms.on_hand.is_some_and(|n| n < 0) {
         return Err(Error::invalid("on_hand", "This cannot be below zero."));
+    }
+    let rates = terms.rates.as_deref().unwrap_or_default();
+    if rates.len() > 100 {
+        return Err(Error::invalid("rates", "Use at most 100 prices for members."));
+    }
+    if rates.iter().any(|r| r.price_minor < 0 || r.price_minor >= terms.price_minor) {
+        return Err(Error::invalid("rates", "A price for members has to be lower than the usual one."));
+    }
+    if rates.iter().enumerate().any(|(n, r)| rates[..n].iter().any(|o| o.plan_id == r.plan_id)) {
+        return Err(Error::invalid("rates", "Give each plan one price."));
     }
     let mut barcodes: Vec<String> = terms.barcodes.iter().map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).collect();
     barcodes.sort();
@@ -178,11 +223,29 @@ async fn set_barcodes(tx: &mut PgConnection, item: Uuid, barcodes: &[String]) ->
     Ok(())
 }
 
-/// Add an item to a club's shelf.
+async fn set_rates(tx: &mut PgConnection, item: Uuid, club: Uuid, rates: &[ItemRate]) -> Result<()> {
+    sqlx::query("DELETE FROM desk.item_rate WHERE item_id = $1 AND club_id = $2").bind(item).bind(club).execute(&mut *tx).await?;
+    for r in rates {
+        sqlx::query("INSERT INTO desk.item_rate (item_id, club_id, plan_id, price_minor) VALUES ($1, $2, $3, $4)")
+            .bind(item)
+            .bind(club)
+            .bind(r.plan_id)
+            .bind(r.price_minor)
+            .execute(&mut *tx)
+            .await
+            .map_err(refused("item_rate_plan_id_fkey", "Choose a membership from the list."))?;
+    }
+    Ok(())
+}
+
+/// Add an item to a club's shelf. Only a person can do this.
 #[utoipa::path(post, path = "/v1/stock", operation_id = "addItem", tag = "Stock", request_body = ItemTerms,
     responses((status = 201, body = Shelf), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
-    caller.need_at("desk.use", body.club_id)?;
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ItemTerms>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("access.manage", body.club_id)?;
     let (name, category, barcodes) = check(&body)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/stock");
     let tx = &mut change.tx;
@@ -197,6 +260,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
         .await?;
     set_barcodes(tx, id, &barcodes).await?;
     put_on_shelf(tx, id, &club, &body).await?;
+    set_rates(tx, id, club.id, body.rates.as_deref().unwrap_or_default()).await?;
     if let Some(n) = body.on_hand.filter(|n| *n > 0 && body.counted) {
         move_stock(tx, (id, club.id), "delivery", n, Some("First count"), (None, None), &actor).await?;
     }
@@ -223,11 +287,14 @@ async fn put_on_shelf(tx: &mut PgConnection, item: Uuid, club: &Club, terms: &It
     Ok(())
 }
 
-/// Change an item and its price at a club. Send `If-Match` with the version you read.
+/// Change an item and its price at a club. Send `If-Match` with the version you read. Only a person can do this.
 #[utoipa::path(put, path = "/v1/stock/{id}", operation_id = "changeItem", tag = "Stock", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = ItemTerms,
     responses((status = 200, body = Shelf), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ItemTerms>) -> Result<Answer> {
-    caller.need_at("desk.use", body.club_id)?;
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ItemTerms>) -> Result<Answer> {
+    caller.need_any(&["access.manage"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("access.manage", body.club_id)?;
     let version = expected_version(&headers)?;
     let (name, category, barcodes) = check(&body)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/stock/{id} {version}"));
@@ -239,7 +306,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::stale());
     }
     let shared = (&before.name, &before.category, before.counted, &before.barcodes) != (&name, &category, body.counted, &barcodes);
-    if shared && let Some(own) = caller.clubs("desk.use")? {
+    if shared && let Some(own) = caller.clubs("access.manage")? {
         let elsewhere: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.item_club WHERE item_id = $1 AND club_id <> ALL($2))")
             .bind(id)
             .bind(own)
@@ -260,19 +327,33 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .await?;
     set_barcodes(tx, id, &barcodes).await?;
     put_on_shelf(tx, id, &club, &body).await?;
+    match &body.rates {
+        Some(rates) => set_rates(tx, id, club.id, rates).await?,
+        // The ones that stay have to be lower than the price of now.
+        None if before.rates.iter().any(|r| r.price_minor >= body.price_minor) => {
+            return Err(Error::invalid("price_minor", "Members would no longer pay less. Change what they pay as well."));
+        }
+        None => {}
+    }
     let after = shelf(tx, id, club.id).await?;
     let actor = caller.actor();
-    let (action, price) =
-        if before.price_minor == after.price_minor { ("item.edited", json!({})) } else { ("item.price_set", json!({ "amount_minor": after.price_minor })) };
+    let (action, price) = if before.price_minor != after.price_minor {
+        ("item.price_set", json!({ "amount_minor": after.price_minor }))
+    } else if before.rates != after.rates {
+        ("item.member_price_set", json!({}))
+    } else {
+        ("item.edited", json!({}))
+    };
     audit(tx, &actor, action, ("item", id), None, Some(serde_json::to_value(&before)?), Some(and(&after, price)?)).await?;
     event(tx, &actor, "item.changed", ("item", id), after.version, json!({ "club_id": club.id })).await?;
     change.finish(&app, Answer::new(StatusCode::OK, after.version, &after)?).await
 }
 
-/// Stop selling an item everywhere. Its history stays.
+/// Stop selling an item everywhere. Its history stays. Only a person can do this.
 #[utoipa::path(post, path = "/v1/stock/{id}/retire", operation_id = "retireItem", tag = "Stock", params(("id" = Uuid, Path)), responses((status = 204), (status = 404, body = Problem)))]
 pub async fn retire(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need("desk.use")?;
+    caller.need("access.manage")?;
+    caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/stock/{id}/retire"));
     let tx = &mut change.tx;
     let done: Option<(i32,)> =
@@ -307,6 +388,14 @@ pub struct Movement {
     responses((status = 200, body = Vec<Movement>)))]
 pub async fn movements(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<crate::access::AtClub>) -> Result<Json<Vec<Movement>>> {
     caller.need_at("desk.use", q.club_id)?;
+    let here: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM desk.item_club WHERE item_id = $1 AND club_id = $2)")
+        .bind(id)
+        .bind(q.club_id)
+        .fetch_one(&app.pool)
+        .await?;
+    if !here {
+        return Err(Error::not_found("item"));
+    }
     Ok(Json(
         sqlx::query_as(
             "SELECT m.id, m.kind, m.quantity, m.reason, m.sale_id, m.actor->>'name' AS by, m.created_at,
@@ -335,10 +424,15 @@ pub struct NewMovement {
 /// Change how many there are. Answers with the item as it stands after.
 #[utoipa::path(post, path = "/v1/stock/{id}/movements", operation_id = "moveStock", tag = "Stock", params(("id" = Uuid, Path)), request_body = NewMovement,
     responses((status = 201, body = Shelf), (status = 422, body = Problem)))]
-pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMovement>) -> Result<Answer> {
+pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewMovement>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    let Json(body) = body?;
     caller.need_at("desk.use", body.club_id)?;
     if let Some(to) = body.to_club_id {
         caller.need_at("desk.use", to)?;
+    }
+    if !["delivery", "recount"].contains(&body.kind.as_str()) {
+        caller.person()?;
     }
     let why = body.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/stock/{id}/movements"));
@@ -356,7 +450,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
     }
     let actor = caller.actor();
     let more = |n: i32| if n > 0 { Ok(n) } else { Err(Error::invalid("quantity", "This must be at least 1.")) };
-    let because = || why.ok_or_else(|| Error::invalid("reason", "Say why."));
+    let because = || why.ok_or_else(|| Error::invalid("reason", "Give a reason."));
     let quantity = match body.kind.as_str() {
         "delivery" => more(body.quantity)?,
         "recount" if body.quantity >= 0 => body.quantity - before.on_hand,
@@ -365,7 +459,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
             because()?;
             body.quantity
         }
-        "adjustment" => return Err(Error::invalid("quantity", "Say how many more or fewer.")),
+        "adjustment" => return Err(Error::invalid("quantity", "Enter how many to add or take away.")),
         "write_off" => {
             because()?;
             -more(body.quantity)?
@@ -381,7 +475,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
         if before.on_hand < body.quantity {
             return Err(Error::invalid("quantity", format!("There are {} here.", before.on_hand)));
         }
-        // The other club may never have sold it. It starts there at the same price, in the same currency.
+        // The other club may never have sold it. It starts there at the same prices, in the same currency.
         let known: Option<(Uuid,)> =
             sqlx::query_as("SELECT item_id FROM desk.item_club WHERE item_id = $1 AND club_id = $2").bind(id).bind(to.id).fetch_optional(&mut **tx).await?;
         if known.is_none() {
@@ -398,6 +492,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
                 .execute(&mut **tx)
                 .await
                 .map_err(refused("item_club_pkey", "The other club just added this item. Try again."))?;
+            set_rates(tx, id, to.id, &before.rates).await?;
         }
         move_stock(tx, (id, to.id), "transfer", body.quantity, why, (None, transfer), &actor).await?;
     }

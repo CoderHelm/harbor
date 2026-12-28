@@ -52,6 +52,12 @@ If you have no reference for the payer either, ask the provider for a report of 
 
 A stored card works only in the merchant account it was stored in. If cards and bank debits have accounts of their own, add both under **Settings**, **Billing setup**, **Payment provider**. A card that is found in the wrong one is listed as such, and is not charged.
 
+### One card at several clubs
+
+Somebody who is a member at two of your clubs can pay at both with the same stored card. List it once for each club in `payment_methods.csv`, with an `id` of its own. That works when both clubs collect through the same account at the provider. Harbor then treats it as one card: what stops it at one club stops it at the other, and a replaced card is up to date at both.
+
+If the clubs turn out to collect in different accounts, the card is good only where it was stored. At the other club the member is listed under **A card is needed at this club**.
+
 ## B. You change your payment provider
 
 Card numbers go from the old provider to the new one, and never through you or Harbor.
@@ -98,6 +104,7 @@ These are never guessed. They are listed, and stop the move until somebody settl
 | Another reference fits | Accept the one the provider has |
 | Several could be meant | Choose one |
 | In another merchant account | Add that account, or send a link |
+| A card is needed at this club | Send a link |
 | Not allowed for subscriptions | Send a link |
 | Not found | Send a link |
 | No reference for the payer | Ask the provider for a report |
@@ -144,10 +151,10 @@ Choose a day right after a run of the old system, never the middle of one.
 2. Bring in the last files, look up what changed, and compare the last run once more.
 3. Switch in the club's move. Harbor now runs the club, and still charges nobody.
 4. Go through the bills that fell due since the last import, and say for each who billed it. What the old system billed, Harbor never bills again. What it did not, Harbor bills from the first of those days.
-5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it.
-6. Work out the run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
+5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it. Here you also choose whether Harbor bills the club by itself after the first run.
+6. Work out the first run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
 7. Somebody else approves the first run. Compare it with the old system's last one on the same page.
-8. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
+8. **Charge a few first.** The first run in which somebody has to pay always starts with a small group you choose. When your old system has billed the whole month already, that is the run of the next month. Look at them in Harbor and at the provider.
 9. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.
 
 If some members come early, everyone who pays a part for them has to come along. Until they have, Harbor refuses to add them as a payer. Do the same steps for these members alone. Only what is open about them counts then, and their first run also starts with a small group.
@@ -162,13 +169,14 @@ Open the run and look at the check. Every membership is in one of three lists: c
 
 - **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
 - **Both have charged them:** give one of the two back, here or in the old system.
+- **It can be for several clubs:** somebody can pay at two of your clubs, and the notice does not say for which one it was. It is on the list once, with the clubs it may be for, and Harbor charges that person at none of them by itself. Say which one it was, and Harbor goes on at the others at once.
 
 Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
 
 ## Going back
 
 1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.
-2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each.
+2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each. A bill you gave up says **written off**, with what was paid on it, so do not enter it as paid.
 3. Move the paid through dates in the old system by that list **before** you switch its billing on.
 
 Try this once with the test club.

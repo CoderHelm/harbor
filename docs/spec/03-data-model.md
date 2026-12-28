@@ -58,7 +58,7 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | `image` | An image, what it shows, and its web sizes | built |
 | `website_record` | Pages and news from before, each with its draft and its versions. Harbor only keeps them, and no screen shows them | built |
 
-The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings, documents, forms, document requirements, messages and club details. [Content](15-content.md) says how they are changed.
+The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings and club details. Four more, for documents, forms, who signs what and messages, are marked as ended: what was written stays to be read, and nothing is added. [Content](15-content.md) says how they are changed.
 
 A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
@@ -96,16 +96,16 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `ledger_txn` | What a transaction is for. One thing is posted once | built |
 | `club_settings`, `club_ledger`, `tax_category`, `tax_rate`, `accounting_map` | What a club decides about its billing | built |
 | `split` | A part of a membership another person pays, or a fixed amount from anybody | built |
-| `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it | built |
+| `invoice`, `invoice_line`, `invoice_tax`, `settlement` | A bill or credit note, and what was put against it. `invoice.written_off_minor` is the sum of its write offs, kept so that they are found quickly | built |
 | `payment`, `refund`, `dispute` | Money taken, given back and argued about | built |
 | `billed_days` | Days a membership or one of its extras was billed for, by Harbor or by the system before it | built |
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
-| `payment_failure` | Why a payment did not work or came back, and what follows | built |
+| `payment_failure`, `unread` | Why a payment did not work or came back, and what follows, and the payments whose failure has not been read yet | built |
 | `method_link` | A link with which a payer stores a way to pay, or pays what is due | built |
 | `agreement` | What a payer agreed to before a way to pay was stored, in the words they saw. It never changes | built |
-| `provider_account`, `provider_ask`, `provider_notice`, `method_setup` | A payment provider, what it was asked, what it sent, and a page to store a card | built |
+| `provider_account`, `provider_ask`, `provider_notice`, `provider_look`, `method_setup` | A payment provider, what it was asked, what it sent, how far its own list was read, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
 
 ### Bookings
@@ -152,6 +152,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | Table | One row is | |
 | --- | --- | --- |
 | `item`, `item_barcode`, `item_club` | Something sold at a desk, its barcodes, and its price and count at a club | built |
+| `item_rate` | What every member, or the members of one plan, pay for an item at a club | built |
 | `stock_movement` | Why a count changed: a sale, a return, a delivery, a recount, a transfer, an adjustment or a write off | built |
 | `sale`, `sale_line`, `sale_payment` | A sale or a return, what was in it and how it was paid | built |
 | `balance_payment` | The payment that money toward a balance became | built |
@@ -163,7 +164,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 
 | Table | One row is | |
 | --- | --- | --- |
-| `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published | built |
+| `template`, `template_version` | A text people sign or receive, and one version of it, fixed once published, with the day it begins | built |
+| `text_rule`, `text_approval` | Whether a second person approves a text before it is published, and each answer with exactly the words it was given to | built |
 | `requirement`, `letter_rule` | Who must sign what and how often, and which letter an event writes | built |
 | `sign_link`, `link_item` | A link that lets one person sign, once, what it covers and how it was handed over | built |
 | `document`, `answer`, `attachment` | A signed copy or a letter, an answer to one of its questions, and a file staff added | built |
@@ -178,7 +180,8 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `adapter`, `sender_check` | How messages leave, and what the domain of a sender said about SPF, DKIM and DMARC | built |
 | `setup`, `club_rule` | Where buttons lead, and for each club when it began to send, its address, quiet hours and limit for a day | built |
 | `kind_rule`, `own_kind` | What was chosen for a kind of message, and the kinds a club made for events of its choice | built |
-| `text_version` | A draft or a published text of a kind, by club and language. A published one is never edited | built |
+| `text_version` | A draft or a published text of a kind, by club and language, with the day it begins. A published one is never edited | built |
+| `text_called_off` | A published text that was called off before its day. Papers have the same table | built |
 | `reminded` | One thing that came up and was written about, so that it is written about once | built |
 | `address_stop` | An address nothing is sent to any more, and why | built |
 | `stop_link` | The code behind a link that stops news, as a hash | built |

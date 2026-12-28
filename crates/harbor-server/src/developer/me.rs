@@ -516,7 +516,7 @@ pub async fn visits(State(app): State<App>, me: Member, Query(q): Query<VisitFin
     // Every club these people belong to, also one where Harbor has seen no visit yet.
     let kept_elsewhere = sqlx::query_as(
         "SELECT c.id AS club_id, c.name AS club,
-           CASE WHEN bool_and(platform.runner(c.id, 'access', p.id) = 'here') THEN (max(coalesce(h.since, r.since)) AT TIME ZONE c.time_zone)::date END AS since
+           CASE WHEN bool_and(platform.runner(c.id, 'access', p.id) = 'here') THEN platform.local(max(coalesce(h.since, r.since)), c.zone_moments, c.zone_offsets)::date END AS since
          FROM platform.club c
          -- A club that never had another system has no such row.
          JOIN platform.run_by r ON r.club_id = c.id AND r.area = 'access'

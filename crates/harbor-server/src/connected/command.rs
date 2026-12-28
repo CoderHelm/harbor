@@ -21,7 +21,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::messages::facts::money;
 
 /// Days in which a bank can return a debit for no reason, and some more for the news to arrive.
@@ -909,7 +909,7 @@ pub struct SettleRequest {
 /// bank has not confirmed the payment.
 #[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Connected systems", params(("id" = Uuid, Path)), request_body = SettleRequest,
     responses((status = 200, body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SettleRequest>) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettleRequest>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
     let before = read(&mut *app.pool.acquire().await?, id).await?;
     let club = before.club_id;
@@ -920,6 +920,7 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         caller.person()?;
         caller.just_proved()?;
     }
+    let Json(body) = body?;
     let note = body.note.trim();
     if note.is_empty() {
         return Err(Error::invalid("note", "Enter what the other system shows."));

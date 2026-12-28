@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use common::{Browser, Client, app};
 use harbor::app::{App, Job, Work, router};
@@ -21,7 +21,16 @@ use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 use tokio_rustls::rustls::{ServerConfig, crypto::aws_lc_rs};
 
 const RECIPE: &str = include_str!("connect/desk.toml");
-const PASSWORD: &str = "seven-green-boats";
+
+/// The password there, another one each time the tests run.
+fn password() -> &'static str {
+    static MADE: LazyLock<String> = LazyLock::new(made_up);
+    &MADE
+}
+
+fn made_up() -> String {
+    format!("boats-{}", uuid::Uuid::new_v4().simple())
+}
 
 /// The other system's server: the test database behind an encrypted door.
 struct Desk {
@@ -76,8 +85,9 @@ async fn door(to: String, names: &[&str], encrypted: bool) -> Desk {
 
 struct Place {
     app: App,
-    /// Someone who may run imports.
+    /// Somebody who may run imports.
     staff: Client,
+    source: String,
     pool: PgPool,
     desk: Desk,
     database: String,
@@ -99,8 +109,9 @@ async fn place(pool: PgPool) -> Place {
     sql(
         &pool,
         format!(
-            "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{PASSWORD}'; GRANT USAGE ON SCHEMA frontdesk TO {user};
-             GRANT SELECT ON frontdesk.refreshes, frontdesk.sites, frontdesk.folk, frontdesk.products, frontdesk.agreements, frontdesk.entries, frontdesk.firms, frontdesk.sharing TO {user}"
+            "DROP ROLE IF EXISTS {user}; CREATE ROLE {user} LOGIN PASSWORD '{}'; GRANT USAGE ON SCHEMA frontdesk TO {user};
+             GRANT SELECT ON frontdesk.refreshes, frontdesk.sites, frontdesk.folk, frontdesk.products, frontdesk.agreements, frontdesk.entries, frontdesk.firms, frontdesk.sharing TO {user}",
+            password()
         ),
     )
     .await;
@@ -125,7 +136,7 @@ async fn beside(pool: PgPool, source: &str, recipe: &str, desk: Desk, database: 
     let dir = tempfile::tempdir().unwrap().keep();
     std::fs::write(dir.join("recipe.toml"), recipe).unwrap();
     std::fs::write(dir.join("ca.pem"), &desk.certificate).unwrap();
-    Place { app, staff, pool, desk, database, user, harbor, key, dir }
+    Place { app, staff, source: source.into(), pool, desk, database, user, harbor, key, dir }
 }
 
 impl Place {
@@ -138,7 +149,7 @@ impl Place {
             ("HARBOR_SOURCE_PORT", &self.desk.port.to_string()),
             ("HARBOR_SOURCE_DATABASE", &self.database),
             ("HARBOR_SOURCE_USER", &self.user),
-            ("HARBOR_SOURCE_PASSWORD", PASSWORD),
+            ("HARBOR_SOURCE_PASSWORD", password()),
             ("HARBOR_SOURCE_CERTIFICATES", "ca.pem"),
             ("HARBOR_URL", &format!("http://{}", self.harbor)),
             ("HARBOR_KEY", &self.key),
@@ -164,7 +175,7 @@ impl Place {
             panic!("it did not end within a minute. The imports: {states:?}\n{said}");
         };
         let good = ended.unwrap().success();
-        for secret in [PASSWORD, &self.key] {
+        for secret in [password(), &self.key] {
             assert!(!said.contains(secret), "{said}");
         }
         // The smallest lines of the log can still come after it.
@@ -176,6 +187,39 @@ impl Place {
         let (good, last) = self.run(|c| c).await;
         assert!(good && last.contains("  Done. "), "{last}");
         last
+    }
+
+    /// The first delivery. Nothing of it comes in before a person loads it.
+    async fn first(&self, change: impl FnOnce(&mut Command) -> &mut Command) {
+        let clubs = self.moves().await.join(", ");
+        self.fails(change, &format!("Nobody has said yet who charges the members at {clubs}. Look at this and load it yourself the first time.")).await;
+        assert_eq!(self.count("platform.club").await, 0);
+        self.look_and_load().await;
+    }
+
+    /// Both clubs are going to move, and their current system charges there until then.
+    async fn moves(&self) -> [&'static str; 2] {
+        let lead = Browser::staff(&self.app, "grace@tidewater.example", &[("Administrator", None)]).await;
+        let clubs = if self.source == "court-book" { ["Tidewater Courts North", "Tidewater Courts South"] } else { ["Tidewater Mission", "Tidewater Pier"] };
+        for club in clubs {
+            let about = json!({ "name": club, "source": self.source, "size": "small", "switch_on": "2099-06-01", "billing_day": 1 });
+            let begun = lead.post("/v1/moves", about).await;
+            assert_eq!(begun.status, 201, "{}", begun.body);
+        }
+        clubs
+    }
+
+    async fn look_and_load(&self) {
+        let lead = Browser::staff(&self.app, "grace@tidewater.example", &[("Administrator", None)]).await;
+        let held = self.staff.get(&format!("/v1/feeds/{}/deliveries", self.source)).await.body[0].clone();
+        assert_eq!((&held["state"], held["held_why"].as_array().map(Vec::len)), (&json!("ready"), Some(1)), "{held}");
+        let id = held["id"].as_str().unwrap();
+        let load = format!("/v1/imports/{id}/load");
+        let key = common::with_key(&self.app, &["imports.run"]).await;
+        assert_eq!(key.send("POST", &load, Some(json!({ "files_sum": held["files_sum"] }))).await.status, 403, "a key never does");
+        let said = lead.post(&load, json!({ "files_sum": held["files_sum"] })).await;
+        assert_eq!(said.status, 202, "{}", said.body);
+        self.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     }
 
     async fn fails(&self, change: impl FnOnce(&mut Command) -> &mut Command, says: &str) {
@@ -208,8 +252,7 @@ fn counts<'a>(import: &'a Value, file: &str) -> &'a Value {
 #[sqlx::test]
 async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
     let p = place(pool).await;
-    let last = p.bring().await;
-    assert!(last.contains("are in Harbor."), "{last}");
+    p.first(|c| c).await;
     for (theirs, ours) in [
         ("frontdesk.sites", "platform.club"),
         ("frontdesk.folk", "people.person"),
@@ -253,7 +296,7 @@ async fn the_whole_way_with_the_same_counts_and_money(pool: PgPool) {
 #[sqlx::test]
 async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) {
     let p = place(pool).await;
-    p.bring().await;
+    p.first(|c| c).await;
     assert!(p.bring().await.contains("Nothing new there"), "the same data is not brought twice");
     assert_eq!(p.deliveries().await.len(), 1);
 
@@ -264,7 +307,8 @@ async fn changes_come_alone_and_a_deletion_is_seen_in_a_full_read(pool: PgPool) 
     )
     .await;
     p.refresh().await;
-    p.bring().await;
+    // From here on it comes in by itself, the new price of 9001 too: the current system charges there.
+    assert!(p.bring().await.contains("are in Harbor."));
     let part = &p.deliveries().await[0];
     assert_eq!(part["whole"], false);
     assert_eq!(p.count("platform.import_batch WHERE refreshed AND taken_at = (SELECT max(finished) FROM frontdesk.refreshes)").await, 1);
@@ -292,7 +336,7 @@ async fn a_read_that_breaks_off_sends_nothing(pool: PgPool) {
     // What a killed run left behind is not sent by the next one.
     std::fs::create_dir_all(p.dir.join("data/bring/harbour-desk")).unwrap();
     std::fs::write(p.dir.join("data/bring/harbour-desk/notes.csv"), "id\n1\n").unwrap();
-    p.bring().await;
+    p.first(|c| c).await;
     assert_eq!(p.count("people.person_note").await, 0);
     assert_eq!(p.count("people.person").await, 300);
 }
@@ -305,7 +349,7 @@ async fn two_never_run_together(pool: PgPool) {
     lock.lock().unwrap();
     p.fails(|c| c, "is still at work").await;
     lock.unlock().unwrap();
-    p.bring().await;
+    p.first(|c| c).await;
 }
 
 #[sqlx::test]
@@ -313,7 +357,7 @@ async fn every_failure_says_what_to_do(pool: PgPool) {
     let p = place(pool).await;
     p.fails(|c| c.env("HARBOR_SOURCE_HOST", "db.tidewater.invalid"), "There is no server called db.tidewater.invalid").await;
     p.fails(|c| c.env("HARBOR_SOURCE_PORT", "1"), "refused the connection").await;
-    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", "not-it"), "The name or the password is wrong").await;
+    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", made_up()), "The name or the password is wrong").await;
     p.fails(|c| c.env("HARBOR_SOURCE_DATABASE", "elsewhere"), "There is no database called elsewhere").await;
     p.fails(|c| c.env_remove("HARBOR_SOURCE_CERTIFICATES"), "It is not from a public authority").await;
     p.fails(|c| c.env("HARBOR_SOURCE_HOST", "127.0.0.1"), "It is for another name").await;
@@ -429,8 +473,9 @@ async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
     let name = format!("courts_{}", &harbor::auth::hash(pool.connect_options().get_database().unwrap())[..12]);
     let admin = sqlx::MySqlPool::connect_with(root.clone()).await.unwrap();
     let made = format!(
-        "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name} CHARACTER SET utf8mb4; DROP USER IF EXISTS {name}; CREATE USER {name} IDENTIFIED BY '{PASSWORD}';
-         GRANT SELECT ON {name}.* TO {name}"
+        "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name} CHARACTER SET utf8mb4; DROP USER IF EXISTS {name}; CREATE USER {name} IDENTIFIED BY '{}';
+         GRANT SELECT ON {name}.* TO {name}",
+        password()
     );
     sqlx::raw_sql(AssertSqlSafe(made)).execute(&admin).await.unwrap();
     let theirs = sqlx::MySqlPool::connect_with(root.database(&name)).await.unwrap();
@@ -443,7 +488,7 @@ async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
 #[ignore = "needs MariaDB or MySQL: run connect/mariadb.sh first"]
 async fn mariadb_and_mysql_are_read_the_same_way(pool: PgPool) {
     let (p, theirs) = courts(pool).await;
-    p.bring().await;
+    p.first(|c| c).await;
     assert_eq!((p.count("people.person").await, p.count("memberships.membership").await, p.count("people.person_note").await), (90, 90, 0));
     let cents: i64 = sqlx::query_scalar("SELECT CAST(sum(fee) * 100 AS SIGNED) FROM deal").fetch_one(&theirs).await.unwrap();
     let ours: i64 = sqlx::query_scalar("SELECT sum(amount_minor)::bigint FROM memberships.membership_price_line").fetch_one(&p.pool).await.unwrap();
@@ -457,7 +502,7 @@ async fn mariadb_and_mysql_are_read_the_same_way(pool: PgPool) {
     let part = &p.staff.get("/v1/feeds/court-book/deliveries").await.body[0];
     assert_eq!((&part["whole"], &counts(part, "people")["rows"]), (&json!(false), &json!(1)));
 
-    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", "not-it"), "The name or the password is wrong").await;
+    p.fails(|c| c.env("HARBOR_SOURCE_PASSWORD", made_up()), "The name or the password is wrong").await;
     p.fails(|c| c.env("HARBOR_SOURCE_DATABASE", "elsewhere"), "There is no database called elsewhere").await;
     p.fails(|c| c.env_remove("HARBOR_SOURCE_CERTIFICATES"), "It is not from a public authority").await;
 
@@ -483,8 +528,7 @@ async fn only_a_source_that_says_when_it_was_refreshed_is_known_to_be_that_fresh
     let (start, rest) = RECIPE.split_once("[fresh]").unwrap();
     let silent = format!("{start}{}", &rest[rest.find("\n[").unwrap()..]);
     std::fs::write(p.dir.join("silent.toml"), silent).unwrap();
-    let (good, last) = p.run(|c| c.env("HARBOR_RECIPE", "silent.toml")).await;
-    assert!(good, "{last}");
+    p.first(|c| c.env("HARBOR_RECIPE", "silent.toml")).await;
     assert_eq!(p.count("platform.import_batch WHERE taken_at IS NOT NULL AND NOT refreshed").await, 1);
 }
 
@@ -494,7 +538,7 @@ const THERE: &str = "/v1/feeds/harbour-desk/connection";
 impl Place {
     /// What a person types into the form.
     fn typed(&self) -> Value {
-        json!({ "engine": "postgres", "host": "localhost", "port": self.desk.port, "database": self.database, "user": self.user, "password": PASSWORD,
+        json!({ "engine": "postgres", "host": "localhost", "port": self.desk.port, "database": self.database, "user": self.user, "password": password(),
             "certificates": self.desk.certificate, "recipe": RECIPE, "time_zone": "America/New_York" })
     }
 
@@ -562,7 +606,10 @@ async fn harbor_reads_a_saved_connection_by_itself(pool: PgPool) {
     assert!(p.follow().await.is_empty());
 
     assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
-    let came = p.follow().await;
+    p.moves().await;
+    assert_eq!(p.follow().await.len(), 1);
+    p.look_and_load().await;
+    let came = p.deliveries().await;
     assert_eq!((came.len(), &came[0]["state"], &came[0]["whole"], &came[0]["reconcile"]["agrees"]), (1, &json!("done"), &json!(true), &json!(true)));
     assert_eq!(
         (p.count("people.person").await, p.count("memberships.membership").await),
@@ -613,17 +660,18 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
     // Neither is a wrong one, nor one that was typed in the wrong place or as a number.
     let version = |r: &common::Reply| r.body[0]["version"].as_i64();
     let now = version(&ada.get("/v1/connections").await);
-    typed["password"] = json!("blue-boats-wrong");
+    let (wrong, number) = (made_up(), uuid::Uuid::new_v4().as_fields().0 | 1 << 31);
+    typed["password"] = json!(wrong);
     said.push(ada.send("PUT", THERE, now, Some(typed.clone())).await.bytes);
     let listed = ada.get("/v1/connections").await;
     assert_eq!(listed.body[0]["problem"], "The name or the password is wrong.");
     said.push(listed.bytes);
-    typed["password"] = json!(7_310_442);
+    typed["password"] = json!(number);
     let refused = ada.send("PUT", THERE, now, Some(typed.clone())).await;
     assert_eq!(refused.status, 422);
     said.push(refused.bytes);
-    typed["password"] = json!(PASSWORD);
-    typed["host"] = json!(format!("postgres://reader:{PASSWORD}@localhost"));
+    typed["password"] = json!(password());
+    typed["host"] = json!(format!("postgres://reader:{}@localhost", password()));
     let refused = ada.send("PUT", THERE, now, Some(typed)).await;
     assert_eq!((refused.status.as_u16(), &refused.body["field"]), (422, &json!("host")));
     said.push(refused.bytes);
@@ -659,9 +707,10 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
             }
         }
     }
+    let typed = [password().to_string(), wrong.clone(), number.to_string()];
     for (place, text) in everywhere {
-        for secret in [PASSWORD, "blue-boats-wrong", "7310442"] {
-            assert!(!text.contains(secret), "{secret} is in {place}");
+        for (n, secret) in typed.iter().enumerate() {
+            assert!(!text.contains(secret), "number {n} of the three that were typed is in {place}");
         }
     }
 
@@ -669,7 +718,7 @@ async fn a_saved_password_is_never_seen_again(pool: PgPool) {
     let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM platform.connection").fetch_one(&p.pool).await.unwrap();
     let kept = p.folder().join("secrets/connections").join(id.to_string());
     let text = std::fs::read_to_string(&kept).unwrap();
-    assert!(text.contains(PASSWORD) && !text.contains("blue-boats-wrong"), "a wrong one does not replace it");
+    assert!(text.contains(password()) && !text.contains(&wrong), "a wrong one does not replace it");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -749,7 +798,9 @@ async fn what_goes_wrong_there_is_shown_and_changes_nothing(pool: PgPool) {
     let ada = p.admin().await;
     assert_eq!(ada.send("PUT", THERE, None, Some(p.typed())).await.status, 200);
     assert_eq!(ada.post(THERE, json!({ "do": "keep" })).await.status, 200);
+    p.moves().await;
     let first = p.follow().await.len();
+    p.look_and_load().await;
     let look = async || ada.get("/v1/connections").await.body[0].clone();
     let later = "UPDATE platform.connection SET read_at = read_at - interval '1 day'; INSERT INTO frontdesk.refreshes VALUES (clock_timestamp())";
 
@@ -761,7 +812,7 @@ async fn what_goes_wrong_there_is_shown_and_changes_nothing(pool: PgPool) {
     assert_eq!(now["keeps"], true, "it goes on by itself once that is put right");
 
     // Signing in again and again with a wrong password would lock the account there.
-    sql(&p.pool, format!("ALTER ROLE {} PASSWORD 'changed-there'; {later}", p.user)).await;
+    sql(&p.pool, format!("ALTER ROLE {} PASSWORD '{}'; {later}", p.user, made_up())).await;
     p.follow().await;
     let now = look().await;
     assert_eq!((&now["problem"], &now["keeps"]), (&json!("The name or the password is wrong."), &json!(false)));

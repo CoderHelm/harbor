@@ -1,7 +1,7 @@
 //! Who may come in. The server and a door that has lost its link both decide here,
 //! so the two can never disagree about the same facts.
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Utc};
 use ring::signature::{ED25519, Ed25519KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::phone_code::{self, PhoneCode, Seen, is_phone_code};
+use crate::zone::Zone;
 
 /// Days and hours a plan opens the door, by the club's own clock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,11 +42,13 @@ pub struct Facts {
     pub closed: bool,
     /// Why somebody at the club stopped them from coming in.
     pub blocked: Option<String>,
-    /// What is owed, in words, when the club wants the desk to speak about it first.
+    /// What is overdue, in words, when the club wants the desk to speak about it first.
     pub owes: Option<String>,
     /// Papers that must be signed before coming in.
     pub unsigned: Vec<String>,
     pub holds: Vec<Hold>,
+    /// The clock of the club is not certain, so nobody is refused by a day or an hour that may be another one.
+    pub clock_unsure: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -76,8 +79,16 @@ fn clock(minute: u32) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
-/// `at` is the club's own clock.
+/// `at` is the club's own clock. While that is not certain, a plan that is good at any hour within a day of it is good now.
 pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
+    let now = decide_at(facts, at);
+    if now.allowed || !facts.clock_unsure {
+        return now;
+    }
+    (-24..=24).map(|h| decide_at(facts, at + Duration::hours(h))).find(|d| d.allowed).unwrap_or(now)
+}
+
+fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
     if facts.closed {
         return EntryDecision::no("closed", "This record is closed.");
     }
@@ -133,6 +144,8 @@ pub fn decide(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
 
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const CODE: &str = "HB1";
+/// The person, the second it was made, and the signature.
+const CODE_BYTES: usize = 84;
 /// A phone and a door may disagree about the time by this much.
 const CLOCKS_DIFFER: i64 = 20;
 
@@ -182,10 +195,29 @@ pub fn is_code(text: &str) -> bool {
     text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE))
 }
 
+/// Only a part of a card or a code came from the scanner. It says nothing about the person who holds it.
+pub fn cut_short() -> EntryDecision {
+    EntryDecision::no("not_read", "This card was not read completely. Scan it again.")
+}
+
+/// Whether this can only be a part of a code of Harbor, or of a card of a club that said how long its cards are.
+pub fn is_part(text: &str, card_lengths: &[i32]) -> bool {
+    let after = |p: &str| text.get(..p.len()).filter(|t| t.eq_ignore_ascii_case(p)).map(|_| &text[p.len()..]);
+    // The lines of a guest's code always stand at the same places. A club may have lines in its own numbers elsewhere.
+    let of_guest = |rest: &str| {
+        (9..36).contains(&rest.len()) && rest.bytes().enumerate().all(|(n, b)| if [8, 13, 18, 23].contains(&n) { b == b'-' } else { b.is_ascii_hexdigit() })
+    };
+    let letters = text.chars().count() as i32;
+    after(CODE).is_some() || after("GP").is_some_and(of_guest) || (!card_lengths.contains(&letters) && card_lengths.iter().any(|l| *l > letters))
+}
+
 /// Who a code belongs to, or why it is no good.
 pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, EntryDecision> {
     let forged = || EntryDecision::no("unknown", "This is not one of our codes.");
-    let bytes = read32(text.get(3..).unwrap_or_default()).filter(|b| b.len() == 84).ok_or_else(forged)?;
+    if is_code(text) && text.len() != CODE.len() + (CODE_BYTES * 8).div_ceil(5) {
+        return Err(cut_short());
+    }
+    let bytes = read32(text.get(3..).unwrap_or_default()).filter(|b| b.len() == CODE_BYTES).ok_or_else(forged)?;
     let (person, at, signed) = (&bytes[..16], &bytes[16..20], &bytes[20..]);
     let person = Uuid::from_slice(person).map_err(|_| forged())?;
     let at = u32::from_be_bytes([at[0], at[1], at[2], at[3]]);
@@ -307,9 +339,10 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], seen: &mut Seen, text
     match found {
         Err(person) => (person, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
         Ok(p) => {
-            let zone: chrono_tz::Tz = list.time_zone.parse().unwrap_or(chrono_tz::UTC);
-            let facts = Facts { holds: p.holds.clone(), ..Default::default() };
-            (Some(p.id), decide(&facts, now.with_timezone(&zone).naive_local()))
+            // A machine that does not know this zone yet has no clock to refuse anybody by.
+            let zone: Option<Zone> = list.time_zone.parse().ok();
+            let facts = Facts { holds: p.holds.clone(), clock_unsure: zone.is_none(), ..Default::default() };
+            (Some(p.id), decide(&facts, zone.map_or(now.naive_utc(), |z| now.with_timezone(&z).naive_local())))
         }
     }
 }
@@ -400,6 +433,23 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_that_is_not_certain_refuses_nobody_for_a_day_or_an_hour() {
+        let noon = at("2030-06-05T12:00:00");
+        let says = |facts: Facts| decide(&Facts { clock_unsure: true, ..facts }, noon).reason;
+        let holds = |h: Hold| Facts { holds: vec![h], ..Default::default() };
+        let good = hold("2030-01-01", None);
+        assert_eq!(says(holds(hold("2030-01-01", Some("2030-06-04")))), "ok");
+        assert_eq!(says(holds(hold("2030-06-06", None))), "ok");
+        assert_eq!(says(holds(Hold { hours: vec![Hours { days: vec![3], opens: 780, closes: 1440 }], ..good.clone() })), "ok");
+        assert_eq!(says(holds(Hold { freezes: vec![(day("2030-06-05"), Some(day("2030-06-30")))], ..good.clone() })), "ok");
+        // What no clock changes stays as it is.
+        assert_eq!(says(holds(hold("2030-01-01", Some("2030-06-02")))), "ended");
+        assert_eq!(says(holds(Hold { hours: vec![], ..good.clone() })), "other_club");
+        assert_eq!(says(Facts { blocked: Some("Took a towel.".into()), ..holds(good.clone()) }), "blocked");
+        assert_eq!(says(Facts::default()), "no_membership");
+    }
+
+    #[test]
     fn each_no_has_its_reason() {
         let noon = at("2030-06-05T12:00:00"); // a Wednesday
         let says = |holds: Vec<Hold>| decide(&Facts { holds, ..Default::default() }, noon).reason;
@@ -438,10 +488,24 @@ mod tests {
         assert_eq!(read_code(&keys, &write_code(&other, who, now), 30, now).unwrap_err().reason, "unknown");
         let mut changed = code.into_bytes();
         changed[10] = if changed[10] == b'A' { b'B' } else { b'A' };
-        assert_eq!(read_code(&keys, &String::from_utf8(changed).unwrap(), 30, now).unwrap_err().reason, "unknown");
+        let code = String::from_utf8(changed).unwrap();
+        assert_eq!(read_code(&keys, &code, 30, now).unwrap_err().reason, "unknown");
+        assert_eq!(read_code(&keys, &code[..130], 30, now).unwrap_err().reason, "not_read", "the end is missing");
         for junk in ["", "HB1", "TW1000007", "HB1é"] {
             assert!(!is_code(junk) && read_code(&keys, junk, 30, now).is_err(), "{junk}");
         }
+    }
+
+    #[test]
+    fn a_part_of_a_card_is_not_taken_for_a_card_nobody_has() {
+        for part in ["HB1AGRKP5", "hb1", "GP019b1c30-77aa-7"] {
+            assert!(is_part(part, &[]), "{part}");
+        }
+        for whole in ["10048213", "TW1000007", "GP-14", "GP14-0012-7", "GP2000"] {
+            assert!(!is_part(whole, &[]), "without a length nobody can tell: {whole}");
+        }
+        assert!(is_part("10048", &[8]) && is_part("100482", &[5, 8]));
+        assert!(!is_part("10048213", &[8]) && !is_part("10048", &[5, 8]) && !is_part("4006381333931", &[8]));
     }
 
     #[test]

@@ -71,7 +71,7 @@ The person who asked waits up to five seconds. After that they are told that it 
 
 ## Calls to the other system
 
-On an own server Harbor calls the other system itself. On AWS the API and the worker have no way out, so they leave the request as a file under `reading/errands/`. The carrier function sends it and leaves the reply. When the reply takes longer than the person waited, a job tells the worker. No function that calls out can reach Harbor's database.
+On an own server Harbor calls the other system itself. On AWS the API and the worker have no way out, so they leave the request as a file under `reading/to-deliver/`. The carrier function sends it and leaves the reply. When the reply takes longer than the person waited, a job tells the worker. No function that calls out can reach Harbor's database.
 
 | Rule | How |
 | --- | --- |

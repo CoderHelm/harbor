@@ -78,9 +78,9 @@ async fn family(pool: PgPool) -> Place {
 }
 
 /// A machine at a door of its own, as opposed to the desk.
-async fn door(p: &Place) -> Client {
-    let point = p.made("/v1/access/points", json!({ "club_id": p.club, "name": "Side door", "kind": "door" })).await;
-    let made = p.made("/v1/access/machines", json!({ "point_id": point["id"], "club_id": p.club, "name": "Side", "kind": "door" })).await;
+async fn door(p: &Place, name: &str) -> Client {
+    let point = p.made("/v1/access/points", json!({ "club_id": p.club, "name": name, "kind": "door" })).await;
+    let made = p.made("/v1/access/machines", json!({ "point_id": point["id"], "club_id": p.club, "name": name, "kind": "door" })).await;
     let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
     assert_eq!(paired.status, 200, "{}", paired.body);
     Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap())
@@ -106,7 +106,7 @@ fn alone(list: &AllowList, text: &str, at: DateTime<Utc>) -> String {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_code_from_a_phone_opens_one_door_once(pool: PgPool) {
     let p = family(pool).await;
-    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p, "Side door").await);
     let pass = phone.pass(&p, p.ada).await;
     assert_eq!(phone.pass(&p, p.ada).await, pass, "asked again, it is the same pass");
     let code = phone.code(pass, Utc::now());
@@ -122,7 +122,7 @@ async fn a_code_from_a_phone_opens_one_door_once(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_pass_is_on_one_phone_and_moves_a_few_times_a_day(pool: PgPool) {
     let p = family(pool).await;
-    let side = door(&p).await;
+    let side = door(&p, "Side door").await;
     let mut last = Phone::of(&p, p.ada).await;
     let mut pass = last.pass(&p, p.ada).await;
     for n in 0..4 {
@@ -147,7 +147,7 @@ async fn the_pass_is_on_one_phone_and_moves_a_few_times_a_day(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_code_from_harbor_opens_each_door_once_and_ends_with_the_sign_in(pool: PgPool) {
     let p = family(pool).await;
-    let (side, back) = (door(&p).await, door(&p).await);
+    let (side, back) = (door(&p, "Side door").await, door(&p, "Back door").await);
     let session = sign_in(&p, p.ada, None).await;
     let mut tx = p.app.pool.begin().await.unwrap();
     let pass = pass::keep(&mut tx, &common::actor(), Holder { person: p.ada, session }, &[p.ada], false).await.unwrap()[0].1;
@@ -206,7 +206,7 @@ async fn the_desk_sees_that_somebody_just_came_in_at_another_door(pool: PgPool) 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn signing_out_ends_the_codes_also_at_a_door_without_its_link(pool: PgPool) {
     let p = family(pool).await;
-    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p, "Side door").await);
     let (own, childs) = (phone.pass(&p, p.ada).await, phone.pass(&p, p.leo).await);
     let kept = list(&p, &side).await;
     let now = Utc::now();
@@ -232,7 +232,7 @@ async fn signing_out_ends_the_codes_also_at_a_door_without_its_link(pool: PgPool
 async fn a_childs_code_ends_on_the_18th_birthday_in_the_club(pool: PgPool) {
     let p = family(pool).await;
     let db = &p.app.pool;
-    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p, "Side door").await);
     phone.pass(&p, p.ada).await;
     let childs = phone.pass(&p, p.leo).await;
     assert_eq!(check(&side, &phone.code(childs, Utc::now())).await, "ok");
@@ -274,7 +274,7 @@ async fn a_right_taken_back_ends_the_code_of_that_child_and_no_other(pool: PgPoo
     .execute(db)
     .await
     .unwrap();
-    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p, "Side door").await);
     let all = phone.keep(&p, &[p.ada, p.leo, mia], false).await.unwrap();
     let pass = |who| all.iter().find(|a| a.0 == who).unwrap().1;
     let mut says = Vec::new();
@@ -291,7 +291,7 @@ async fn a_right_taken_back_ends_the_code_of_that_child_and_no_other(pool: PgPoo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_code_of_an_app_opens_only_the_clubs_of_that_app(pool: PgPool) {
     let p = family(pool).await;
-    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p).await);
+    let (phone, side) = (Phone::of(&p, p.ada).await, door(&p, "Side door").await);
     let pass = phone.pass(&p, p.ada).await;
     for (club, says, phones) in [(p.club, "ok", 1), (p.other_club, "pass_ended", 0)] {
         sqlx::query("UPDATE members.app SET clubs = ARRAY[$1::uuid]").bind(club).execute(&p.app.pool).await.unwrap();

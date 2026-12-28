@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::types::Json as Db;
@@ -13,16 +13,18 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::kinds;
+use super::kinds::About;
 use super::prepare::{self, Live, Look};
 use super::setup::language;
 use super::text::{self, LINKS, Mail, MessageText, Values, Wrong};
+use super::{facts, kinds};
 use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::events;
+use crate::texts;
 
 #[derive(Serialize, ToSchema)]
 pub struct MessageKind {
@@ -48,8 +50,6 @@ pub struct MessageKind {
     pub to_staff: bool,
     /// Made here for an event of your own choice.
     pub own: bool,
-    /// Why it cannot go yet, when that is so.
-    pub missing: Option<String>,
     /// Somebody changed its words.
     pub changed: bool,
     pub draft: bool,
@@ -74,7 +74,6 @@ fn shown(k: Live, counts: &HashMap<String, (i64, i64)>, changed: &HashSet<String
         news: k.news,
         to_staff: k.staff,
         own: ours.is_none(),
-        missing: ours.and_then(kinds::Kind::missing).map(Into::into),
         changed: changed.contains(&k.key),
         draft: drafts.contains(&k.key),
         sent_30_days: sent,
@@ -96,7 +95,8 @@ async fn all(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<Mess
     let counts = counts.into_iter().map(|(k, s, f)| (k, (s, f))).collect();
     let texts: Vec<(String, bool)> = sqlx::query_as(
         "SELECT kind, true FROM messages.text_version WHERE published_at IS NULL UNION
-         SELECT kind, false FROM (SELECT DISTINCT ON (kind, club_id, language) kind, text FROM messages.text_version WHERE published_at IS NOT NULL ORDER BY kind, club_id, language, number DESC) t WHERE text IS NOT NULL",
+         SELECT kind, false FROM (SELECT DISTINCT ON (kind, club_id, language) kind, text FROM messages.text_version WHERE published_at IS NOT NULL AND (starts_on IS NULL OR starts_on <= platform.last_today()) AND id NOT IN (SELECT version_id FROM messages.text_called_off)
+           ORDER BY kind, club_id, language, number DESC) t WHERE text IS NOT NULL",
     )
     .fetch_all(&mut *db)
     .await?;
@@ -105,7 +105,7 @@ async fn all(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<Mess
     Ok(prepare::live(db).await?.into_iter().map(|k| shown(k, &counts, &changed, &drafts)).collect())
 }
 
-/// Every kind of message, on or off, and what is missing for it.
+/// Every kind of message, on or off.
 #[utoipa::path(get, path = "/v1/message-kinds", operation_id = "listMessageKinds", tag = "Messages", responses((status = 200, body = Vec<MessageKind>)))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<MessageKind>>> {
     let clubs = caller.clubs("messages.send")?;
@@ -130,16 +130,12 @@ pub struct KindChoice {
 /// Switch a kind of message on or off, and choose how it goes.
 #[utoipa::path(put, path = "/v1/message-kinds/{kind}", operation_id = "changeMessageKind", tag = "Messages", params(("kind" = String, Path)), request_body = KindChoice,
     responses((status = 200, body = MessageKind), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<KindChoice>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<KindChoice>) -> Result<Answer> {
     caller.need("messages.send")?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/message-kinds/{key}"));
     let tx = &mut change.tx;
     let before = row(tx, &key).await?;
-    if body.switched_on
-        && let Some(why) = &before.missing
-    {
-        return Err(Error::conflict(why.clone()));
-    }
     if body.switched_on && !body.email && !body.sms {
         return Err(Error::invalid("email", "Choose email, text or both. To send neither, switch it off."));
     }
@@ -149,13 +145,13 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
     if body.sms {
         let (text, _) = prepare::text_for(tx, &key, None, &["en"]).await?.ok_or_else(|| Error::not_found("text"))?;
         if text.sms.trim().is_empty() {
-            return Err(Error::invalid("sms", "This message has no words for a phone yet. Write them first."));
+            return Err(Error::invalid("sms", "This message has no text message version yet. Write it first."));
         }
     }
     let saved = sqlx::query(
-        "INSERT INTO messages.kind_rule (kind, switched_on, email, sms, any_hour, ahead) SELECT $1, $2, $3, $4, $5, $6 WHERE $7 = 0 OR EXISTS (SELECT 1 FROM messages.kind_rule WHERE kind = $1)
+        "INSERT INTO messages.kind_rule (kind, switched_on, email, sms, any_hour, ahead, on_since) SELECT $1, $2, $3, $4, $5, $6, CASE WHEN $8 THEN now() END WHERE $7 = 0 OR EXISTS (SELECT 1 FROM messages.kind_rule WHERE kind = $1)
          ON CONFLICT (kind) DO UPDATE SET switched_on = excluded.switched_on, email = excluded.email, sms = excluded.sms, any_hour = excluded.any_hour, ahead = excluded.ahead,
-           version = messages.kind_rule.version + 1, updated_at = now() WHERE messages.kind_rule.version = $7",
+           on_since = coalesce(excluded.on_since, messages.kind_rule.on_since), version = messages.kind_rule.version + 1, updated_at = now() WHERE messages.kind_rule.version = $7",
     )
     .bind(&key)
     .bind(body.switched_on)
@@ -164,6 +160,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(key): Path<String
     .bind(body.any_hour)
     .bind(body.ahead)
     .bind(body.version)
+    .bind(body.switched_on && !before.switched_on)
     .execute(&mut **tx)
     .await?;
     if saved.rows_affected() == 0 {
@@ -214,14 +211,15 @@ pub struct NewMessageKind {
 /// Add a message of your own for something that happens. It starts switched off, with a short text to change.
 #[utoipa::path(post, path = "/v1/message-kinds", operation_id = "addMessageKind", tag = "Messages", request_body = NewMessageKind,
     responses((status = 201, body = MessageKind), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewMessageKind>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMessageKind>) -> Result<Answer> {
     caller.need("messages.send")?;
+    let Json(body) = body?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 80 {
         return Err(Error::invalid("name", "Give it a short name."));
     }
     if !events::MADE.contains(&body.event_type.as_str()) {
-        return Err(Error::invalid("event_type", "Choose what sets it off from the list."));
+        return Err(Error::invalid("event_type", "Choose when it is sent from the list."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/message-kinds");
     let tx = &mut change.tx;
@@ -320,6 +318,34 @@ pub struct MessageTextVersion {
     pub published_by: Option<String>,
     /// It went back to the text one step more general.
     pub back: bool,
+    /// The first day it is sent, by the clock of each club. Empty is the moment it was published.
+    pub starts_on: Option<NaiveDate>,
+    /// `waits` for its day, `live`, `earlier` or `called_off`.
+    pub state: String,
+}
+const PUBLISHED: &str = "SELECT v.number, v.published_at, v.published_by->>'name' AS published_by, v.text IS NULL AS back, v.starts_on,
+    CASE WHEN EXISTS (SELECT 1 FROM messages.text_called_off WHERE version_id = v.id) THEN 'called_off' WHEN v.starts_on > platform.last_today() THEN 'waits'
+      WHEN EXISTS (SELECT 1 FROM messages.text_version n WHERE n.kind = v.kind AND n.club_id IS NOT DISTINCT FROM v.club_id AND n.language = v.language AND n.number > v.number
+        AND n.published_at IS NOT NULL AND (n.starts_on IS NULL OR n.starts_on <= platform.last_today()) AND n.id NOT IN (SELECT version_id FROM messages.text_called_off)) THEN 'earlier' ELSE 'live' END AS state
+  FROM messages.text_version v WHERE v.kind = $1 AND v.club_id IS NOT DISTINCT FROM $2 AND v.language = $3 AND v.published_at IS NOT NULL";
+
+/// Every published text of one kind, club and language, newest first.
+async fn versions_of(db: &mut PgConnection, key: &str, club: Option<Uuid>, language: &str) -> Result<Vec<MessageTextVersion>> {
+    let sql = format!("{PUBLISHED} ORDER BY v.number DESC LIMIT 50");
+    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(key).bind(club).bind(language).fetch_all(db).await?)
+}
+
+/// Refuses a day that does not fit, or one that would pass over a text that still waits for its own.
+async fn fits(db: &mut PgConnection, day: Option<NaiveDate>, key: &str, club: Option<Uuid>, language: &str) -> Result<()> {
+    let all = versions_of(&mut *db, key, club, language).await?;
+    let waits: Vec<(i32, NaiveDate)> = all.iter().filter(|v| v.state == "waits").filter_map(|v| Some((v.number, v.starts_on?))).collect();
+    texts::day_fits(db, day, &waits).await
+}
+
+async fn version_of(db: &mut PgConnection, key: &str, club: Option<Uuid>, language: &str, number: i32) -> Result<MessageTextVersion> {
+    let sql = format!("{PUBLISHED} AND v.number = $4");
+    let found = sqlx::query_as(crate::db::fixed(sql)).bind(key).bind(club).bind(language).bind(number).fetch_optional(db).await?;
+    found.ok_or_else(|| Error::not_found("version"))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -366,7 +392,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(key): Path<String
     language("language", &asked)?;
     let (text, _) = prepare::text_for(&mut db, &key, q.club_id, &[asked.as_str(), "en"]).await?.ok_or_else(|| Error::not_found("text"))?;
     let own: Vec<(bool, bool)> = sqlx::query_as(
-        "SELECT DISTINCT ON (club_id) club_id IS NOT NULL, text IS NOT NULL FROM messages.text_version WHERE kind = $1 AND language = $2 AND published_at IS NOT NULL AND (club_id IS NULL OR club_id = $3) ORDER BY club_id, number DESC",
+        "SELECT DISTINCT ON (club_id) club_id IS NOT NULL, text IS NOT NULL FROM messages.text_version WHERE kind = $1 AND language = $2 AND published_at IS NOT NULL AND (club_id IS NULL OR club_id = $3)
+           AND (starts_on IS NULL OR starts_on <= platform.today($3)) AND id NOT IN (SELECT version_id FROM messages.text_called_off) ORDER BY club_id, number DESC",
     )
     .bind(&key)
     .bind(&asked)
@@ -380,15 +407,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(key): Path<String
     } else {
         "harbor"
     };
-    let versions = sqlx::query_as(
-        "SELECT number, published_at, published_by->>'name' AS published_by, text IS NULL AS back FROM messages.text_version
-         WHERE kind = $1 AND club_id IS NOT DISTINCT FROM $2 AND language = $3 AND published_at IS NOT NULL ORDER BY number DESC LIMIT 50",
-    )
-    .bind(&key)
-    .bind(q.club_id)
-    .bind(&asked)
-    .fetch_all(&mut *db)
-    .await?;
+    let versions = versions_of(&mut db, &key, q.club_id, &asked).await?;
     let draft = draft_of(&mut db, &k, q.club_id, &asked).await?;
     let ours: Vec<&str> =
         [("office", setup.address.is_some()), ("stop", setup.address.is_some()), ("sign", true)].iter().filter(|l| l.1).map(|l| l.0).collect();
@@ -426,13 +445,9 @@ pub struct SaveMessageDraft {
 /// Save a draft. It may be unfinished: it says what is still wrong, and nobody is sent it.
 #[utoipa::path(put, path = "/v1/message-kinds/{kind}/draft", operation_id = "saveMessageDraft", tag = "Messages", params(("kind" = String, Path)), request_body = SaveMessageDraft,
     responses((status = 200, body = MessageDraft), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_draft(
-    State(app): State<App>,
-    caller: Caller,
-    Path(key): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<SaveMessageDraft>,
-) -> Result<Answer> {
+pub async fn save_draft(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<SaveMessageDraft>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     language("language", &body.language)?;
     if !text::fits(&body.text) {
@@ -481,23 +496,22 @@ pub struct PublishMessageText {
     pub language: String,
     /// The version of the draft you read.
     pub version: i32,
+    /// The first day it is sent, by the clock of each club. Empty is now.
+    #[serde(default)]
+    pub starts_on: Option<NaiveDate>,
 }
 
-/// Send the draft from now on. It is refused while a word is unknown or something it must say is missing.
+/// Send the draft from now on, or from a later day. It is refused while a word is unknown or something it must say is missing.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/publish", operation_id = "publishMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = PublishMessageText,
     responses((status = 200, body = MessageTextVersion), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn publish(
-    State(app): State<App>,
-    caller: Caller,
-    Path(key): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<PublishMessageText>,
-) -> Result<Answer> {
+pub async fn publish(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<PublishMessageText>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/publish"));
     let tx = &mut change.tx;
     let k = prepare::one(tx, &key).await?;
-    turn(tx, &key).await?;
+    let number = turn(tx, &key).await?;
     let draft = draft_of(tx, &k, body.club_id, &body.language).await?.filter(|d| d.version == body.version).ok_or_else(Error::stale)?;
     if let Some(w) = draft.wrongs.first() {
         return Err(Error::invalid(&w.field, w.says.clone()));
@@ -505,17 +519,23 @@ pub async fn publish(
     if k.sms && draft.text.sms.trim().is_empty() {
         return Err(Error::invalid("sms", "This message goes as a text too. Write one, or switch texts off for it."));
     }
+    fits(tx, body.starts_on, &key, body.club_id, &body.language).await?;
     let actor = caller.actor();
-    let made: MessageTextVersion = sqlx::query_as(
-        "UPDATE messages.text_version SET published_at = now(), published_by = $4, version = version + 1 WHERE kind = $1 AND club_id IS NOT DISTINCT FROM $2 AND language = $3 AND published_at IS NULL
-         RETURNING number, published_at, published_by->>'name' AS published_by, false AS back",
+    // The highest number is the one that is sent. An earlier text may have been brought back since the draft was begun.
+    let number: i32 = sqlx::query_scalar(
+        "UPDATE messages.text_version v SET published_at = now(), published_by = $4, starts_on = $5, version = version + 1,
+           number = CASE WHEN EXISTS (SELECT 1 FROM messages.text_version n WHERE n.kind = v.kind AND n.club_id IS NOT DISTINCT FROM v.club_id AND n.language = v.language AND n.number > v.number) THEN $6 ELSE number END
+         WHERE kind = $1 AND club_id IS NOT DISTINCT FROM $2 AND language = $3 AND published_at IS NULL RETURNING number",
     )
     .bind(&key)
     .bind(body.club_id)
     .bind(&body.language)
     .bind(&actor)
+    .bind(body.starts_on)
+    .bind(number)
     .fetch_one(&mut **tx)
     .await?;
+    let made = version_of(tx, &key, body.club_id, &body.language, number).await?;
     published(app, change, &actor, &key, body.club_id, &body.language, &made).await
 }
 
@@ -536,12 +556,53 @@ async fn published(
         subject,
         None,
         None,
-        Some(json!({ "kind": key, "club_id": club, "language": language, "number": made.number, "back": made.back })),
+        Some(json!({ "kind": key, "club_id": club, "language": language, "number": made.number, "back": made.back, "starts_on": made.starts_on })),
     )
     .await?;
     event(tx, actor, "message_text.published", subject, made.number, json!({ "kind": key, "club_id": club, "language": language })).await?;
     let answer = Answer::new(StatusCode::OK, made.number, made)?;
     change.finish(&app, answer).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CallOffMessageText {
+    pub club_id: Option<Uuid>,
+    pub language: String,
+    pub number: i32,
+}
+
+/// Call off a published text before its day. What is sent now stays.
+#[utoipa::path(post, path = "/v1/message-kinds/{kind}/call-off", operation_id = "callOffMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = CallOffMessageText,
+    responses((status = 200, body = MessageTextVersion), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn call_off(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<CallOffMessageText>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
+    need_for(&caller, "messages.send", body.club_id)?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/call-off"));
+    let tx = &mut change.tx;
+    prepare::one(tx, &key).await?;
+    turn(tx, &key).await?;
+    match version_of(tx, &key, body.club_id, &body.language, body.number).await?.state.as_str() {
+        "waits" => {}
+        "called_off" => return Err(Error::conflict("Someone has already cancelled this version.")),
+        _ => return Err(Error::conflict("Its start date has passed, so it may have been sent. Publish another text, or use an earlier one again.")),
+    }
+    let actor = caller.actor();
+    sqlx::query("INSERT INTO messages.text_called_off (version_id, by) SELECT id, $5 FROM messages.text_version WHERE kind = $1 AND club_id IS NOT DISTINCT FROM $2 AND language = $3 AND number = $4")
+        .bind(&key)
+        .bind(body.club_id)
+        .bind(&body.language)
+        .bind(body.number)
+        .bind(&actor)
+        .execute(&mut **tx)
+        .await?;
+    let made = version_of(tx, &key, body.club_id, &body.language, body.number).await?;
+    let subject = ("message_text", Uuid::nil());
+    let line = json!({ "kind": key, "club_id": body.club_id, "language": body.language, "number": made.number, "starts_on": made.starts_on });
+    audit(tx, &actor, "message_text.called_off", subject, None, None, Some(line)).await?;
+    let data = json!({ "kind": key, "club_id": body.club_id, "language": body.language });
+    event(tx, &actor, "message_text.called_off", subject, made.number, data).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &made)?).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -556,7 +617,9 @@ pub struct MessageTextBack {
 /// Go back to an earlier text. It becomes a new version, so nothing in the history is lost.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/back", operation_id = "bringBackMessageText", tag = "Messages", params(("kind" = String, Path)), request_body = MessageTextBack,
     responses((status = 200, body = MessageTextVersion), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<MessageTextBack>) -> Result<Answer> {
+pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<MessageTextBack>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     need_for(&caller, "messages.send", body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/back"));
     let tx = &mut change.tx;
@@ -564,7 +627,7 @@ pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String
     let number = turn(tx, &key).await?;
     let text: Option<Db<MessageText>> = match body.number {
         None if kinds::find(&key).is_none() && body.club_id.is_none() => {
-            return Err(Error::conflict("This message is your own, so there is no text behind it."));
+            return Err(Error::conflict("This is your own message, so there is no standard text to go back to."));
         }
         None => None,
         Some(n) => {
@@ -584,10 +647,10 @@ pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String
     if let Some(w) = text.as_ref().and_then(|t| text::wrongs(t, k.about, k.needs).into_iter().next()) {
         return Err(Error::invalid(&w.field, w.says));
     }
+    fits(tx, None, &key, body.club_id, &body.language).await?;
     let actor = caller.actor();
-    let made: MessageTextVersion = sqlx::query_as(
-        "INSERT INTO messages.text_version (id, kind, club_id, language, number, text, published_at, published_by) VALUES ($1, $2, $3, $4, $5, $6, now(), $7)
-         RETURNING number, published_at, published_by->>'name' AS published_by, text IS NULL AS back",
+    sqlx::query(
+        "INSERT INTO messages.text_version (id, kind, club_id, language, number, text, published_at, published_by) VALUES ($1, $2, $3, $4, $5, $6, now(), $7)",
     )
     .bind(Uuid::now_v7())
     .bind(&key)
@@ -596,8 +659,9 @@ pub async fn back(State(app): State<App>, caller: Caller, Path(key): Path<String
     .bind(number)
     .bind(&text)
     .bind(&actor)
-    .fetch_one(&mut **tx)
+    .execute(&mut **tx)
     .await?;
+    let made = version_of(tx, &key, body.club_id, &body.language, number).await?;
     published(app, change, &actor, &key, body.club_id, &body.language, &made).await
 }
 
@@ -634,9 +698,20 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
     if !text::fits(&text) {
         return Err(Error::invalid("blocks", "This is too long for one message."));
     }
-    let around = prepare::around(db, ask.club_id).await?;
+    // A text for every club is shown as the first of them sends it.
+    let sample = match ask.club_id {
+        Some(id) => Some(id),
+        None => sqlx::query_scalar("SELECT id FROM platform.club ORDER BY created_at, id LIMIT 1").fetch_optional(&mut *db).await?,
+    };
+    let around = prepare::around(db, sample).await?;
     let mut values: Values = kinds::words(k.about).map(|w| (w.name, w.example.to_string())).collect();
     values.extend(around.common());
+    let because = match k.about {
+        _ if k.staff => "you work at",
+        About::Guest => "you are a guest at",
+        _ => "you are a member of",
+    };
+    values.insert("why_you", format!("You are getting this because {because} {}.", facts::tame(&around.house)));
     values.insert("link_sign", "https://example.com/sign".into());
     // A page nobody set yet still shows its button here, so the text can be judged.
     let mut links: HashMap<String, String> = LINKS.iter().map(|l| (l.0.to_string(), "https://example.com".to_string())).collect();
@@ -651,8 +726,9 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
 /// See a message with examples filled in, as it stands on your screen. Nothing is saved or sent.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/preview", operation_id = "previewMessage", tag = "Messages", params(("kind" = String, Path)), request_body = PreviewAsk,
     responses((status = 200, body = MessagePreview), (status = 404, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Path(key): Path<String>, Json(body): Json<PreviewAsk>) -> Result<Json<MessagePreview>> {
+pub async fn preview(State(app): State<App>, caller: Caller, Path(key): Path<String>, body: Sent<PreviewAsk>) -> Result<Json<MessagePreview>> {
     caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     if let Some(club) = body.club_id {
         caller.need_at("messages.send", club)?;
     }
@@ -668,14 +744,15 @@ pub struct TestSent {
 /// Send it to yourself, with examples filled in. It goes only to the address you sign in with.
 #[utoipa::path(post, path = "/v1/message-kinds/{kind}/test", operation_id = "sendTestMessage", tag = "Messages", params(("kind" = String, Path)), request_body = PreviewAsk,
     responses((status = 201, body = TestSent), (status = 403, body = Problem), (status = 409, body = Problem)))]
-pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, Json(body): Json<PreviewAsk>) -> Result<Answer> {
+pub async fn test(State(app): State<App>, caller: Caller, Path(key): Path<String>, headers: HeaderMap, body: Sent<PreviewAsk>) -> Result<Answer> {
     caller.need_any(&["messages.send"])?;
+    let Caller::Staff { email, .. } = &caller else {
+        return Err(Error::forbidden("Only someone who is signed in can do this. It is sent to their own address."));
+    };
+    let Json(body) = body?;
     if let Some(club) = body.club_id {
         caller.need_at("messages.send", club)?;
     }
-    let Caller::Staff { email, .. } = &caller else {
-        return Err(Error::forbidden("Only a person who signed in can do this. It goes to their own address."));
-    };
     app.may_send()?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/message-kinds/{key}/test"));
     let tx = &mut change.tx;

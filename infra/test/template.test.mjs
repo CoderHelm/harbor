@@ -18,7 +18,7 @@ test("only the email has to be filled in", () => {
 });
 
 test("the template fits CloudFormation's limits", () => {
-  assert.ok(JSON.stringify(t).length < 900_000);
+  assert.ok(JSON.stringify(t).length < 800_000);
   assert.ok(Object.keys(t.Resources).length < 400);
   for (const [id, f] of of("AWS::Lambda::Function")) assert.ok(JSON.stringify(f.Properties.Environment).length < 4096, id);
 });
@@ -61,7 +61,7 @@ test("an install for one organization holds nothing made for many teams", () => 
   assert.ok(many.includes("TeamFilesRole") && many.includes("Operator") && many.includes("Sender"));
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], many), []);
   // The limit on its roles is the same as before, since an update may not change it.
-  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|CreateUserPool/));
+  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|Bypass|CreateUserPool/));
 });
 
 test("a server with many teams has no accounts of its own, never sleeps and is not lost by mistake", () => {
@@ -83,7 +83,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|events|(directory|reading)\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -95,17 +95,18 @@ test("on a server with many teams a function reaches a team's files only by beco
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
 });
 
-test("a team can never write what the directory or the reader answers", () => {
-  const own = t.Resources.TeamFilesRole.Properties.Policies.flatMap((p) => p.PolicyDocument.Statement);
-  // As AWS reads it: a star stands for anything, a slash too.
-  const fits = (pattern, key) => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.\\]/g, "\\$&")).join(".*")}$`).test(key);
-  const can = (action, key) => own.some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && [s.Resource].flat().some((r) => fits(r["Fn::Sub"][0].replace(/^[^/]*/, ""), key)));
-  const team = "0190a000-0000-7000-8000-000000000000";
-  for (const key of [`directory/answers/${team}/1.json`, `directory/public/${team}.json`, `reading/answers/${team}/1.json`, `reading/public/${team}.json`, `reading/parts/${team}/1.json`, `reading/replies/${team}/1.json`, `reading/begun/${team}/1`, `incoming/${team}/old/1/ready.json`]) {
-    assert.ok(can("s3:GetObject", `/${key}`) && !can("s3:PutObject", `/${key}`), key);
-  }
-  for (const key of ["directory/public.json", "reading/public.json"]) assert.ok(!can("s3:PutObject", `/${key}`), key);
-  for (const kind of ["requests", "errands"]) assert.ok(can("s3:PutObject", `/reading/${kind}/${team}/1.json`), kind);
+// The policy put on for one team lets kinds of one length share a place, so the role itself has to name each kind.
+test("the role for a team's files names every kind of file in full, and nothing else", () => {
+  const list = readFileSync(new URL("../../crates/harbor-server/src/files.rs", import.meta.url), "utf8").match(/const TEAM_KINDS[^=]*= &\[([^\]]*)\]/)[1];
+  const kinds = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(kinds.length > 15);
+  const [read, write, kept, ...more] = t.Resources.TeamFilesRole.Properties.Policies[0].PolicyDocument.Statement;
+  assert.deepEqual([t.Resources.TeamFilesRole.Properties.Policies.length, more], [1, []]);
+  const places = (s) => [s.Resource].flat().map((r) => r["Fn::Sub"][0]).toSorted();
+  const every = (names) => names.map((k) => `arn:\${AWS::Partition}:s3:::harbor-\${Stage}-files-\${Own}/${k}/*`).toSorted();
+  assert.deepEqual(places(read), every(kinds));
+  assert.deepEqual(places(write), every(kinds.filter((k) => !/answers|public|partial|replies|started|incoming/.test(k))));
+  assert.deepEqual(places(kept), ["arn:${AWS::Partition}:s3:::harbor-${Stage}-kept-${Own}/kept/*"]);
 });
 
 test("what CloudFront keeps is kept for each address apart", () => {
@@ -114,8 +115,15 @@ test("what CloudFront keeps is kept for each address apart", () => {
   assert.deepEqual(many.CacheBehaviors.map((b) => b.CachePolicyId), [{ Ref: "CacheForEach" }]);
   const key = t.Resources.CacheForEach.Properties.CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin;
   assert.deepEqual(key.HeadersConfig, { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] });
-  // The edge writes that header itself, in front of both.
-  for (const b of [many.DefaultCacheBehavior, ...many.CacheBehaviors]) assert.equal(b.FunctionAssociations.length, 1);
+});
+
+test("CloudFront hands on the headers of Harbor as they are", () => {
+  // The program says what a page may load and that only its own pages may use the camera. Nothing in front of it says otherwise.
+  assert.deepEqual(of("AWS::CloudFront::ResponseHeadersPolicy"), []);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    const edge = where(t.Resources.Edge.Properties.DistributionConfig, kind, "MakesDatabases", "HasHostname");
+    for (const b of [edge.DefaultCacheBehavior, ...(edge.CacheBehaviors ?? [])]) assert.equal(b.ResponseHeadersPolicyId, undefined, kind);
+  }
 });
 
 test("the limits AWS sets for policies are kept in every kind of install", () => {
@@ -194,6 +202,12 @@ test("names keep the account's number in an old install and leave it out of a ne
   assert.equal(say(policy, false), "https://harbor-prod-files-0a1b2c3d.s3.us-east-1.amazonaws.com");
 });
 
+test("the deploy role of an install can make the function at the edge", () => {
+  // AWS names no function before it exists, so a right for one name does not reach it.
+  const making = statements(t.Resources.DeployRole).filter((s) => [s.Action].flat().includes("cloudfront:CreateFunction"));
+  assert.ok(making.length > 0 && making.every((s) => s.Effect === "Allow" && s.Resource.includes("*") && !s.Condition));
+});
+
 test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);
@@ -260,14 +274,12 @@ test("only the directory function can read a client secret, and only it can answ
 });
 
 test("only the reader holds the password of a club's current system, and it cannot reach Harbor's database", () => {
-  // A copy of the demo answers itself, from the invented app.
-  const real = (role) => ["HoldsOne", "HoldsMany"].flatMap((kind) => where(role.Properties.Policies, kind).flatMap((p) => p.PolicyDocument.Statement));
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
-    .filter(([, r]) => real(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
+    .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole", "CarrierRole"]);
   assert.deepEqual(can("ssm:PutParameter", "/connections"), ["ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/reading/replies"), ["CarrierRole"]);
-  assert.deepEqual(can("s3:PutObject", "/reading/begun"), ["CarrierRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/started"), ["CarrierRole"]);
   assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
   const own = statements(t.Resources.ReaderRole);
   assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
@@ -356,7 +368,7 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
   assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
-  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole"]);
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
@@ -395,11 +407,40 @@ test("a zone in the account is enough for an address, and an own certificate sti
   assert.ok(may.Condition["ForAllValues:StringLike"]);
 });
 
-test("the demo is told the address the edge saw, never one a visitor sent", () => {
-  const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
-  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
+test("in every kind of install the edge says who calls, on every way to the server", () => {
+  const { SayAddress, Edge, Migration, Api } = t.Resources;
+  assert.equal(SayAddress.Condition, undefined);
+  for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsForAClub", "HasHostname", "HasFirewall"], ["HoldsOne", "IsDemo", "MakesDatabases"], ["HoldsMany", "MakesDatabases", "HasHostname"]]) {
+    const config = where(Edge.Properties.DistributionConfig, ...kind);
+    for (const b of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+      assert.deepEqual(b.FunctionAssociations, [{ EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["SayAddress", "FunctionMetadata.FunctionARN"] } }], `${kind} ${b.PathPattern}`);
+    }
+  }
+  // An update changes the edge, then the database, then the program. Whatever the choices of an install are, nothing
+  // the edge waits for may wait for one of the others, so every reference counts here, also one behind a condition.
+  assert.ok(Migration.DependsOn.includes("Edge") && Api.DependsOn === "Migration");
+  const named = (v) => (Array.isArray(v) ? v.flatMap(named) : v && typeof v === "object" ? [v.Ref, v["Fn::GetAtt"]?.[0], ...Object.values(v).flatMap(named)] : typeof v === "string" ? [...v.matchAll(/\$\{(\w+)[.}]/g)].map((m) => m[1]) : []);
+  const before = new Set(), look = ["Edge"];
+  for (let id = look.pop(); id; id = look.pop()) {
+    if (before.has(id)) continue;
+    before.add(id);
+    look.push(...[t.Resources[id].DependsOn].flat(), ...named(t.Resources[id].Properties));
+    look.splice(0, look.length, ...look.filter((x) => t.Resources[x]));
+  }
+  assert.ok(before.has("SayAddress") && before.has("Gateway") && !before.has("Migration") && !before.has("Api"), [...before].join(" "));
+});
+
+test("Harbor is told the address the edge saw, never one a visitor sent", () => {
+  const [code, { EdgeKey }] = t.Resources.SayAddress.Properties.FunctionCode["Fn::Sub"];
+  // The program compares it with what it was given, and answers only what comes through this edge.
+  assert.deepEqual(EdgeKey, t.Resources.Api.Properties.Environment.Variables.HARBOR_EDGE_KEY);
+  assert.deepEqual(EdgeKey, t.Resources.Edge.Properties.DistributionConfig.Origins[0].OriginCustomHeaders[0].HeaderValue);
+  assert.deepEqual([...code.matchAll(/\$\{[^}]*\}/g)].map(String), ["${EdgeKey}"]);
+  const handler = new Function(`${code.replace("${EdgeKey}", "the key")}; return handler;`)();
+  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-edge-ran": { value: "a guess", multiValue: [{ value: "a guess" }] }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
   assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });
   assert.deepEqual(handler(sent).headers["x-harbor-host"], { value: "tidewater.app.example.com" });
+  assert.deepEqual(handler(sent).headers["x-harbor-edge-ran"], { value: "the key" });
 });
 
 test("a version that is not a release is refused", () => {
@@ -415,18 +456,47 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
 });
 
-test("only the courier and the mailer of a server with many teams send email, and a signed copy cannot be deleted before its day", () => {
+test("the bucket of signed papers refuses to set a day aside, but for the program that deletes a team", () => {
+  const ARN = "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-${Stage}-keeper", action = "s3:BypassGovernanceRetention";
+  const locks = (kind) => where(t.Resources.KeptPolicy, kind).Properties.PolicyDocument.Statement.filter((s) => s.Effect === "Deny" && s.Action === action);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    assert.equal(locks(kind).length, 1, kind);
+    assert.equal(locks(kind)[0].Principal, "*");
+    assert.match(text(locks(kind)[0].Resource), /-kept-[^/]*\/\*"/, "every paper and every seal");
+  }
+  assert.equal(locks("HoldsOne")[0].Condition, undefined, "nobody at all where one organization is");
+  assert.deepEqual(locks("HoldsMany")[0].Condition, { ArnNotEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  assert.deepEqual(t.Resources.KeeperRole.Properties.RoleName, { "Fn::Sub": "harbor-${Stage}-keeper" });
+  // The limit of all roles, and the network's way to the storage, name the same one program.
+  const allows = [t.Resources.Boundary, t.Resources.BucketDoor].flatMap((r) => where(r, "HoldsMany").Properties.PolicyDocument.Statement).filter((s) => s.Action === action);
+  assert.equal(allows.length, 2);
+  for (const s of allows) assert.deepEqual(s.Condition, { ArnEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  // What refuses it could be taken away by whoever writes the policy of the bucket, so nothing that runs may.
+  const all = of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole").flatMap(([, r]) => statements(r)).concat(["HoldsOne", "HoldsMany"].flatMap((k) => where(t.Resources.Boundary, k).Properties.PolicyDocument.Statement));
+  for (const a of all.filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(!/^(\*|s3:(\*|Put\*|Delete\*|PutBucket.*|DeleteBucketPolicy|PutObject\*|Bypass\*))$/.test(a), a);
+});
+
+test("only the courier sends messages, and a signed copy cannot be deleted before its day", () => {
   const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
+  // The mailer is only for the codes that somebody asks for at the front door of many teams.
   for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:")), ["Courier", "Mailer"].includes(id), id);
   // The bucket of signed copies holds each until the day it was stored with, and no role may set that aside.
   const { Kept } = t.Resources;
   assert.equal(Kept.Properties.ObjectLockEnabled, true);
   assert.equal(Kept.Properties.VersioningConfiguration.Status, "Enabled");
   assert.deepEqual([Kept.DeletionPolicy, Kept.UpdateReplacePolicy], ["RetainExceptOnCreate", "Retain"]);
-  assert.ok(!JSON.stringify(t).includes("BypassGovernanceRetention"));
+  // Only what throws a whole team away may set a day aside, and only where teams are.
+  const inOne = where(t.Resources, "HoldsOne");
+  assert.deepEqual(Object.keys(inOne).filter((id) => JSON.stringify(inOne[id]).includes("BypassGovernanceRetention")), ["KeptPolicy"]);
+  const may = Object.entries(t.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role" && JSON.stringify(r).includes("BypassGovernanceRetention")).map(([id]) => id);
+  assert.deepEqual(may, ["KeeperRole"]);
+  assert.match(text(statements(t.Resources.KeeperRole).find((s) => [s.Action].flat().includes("s3:BypassGovernanceRetention")).Resource), /-kept-[^"]*\/kept\/\*/);
   for (const [id] of of("AWS::Lambda::Function")) {
     for (const [a, where] of actions(id)) {
-      if (a.startsWith("s3:DeleteObject") && /-kept-|documents\/(\*|signed)/.test(where)) assert.ok(id === "Worker" && /-kept-.*documents\/signed/.test(where) && !where.includes("-files-"), id);
+      if (a.startsWith("s3:DeleteObject") && /-kept-|documents\/(\*|signed)/.test(where)) {
+        const own = id === "Worker" && /-kept-.*documents\/signed/.test(where);
+        assert.ok((own || (id === "Keeper" && /-kept-.*\/kept\/\*/.test(where))) && !where.includes("-files-"), id);
+      }
     }
   }
   // Whatever a role is given, the boundary allows too, or it would fail only once it is used.
@@ -538,13 +608,13 @@ test("only failing requests take an update back", () => {
   assert.deepEqual(t.Outputs.FailingAlarm.Value, { "Fn::GetAtt": ["Failing", "Arn"] });
   const { Metrics: [sum, ...parts], Threshold, DatapointsToAlarm, EvaluationPeriods } = t.Resources.Failing.Properties;
   assert.deepEqual([Threshold, DatapointsToAlarm, EvaluationPeriods], [5, 2, 2]);
-  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed", there: "not_here" });
+  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed" });
   assert.ok(parts.every((p) => p.MetricStat.Stat === "Sum" && p.MetricStat.Period === 60 && !p.ReturnData));
   for (const id of ["away", "broke"]) assert.deepEqual(parts.find((p) => p.Id === id).MetricStat.Metric.Dimensions, [{ Name: "FunctionName", Value: { Ref: "Api" } }]);
 
   // One minute, worked out as CloudWatch does. MAX of several lines is the highest of them, and what is missing is 0.
-  const [, one, less, lesser, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
-  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0) - (n[lesser] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
+  const [, one, less, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
+  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
   // Nobody has measured yet whether the gateway counts a request that Lambda turned away, so both have to be right.
   for (const counts of [true, false]) {
     const after = ({ away = 0, broke = 0, own = 0 }) => minute({ failed: broke + own + (counts ? away : 0), ...(away && { away }), ...(broke && { broke }), ...(own && { own }) });
@@ -555,9 +625,6 @@ test("only failing requests take an update back", () => {
     assert.equal(after({ away: 900, broke: 4, own: 2 }), 6, "both");
     assert.ok(after({ away: 900, own: 4 }) < Threshold, "both, and too few failures");
   }
-  // The other system of a club did not answer. That is no reason to take an update back, and it hides no failure either.
-  assert.equal(minute({ failed: 40, there: 40 }), 0);
-  assert.equal(minute({ failed: 46, there: 40, own: 6 }), 6);
   // What the gateway alone sees, such as a function it may not call.
   assert.equal(minute({ failed: 6 }), 6);
   assert.equal(minute({ away: 6 }), 0);

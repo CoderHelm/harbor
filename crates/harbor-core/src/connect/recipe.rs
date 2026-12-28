@@ -3,13 +3,13 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::sql::Select;
 use crate::bring::{self, Defaults, TableRecipe};
 use crate::format::{self, FILES, File, Kind};
+use crate::zone::Zone;
 
 pub const VERSION: u32 = 1;
 const MOST_BYTES: usize = 256 * 1024;
@@ -27,7 +27,7 @@ pub enum Engine {
 /// Which clock a time is read on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clock {
-    Zone(Tz),
+    Zone(Zone),
     /// The zone in the `_zone` column of the same row.
     Row,
 }
@@ -50,7 +50,7 @@ pub struct Pull {
 #[derive(Debug, Clone)]
 pub struct Fresh {
     pub select: Select,
-    pub clock: Option<Tz>,
+    pub clock: Option<Zone>,
     pub at_most: Duration,
 }
 
@@ -136,7 +136,7 @@ struct WrittenCheck {
     select: String,
 }
 
-fn zone(at: &str, name: &str) -> Result<Tz, String> {
+fn zone(at: &str, name: &str) -> Result<Zone, String> {
     name.parse().map_err(|_| format!("{at}: {name} is not a time zone Harbor knows, such as America/New_York or UTC."))
 }
 

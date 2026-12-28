@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use common::provider::{CLIENT, HOME, Provider, SECRET, trip, with_passwords};
 use common::{Browser, Client, Reply, app};
-use harbor::app::App;
+use harbor::app::{App, Job};
 use harbor::auth::PERMISSIONS;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -250,6 +250,8 @@ async fn the_emergency_administrator_only_repairs_the_sign_in(pool: PgPool) {
     assert_eq!(c.password(&b, "grace").await.status, 200);
     let me = b.get("/v1/session").await;
     assert_eq!(me.body["emergency"], true);
+    exec(&c.app, "UPDATE platform.setup_now SET left_now = 3, finished = false").await;
+    assert!(b.get("/v1/session").await.body["setup"].is_null() && c.ada.get("/v1/session").await.body["setup"]["left"] == 3);
     assert_eq!(permissions(&me), BTreeSet::from(["audit.read", "settings.manage", "staff.manage"]));
     let left = me.body["expires_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap() - chrono::Utc::now();
     assert!(left.num_minutes() < 61, "{left}");
@@ -261,6 +263,10 @@ async fn the_emergency_administrator_only_repairs_the_sign_in(pool: PgPool) {
             continue;
         }
         let r = ask(&b, &all, name, &body).await;
+        if asks == Asks::ItsOwnKey {
+            assert!(matches!(r.status.as_u16(), 401 | 404), "{name}: {} {}", r.status, r.body);
+            continue;
+        }
         assert_eq!(why(&r) == (403, "emergency"), !EMERGENCY.contains(&name), "{name}: {} {}", r.status, r.body);
         assert_ne!(r.status, 401, "{name}");
     }
@@ -430,6 +436,10 @@ async fn a_waiting_role_opens_no_route(pool: PgPool) {
             continue;
         }
         let r = ask(&only, &all, name, &body).await;
+        if matches!(inner, Asks::ItsOwnKey) {
+            assert!(matches!(r.status.as_u16(), 401 | 404), "{name}: {} {}", r.status, r.body);
+            continue;
+        }
         assert_eq!(why(&r), (403, "directory_needed"), "{name} with a role that waits: {}", r.body);
         // With a second role they get exactly what somebody gets who has only that one.
         let (r, same) = (ask(&both, &all, name, &body).await, ask(&kept, &all, name, &body).await);
@@ -557,4 +567,53 @@ async fn on_a_persons_own_machine_the_emergency_way_is_a_link(pool: PgPool) {
     assert_eq!(why(&ben.post("/v1/session", json!({ "token": token })).await), (403, "refused"));
     admin.link("grace@tidewater.example.com").await;
     assert_eq!(admin.get("/v1/session").await.body["emergency"], true);
+}
+
+/// A list that is written later is written as whoever asked could still see it, the way they had signed in.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_is_written_only_for_somebody_who_could_still_come_in(pool: PgPool) {
+    let c = Club::open(pool).await;
+    let ask = async |by: &Browser| {
+        let r = by.post("/v1/list-exports", json!({ "list": "people" })).await;
+        assert_eq!(r.status, 202, "{}", r.body);
+        r.body["job_id"].as_str().unwrap().parse::<Uuid>().unwrap()
+    };
+    let (with_directory, with_password) = (ask(&c.ada).await, ask(&c.grace).await);
+    c.directory_only().await;
+    assert_eq!(c.needs(&c.ada, "Administrator", true).await.status, 200);
+    for (job, state) in [(with_directory, "done"), (with_password, "failed")] {
+        common::program(&c.app).await.run(Job::Long(job), None).await.unwrap();
+        let is: String = sqlx::query_scalar("SELECT state FROM platform.long_job WHERE id = $1").bind(job).fetch_one(&c.app.pool).await.unwrap();
+        assert_eq!(is, state);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_role_over_a_region_waits_for_the_directory_like_any_other(pool: PgPool) {
+    let c = Club::open(pool).await;
+    exec(
+        &c.app,
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES (gen_random_uuid(), 'Tidewater North', 'America/New_York', 'USD', 'US');
+         INSERT INTO platform.region (id, name) VALUES (gen_random_uuid(), 'East');
+         INSERT INTO platform.club_region (club_id, region_id) SELECT c.id, r.id FROM platform.club c, platform.region r WHERE c.name = 'Tidewater North';
+         INSERT INTO platform.role (name, permissions, needs_directory) VALUES ('Exports', '{export.read}', true);
+         INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT u.id, o.id, r.id FROM platform.staff_user u, platform.role o, platform.region r
+           WHERE u.email = 'ben@tidewater.example.com' AND o.name = 'Exports'",
+    )
+    .await;
+    let me = c.ben.get("/v1/session").await;
+    assert_eq!(me.body["waiting_roles"], json!(["Exports"]));
+    assert!(!permissions(&me).contains("export.read"));
+    let list = c.ada.get("/v1/staff/page?where=waits_for_directory:is:yes").await.body;
+    assert_eq!(list["rows"][0]["name"], "Ben Ode", "{list}");
+    let held = list["rows"][0]["roles"].as_array().unwrap().iter().find(|r| r["name"] == "Exports").unwrap();
+    assert_eq!((&held["region"], &held["waits"]), (&json!("East"), &json!(true)));
+    let roles = c.ada.get("/v1/roles").await.body;
+    let role = roles["roles"].as_array().unwrap().iter().find(|r| r["name"] == "Exports").unwrap();
+    assert_eq!((&role["people"], &role["without_directory"]), (&json!(1), &json!(1)));
+    c.directory.person(Club::who("d", "ben"));
+    assert_eq!(trip(&c.ben, &c.directory, "link", Some(&c.id)).await.status, 200);
+    assert_eq!(c.with_directory(&c.ben, "ben").await.status, 200);
+    let me = c.ben.get("/v1/session").await;
+    assert!(permissions(&me).contains("export.read"), "{}", me.body);
 }

@@ -53,6 +53,17 @@ async fn one_by_one_is_as_all_at_once(pool: &PgPool) {
         assert!(one > 0);
         assert_eq!((one, differ), (all, None));
     }
+    // What a plan brings in a month is counted ahead, by the same rule.
+    let sql = "WITH d AS MATERIALIZED (SELECT current_date + 37 * n AS on_day FROM generate_series(-60, 60) n UNION SELECT unnest('{2030-01-31,2030-02-01,2030-02-15,2030-02-21,2030-05-11}'::date[])),
+             counted AS (SELECT d.on_day, x.* FROM d CROSS JOIN LATERAL catalog.count_plans(ARRAY(SELECT id FROM catalog.plan), d.on_day) x),
+             every AS (SELECT d.on_day, m.plan_id, m.club_id, p.currency::char(3), count(*),
+                 round(coalesce(sum(p.amount_minor) FILTER (WHERE m.state = 'active'), 0) / CASE l.billing_cadence WHEN 'yearly' THEN 12 ELSE 1 END * (l.billing_cadence <> 'once')::int)::bigint
+               FROM d CROSS JOIN LATERAL memberships.prices_on(NULL, d.on_day) p JOIN memberships.membership m ON m.id = p.membership_id AND m.state IN ('active', 'frozen')
+                 JOIN catalog.plan l ON l.id = m.plan_id GROUP BY d.on_day, m.plan_id, m.club_id, p.currency, l.billing_cadence)
+           SELECT (SELECT count(*) FROM counted), (SELECT string_agg(x::text, '; ') FROM (SELECT * FROM ((TABLE counted EXCEPT ALL TABLE every) UNION ALL (TABLE every EXCEPT ALL TABLE counted)) y LIMIT 5) x)";
+    let (counted, differ): (i64, Option<String>) = sqlx::query_as(sql).fetch_one(pool).await.unwrap();
+    assert!(counted > 0);
+    assert_eq!(differ, None);
 }
 
 async fn exported(w: &World, id: Uuid) -> String {
@@ -62,9 +73,9 @@ async fn exported(w: &World, id: Uuid) -> String {
     csv.records().map(Result::unwrap).find(|r| r[0] == id.to_string()).unwrap()[at].to_string()
 }
 
-async fn on_the_member_page(w: &World, n: usize) -> i64 {
+async fn on_the_member_page(w: &World, desk: &Client, n: usize) -> i64 {
     let person: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
-    w.get(&format!("/v1/people/{person}")).await["memberships"][0]["amount_minor"].as_i64().unwrap()
+    desk.get(&format!("/v1/people/{person}")).await.body["memberships"][0]["amount_minor"].as_i64().unwrap()
 }
 
 async fn on_the_plan_page(w: &World) -> Value {
@@ -81,7 +92,7 @@ async fn a_coming_price_counts_from_its_day_on_every_page_in_the_export_and_on_t
     written_ahead(&w.pool, ahead, NEXT, after_next).await;
 
     for (n, id) in [planned, ahead].into_iter().enumerate() {
-        assert_eq!(on_the_member_page(&w, n).await, NOW, "the member page");
+        assert_eq!(on_the_member_page(&w, &desk, n).await, NOW, "the member page");
         assert_eq!(exported(&w, id).await, "129.00", "the export");
         let held = desk.get(&format!("/v1/memberships/{id}")).await.body;
         assert_eq!((&held["price_minor"], &held["outlook"]["next_payment"]["amount_minor"]), (&json!(NOW), &json!(NOW)), "{held}");
@@ -118,7 +129,7 @@ async fn a_price_whose_day_has_come_is_said_everywhere(pool: PgPool) {
     w.billed().await;
     let today = harbor::billing::settings::today("America/New_York");
     costs_from(&desk, id, NEXT, today).await;
-    assert_eq!((on_the_member_page(&w, 0).await, exported(&w, id).await), (NEXT, "149.00".to_string()));
+    assert_eq!((on_the_member_page(&w, &desk, 0).await, exported(&w, id).await), (NEXT, "149.00".to_string()));
     assert_eq!(on_the_plan_page(&w).await, json!(NEXT));
     let held = desk.get(&format!("/v1/memberships/{id}")).await.body;
     let next: i64 = held["outlook"]["next_payment"]["parts"]

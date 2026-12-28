@@ -20,7 +20,6 @@ This folder says what Harbor is and how it is built. When code and spec disagree
 | [13. Connected systems](13-connected.md) | Working in Harbor while the current system stays the system of record |
 | [14. Connectors](14-connectors.md) | Picking the app a club uses today, what a connector reads and may never guess |
 | [15. Content](15-content.md) | How everything a club sells and says is written, approved, published and brought back |
-| [18. How members sign in](18-member-sign-in.md) | The ways a member proves who they are, and what their tokens are tied to |
 
 The import file format is a contract with its own page: [Import format, version 1](../import-format-v1.md). It is generated from the code.
 
