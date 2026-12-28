@@ -3,7 +3,7 @@
 .steps { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-bottom: 32px; font-size: 1rem; } .steps li { flex: none; padding-bottom: 6px; color: var(--mute); } .steps .done { color: var(--ink); } .steps [aria-current] { border-bottom: 2px solid var(--ink); color: var(--ink); font-weight: 600; }
 .busy { display: grid; gap: 12px; max-width: 560px; padding: 12px 0 44px; }
 .matched { margin-bottom: 28px; font-size: 1.0625rem; line-height: 1.625rem; }
-.match { grid-template-columns: minmax(0, 1fr) 320px; } .match > aside { position: sticky; top: 24px; align-self: start; max-height: calc(100dvh - 130px); overflow-y: auto; padding: 0 4px 24px; } .match .aside h3 { margin-bottom: 14px; } .match .field { gap: 6px; }
+.match { grid-template-columns: minmax(0, 1fr) 320px; } .match > aside { position: sticky; top: calc(var(--under) + 24px); align-self: start; max-height: calc(100dvh - var(--under) - 48px); overflow-y: auto; padding: 0 4px 24px; } .match .aside h3 { margin-bottom: 14px; } .match .field { gap: 6px; }
 .holds { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: center; gap: 24px; padding-bottom: 16px; }
 .matches li { display: grid; grid-template-columns: minmax(0, 1fr) 240px; align-items: center; gap: 24px; padding: 12px 0; border-top: 1px solid var(--line); } .matches strong { overflow-wrap: anywhere; } .matches small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .matches li:not(.on) select { color: var(--mute); }
 .missing { display: grid; gap: 16px; padding: 0 0 20px; } .missing + p, .holds + p { padding-bottom: 12px; } .missing label { color: var(--red); }

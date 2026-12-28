@@ -591,11 +591,11 @@ test("what a role can do is on one screen", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/settings/roles/role-finance");
-  await expect(page.getByRole("heading", { name: "Can do 7 of 32" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 7 of 31" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save role" })).toBeInViewport({ ratio: 1 });
   expect(await problems(page)).toEqual([]);
   await page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "Edit" }).check();
-  await expect(page.getByRole("heading", { name: "Can do 8 of 32" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 8 of 31" })).toBeVisible();
   await expect(page.getByText("Edit members")).toBeVisible();
   await page.goto("/settings/roles/compare?roles=role-manager,role-desk,role-finance,role-sales");
   await expect(page.getByRole("table").getByRole("columnheader")).toHaveCount(4);
@@ -608,12 +608,12 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await world(page, { role: "administrator" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/settings/keys/new");
-  await expect(page.getByRole("heading", { name: "Can do 1 of 25" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 1 of 24" })).toBeVisible();
   const members = page.getByRole("group", { name: "Members", exact: true });
   await expect(members.getByText("Sensitive. Edit members")).toBeVisible();
   await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
   await members.getByRole("checkbox", { name: "Edit" }).check();
-  await expect(page.getByRole("heading", { name: "Can do 2 of 25" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
   await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
   const clubs = page.getByRole("button", { name: "At these clubs" });
   await clubs.click();
