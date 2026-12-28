@@ -615,6 +615,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "listPoints",
             "listPayMethods",
             "sell",
+            "lookAtGiftCard",
             "askAboutSale",
             "returnSale",
             "takeDeskPayment",

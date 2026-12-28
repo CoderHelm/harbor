@@ -373,6 +373,7 @@ export const REFERENCE = [
     { slug: "desk-sales", name: "Desk sales", object: "Sale", about: "What is sold and paid at the desk.", routes: [
       ["sell", "Create a sale", "Sells what is in the cart. Only a person can do this."],
       ["askAboutSale", "Ask how a sale ended", "Says how a sale ended whose answer was lost, by its `Idempotency-Key`. Asking makes no sale and takes no money. When there was no sale, that key can make none later. Only the person who sent it can ask, never an API key."],
+      ["lookAtGiftCard", "Look at a gift card", "Returns what is left on a gift card, by its code, before it pays at the desk. Nothing is taken from it. Only a person can do this."],
       ["readSale", "Get a sale", "Returns a sale with its lines and payments."],
       ["listSales", "List sales", "Lists sales and returns at the desk, newest first. Payments toward a balance are listed for one person, or with `billing.read`."],
       ["pageSales", "List sales by page", "Returns one page of the sales and returns at the desks, with the filters and the order you ask for. With `billing.read` it has the payments toward a balance too."],
@@ -1107,7 +1108,7 @@ export const SAMPLES = {
   "SaleHead.net_minor": 500, "SaleHead.tax_minor": 40, "SaleHead.total_minor": 540, "SaleHead.number": 1284, "Sale.net_minor": 500, "Sale.tax_minor": 40, "Sale.total_minor": 540, "Sale.number": 1284,
   "SaleLine.name": "Tennis balls", "SaleLine.unit_minor": 500, "SaleLine.off_minor": 0, "SaleLine.list_minor": null, "SaleLine.tax_minor": 40, "SaleLine.returned": 0, "SalePayment.method": "cash", "SalePayment.name": "Cash", "SalePayment.amount_minor": 540, "SalePayment.left_minor": 540,
   "Drawer.point": "Front desk", "Drawer.banked": true, "Drawer.banked_on": "2030-01-16", "Drawer.banked_as": "Slip 1182", "Drawer.club": "Tidewater North", "Drawer.time_zone": "America/New_York", "Drawer.float_minor": 10000, "Drawer.taken_minor": 21060, "OpenDrawer.float_minor": 10000, "CountDrawer.counted_minor": 31060,
-  "PayMethod.code": "cash", "PayMethod.name": "Cash", "PayMethodChoice.methods": ["cash", "check", "on_account"],
+  "CardAtDesk.code": "K3MP W7RT AB2C 7QKX", "PayMethod.code": "cash", "PayMethod.name": "Cash", "PayMethodChoice.methods": ["cash", "check", "on_account"],
   "SaleLine.quantity": 1, "CartLine.quantity": 1, "ReturnLine.quantity": 1,
 
   // Coming in
@@ -1232,6 +1233,7 @@ export const AFTER = {
   readMethodLink: { words: CARD_WORDS },
   openMethodLink: { state: "ready", url: "https://pay.example.com/store-a-card", words: CARD_WORDS },
   backFromMethodLink: { state: "done", words: CARD_WORDS },
+  lookAtGiftCard: { ends_with: "7QKX", left_minor: 6000 },
   returnSale: { kind: "return", number: 1285 },
   takeDeskPayment: { kind: "payment", net_minor: 540, tax_minor: 0, lines: [] },
   countDrawer: { counted_minor: 31060, expected_minor: 31060, closed_at: "2030-01-15T22:00:00Z" },
