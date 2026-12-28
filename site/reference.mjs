@@ -260,6 +260,8 @@ export const REFERENCE = [
       ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
       ["readBillingByItself", "Get the monthly billing", "Returns whether Harbor bills a club by itself, on which day, and when it does so next."],
       ["decideBillingByItself", "Decide about the monthly billing", "Decides whether Harbor bills a club every month by itself, on which day and at which hour, and how far above last month a run stops. Only a person can do this."],
+      ["lookAtBillingDays", "Look at a billing day for many clubs", "Returns at which clubs a decision about the monthly billing changes something, when each is billed first, and which clubs are left out and why. Nothing is saved. Only a person can do this."],
+      ["decideBillingDays", "Decide about the monthly billing of many clubs", "Decides for many clubs at once whether Harbor bills them every month by itself, and on which day. All of them change or none. Only a person can do this."],
       ["pauseBillingByItself", "Pause the monthly billing", "Pauses the runs that start by themselves, or lets them go on. Only a person lets them go on."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
