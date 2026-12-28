@@ -408,6 +408,7 @@ async fn more_than_was_asked_for_is_listed_until_somebody_decides(pool: PgPool) 
     w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
     assert_eq!(still_twice(&w).await, None);
     assert!(tab(&w).await.is_empty(), "kept as credit, so nobody has to look at it");
+    assert_eq!(stand(&w).await, (1_500, 0), "it pays what is owed at once");
     w.done("POST", "/v1/invoices", towels).await;
     assert_eq!(stand(&w).await, (3_500, 0));
     w.sound().await;

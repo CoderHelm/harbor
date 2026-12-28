@@ -50,7 +50,7 @@ function wrongIn(name, text, used = new Set()) {
     let end = m.index + m[0].length;
     for (let depth = 1; depth && end < text.length; end++) depth += { "(": 1, ")": -1 }[text[end]] ?? 0;
     const call = text.slice(m.index, end);
-    if (/, \{\}, |"(POST|PUT|PATCH|DELETE)"/.test(call) && !/, key\)$/.test(call) && !call.includes("dry_run: true")) say(m.index, "is sent without a key. Send it with useKept from kept.ts.");
+    if (/, \{\}, |"(POST|PUT|PATCH|DELETE)"/.test(call) && !/, (key|\{ \.\.\.key, .*\})\)$/.test(call) && !call.includes("dry_run: true")) say(m.index, "is sent without a key. Send it with useKept from kept.ts.");
   }
   if (!["api.ts", "kept.ts"].includes(name)) for (const m of text.matchAll(/\bonce\(\)|\bconst key = useState|useState\(once\)|useRef\(once/g)) say(m.index, "makes a key of its own. Use useKept from kept.ts.");
   if (name !== "api.ts" && !FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");

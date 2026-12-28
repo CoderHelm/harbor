@@ -287,7 +287,7 @@ export const REFERENCE = [
       ["pretendToPay", "Finish a payment in the demo", "Finishes the page of the demo provider. It sends the same signed notice a real provider would."],
       ["makePayLink", "Create a payment link", "Creates a link with which a payer pays what is due. It replaces the link made before, and works for 30 days."],
       ["markPaymentLookedAt", "Mark a payment as reviewed", "Clears the mark on a payment that a person has looked at. Refused with `paid_twice` while money that came twice, or was never asked for, is still on the account. Only a person can do this."],
-      ["keepPaymentAsCredit", "Keep a double payment as credit", "Keeps what came twice, or was never asked for, as account credit, with a reason. It pays the next bills from then on. Only a person who signed in can do this."],
+      ["keepPaymentAsCredit", "Keep a double payment as credit", "Keeps what came twice, or was never asked for, as account credit, with a reason. It pays what is owed first, and then the next bills. Only a person who signed in can do this."],
     ] },
     { slug: "failed-payments", name: "Failed payments", object: "Failure", about: "Payments that did not work or came back, and what a person decides about them.", routes: [
       ["listPaymentFailures", "List failed payments", "Lists the latest 500 payments that did not work or came back, and what follows from each, the soonest deadline first."],
@@ -309,7 +309,7 @@ export const REFERENCE = [
     ] },
     { slug: "gift-cards", name: "Gift cards", object: "GiftCard", about: "Cards with an amount on them that pay for things at a club.", routes: [
       ["sellGiftCard", "Create a gift card", "Sells or gives a gift card. Its code is shown once. Only a person can give one as a present, bill one to an account that Harbor charges by itself, or sell one to an account with credit."],
-      ["useGiftCard", "Pay with a gift card", "Pays with a gift card."],
+      ["useGiftCard", "Pay with a gift card", "Pays what somebody owes with a gift card. The rest stays on the card. Only a person can."],
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
@@ -658,8 +658,9 @@ export const REFERENCE = [
     { slug: "exports", name: "Exports", object: "Export", about: "A copy of everything Harbor holds, as plain files.", routes: [
       ["startExport", "Create an export", "Writes everything out as a zip in the import format."],
       ["readExport", "Get an export", "Returns one export."],
-      ["downloadExport", "Download an export", "Returns the zip itself."],
-      ["exportPerson", "Export one person", "Writes out everything Harbor holds about one person, with their documents and files."],
+      ["downloadExport", "Download an export", "Returns the zip itself. A person needs a sign in from the last ten minutes, and every download is in the activity list."],
+      ["linkExport", "Get a link to an export", "Returns an address that a browser can download the zip from for one minute."],
+      ["exportPerson", "Export one person", "Writes out everything Harbor holds about one person, with their documents and files. Only for a person who signed in within the last ten minutes, never for a key."],
     ] },
     { slug: "feeds", name: "Feeds", object: "Feed", about: "Another system that Harbor follows while both run.", routes: [
       ["listFeeds", "List feeds", "Lists the systems Harbor follows, how old their data is, and what waits."],
@@ -802,6 +803,23 @@ export const REFERENCE = [
       ["readSignInSettings", "Get sign-in settings", "Returns the rules of signing in."],
       ["saveSignInSettings", "Update sign-in settings", "Changes the rules of signing in."],
     ] },
+    { slug: "views", name: "Saved views", object: "ListView", about: "A list with its filters, its search and its order under a name. A program with a key has none.", routes: [
+      ["listViews", "List views", "Lists your views of one list, and the shared ones."],
+      ["addView", "Save a view", "Saves what a list is asked for under a name. To share it you need `settings.manage` at every club."],
+      ["changeView", "Update a view", "Changes the name of a view, what it asks for, or whether it is shared."],
+      ["removeView", "Delete a view", "Deletes a view. The list stays as it is."],
+    ] },
+    { slug: "list-exports", name: "List exports", object: "ListExportStart", about: "A list written to a CSV file, with the filters and the order you ask for. Only a person who signed in can start one.", routes: [
+      ["exportList", "Export a list", "Starts to write a list to a file. With `dry_run` it only says how many rows there are, and which clubs are left out. A list of people needs a sign in within the last ten minutes."],
+      ["listBulkActions", "List what you may do to many rows", "Lists what you may do to many rows of a list at once. `export` is writing them to a file."],
+    ] },
+    { slug: "jobs", name: "Running work", object: "LongJob", about: "Work that goes on after the answer, such as an export. You see only what you asked for yourself.", routes: [
+      ["listJobs", "List running work", "Lists what is not done yet, and what was done in the last day."],
+      ["readJob", "Get a job", "Returns how far a job is, and its file when it is done."],
+      ["readJobFile", "Download the file of a job", "Returns the CSV file, for a day after it was written. For a file about people you need to have signed in within the last ten minutes."],
+      ["linkJobFile", "Get a link to the file of a job", "Returns an address that a browser can download the file from for one minute. The same sign in is needed as for the file."],
+      ["removeJob", "Delete a job", "Takes a job that is done off the list, and deletes its file."],
+    ] },
     { slug: "session", name: "Session", object: "Session", about: "The session of a person in a browser. A program uses a key instead.", routes: [
       ["readSession", "Get the session", "Returns who is signed in, and what they may do."],
       ["readProfile", "Get your account", "Returns your own account: what you may do, how you sign in, and where you are signed in."],
@@ -864,6 +882,8 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
  * The same club, people and amounts everywhere: Tidewater, June Harrow and 129.00 dollars.
  */
 export const SAMPLES = {
+  // A list of nothing but words
+  ".": "export", ".list": "people",
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
   "SetupStep.code": "administrator", "SetupStep.state": "waiting", "SetupStep.found": "Lena Marsh has not signed in yet.", "SetupStep.mend": "Send the invitation again, or invite somebody else.", "SetupStep.who": "An administrator", "SetupStep.takes": null, "SetupStep.otherwise": "Look in the spam folder together, then send it again under Users.", "SetupStep.part": null, "SetupStep.later": null, "Setup.next": "administrator",
@@ -913,6 +933,10 @@ export const SAMPLES = {
 
   // Long lists and names to choose from
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
+  "ListView.list": "people", "NewListView.list": "people", "ListView.name": "Frozen members", "NewListView.name": "Frozen members", "ListViewChange.name": "Frozen members", "ListView.query": "where=status%3Aany%3Afrozen&sort=name", "NewListView.query": "where=status:any:frozen&sort=name", "ListViewChange.query": "where=status:any:frozen&sort=name", left_out: "club_id",
+  "ListExportAsk.list": "people", "ListExportAsk.scope": "club:0190a000-0000-7000-8000-000000000001", "ListExportAsk.search": null, "ListExportAsk.where": "status:any:frozen", "ListExportAsk.sort": "name", "ListExportAsk.columns": "name", "ListExportAsk.format": "csv", "ListExportAsk.dry_run": false, clubs_left_out: 0, columns_left_out: "Owes",
+  "FileLink.url": "/v1/jobs/0190a000-0000-7000-8000-000000000001/file",
+  "LongJob.name": "Members", "LongJob.kind": "export", "LongJob.state": "done", "LongJob.done": 1256, "LongJob.total": 1256, "LongJob.problem": null, "LongJob.file": "/v1/jobs/0190a000-0000-7000-8000-000000000001/file", "LongJob.fetched": false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
   "UnpaidRow.kind": "person", "Attention.code": "no_payment_method", "Attention.list": "people", "Attention.filters": ["needs:any:way_to_pay"], "Attention.filter": "needs:any:way_to_pay",
@@ -1109,7 +1133,7 @@ export const AFTER = {
   addGame: { kind: "game", name: "Harbour League", staff: [] },
   setScore: { kind: "game", name: "Harbour League", staff: [], home_score: 3, away_score: 1 },
   changeBillingRun: { state: "running" },
-  useGiftCard: { credit_minor: 5000 },
+  useGiftCard: { owes_minor: 0, credit_minor: 0, still_owed_minor: 0, used_minor: 12900, left_minor: 2100 },
   settlePayoutLine: { unmatched_minor: 0 },
   publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
   checkImport: { state: "checking", rows_done: 2410 },

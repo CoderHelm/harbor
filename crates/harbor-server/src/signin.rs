@@ -1011,6 +1011,8 @@ pub struct Session {
     pub setup: Option<setup::SetupLeft>,
     /// Whether this person teaches, so that they have a day of their own.
     pub coach: bool,
+    /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
+    pub has: Vec<String>,
 }
 
 /// Who is signed in, and what they may do.
@@ -1024,6 +1026,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
         _ => vec![],
     };
     let team = app.team.as_ref().map(|t| t.name.clone());
+    let has = ["bulk", "views"].map(String::from).to_vec();
     match caller {
         Caller::Key { id, name, .. } => Ok(Json(Session {
             id,
@@ -1041,6 +1044,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             team,
             setup: None,
             coach: false,
+            has,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
@@ -1078,6 +1082,7 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 team,
                 setup,
                 coach,
+                has,
             }))
         }
     }
