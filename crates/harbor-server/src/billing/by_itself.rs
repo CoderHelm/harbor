@@ -95,11 +95,9 @@ async fn zone(db: &mut PgConnection, club: Uuid) -> Result<Zone> {
 /// The months of each club, from the one it is there now, that a run has begun to bill, whoever started it.
 async fn begun(db: &mut PgConnection, clubs: &[Uuid]) -> Result<HashMap<Uuid, Vec<NaiveDate>>> {
     let rows: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
-        "SELECT club_id, period_start FROM billing.run WHERE club_id = ANY($1) AND kind = 'bill' AND rest_of IS NULL AND started_at IS NOT NULL AND state IN ('running', 'paused', 'done') AND period_start >= $2",
+        "SELECT club_id, period_start FROM billing.run WHERE club_id = ANY($1) AND kind = 'bill' AND rest_of IS NULL AND started_at IS NOT NULL AND state IN ('running', 'paused', 'done') AND period_start >= date_trunc('month', platform.today(club_id))::date",
     )
     .bind(clubs)
-    // Somewhere it is still the last day of the month before.
-    .bind(month_of((Utc::now() - Duration::days(1)).date_naive()).0)
     .fetch_all(db)
     .await?;
     let mut begun = HashMap::<Uuid, Vec<NaiveDate>>::new();

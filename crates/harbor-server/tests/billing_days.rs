@@ -79,7 +79,11 @@ async fn two_hundred_and_fifty_clubs_are_decided_about_at_once(pool: PgPool) {
     saves(&ada, &json!({ "clubs": [paused], "bills": true, "day": 9, "hour": 4 })).await;
     sql("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')", there).await;
     // A rehearsal of the move, in which the system before goes on charging.
-    sql("INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day, state) VALUES (gen_random_uuid(), 'Tidewater', $1, 'small', current_date, 1, 'switched')", tried).await;
+    sql(
+        "INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) VALUES (gen_random_uuid(), 'Tidewater', $1, 'small', current_date, 1)",
+        tried,
+    )
+    .await;
     sqlx::query("INSERT INTO platform.move_turn (id, move_id, what, name, rehearsal, state, snapshot_key, started_by, switched_at) SELECT gen_random_uuid(), id, 'club', name, true, 'switched', 'x', '{}', now() FROM platform.move")
         .execute(&pool)
         .await
