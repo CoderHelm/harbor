@@ -1939,6 +1939,9 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
     }
     stops::here().await;
     let mut outcome = act_on(&mut tx, account, &notice.about).await?;
+    if let About::Payouts(_) = notice.about {
+        payout_parts::report_read(&mut tx, account, &notice.id).await?;
+    }
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
     }
@@ -2290,10 +2293,7 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
         About::NewDetails { payment_ref, payer, code } => return new_details(tx, &same, payment_ref.as_deref(), payer.as_deref(), code).await,
         // Its rows were taken one by one.
         About::Disputes(_) => return Ok("taken"),
-        About::Payouts(payouts) => {
-            matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?;
-            payout_parts::report_read(tx, account, &notice.id).await?;
-        }
+        About::Payouts(payouts) => matching::arrived(tx, account, payouts, payouts.iter().map(|p| p.arrived_on).max()).await?,
         About::PayoutReady | About::Other => return Ok("not_needed"),
         About::Unknown => return Ok("unknown"),
     }
