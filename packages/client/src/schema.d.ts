@@ -1154,6 +1154,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/said-paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memberships whose files say that days are paid which Harbor has not billed, or has billed itself. Their payers are not charged by
+         *     themselves until somebody answers with `answerDaysSaidPaid`.
+         */
+        get: operations["listDaysSaidPaid"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/setups/{id}": {
         parameters: {
             query?: never;
@@ -1745,6 +1765,28 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["pauseBillingByItself"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/clubs/{id}/billing/said-paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say whether days that files call paid are paid. When they are, Harbor never bills them. When they are not, Harbor bills them, and
+         *     whoever waited in a billing run is billed at once. Nothing is given back by itself: what was paid to both has to be given back once.
+         *     Only a person who signed in within the last ten minutes can do this.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["answerDaysSaidPaid"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10025,6 +10067,14 @@ export interface components {
             type: string;
             value: Record<string, never>;
         };
+        AnswerSaidPaid: {
+            /** @description True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them. */
+            harbor_is_right: boolean;
+            /** @description Which ones, by their `id`, up to 500. One answer holds for all of them. */
+            ids: string[];
+            /** @description How you know. It is kept in Activity with your name. */
+            reason: string;
+        };
         /** @description Where Harbor and the last complete import do not agree. */
         Apart: {
             compared_with?: components["schemas"]["ComparedImport"] | null;
@@ -11303,7 +11353,7 @@ export interface components {
             currency: string;
             /**
              * Format: int64
-             * @description Payments that wait until a person decides what follows.
+             * @description Payments that wait until a person decides what follows, and days that files of another system call paid.
              */
             decide: number;
             /** Format: uuid */
@@ -12447,6 +12497,47 @@ export interface components {
              * @description Staff who signed in at least once.
              */
             staff: number;
+        };
+        /** @description Days of a membership that files call paid, while Harbor has not billed them or has billed them too. */
+        DaysSaidPaid: {
+            /** Format: uuid */
+            account_id: string;
+            /** @description Harbor billed some of these days too, so they may be paid twice: `open` while its bill is not paid, and `closed` after that. */
+            billed_too?: string | null;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The import that said it last.
+             */
+            import_id?: string | null;
+            /** Format: uuid */
+            membership_id: string;
+            /** @description Harbor has not billed these days, and bills nobody for them until somebody answers. */
+            not_billed: boolean;
+            /**
+             * Format: date
+             * @description The last billed day in the files.
+             */
+            paid_to: string;
+            /** @description Whoever pays for the membership. */
+            payer?: string | null;
+            /** @description Whom it covers. */
+            person?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            plan: string;
+            /**
+             * Format: date
+             * @description The last day that is billed or decided in Harbor. Empty when none is.
+             */
+            settled_to?: string | null;
+            /** @description The system the files come from. */
+            source: string;
+            /** Format: date-time */
+            told_at: string;
         };
         Debt: {
             /** Format: uuid */
@@ -17802,7 +17893,7 @@ export interface components {
             person_id?: string | null;
             /**
              * @description `other_system` when the current system still charges them, `credit_waits` when credit of theirs did not come in and
-             *     nobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet.
+             *     nobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet, or its files say that days are paid.
              */
             reason: string;
         };
@@ -20800,6 +20891,11 @@ export interface components {
             previous_minor: number;
             /** @description Prices that are far above what they were or what the plan costs. */
             raised: components["schemas"]["RaisedPrice"][];
+            /**
+             * Format: date
+             * @description The day up to which files of another system say that this payer has paid, while they wait for that. `answerDaysSaidPaid` answers it.
+             */
+            said_paid_to?: string | null;
             state: string;
             /** Format: int64 */
             tax_minor: number;
@@ -20937,6 +21033,21 @@ export interface components {
             worked_out_by?: string | null;
             /** Format: uuid */
             worked_out_by_id?: string | null;
+        };
+        SaidPaid: {
+            /**
+             * Format: int64
+             * @description How many there are. The oldest 500 are shown.
+             */
+            count: number;
+            days: components["schemas"]["DaysSaidPaid"][];
+        };
+        SaidPaidAnswered: {
+            /**
+             * Format: int64
+             * @description For how many of them.
+             */
+            answered: number;
         };
         Sale: components["schemas"]["SaleHead"] & {
             lines: components["schemas"]["SaleLine"][];
@@ -23212,7 +23323,7 @@ export interface components {
             debts_minor: number;
             /**
              * Format: int64
-             * @description Payments that wait until a person decides what follows.
+             * @description Payments that wait until a person decides what follows, and days that files of another system call paid.
              */
             decide: number;
             /**
@@ -27375,6 +27486,50 @@ export interface operations {
             };
         };
     };
+    listDaysSaidPaid: {
+        parameters: {
+            query?: {
+                club_id?: string;
+                /** @description Only what this import said. */
+                import_id?: string;
+                /** @description Only what this payer has to do with, also as somebody who pays a part. */
+                account_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaidPaid"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readSetup: {
         parameters: {
             query?: never;
@@ -29690,6 +29845,78 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answerDaysSaidPaid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The club */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnswerSaidPaid"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaidPaidAnswered"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

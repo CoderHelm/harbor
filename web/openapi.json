@@ -5932,6 +5932,86 @@
         ]
       }
     },
+    "/v1/billing/said-paid": {
+      "get": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Memberships whose files say that days are paid which Harbor has not billed, or has billed itself. Their payers are not charged by\nthemselves until somebody answers with `answerDaysSaidPaid`.",
+        "operationId": "listDaysSaidPaid",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "import_id",
+            "in": "query",
+            "description": "Only what this import said.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "query",
+            "description": "Only what this payer has to do with, also as somebody who pays a part.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaidPaid"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/setups/{id}": {
       "get": {
         "tags": [
@@ -9471,6 +9551,108 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/clubs/{id}/billing/said-paid": {
+      "post": {
+        "tags": [
+          "Moving payments"
+        ],
+        "summary": "Say whether days that files call paid are paid. When they are, Harbor never bills them. When they are not, Harbor bills them, and\nwhoever waited in a billing run is billed at once. Nothing is given back by itself: what was paid to both has to be given back once.\nOnly a person who signed in within the last ten minutes can do this.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "answerDaysSaidPaid",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The club",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerSaidPaid"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaidPaidAnswered"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -54179,6 +54361,32 @@
           }
         }
       },
+      "AnswerSaidPaid": {
+        "type": "object",
+        "required": [
+          "ids",
+          "harbor_is_right",
+          "reason"
+        ],
+        "properties": {
+          "harbor_is_right": {
+            "type": "boolean",
+            "description": "True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Which ones, by their `id`, up to 500. One answer holds for all of them."
+          },
+          "reason": {
+            "type": "string",
+            "description": "How you know. It is kept in Activity with your name."
+          }
+        }
+      },
       "Apart": {
         "type": "object",
         "description": "Where Harbor and the last complete import do not agree.",
@@ -57807,7 +58015,7 @@
           "decide": {
             "type": "integer",
             "format": "int64",
-            "description": "Payments that wait until a person decides what follows."
+            "description": "Payments that wait until a person decides what follows, and days that files of another system call paid."
           },
           "id": {
             "type": "string",
@@ -61195,6 +61403,103 @@
             "type": "integer",
             "format": "int64",
             "description": "Staff who signed in at least once."
+          }
+        }
+      },
+      "DaysSaidPaid": {
+        "type": "object",
+        "description": "Days of a membership that files call paid, while Harbor has not billed them or has billed them too.",
+        "required": [
+          "id",
+          "membership_id",
+          "club_id",
+          "account_id",
+          "plan",
+          "source",
+          "paid_to",
+          "not_billed",
+          "told_at"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "billed_too": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harbor billed some of these days too, so they may be paid twice: `open` while its bill is not paid, and `closed` after that."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "import_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The import that said it last."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "not_billed": {
+            "type": "boolean",
+            "description": "Harbor has not billed these days, and bills nobody for them until somebody answers."
+          },
+          "paid_to": {
+            "type": "string",
+            "format": "date",
+            "description": "The last billed day in the files."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever pays for the membership."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whom it covers."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "settled_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day that is billed or decided in Harbor. Empty when none is."
+          },
+          "source": {
+            "type": "string",
+            "description": "The system the files come from."
+          },
+          "told_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -76496,7 +76801,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`other_system` when the current system still charges them, `credit_waits` when credit of theirs did not come in and\nnobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet."
+            "description": "`other_system` when the current system still charges them, `credit_waits` when credit of theirs did not come in and\nnobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet, or its files say that days are paid."
           }
         }
       },
@@ -84882,6 +85187,14 @@
             },
             "description": "Prices that are far above what they were or what the plan costs."
           },
+          "said_paid_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day up to which files of another system say that this payer has paid, while they wait for that. `answerDaysSaidPaid` answers it."
+          },
           "state": {
             "type": "string"
           },
@@ -85194,6 +85507,39 @@
               "null"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "SaidPaid": {
+        "type": "object",
+        "required": [
+          "count",
+          "days"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are. The oldest 500 are shown."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DaysSaidPaid"
+            }
+          }
+        }
+      },
+      "SaidPaidAnswered": {
+        "type": "object",
+        "required": [
+          "answered"
+        ],
+        "properties": {
+          "answered": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For how many of them."
           }
         }
       },
@@ -91956,7 +92302,7 @@
           "decide": {
             "type": "integer",
             "format": "int64",
-            "description": "Payments that wait until a person decides what follows."
+            "description": "Payments that wait until a person decides what follows, and days that files of another system call paid."
           },
           "look": {
             "type": "integer",
