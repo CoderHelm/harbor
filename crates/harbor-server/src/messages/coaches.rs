@@ -1,6 +1,7 @@
 //! What coaches are told when classes go from one to another. Classes settled at once are one message to each of them.
 //! It never says why somebody cannot teach.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
@@ -123,8 +124,8 @@ pub async fn tell(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<us
     .await?;
     let mut clubs: HashMap<Uuid, Club> = HashMap::new();
     for c in &classes {
-        if !clubs.contains_key(&c.club_id) {
-            clubs.insert(c.club_id, Club::read(tx, c.club_id).await?);
+        if let Entry::Vacant(new) = clubs.entry(c.club_id) {
+            new.insert(Club::read(tx, c.club_id).await?);
         }
     }
     let known: Vec<Uuid> = readers.keys().copied().chain(readers.values().flatten().filter_map(|s| s.by)).collect();
