@@ -141,6 +141,15 @@ async fn a_copy_looks_like_half_a_year_of_work(pool: PgPool) {
         assert_eq!(c.memberships, named, "{club} {month}");
     }
     assert_eq!(count(&copy, "SELECT count(*) FROM billing.run r JOIN platform.club c ON c.id = r.club_id WHERE r.state = 'done' AND (r.started_at AT TIME ZONE c.time_zone)::date <> r.period_start").await, 0, "a month is billed on its first day");
+    // A person starts the first month, and from the second one on nobody has to. The next one has its hour on the club's own clock.
+    let itself = "SELECT count(*) FROM billing.run WHERE by_itself AND started_by ->> 'kind' = 'harbor' AND state = 'done'";
+    assert_eq!(count(&copy, itself).await, 15, "three clubs, all months but the first");
+    let next = "SELECT count(*) FROM billing.by_itself b JOIN platform.club c ON c.id = b.club_id JOIN billing.run r ON r.club_id = b.club_id AND r.period_start = b.month AND r.state = 'ready' AND r.by_itself
+      WHERE b.bills AND b.decided_at < now() - interval '4 months' AND r.due_at AT TIME ZONE c.time_zone = r.period_start + time '06:00'";
+    assert_eq!(count(&copy, next).await, 3, "the next month is worked out at each of them");
+    let unbilled = "SELECT count(*) FROM billing.by_itself_time t JOIN billing.by_itself b USING (club_id) CROSS JOIN LATERAL generate_series(t.from_month::timestamp, b.month - interval '1 month', interval '1 month') m
+      WHERE NOT EXISTS (SELECT 1 FROM billing.run r WHERE r.club_id = t.club_id AND r.period_start = m::date AND r.state = 'done')";
+    assert_eq!(count(&copy, unbilled).await, 0, "no month is late");
     let late = "SELECT count(*) FROM billing.invoice i JOIN billing.run r ON r.id = i.run_id WHERE i.issued_on <> r.period_start";
     assert_eq!(count(&copy, late).await, 0, "so is every bill of it");
 

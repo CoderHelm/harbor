@@ -3,7 +3,7 @@ import { own } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
-type Run = { id: string; club_id: string; state: string };
+type Run = { id: string; club_id: string; club: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; account_id: string; due_minor: number; in_flight: boolean };
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
@@ -360,6 +360,89 @@ test("a payer who comes back while the bank is asked sees that it is on its way"
   await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible({ timeout: 15_000 });
 });
 
+test("the next month is billed by itself, and nobody has to press anything", async ({ page }) => {
+  await chooseClub(page);
+  await page.goto("/billing");
+  const next = page.getByRole("region", { name: "Next run" });
+  await expect(next.getByRole("heading", { name: /^Next run: / })).toBeVisible();
+  await expect(next.getByText("Automatic. The amounts are worked out again at that hour.")).toBeVisible();
+  for (const says of ["Payers", "Total", "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
+  await expect(next.getByText("Not yet known")).toHaveCount(0);
+  const table = page.getByRole("table", { name: "Runs" });
+  await expect(table.getByRole("cell", { name: /^Starts [A-Z][a-z]+ \d+, 6:00.AM ?Automatic$/ })).toBeVisible();
+  await expect(table.getByText("Ready to look at")).toHaveCount(0);
+  await sound(page, "billing by itself");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await next.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitem", { name: "Compare with another system" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await next.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
+  await page.getByRole("button", { name: "Go on" }).click();
+  await expect(next).toBeVisible();
+  await expect(next.getByRole("button")).toHaveText(["Pause", "More"]);
+  await expect(next.getByRole("link", { name: "Run now" })).toHaveCount(0);
+
+  // The page of the run says it as well, and has no button to start it.
+  await next.getByRole("link").first().click();
+  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
+  for (const name of ["Run now", "Start billing", "Switch it on"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await sound(page, "a run that is billed by itself");
+  await page.goBack();
+
+  await next.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Run now" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: /^Bill / })).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.goto("/billing-setup");
+  await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges the cards and bank accounts on file\.$/)).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
+  await dialog.getByLabel("Day of the month").fill("31");
+  await expect(dialog.getByText("From 1 to 28.")).toBeVisible();
+  await dialog.getByLabel("Day of the month").fill("5");
+  await expect(dialog.getByText(/^On the 5th at 6:00/)).toBeVisible();
+  await page.screenshot({ path: "shots/billing-by-itself-choice.png" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("a run says what it waits for when Harbor does not start it by itself", async ({ page }) => {
+  await chooseClub(page);
+  const run = (await runs(page)).find((r) => r.state === "ready" && r.club === "Tidewater Harbour")!;
+  let change: Record<string, unknown> = {};
+  await page.route("**/billing/by-itself", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), ...change } });
+  });
+  await page.route(`**/v1/billing/runs/${run.id}`, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), by_itself: false, due_at: null } });
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  change = { bills: null, decided_by: null };
+  await page.goto(`/billing/${run.id}`);
+  await expect(button("Switch it on")).toBeVisible();
+  await expect(button("Start billing")).toHaveCount(0);
+  await button("More").click();
+  await expect(page.getByRole("menuitem", { name: "Start billing" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  change = { bills: false };
+  await page.reload();
+  await expect(button("Start billing")).toBeVisible();
+  await expect(button("Switch it on")).toBeVisible();
+  change = { paused_at: "2030-01-02T10:00:00Z", paused_by: "Petra Holm", paused_why: null };
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
+  await expect(button("Go on")).toBeVisible();
+  await expect(button("Start billing")).toHaveCount(0);
+  await expect(page.getByText(/Billed automatically/)).toHaveCount(0);
+  change = { not_yet: "first_run" };
+  await page.reload();
+  await expect(button("Start billing")).toBeVisible();
+});
+
 test("whoever may only look sees who can do the rest", async ({ page }) => {
   await chooseClub(page);
   await page.route("**/v1/session", async (route) => {
@@ -369,8 +452,8 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
   const tries: [string, string, string[]][] = [
-    ["/billing", "Take payments, send bills and refund up to the club's limit", ["Compare with another system"]],
-    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Approve", "More"]],
+    ["/billing", "Take payments, send bills and refund up to the club's limit", ["More", "Pause", "Run now"]],
+    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Run now", "Approve", "More"]],
     [`/members/${debt.person_id}/payments`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "Remove", "Use first"]],
     [`/invoices/${invoices[0]!.id}`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "More"]],
     ["/matching", "Take payments, send bills and refund up to the club's limit", ["Record a deposit"]],

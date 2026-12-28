@@ -27,7 +27,11 @@ function account({ stack, statuses = [], changes = [], answers = [], cause = "ba
       if (name === "get-template-summary") return { Parameters: [{ ParameterKey: "AdminEmail" }] };
       if (name === "describe-stack-events") return { StackEvents: [{ LogicalResourceId: "Api", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "cancelled" }, { LogicalResourceId: "Migration", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: cause }] };
       if (name === "describe-events") return { OperationEvents: [{ LogicalResourceId: "Files", ValidationStatusReason: "the bucket already exists" }] };
-      if (name === "describe-stack-resources") return { StackResources: [{ LogicalResourceId: "DeployRole", PhysicalResourceId: "the-role" }, { LogicalResourceId: "Boundary", PhysicalResourceId: "arn:the-limit" }] };
+      if (name === "describe-stack-resources") {
+        const PhysicalResourceId = { DeployRole: "the-role", Boundary: "arn:the-limit" }[args[args.indexOf("--logical-resource-id") + 1]];
+        if (!PhysicalResourceId) throw new Error("Resource Database does not exist for stack harbor-club");
+        return { StackResources: [{ PhysicalResourceId }] };
+      }
       if (name === "describe-db-cluster-snapshots") return { DBClusterSnapshots: [{ DBClusterSnapshotIdentifier: "older", SnapshotCreateTime: "2030-01-01" }, { DBClusterSnapshotIdentifier: "newest", SnapshotCreateTime: "2030-02-01" }] };
       if (name === "describe-alarms") return { MetricAlarms: [] };
       return {};

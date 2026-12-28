@@ -105,17 +105,78 @@ Harbor corrects only days it has billed itself. When a club goes back to its old
 
 ## The billing run
 
+Each club chooses whether Harbor bills it by itself. Where it does, nobody starts a run in an ordinary month.
+
+### By itself
+
+A club has a billing day, from the 1st to the 28th, and an hour, both on its own clock. To begin with that is the 1st at 6:00 AM, and the run bills the month it lies in.
+
+1. **Three days before**, Harbor works the month out, so that anybody can look at it. Nobody is billed. Where the club sends messages about upcoming payments, members get them now, with the amount and the billing day. Whoever waits for a person's answer gets none. If the billing day is moved forward after that, the run still waits for the day they were told.
+2. **At the hour**, it works the month out once more, checks the sum, and bills and charges.
+3. **Afterwards**, whoever was set aside stays under **Needs attention**. Harbor looks at them once a day and bills those with nothing in the way any more in a small run of its own, `rest_of`. After three tries for the same reason it waits until something about the payer, their memberships or the club has changed.
+
+**Who decides.** `PUT /v1/clubs/{id}/billing/by-itself` takes a person with `settings.manage` and `billing.write` who signed in within the last ten minutes. Until somebody has decided, nothing starts, and the billing pages say so. It can also be decided when somebody confirms that the old system has stopped, and there **on** is the proposed choice. The decision is in Activity. Each run that starts this way has Harbor as `started_by` and names who decided it as `decided_by`. A key can pause (`POST` to the same path with `pause`), and can neither switch it on nor let it go on.
+
+**Once for each month.** The database allows a club one started run by itself for a month, and one open run at a time. Two servers at the same second, a restart and a person who presses **Run now** at that moment all lead to one run. When Harbor was down over the hour, the run starts as soon as it is back. When a whole month went by, the run of the next one takes it in, because a run looks one month back. An hour that the clocks leave out is the next one there is, and an hour that comes twice counts once. While Harbor and its database do not agree on the clock of a club, nothing starts there, and the month is billed as soon as they do.
+
+**When it stops.** Trouble with one payer never stops the others. Before it starts, the whole run waits, with the reason on its page, when the sum itself cannot be trusted. Nobody is charged then:
+
+- For some payer the difference to last month is not the sum of its reasons.
+- It is further above last month than the club's limit, 25 percent to begin with, and by more than ten usual bills. Yearly payments do not count towards it. In the first three months new memberships do not count either.
+- Somebody pays by card or bank account, and no payment provider is switched on.
+- The payment provider does not accept the club's key. The run starts within the hour after a person says that it works again.
+- Another system charged these members, and nobody has confirmed that it stopped.
+- The month could not be worked out. Harbor tries again every hour.
+
+A run that stopped is looked at again every hour, and starts once the reason is gone. A person can start it as it is.
+
+**An amount that is far too high** sets its payer aside, and the others are billed. It is a price of more than five times what the plan cost before, a price of more than five times what this member was last billed at, or a bill of more than ten times the usual one that has more than doubled. What the plan cost before is what the member in the middle was last billed at. With fewer than four it is the lower of what they were billed at and the list price. A price they were billed at before is not asked about, and neither is somebody who comes from a low price to the one the others pay.
+
+A new price of a plan is one question for everybody who pays it: "Gold went from $49.00 to $490.00 at 38 members. Is that right?" It names the first day and who typed the price. An extra has no list price, so the same name paid as often counts as the same extra: its price is held against what others and this member were last billed for it. One that nobody was billed for yet is held against what the others with it pay and against the price of the member's plan: more than five months of it when the extra is paid monthly or once, more than twelve when it is paid yearly. For a member whose plan costs nothing it is always asked about. It is asked about in the same way, once for everybody who pays it.
+
+Harbor asks about these amounts and no others. A price that is wrong by less, or a new extra under a new name that costs less than the limits, is billed. The same questions cover what else can reach a bill:
+
+- **Days that were billed already.** When they cost more now, their new price is held against the same limits. All that is billed later for one membership is asked about when it comes to more than five months of its price, or more than a year of a yearly one.
+- **Late cancels and no shows.** A fee of more than five times the usual one is asked about once for everybody who gets it, and the very first ones when they are more than a month of the plan in the middle. After a no, a person lets the fee go.
+- **Leaving early and freezes.** They are held when they are typed. Leaving early costs at most what is left of the commitment, and a month of a freeze at most a month of the membership. A person with `memberships.except` can go above it with a reason. An API key cannot. One that is above it all the same, such as one from before this limit, is asked about once for each amount, and so is any fee for a freeze on a plan that costs nothing. After a no it is undone, as long as it is on no bill, and entered again for the same days. For days that have passed this takes a person with `memberships.except` and a reason, goes back to the first of last month at most, and is refused when a bill of the membership was made after that day. A fee typed against the terms is an answer for that membership, so the run does not ask about it.
+- **Tax.** The whole run stops when tax adds over 5 percent more to the bills than last month, or over 30 percent where there is no last month.
+
+A part that a company or somebody else pays is always a part of a price, and the database refuses parts that come to more.
+
+A price of one member is asked about at that member, with the amount and what it was last month. The questions come when the run is worked out three days before, on the billing page and in the run.
+
+A person with `billing.write` who signed in within the last ten minutes answers, and the answer stands in **Activity**.
+
+- **Yes:** the same run goes on and bills them. The answer holds for that price from then on, and a new price is asked about again.
+- **No:** nobody is billed at that price. They stay listed until the price is corrected, one member at a time, and Harbor bills them the next day. The question leads to the list of them. A price or an extra that is on no bill yet can be undone on the page of the member, also after its first day and in a month that was billed before it was typed. When it is only changed from a later day on, the days before are asked about at the member.
+
+A key cannot answer. A yes to a price is no yes to the total of the month, which has its own limit.
+
+**Far below last month** does not stop a run, because whoever is in it is billed rightly. The run and the billing page say by how much and for which reasons.
+
+**Who hears of it.** Harbor sends an alarm to the address given at the install, once for each run: `billing_stopped` when one stopped or paused, `billing_waits` when one waits for approval or left payers out after several tries, and `billing_below` when one came to far less. [Alarms](../alarms.md#trouble-that-harbor-found) says what to do. The run also stands under **Needs attention**, and an event goes to your other software. When all went well, nobody hears anything.
+
+**What it leaves to a person.** Harbor never lets a paused run go on. A club that another system bills is never billed. The first run after a move is started by a person and begins with a small group. A month in which nobody has anything to pay, such as one the system before has billed in full, ends by itself without a question or an alarm, and the next run is still the first one. When another run stands paused at the hour, or the first run is still to be made, an alarm says so once a month.
+
+**A month without a run.** Harbor keeps from which month to which it bills a club by itself, also after somebody switched it off. When the day of a month passes and no run begins, because billing is paused or Harbor was down, the billing page names that month from then on, and `billing_waits` says it once. A run takes in the month before its own. No run goes back further than that. The page names such a month and leads to **Months not billed**, where a person bills it or decides not to, once a later month is billed.
+
+**After the database was put back.** Whatever a run starts, whoever started it, is also written down outside the database: the run before its first charge, and each payment before it is asked for. When that cannot be written, the run charges nobody more until it can. When the database does not know what stands there, it is from an earlier time. Then an open run pauses, no run starts by itself, and nobody more is charged until a person has compared the payments with the provider and lets it go on.
+
+### By a person
+
+**Run now**, under **More**, starts the month before its hour. While nothing stops a run that Harbor bills by itself, no button to start it stands on the page. A club that Harbor does not bill by itself does the same for every month:
+
 1. **Look.** Harbor works out the month for every payer and saves the result without billing anyone. The page gives the total, why it is not what it was last month, and the payers somebody should look at first: no way to pay, an expired card, days that were never billed, an amount far above the others.
 2. **Start.** Each payer is billed exactly what was shown. A membership that changed since is set aside with a note and is not billed, and the payer's other memberships are.
 3. **Watch or pause.** A pause lets the charges on their way finish and begins no new ones. Going on picks up whoever is left.
 
 A payer's invoice, its ledger lines and how far the membership is billed are saved together. The charge follows with a record of its own. So a run that is cut off anywhere leaves each payer either billed or not, and starting again finishes the work. The tests stop a run at every single step, start it again, and compare what the provider took with what Harbor recorded.
 
-**When something goes wrong at one payer**, such as a lost connection or a row somebody else holds for longer than ten seconds, the others are billed all the same. The payer keeps the reason, and the page of the run says how many are not done yet. The regular work looks every few minutes for a run nobody is at, also after a server has died, and goes on with it. One worker is at a run at a time. After five tries that came no further the run pauses, says why, and writes the event `billing_run.trouble`. When somebody lets it go on and the same payer fails once more, that payer is left out and listed under **To look at**, so that one payer does not hold up the month. Their month is not lost: they stand under **Needs attention** and on the page of the run, with the reason, until they are billed or owe nothing for these days any more. **Work out what is left** on that page bills them for the same month, once, also when it is long ago, and the run of the month after picks them up too. A bill that was made by then is charged by itself later, once. A charge that may have been sent is only asked about, never sent again.
+**When something goes wrong at one payer**, such as a lost connection or a row somebody else holds for longer than ten seconds, the others are billed all the same. The payer keeps the reason, and the page of the run says how many are not done yet. The regular work looks every few minutes for a run nobody is at, also after a server has died, and goes on with it. One worker is at a run at a time. After five tries that came no further the run pauses, says why, and writes the event `billing_run.trouble`. When somebody lets it go on and the same payer fails once more, that payer is left out and listed under **To look at**, so that one payer does not hold up the month. In a run that started by itself this happens without anybody, as long as it is at most five payers or one in twenty. With more, it pauses. Their month is not lost: they stand under **Needs attention** and on the page of the run, with the reason, until they are billed or owe nothing for these days any more. **Work out what is left** on that page bills them for the same month, once, also when it is long ago, and the run of the month after picks them up too. A bill that was made by then is charged by itself later, once. A charge that may have been sent is only asked about, never sent again.
 
 **When a club or a payer goes back during a run**, whoever is not billed yet is held back, and whoever is billed is not charged. The bills that were made stay on the page of the run and on the list of the move.
 
-**Approval.** A club can ask that somebody else approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without.
+**Approval.** A club can ask that somebody approves each run, and one run can be held for approval on its own. Whoever worked it out cannot approve it, and the database refuses to start it without. A run that starts by itself waits for the approval and says so once. It bills what was approved, and what changed since is set aside.
 
 **A few first.** Start with a number of payers, or with chosen ones. They are billed and charged, and then the run pauses so that you can look at the result before anybody else is billed.
 
@@ -129,7 +190,7 @@ Payers who share a membership are billed in one step, so there is never one half
 
 A run that leaves a payer out does not lose the month. `GET /v1/billing/unbilled` lists every month of a club that no bill has, with the member, the days and what they come to, also when later months were billed since. The overview names them for each club under **Waiting for somebody**. A month leaves the list in one of three ways:
 
-- **It is billed.** The next run bills it when it is at most one month back. Later, a person does it with `POST /v1/billing/unbilled/{membership_id}/{month}/bill`. That makes an invoice for each payer, taxed as on that month, and charges nobody. The amount somebody saw is sent along, and another one is refused.
+- **It is billed.** The next run bills it when it is at most one month back, also one that starts by itself. Whoever waits there for an answer about a high price is billed after the yes. The list says which price it is, from what to what, and so does the page where a person bills the month. Billing one member by hand is no answer for the others who pay that price. Later, a person does it with `POST /v1/billing/unbilled/{membership_id}/{month}/bill`. That makes an invoice for each payer, taxed as on that month, and charges nobody. The amount somebody saw is sent along, and another one is refused.
 - **Somebody decides not to bill it**, with `POST /v1/billing/unbilled/{membership_id}/{month}/let-go` and a reason. Activity keeps the name and the reason. It cannot be taken back.
 - **It costs nothing any more**, for example because a freeze was entered afterwards.
 
@@ -320,17 +381,17 @@ A card or bank payment that no payout has named is listed once it has waited lon
 | --- | --- |
 | `accounts.read` | Seeing the balance, bills, payments and agreements of one member. A list counts as one member only when it is asked for one account, which the server holds to |
 | `billing.read` | Seeing the lists of invoices, payments and debts, the runs, payouts, settings and the journal, and what companies owe. It includes `accounts.read` |
-| `billing.write` | Billing, charging, taking payments, small refunds. What is about the whole club, such as working out a run and matching, also takes `billing.read` from a person. A key only bills accounts that Harbor does not charge by itself, records cash, checks and wires, and matches |
+| `billing.write` | Billing, charging, taking payments, small refunds, and pausing the runs that start by themselves. What is about the whole club, such as working out a run and matching, also takes `billing.read` from a person. A key only bills accounts that Harbor does not charge by itself, records cash, checks and wires, and matches |
 | `billing.refund` | Refunds and credit above the club's limit, and approving a write off or a run. No key has it. Taking on a risk before a switch, settling it, deciding about a failed payment and letting go of a payment page |
-| `settings.manage` | Changing accounts, tax, debt steps and providers. Only by a person |
+| `settings.manage` | Changing accounts, tax, debt steps and providers, and with `billing.write` whether and when Harbor bills by itself. Only by a person |
 
-Approving, starting or resuming a run, a write off, the provider, who pays which part of a membership, and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody.
+Approving, starting or resuming a run, switching on the runs that start by themselves or letting them go on, a write off, the provider, who pays which part of a membership, and anything above the limit take a person with a sign in from the last ten minutes. So does everything that could make somebody pay twice: taking on a risk before a switch and settling it, saying what a payment of the old system was for, letting go of a payment page, deciding about a failed payment, and bringing in or changing the tokens of stored cards. A key is refused there with `403`. What Harbor does by itself, such as the parts and debts that are due today, is no key and asks nobody. For the monthly run it goes by the decision of the person who switched it on.
 
 Each counts at the clubs a person has it for. A record of another club answers as if it did not exist.
 
 ## Events
 
-`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `membership.month_billed`, `membership.month_not_billed`, `provider_account.refused`, `provider_account.works_again`, `payment.pending_long`, `payment.needs_a_person`, `payment.still_needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
+`billing_run.approved`, `billing_run.started`, `billing_run.first_done`, `billing_run.finished`, `invoice.issued`, `credit_note.issued`, `credit.explained`, `payment.coming`, `payment.differs`, `payment.paid`, `payment.declined`, `payment.refunded`, `refund.failed`, `dispute.open`, `dispute.won`, `dispute.lost`, `debt.opened`, `debt.message_due`, `debt.needs_a_person`, `debt.settled`, `account.blocked`, `account.unblocked`, `payout.arrived`, `billing.nobody_charges`, `billing.returns_high`, `billing_run.trouble`, `billing_run.stopped`, `billing_run.waits`, `billing_run.far_below`, `billing_by_itself.on`, `billing_by_itself.off`, `billing_by_itself.paused`, `billing_by_itself.resumed`, `membership.month_billed`, `membership.month_not_billed`, `provider_account.refused`, `provider_account.works_again`, `payment.pending_long`, `payment.needs_a_person`, `payment.still_needs_a_person`, `old_payment.needs_a_person`, `notice.needs_a_person`, `payment_method.renewed`, `payment_method.new_details` and others by the same pattern. They carry ids, and the cause where there is one, and no names or amounts.
 
 Several payers can use one bank account. When a permission is taken back or an account turns out to be closed, Harbor stops it for all of them. It knows that accounts are the same from what the provider said when they were stored, or when they were last looked up with **Look them all up** on the page that moves payments. For an account that was stored before Harbor kept this and never looked up since, only the payer whose debit came back is stopped. A look at the provider counts from the next debit that comes back.
 
