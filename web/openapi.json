@@ -5620,7 +5620,7 @@
           {
             "name": "how",
             "in": "query",
-            "description": "How it is collected, as in `by_how`.",
+            "description": "How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5661,6 +5661,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "waits",
+            "in": "query",
+            "description": "`true` for whoever waits for an answer and is not billed until somebody gives it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -52288,6 +52297,26 @@
           }
         }
       },
+      "AskedOneByOne": {
+        "type": "object",
+        "required": [
+          "payers",
+          "first"
+        ],
+        "properties": {
+          "first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsFor"
+            },
+            "description": "The three with the largest amounts."
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Asks": {
         "type": "object",
         "required": [
@@ -53419,9 +53448,14 @@
               "by_line",
               "corrections",
               "prices",
+              "asked_one_by_one",
               "refused"
             ],
             "properties": {
+              "asked_one_by_one": {
+                "$ref": "#/components/schemas/AskedOneByOne",
+                "description": "Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one."
+              },
               "by_change": {
                 "type": "array",
                 "items": {
@@ -53434,7 +53468,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Tally"
                 },
-                "description": "How it will be collected: `card`, `bank`, `invoice` or `none`."
+                "description": "How it will be collected, after credit: `card`, `bank`, `invoice` or `none`, and `credit` for what account credit pays. A payer\ncan be in two of them. They come to `total_minor`."
               },
               "by_line": {
                 "type": "array",
@@ -53472,7 +53506,7 @@
               "previous_minor": {
                 "type": "integer",
                 "format": "int64",
-                "description": "What the same payers owed last month, without tax."
+                "description": "What the same payers owed last month, without tax. Whoever is not billed is left out of this and of all sums but `by_state` and `odd`."
               },
               "prices": {
                 "type": "array",
@@ -64004,6 +64038,14 @@
           "total_minor"
         ],
         "properties": {
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What cards and bank accounts are charged of it after credit. Empty as in the run."
+          },
           "count": {
             "type": "integer",
             "format": "int64"
@@ -75703,7 +75745,9 @@
           "about_id",
           "name",
           "price_minor",
-          "members"
+          "was_prices",
+          "members",
+          "waits_with"
         ],
         "properties": {
           "about_id": {
@@ -75746,13 +75790,31 @@
             "type": "integer",
             "format": "int64"
           },
+          "waits_with": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many other payers wait because of it. They share a membership with one of these members, and are billed together with them."
+          },
           "was_minor": {
             "type": [
               "integer",
               "null"
             ],
             "format": "int64",
-            "description": "What it cost before."
+            "description": "What it cost before. The least of it, when these members paid different prices."
+          },
+          "was_most_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most any of them paid before."
+          },
+          "was_prices": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many different prices they paid before."
           },
           "wrong_by": {
             "type": [
@@ -80490,12 +80552,14 @@
           "tax_minor",
           "total_minor",
           "credit_minor",
+          "waits_minor",
           "previous_minor",
           "currency",
           "how",
           "lines",
           "changes",
           "odd",
+          "waits_for",
           "raised"
         ],
         "properties": {
@@ -80508,6 +80572,14 @@
             "items": {
               "$ref": "#/components/schemas/BillChange"
             }
+          },
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else."
           },
           "confirmed_at": {
             "type": [
@@ -80534,6 +80606,14 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "credit_used_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is\nworked out again when they are billed. Empty as in the run."
           },
           "currency": {
             "type": "string"
@@ -80627,6 +80707,18 @@
           "total_minor": {
             "type": "integer",
             "format": "int64"
+          },
+          "waits_for": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitsFor"
+            },
+            "description": "Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do\nnot wait."
+          },
+          "waits_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credit of theirs that waits for a decision, so it pays nothing here."
           }
         }
       },
@@ -80721,6 +80813,9 @@
           "currency",
           "total_minor",
           "payers",
+          "not_billed_minor",
+          "not_billed_payers",
+          "nothing_to_pay",
           "needs_approval",
           "first_only",
           "by_itself",
@@ -80738,6 +80833,14 @@
             "type": "boolean",
             "description": "Harbor made it, and starts it at `due_at` when nothing speaks against it."
           },
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is\ncounted apart in `by_how`."
+          },
           "club": {
             "type": "string"
           },
@@ -80748,6 +80851,14 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "credit_used_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that\nwas made before this was written down."
           },
           "currency": {
             "type": "string"
@@ -80811,6 +80922,20 @@
             "type": "boolean",
             "description": "Somebody else has to approve it before it can start."
           },
+          "not_billed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them\naside, or nothing is owed any more. Before the start it is whoever waits for an answer\nabout an amount far above the usual. Neither starting nor approving the run is an answer."
+          },
+          "not_billed_payers": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nothing_to_pay": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it."
+          },
           "payers": {
             "type": "integer",
             "format": "int64"
@@ -80864,7 +80989,8 @@
           },
           "total_minor": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What is billed, with tax."
           },
           "version": {
             "type": "integer",
@@ -87372,6 +87498,26 @@
           "write_offs": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "WaitsFor": {
+        "type": "object",
+        "description": "A payer whose amount is asked about.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payer in the run."
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
