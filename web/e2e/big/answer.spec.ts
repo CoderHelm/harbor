@@ -66,8 +66,10 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
         await page.screenshot({ path: `shots/answer-${name}-${width}-${colorScheme}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
-      colours.push(await band(page).evaluate((e) => { const s = getComputedStyle(e); return `${s.backgroundColor} ${s.color}`; }));
-      expect(await said(page).evaluate((e) => getComputedStyle(e).color === getComputedStyle(e.closest(".answer")!).color), `${name}: the word has the colour of its band`).toBe(true);
+      colours.push(await band(page).evaluate((e) => { const s = getComputedStyle(e); return `${s.backgroundColor} ${getComputedStyle(e.querySelector("strong")!).color}`; }));
+      // The word itself is asked, since letters can have a colour of their own.
+      const letters = await said(page).evaluate((e) => getComputedStyle(e).color);
+      if (name === "again") expect(letters).toBe(await band(page).evaluate((e) => getComputedStyle(e).color)); else expect(letters, `${name}, ${colorScheme}: white on its colour`).toBe("rgb(255, 255, 255)");
       expect(await problems(page), `${name}, ${colorScheme}`).toEqual([]);
     }
     if (name !== "again") expect(colours[0], `${name} is the same in the dark`).toBe(colours[1]);

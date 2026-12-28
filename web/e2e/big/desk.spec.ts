@@ -294,11 +294,17 @@ test("a gift card pays as far as it goes, and its code is not kept", async ({ pa
   expect(await problems(page)).toEqual([]);
   await take.getByRole("button", { name: "Add $6.00" }).click();
   await expect(take.getByRole("region", { name: "Paid so far" })).toContainText("Gift card, 7QKX");
+  // The rest is one press away.
+  await expect(take.getByRole("radio", { name: "Cash" })).toBeChecked();
+  await expect(number).toHaveCount(0);
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toBeEnabled();
   // The same card has nothing more to give.
   await take.getByRole("radio", { name: "Gift card" }).check();
+  await expect(number).toHaveValue("");
   await number.fill("K3MPW7RTAB2C7QKX");
   await expect(take).toContainText("Everything on the card ending in 7QKX is in this payment already.");
-  await expect(take.getByRole("button", { name: /^(Add|Take) / })).toBeDisabled();
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toBeDisabled();
+  await expect(take.getByRole("button", { name: "Pay only a part this way" })).toHaveCount(0);
   await everywhere(page, "desk-gift-card-parts");
   await take.getByRole("radio", { name: "Cash" }).check();
   left = 0;
