@@ -70,7 +70,7 @@ impl World {
             ),
             (
                 "memberships",
-                "id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\nM1,L1,C1,P1,active,2024-01-01,,,,289.00,USD\nM2,L2,C1,P5,active,2024-01-01,,,,777.00,USD\nM3,L2,C1,P5,active,2024-01-01,,,,129.00,USD\n",
+                "id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\nM1,L1,C1,P1,active,2024-01-01,,,2030-05-31,289.00,USD\nM2,L2,C1,P5,active,2024-01-01,,,2030-05-31,777.00,USD\nM3,L2,C1,P5,active,2024-01-01,,,2030-05-31,129.00,USD\n",
             ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\nX3,M1,P3,covered\nX4,M2,P5,holder\nX5,M3,P3,holder\n"),
             (
