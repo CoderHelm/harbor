@@ -175,8 +175,9 @@ const OPEN: [&str; 10] = [
 /// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
 const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
 
-/// Freezing takes another permission than the other changes, and a view the one of its list. Which one it is stands in the request.
-const READ_FOR_THE_KIND: [&str; 2] = ["changeMembership", "addView"];
+/// Freezing takes another permission than the other changes, a view the one of its list, and so does handing over the files of
+/// one system. Which one it is stands in the request.
+const READ_FOR_THE_KIND: [&str; 3] = ["changeMembership", "addView", "newImport"];
 
 /// Whoever may not do something does not learn what it asks for.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -583,6 +584,17 @@ async fn someone_at_one_club_sees_and_changes_that_club(pool: PgPool) {
     }
     assert_eq!(desk.post("/v1/exports", json!({})).await.status, 403);
     assert_eq!(desk.post("/v1/roles", json!({ "name": "Mine", "permissions": ["people.read"] })).await.status, 403);
+
+    let everywhere = Browser::staff(&c.app, "olive@example.com", &[("Club manager", None)]).await;
+    let live = async |who: &Browser, club: Uuid| {
+        let r = who.get(&format!("/v1/plans?club_id={club}")).await;
+        (r.status.as_u16(), r.body.as_array().map(|all| all.iter().map(|p| p["live"].as_i64().unwrap()).collect::<Vec<_>>()))
+    };
+    assert_eq!(everywhere.get("/v1/plans").await.body[0]["live"], 3);
+    assert_eq!((live(&everywhere, c.north).await, live(&everywhere, c.south).await), ((200, Some(vec![1])), (200, Some(vec![2]))));
+    assert_eq!(live(&desk, c.south).await.0, 404);
+    sqlx::query("DELETE FROM memberships.membership WHERE club_id = $1").bind(c.north).execute(&c.app.pool).await.unwrap();
+    assert_eq!(live(&everywhere, c.north).await, (200, Some(vec![])), "a plan that only another club has");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
