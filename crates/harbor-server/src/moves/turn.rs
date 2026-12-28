@@ -15,7 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::handback::{self, Scope, Snapshot};
-use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, csv_file, hold, joins, no_load, noted, one, payers, shares, steps};
+use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, csv_file, handed_out, hold, joins, no_load, noted, one, payers, shares, steps};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::by_itself::{self, DecideByItself};
@@ -739,6 +739,7 @@ pub async fn payers_file(State(app): State<App>, caller: Caller, Path((id, at)):
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let rows = off_payers(&mut db, &about, &at).await?;
+    handed_out(&mut db, &caller, id, "payers", Some(rows.len())).await?;
     csv_file(
         "stop-billing-these.csv",
         &["number", "name", "stop billing", "goes on there"],
@@ -1182,6 +1183,7 @@ pub async fn billed_file(State(app): State<App>, caller: Caller, Path((id, at)):
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let rows = joins::billed_here(&mut db, about.club()?, about.source()?, &at).await?;
+    handed_out(&mut db, &caller, id, "billed", Some(rows.len())).await?;
     csv_file(
         "billed-by-harbor.csv",
         &[
@@ -1324,6 +1326,7 @@ pub async fn changes_list(State(app): State<App>, caller: Caller, Path((id, at))
     let mut all = changes_of(&mut db, &caller, id, at).await?;
     // What stays owed to Harbor must not be typed in there as well.
     all.retain(|c| c.file != handback::DEBTS || c.state == "theirs");
+    handed_out(&mut db, &caller, id, "changes", Some(all.iter().map(|c| c.lines.len()).sum())).await?;
     let rows = all.iter().flat_map(|c| {
         let number = c.person_id.and_then(|p| numbers.get(&p).cloned()).unwrap_or_default();
         c.lines.iter().map(move |l| {
@@ -1343,8 +1346,9 @@ pub async fn changes_file(State(app): State<App>, caller: Caller, Path((id, at))
     let about = one(&mut db, &caller, "export.read", id).await?;
     turn(&mut db, id, at).await?;
     let folder = handback::folder(&mut db, at, about.source()?).await?;
-    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip_up(&folder)?)
-        .into_response())
+    let zip = zip_up(&folder)?;
+    handed_out(&mut db, &caller, id, "changed files", None).await?;
+    Ok(([(header::CONTENT_TYPE, "application/zip"), (header::CONTENT_DISPOSITION, "attachment; filename=\"changed-in-harbor.zip\"")], zip).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

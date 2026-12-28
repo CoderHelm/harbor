@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, csv_file, hold, joins, noted, one};
+use super::{MoveRow, Why, csv_file, handed_out, hold, joins, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
@@ -190,10 +190,12 @@ pub async fn file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let day = |d: Option<NaiveDate>| d.map(|d| d.to_string()).unwrap_or_default();
+    let shares = told(&mut db, &about, &at).await?.shares;
+    handed_out(&mut db, &caller, id, "shared bills", Some(shares.len())).await?;
     csv_file(
         "shared-bills.csv",
         &["membership", "plan", "number", "payer", "pays", "amount", "of", "currency", "from", "to"],
-        told(&mut db, &about, &at).await?.shares.into_iter().map(|s| {
+        shares.into_iter().map(|s| {
             let (part, whole) = (money::format(s.amount_minor, &s.currency), money::format(s.whole_minor, &s.currency));
             vec![s.membership_id.to_string(), s.plan, s.old_id.unwrap_or_default(), s.payer, s.pays, part, whole, s.currency, day(s.from), day(s.to)]
         }),

@@ -623,6 +623,11 @@ async fn noted(db: &mut PgConnection, actor: &Value, action: &str, id: Uuid, per
     audit(db, actor, action, ("move", id), person, before, Some(after)).await
 }
 
+/// The line in the audit log about a file that names people, written before anybody gets it.
+async fn handed_out(db: &mut PgConnection, caller: &Caller, id: Uuid, file: &str, rows: Option<usize>) -> Result<()> {
+    noted(db, &caller.actor(), "move.list_fetched", id, None, None, Some(json!({ "file": file, "count": rows }))).await
+}
+
 /// Keeps what somebody said about one thing in place of an earlier answer. `why` is what it is about, its key and the reason.
 async fn explain(db: &mut PgConnection, id: Uuid, why: (&str, &str, &str), person: Option<Uuid>, actor: &Value, what: Value) -> Result<Uuid> {
     let (about, key, reason) = why;

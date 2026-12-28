@@ -1452,6 +1452,8 @@ async fn some_people_first_with_everyone_who_pays_for_them(pool: PgPool) {
         assert_eq!(boss.get(&path).await.body["type"], "prove_again", "{file}");
     }
     sqlx::query(proved).bind(0).execute(&pool).await.unwrap();
+    let fetched: Vec<Value> = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'move.list_fetched'").fetch_all(&pool).await.unwrap();
+    assert_eq!(fetched, [json!({ "file": "payers", "count": 1, "club_id": club })], "the one that was handed out, and none that was refused");
     stopped(&boss, &north, &moved, 1).await;
     assert!(may_charge(&pool, club, ada).await && !may_charge(&pool, club, fay).await);
     let from = async |at: &str| {

@@ -35,6 +35,13 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "export.started": return "Made a copy of everything";
     case "export.fetched": return "Downloaded a copy of everything";
     case "list.exported": return `Exported ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "move.list_fetched": {
+      const files: Record<string, string> = {
+        payers: "the payers to stop in the old system", "shared bills": "the bills that several payers share", billed: "the bills from Harbor",
+        changes: "the changes to enter in the old system", "changed files": "the changed rows as files",
+      };
+      return `Downloaded ${files[String(after.file)] ?? "a list of a move"}${after.count == null ? "" : `: ${many(Number(after.count), "row")}`}`;
+    }
     case "view.saved": return `Saved the view ${after.name}`;
     case "view.changed": return `Changed the view ${after.name}`;
     case "view.removed": return `Removed the view ${(e.before as { name?: string } | null)?.name ?? ""}`;
