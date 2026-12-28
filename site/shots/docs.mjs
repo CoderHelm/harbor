@@ -92,7 +92,7 @@ const work = async (p) => {
   await button(p, "Save note").click();
   await p.getByText("Asked about swimming lessons for the children.").waitFor();
   await p.goto(opened);
-  await button(p.locator(".drawer"), "Book someone").click();
+  await button(p.locator(".panel"), "Book someone").click();
   await pick(p, "Person", free[1]);
   await button(box(p), /^Book$/).click();
   await gone();
