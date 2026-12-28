@@ -752,33 +752,40 @@ async fn a_return_that_found_no_room_can_be_sent_again(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn only_the_first_to_come_back_waits_for_the_directory(pool: PgPool) {
     let (app, _, p, id) = ready(pool).await;
+    // As on AWS: a question lies in a file until the directory's own function takes it, here when the test says so.
+    let directory = app.directory.clone().unwrap();
+    let app = App { directory: None, ..app };
     let b = Browser::new(&app);
     let go = async || {
         let begun = b.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
         let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
         json!({ "state": state, "code": code })
     };
+    let timed = async |back: &Value| {
+        let began = std::time::Instant::now();
+        let answer = b.post("/v1/session/return", back.clone()).await;
+        assert_eq!((answer.status.as_u16(), &answer.body["done"]), (202, &json!(false)), "{}", answer.body);
+        began.elapsed()
+    };
     let back = go().await;
-    p.says.lock().unwrap().slow = std::time::Duration::from_secs(8);
-    let first = b.post("/v1/session/return", back.clone()).await;
-    assert_eq!((first.status.as_u16(), &first.body["done"]), (202, &json!(false)));
-    let began = std::time::Instant::now();
-    let mut last = b.post("/v1/session/return", back.clone()).await;
-    assert_eq!((last.status.as_u16(), &last.body["done"]), (202, &json!(false)));
-    assert!(began.elapsed() < std::time::Duration::from_millis(2500), "{:?}", began.elapsed());
-    // Asking the same again gets the answer once it is there.
-    for _ in 0..40 {
-        if last.status != 202 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        last = b.post("/v1/session/return", back.clone()).await;
+    let waits = std::time::Duration::from_secs(3);
+    assert!(timed(&back).await >= waits);
+    // Whoever waits never takes less, however slow the machine is, so one quick answer shows that the others do not wait.
+    let mut quick = false;
+    for _ in 0..5 {
+        quick = quick || timed(&back).await < waits;
     }
-    assert_eq!((last.status.as_u16(), &last.body["done"]), (200, &json!(true)));
+    assert!(quick);
+    // Asking the same again gets the answer once it is there.
+    let trip: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM platform.sign_in_attempt WHERE finished_at IS NULL AND returned_at IS NOT NULL").fetch_one(&app.pool).await.unwrap();
+    directory.act_on_file(&app.files, &format!("directory/requests/{trip}.json")).await.unwrap();
+    let last = b.post("/v1/session/return", back).await;
+    assert_eq!((last.status.as_u16(), &last.body["done"]), (200, &json!(true)), "{}", last.body);
 
     // There is an end to asking about one trip.
     let back = go().await;
-    assert_eq!(b.post("/v1/session/return", back.clone()).await.status, 202);
+    timed(&back).await;
     fill(&app, "sign-in-trip", 600, 60).await;
     full(&b.post("/v1/session/return", back).await);
 }

@@ -35,8 +35,6 @@ pub struct Says {
     /// The person was removed from the directory.
     pub gone: bool,
     pub down: bool,
-    /// How long it thinks before it answers.
-    pub slow: std::time::Duration,
     /// Signs with a key it does not publish.
     pub forged: bool,
     /// Signs with the client secret.
@@ -103,8 +101,6 @@ async fn about(State(p): State<Provider>) -> Json<Value> {
 
 async fn token(State(p): State<Provider>, headers: HeaderMap, Form(f): Form<HashMap<String, String>>) -> (StatusCode, Json<Value>) {
     let no = |error: &str| (StatusCode::BAD_REQUEST, Json(json!({ "error": error, "error_description": "AADSTS70000: private words about grace" })));
-    let slow = p.says.lock().unwrap().slow;
-    tokio::time::sleep(slow).await;
     let mut says = p.says.lock().unwrap();
     says.asked += 1;
     if says.down {
