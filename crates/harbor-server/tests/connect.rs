@@ -76,7 +76,7 @@ async fn door(to: String, names: &[&str], encrypted: bool) -> Desk {
 
 struct Place {
     app: App,
-    /// A key that may run imports.
+    /// Somebody who may run imports.
     staff: Client,
     source: String,
     pool: PgPool,
@@ -205,7 +205,8 @@ impl Place {
         assert_eq!((&held["state"], held["held_why"].as_array().map(Vec::len)), (&json!("ready"), Some(1)), "{held}");
         let id = held["id"].as_str().unwrap();
         let load = format!("/v1/imports/{id}/load");
-        assert_eq!(self.staff.send("POST", &load, Some(json!({ "files_sum": held["files_sum"] }))).await.status, 403, "a key never does");
+        let key = common::with_key(&self.app, &["imports.run"]).await;
+        assert_eq!(key.send("POST", &load, Some(json!({ "files_sum": held["files_sum"] }))).await.status, 403, "a key never does");
         let said = lead.post(&load, json!({ "files_sum": held["files_sum"] })).await;
         assert_eq!(said.status, 202, "{}", said.body);
         self.app.run(Job::Load(id.parse().unwrap()), None).await.unwrap();

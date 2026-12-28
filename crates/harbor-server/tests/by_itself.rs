@@ -552,8 +552,8 @@ async fn what_was_worked_out_before_harbor_could_charge_does_not_end_the_month(p
 async fn whose_credit_did_not_come_in_is_left_out_until_somebody_has_decided(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     let waits = "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
-         SELECT gen_random_uuid(), 'a', 'b1', id, 'b1', 'people', 'Pa0', 'Ca', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.'
-         FROM platform.import_batch WHERE source = 'a'";
+         SELECT gen_random_uuid(), 'old', 'b1', id, 'b1', 'people', 'Pa0', 'Ca', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.'
+         FROM platform.import_batch WHERE source = 'old'";
     assert_eq!(sqlx::query(waits).execute(&w.pool).await.unwrap().rows_affected(), 1);
     on_and_due(&w).await;
     work(&w).await;

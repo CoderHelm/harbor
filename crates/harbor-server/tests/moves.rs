@@ -5647,7 +5647,7 @@ async fn due_by_itself(pool: &PgPool, club: Uuid, month: chrono::NaiveDate) {
          ON CONFLICT (club_id) DO UPDATE SET month = excluded.month, once_at = excluded.once_at",
     )
     .bind(club)
-    .bind(actor())
+    .bind(json!({ "kind": "staff", "name": "Grace Lin" }))
     .bind(month)
     .execute(pool)
     .await

@@ -10,8 +10,6 @@ const move = (state: string) => ({
 });
 
 test("a switch whose state cannot be read is not called under way, and the page goes on by itself", async ({ page }) => {
-  // It waits several times for the page to ask again, which the page does more and more slowly.
-  test.setTimeout(90_000);
   let works = true, state = "switching", asked = 0;
   await world(page, { role: "administrator" });
   await page.route((url) => url.pathname.startsWith(`/v1/moves/${id}`), (route) => {
@@ -34,7 +32,7 @@ test("a switch whose state cannot be read is not called under way, and the page 
   await expect(page.getByText("Harbor cannot read how this move stands right now.")).toBeVisible();
   works = true;
   state = "switched";
-  await expect(page.getByRole("heading", { name: "Harbor runs this club, and charges nobody yet" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Switched to Harbor. Billing is not active yet." })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("Harbor cannot read")).toHaveCount(0);
 });
 
