@@ -120,7 +120,7 @@ These stay as they were on the first day:
 - the install name, `Stage`
 - `AccountInNames`, `Hosting` and `RestoreFromSnapshot`
 
-Another value would mean a new, empty database or a new bucket. An update that has one is refused before the database or a bucket is touched, and AWS puts the stack back as it was. To have another name, [install Harbor a second time from a snapshot](backups.md#restore-from-a-snapshot) and read what a snapshot leaves out.
+Another value would mean a new, empty database or a new bucket. An update that has one is refused before the database or a bucket is touched, and AWS puts the stack back as it was. For another `Stage` the reason AWS gives is **Modifying service token is not allowed**. One policy with the new name can then stay in IAM under the path `/harbor-update/`. It is attached to nothing and costs nothing, and you can delete it. To have another name, [install Harbor a second time from a snapshot](backups.md#restore-from-a-snapshot) and read what a snapshot leaves out.
 
 ### Give Harbor a new address
 
