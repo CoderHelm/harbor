@@ -13,4 +13,4 @@ CREATE TABLE platform.job_try (
 
 -- When it was asked for first, for a copy that is asked for again because the one before never came. Empty means when it was made.
 -- A new column without a value changes no row, so this takes milliseconds at any size.
-ALTER TABLE platform.export ADD COLUMN asked_at timestamptz;
+ALTER TABLE platform.export_person ADD COLUMN asked_at timestamptz;
