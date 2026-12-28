@@ -16,12 +16,12 @@ export const how = (r: Row) => (r.how === "percent" ? `${r.amount / 100}% more` 
 /** The day it was made at its club. One for every club was made on the earliest day at any of them, as in the file of the list. */
 export function MadeOn({ of: r }: { of: Row }) {
   const { clubs } = useClub();
-  return <>{date(dayAt(r.created_at, clubs, clubs.find((c) => c.name === r.club)))}</>;
+  return <>{date(dayAt(r.created_at, clubs, clubs.find((c) => c.id === r.club_id)))}</>;
 }
 /** The day it is for has come, so it is no longer only planned. */
 function useStanding() {
   const { clubs } = useClub();
-  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.name === r.club)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : standings[r.state] ?? r.state);
+  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.id === r.club_id)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : standings[r.state] ?? r.state);
 }
 
 export function New({ onClose }: { onClose: () => void }) {

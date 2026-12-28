@@ -42,7 +42,7 @@ export function Coming() {
       empty={{ title: "Nothing is planned", children: "A freeze, a new plan or a last day that is still ahead shows here." }}
       panel={(e, close) => (
         <Panel key={e.id} title={e.person ?? "Nobody"} about={[e.plan, e.club].filter(Boolean).join(", ")} to={e.person_id ? page(e) : undefined} follows onClose={close} foot={undoes(e) && <Button onClick={() => takeBack(e, close)}>Undo this change</Button>}>
-          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(dayAt(e.at, clubs, clubs.find((c) => c.name === e.club)))}`], ["Reason", e.reason]]} />
+          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(dayAt(e.at, clubs, clubs.find((c) => c.id === e.club_id)))}`], ["Reason", e.reason]]} />
         </Panel>
       )}
     />

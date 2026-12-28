@@ -102,8 +102,8 @@ test.describe("on a device where it is already the next day", () => {
     await world(page);
     // Eight in the evening of March 4 in New York.
     const at = "2026-03-05T01:00:00Z";
-    const rise = (id: string, club: string | null) => ({ id, version: 1, state: "draft", status: "draft", plan: "One Club", cadence: "monthly", club, effective_on: "2026-12-01", how: "percent", amount: 450, own_prices: false, reason: "Yearly review", by: "Jo Ek", created_at: at, currency: "USD", waiting: 40, left_out: 0, done: 0, refused: 0, more_minor: 16_000 });
-    const rises = [rise("rise-here", "Tidewater Harbour"), rise("rise-all", null)];
+    const rise = (id: string, club_id: string | null) => ({ id, version: 1, state: "draft", status: "draft", plan: "One Club", cadence: "monthly", club_id, club: club_id && "Tidewater Harbour", effective_on: "2026-12-01", how: "percent", amount: 450, own_prices: false, reason: "Yearly review", by: "Jo Ek", created_at: at, currency: "USD", waiting: 40, left_out: 0, done: 0, refused: 0, more_minor: 16_000 });
+    const rises = [rise("rise-here", "club-0-0"), rise("rise-all", null)];
     await page.route("**/v1/price-increases/page?*", (r) => r.fulfill({ json: { rows: rises, next: null, total: { count: 2, exact: true } } }));
     await page.route(/\/v1\/price-increases\/rise-[a-z]+$/, (r) => r.fulfill({ json: { ...rises.find((x) => r.request().url().endsWith(x.id)), steps: [], left_out_because: [] } }));
     await page.route(/\/v1\/price-increases\/rise-[a-z]+\/members/, (r) => r.fulfill({ json: [] }));
@@ -118,11 +118,34 @@ test.describe("on a device where it is already the next day", () => {
       await expect(page.getByText("Jo Ek, Mar 4, 2026")).toBeVisible();
     }
 
-    await page.route("**/v1/membership-changes/page?*", (r) => r.fulfill({ json: { rows: [{ id: "change-here", membership_id: "m-1", version: 4, kind: "cancel", title: "Leaving", text: "Asked for at the desk.", on: "2026-12-31", at, by: "Jo Ek", state: "scheduled", can_undo: false, waived: false, plan: "One Club", club: "Tidewater Harbour", person: "Ada Moss" }], next: null, total: { count: 1, exact: true } } }));
+    await page.route("**/v1/membership-changes/page?*", (r) => r.fulfill({ json: { rows: [{ id: "change-here", membership_id: "m-1", version: 4, kind: "cancel", title: "Leaving", text: "Asked for at the desk.", on: "2026-12-31", at, by: "Jo Ek", state: "scheduled", can_undo: false, waived: false, plan: "One Club", club_id: "club-0-0", club: "Tidewater Harbour", person: "Ada Moss" }], next: null, total: { count: 1, exact: true } } }));
     await page.goto("/coming");
     await row(page, 1).click();
     await expect(panel(page)).toContainText("Jo Ek, Mar 4, 2026");
   });
+});
+
+test("two clubs with one name each go by their own day", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  // Eight in the evening of December 1 in New York, one at night on December 2 in London.
+  const at = "2026-12-02T01:00:00Z";
+  await page.clock.setFixedTime(new Date(at));
+  const clubs = [["club-0-0", "Planned, from Dec 2, 2026.", "Dec 1, 2026"], ["club-8-0", "In effect, from Dec 2, 2026.", "Dec 2, 2026"]] as const;
+  await page.route(/\/v1\/price-increases\/club-\d-0$/, (r) => { const club_id = r.request().url().split("/").at(-1); return r.fulfill({ json: { id: club_id, version: 2, state: "done", plan: "One Club", cadence: "monthly", club_id, club: "Tidewater Harbour", effective_on: "2026-12-02", how: "percent", amount: 450, own_prices: false, reason: "Yearly review", by: "Jo Ek", created_at: at, currency: "USD", waiting: 0, left_out: 0, done: 40, refused: 0, more_minor: 16_000, steps: [], left_out_because: [] } }); });
+  await page.route(/\/v1\/price-increases\/club-\d-0\/members/, (r) => r.fulfill({ json: [] }));
+  for (const [id, standing, made] of clubs) {
+    await page.goto(`/price-increases/${id}`);
+    await expect(page.getByText(standing)).toBeVisible();
+    await expect(page.getByText(`Jo Ek, ${made}`)).toBeVisible();
+  }
+
+  const change = { version: 4, kind: "cancel", title: "Leaving", text: "Asked for at the desk.", on: "2026-12-31", at, by: "Jo Ek", state: "scheduled", can_undo: false, waived: false, plan: "One Club", club: "Tidewater Harbour", person: "Ada Moss" };
+  await page.route("**/v1/membership-changes/page?*", (r) => r.fulfill({ json: { rows: clubs.map(([club_id], n) => ({ ...change, id: `change-${n}`, membership_id: `m-${n}`, club_id })), next: null, total: { count: 2, exact: true } } }));
+  await page.goto("/coming");
+  for (const [n, [, , made]] of clubs.entries()) {
+    await row(page, n + 1).click();
+    await expect(panel(page)).toContainText(`Jo Ek, ${made}`);
+  }
 });
 
 for (const at of ["/coming", "/price-increases"]) test(`${at} fits a phone`, async ({ page }) => {
