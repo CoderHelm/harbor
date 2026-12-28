@@ -33,7 +33,7 @@ import { AllWorks, NotWorking } from "./working";
 import "../desk.css";
 
 type Club = Schemas["Club"];
-const phone = window.matchMedia("(max-width: 820px)"), turns = (tell: () => void) => { phone.addEventListener("change", tell); return () => phone.removeEventListener("change", tell); };
+const phone = window.matchMedia("(max-width: 820px)"), tight = window.matchMedia("(max-width: 1240px)"), turns = (tell: () => void) => { for (const m of [phone, tight]) m.addEventListener("change", tell); return () => { for (const m of [phone, tight]) m.removeEventListener("change", tell); }; };
 /** Nobody's page stays open to the lobby for longer than this. */
 const LEFT_ALONE = 120_000;
 /** An answer that takes longer says so, and whoever was scanned before does not stand there meanwhile. */
@@ -92,7 +92,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const [kept, setKept] = useState(() => localStorage.getItem(POINT));
   const chosen = (of: Schemas["Point"][]) => of.find((p) => p.id === kept) ?? of[0];
   const points = desksOf(usePoints(club.id).data), gone = useGone();
-  const point = chosen(points), small = useSyncExternalStore(turns, () => phone.matches);
+  const point = chosen(points), small = useSyncExternalStore(turns, () => phone.matches), narrow = useSyncExternalStore(turns, () => tight.matches);
   // On a phone the bar has no room for the name of the desk, so the choice stands under More.
   const choices = points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }));
   // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
@@ -327,13 +327,13 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           {points.length > 1 && !small
             ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" items={choices} />
             : <span className="quiet">{club.name}</span>}
-          {!small && <Button onClick={() => safely(() => navigate("/desk/scan"))}>Scan mode</Button>}
+          {!narrow && <Button onClick={() => safely(() => navigate("/desk/scan"))}>Scan mode</Button>}
           <AllWorks club={club} />
           {!small && <button type="button" className="icon-button desk-sound" aria-pressed={loud} aria-label="Sound" title={loud ? "Sound on" : "Sound off"} onClick={switchSound}><Icon name={loud ? "sound" : "silent"} size={20} /></button>}
           <Clock zone={club.time_zone} />
           <Menu words="More" items={[
             ...(sample ? [{ name: "Scan a sample card", do: sample }] : []),
-            { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, ...(small ? [{ name: "Scan mode", ...leaveTo("/desk/scan") }] : []), { name: "Check-ins", ...leaveTo("/entries") }, { name: "Sales", ...leaveTo("/sales") },
+            { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, ...(narrow ? [{ name: "Scan mode", ...leaveTo("/desk/scan") }] : []), { name: "Check-ins", ...leaveTo("/entries") }, { name: "Sales", ...leaveTo("/sales") },
             ...(small ? [{ name: loud ? "Sound off" : "Sound on", line: true, do: switchSound }] : []),
             { name: dark ? "Light screen" : "Dark screen", line: !small, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
             ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),

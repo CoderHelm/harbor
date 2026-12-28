@@ -10,7 +10,7 @@ also: kiosk entrance screen tablet stand hall lobby far away big full screen gre
 
 After each scan the whole screen says whether somebody may come in, with a sound. It is read from the other side of the hall.
 
-1. Open **Front desk** on the computer or tablet that stands at the entrance, and press **Scan mode**. On a phone it is under **More**.
+1. Open **Front desk** on the computer or tablet that stands at the entrance, and press **Scan mode**. On a small screen it is under **More**.
 2. Choose who looks at the screen, **Members** or **Staff**.
 3. Without a scanner, tick **Read codes with the camera of this device**.
 4. Press the three sounds once and turn the volume up.

@@ -38,6 +38,7 @@ async function open(page: Page, seenBy: "members" | "staff" | undefined, { camer
     return route.fulfill({ json: { answer, entry_id: `entry-${body.text}`, first_name: about ? first(n) : null, staff: body.seen_by === "staff" ? { person_id: about ? p.id : null, name: about ? p.name : null, photo: null, words, class: null, class_starts_local: null, came_in_at: null, ...more } : null } });
   });
   await page.goto("/desk/scan");
+  if (seenBy) await expect(word(page)).toHaveText("Scan your card or phone");
   return { asked, state };
 }
 const scan = async (page: Page, number: string) => { await page.keyboard.type(number); await page.keyboard.press("Enter"); };
@@ -62,8 +63,9 @@ for (const kind of ["members", "staff"] as const) test(`each answer fills the sc
         await page.setViewportSize({ width, height });
         await heard(page);
         await scan(page, number);
+        // The answer of the size before says the same, so this one is known by its sound.
+        await expect.poll(() => page.evaluate(() => window.heard), `${name} sounds once`).toEqual(notes);
         await expect(word(page)).toHaveText(text);
-        expect(await heard(page), `${name} sounds once`).toEqual(notes);
         await still(page);
         const fits = await page.evaluate(() => { const box = document.querySelector(".scan-mode")!.getBoundingClientRect(), top = document.querySelector(".scan-top")!.getBoundingClientRect(); return [...document.querySelectorAll(".scan-says :is(strong, b, p, svg, .face)")].map((e) => [e.tagName, e.getBoundingClientRect()] as const).filter(([, r]) => r.left < box.left || r.right > box.right + 1 || r.top < top.bottom - 1 || r.bottom > box.bottom).map(([tag, r]) => `${tag} ${Math.round(r.top)} to ${Math.round(r.bottom)}, ${Math.round(r.left)} to ${Math.round(r.right)}`); });
         await page.screenshot({ path: `shots/scan-${kind}-${name}-${width}-${colorScheme}.png` });
@@ -93,7 +95,7 @@ test("four people within three seconds each see their own answer, in their order
   for (const n of [1, 2, 3, 4]) await scan(page, `1000000${n}`);
   await expect(says(page).locator("b")).toHaveText(first(4), { timeout: 8_000 });
   delete cards["10000001"]!.hold;
-  const all = (await page.evaluate(() => (window as unknown as { seen: [number, string, string][] }).seen)).filter(([, look]) => look !== "heard");
+  const all = (await page.evaluate(() => (window as unknown as { seen: [number, string, string][] }).seen)).filter(([, look], n) => look !== "heard" && (n > 0 || look !== "waiting"));
   expect(all.map(([, look, name]) => [look, name])).toEqual([["yes", first(1)], ["yes", first(2)], ["no", first(3)], ["yes", first(4)]]);
   for (let i = 1; i < all.length; i++) expect(all[i]![0] - all[i - 1]![0]).toBeGreaterThanOrEqual(780);
   expect(await heard(page)).toEqual([...YES, ...YES, ...NO, ...YES]);
@@ -187,7 +189,9 @@ test("scan mode is chosen once on a computer, and one press leads back to the de
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/desk$/);
   expect(await page.evaluate(() => window.locks)).toBe(0);
-  await page.getByRole("button", { name: "Scan mode" }).click();
+  // A small screen has it under More.
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Scan mode" }).click();
   await page.getByRole("link", { name: "Back to the desk" }).click();
   await expect(page).toHaveURL(/\/desk$/);
 });

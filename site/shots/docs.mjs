@@ -102,6 +102,8 @@ const work = async (p) => {
 
 /** A member holds the code of their phone to the screen at the entrance, and the answer stays for the picture. */
 const heldUp = async (p) => {
+  // The browser that takes the picture has no screen to keep from going dark, and would say so.
+  await p.evaluate(() => Object.defineProperty(navigator, "wakeLock", { value: { request: async () => ({ release: async () => undefined }) } }));
   await p.getByRole("button", { name: "Start", exact: true }).click();
   await p.getByText("Scan your card or phone").waitFor();
   await p.keyboard.type((await get(`/v1/people/${single.id}/entry-code`)).code);

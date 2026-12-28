@@ -56,7 +56,7 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
     const colours: string[] = [];
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      for (const [width, height] of [[1440, 900], [1024, 768], [1920, 1080], [2560, 1300], [820, 1180], [390, 844]] as const) {
+      for (const [width, height] of [[1440, 900], [1260, 800], [1024, 768], [1920, 1080], [2560, 1300], [820, 1180], [390, 844]] as const) {
         await page.setViewportSize({ width, height });
         await still(page);
         // Taken in one look, since the page still moves a little after the window has changed.
