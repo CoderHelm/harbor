@@ -33,6 +33,7 @@ pub(super) const SOON: Duration = Duration::from_secs(60);
 
 const STOPPED: &str = "Harbor itself stopped before the end each time.";
 const CUT_OFF: &str = "The connection to the database was lost.";
+const CLOCK: &str = "Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.";
 
 /// A try that left somebody out.
 #[derive(Clone, Copy)]
@@ -61,7 +62,7 @@ pub(super) fn words(e: &Error) -> &'static str {
     match e {
         Error::Told(p) if p.kind == super::payments::BEING_ASKED => "A payment of somebody here was being asked for at that moment.",
         Error::Told(p) if p.detail == BUSY => "Somebody else was changing the same thing for too long.",
-        Error::Told(p) if p.kind == UNSURE => "Harbor and its database do not agree on the clock of this club, so nothing is billed until they do.",
+        Error::Told(p) if p.kind == UNSURE => CLOCK,
         _ => "Something went wrong in Harbor, and its log says what.",
     }
 }
@@ -165,12 +166,14 @@ impl Mine {
     }
 
     /// Says on the run what went wrong, and when it is tried again. Pauses it when it was tried often enough. A try that brought
-    /// somebody further begins the count anew, so that small troubles in a large run do not add up.
+    /// somebody further begins the count anew, so that small troubles in a large run do not add up. A clock that is not certain is
+    /// no failed try: the run waits until it is, however long that takes, and nobody has to let it go on.
     pub async fn not_done(&self, app: &App, missed: Missed) -> Result<Option<DateTime<Utc>>> {
         let mut tx = app.pool.begin().await?;
         let waiting = left(&mut tx, self.run).await?.0;
-        let tries = if waiting < self.waiting { 0 } else { self.tries };
-        let pause = missed.often || tries >= MOST;
+        let clock = missed.why == CLOCK;
+        let tries = if waiting < self.waiting { 0 } else { self.tries - i32::from(clock) };
+        let pause = !clock && (missed.often || tries >= MOST);
         let who = match waiting {
             0 => "nobody is waiting, but the run did not reach its end".to_string(),
             1 => "1 payer is not done yet".into(),
@@ -204,7 +207,7 @@ impl Mine {
         .bind(tries)
         .bind(waiting)
         .bind(pause)
-        .bind(WAITS)
+        .bind(if clock { &WAITS[..1] } else { &WAITS[..] })
         .fetch_optional(&mut *tx)
         .await?
         .flatten();
