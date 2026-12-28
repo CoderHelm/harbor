@@ -5591,6 +5591,106 @@
         ]
       }
     },
+    "/v1/billing/runs/{id}/first": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "How many payers are billed when a run begins with a few, and what they come to. It bills nobody.",
+        "operationId": "readBillingRunFirst",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "payers",
+            "in": "query",
+            "description": "About how many payers to bill first, as in `first` of `changeBillingRun`. At least 1.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstFew"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/runs/{id}/items": {
       "get": {
         "tags": [
@@ -61331,6 +61431,34 @@
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "FirstFew": {
+        "type": "object",
+        "description": "The payers a run would begin with.",
+        "required": [
+          "payers",
+          "total_minor"
+        ],
+        "properties": {
+          "charged_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What cards and bank accounts are charged of it after credit. Empty as in the run."
+          },
+          "payers": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many are billed. It is more than was asked for when some of them share a bill with others."
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What their bills come to, with tax."
           }
         }
       },

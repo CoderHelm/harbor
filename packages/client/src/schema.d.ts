@@ -1095,6 +1095,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/runs/{id}/first": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many payers are billed when a run begins with a few, and what they come to. It bills nobody. */
+        get: operations["readBillingRunFirst"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/runs/{id}/items": {
         parameters: {
             query?: never;
@@ -12945,6 +12962,24 @@ export interface components {
             preview: string;
             subject: string;
             text: string;
+        };
+        /** @description The payers a run would begin with. */
+        FirstFew: {
+            /**
+             * Format: int64
+             * @description What cards and bank accounts are charged of it after credit. Empty as in the run.
+             */
+            charged_minor?: number | null;
+            /**
+             * Format: int64
+             * @description How many are billed. It is more than was asked for when some of them share a bill with others.
+             */
+            payers: number;
+            /**
+             * Format: int64
+             * @description What their bills come to, with tax.
+             */
+            total_minor: number;
         };
         /** @description A payer that a payment of the old system may be from. */
         Fits: {
@@ -25925,6 +25960,76 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readBillingRunFirst: {
+        parameters: {
+            query?: {
+                /** @description About how many payers to bill first, as in `first` of `changeBillingRun`. At least 1. */
+                payers?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirstFew"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
