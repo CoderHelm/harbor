@@ -1767,7 +1767,11 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     let sql = format!("{} WHERE r.id = $1", *ROWS);
     let row: RunRow = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("billing run"))?;
     // Whoever is not billed is left out of both months, so that everything adds up to what is billed.
-    let billed = format!("(SELECT i.* FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id {WAIT} WHERE r.id = $1 AND NOT {}) i", *APART);
+    let billed = format!(
+        "(SELECT i.how, i.net_minor, i.tax_minor, i.total_minor, i.credit_used_minor, i.previous_minor, i.lines, i.changes
+          FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id {WAIT} WHERE r.id = $1 AND NOT {}) i",
+        *APART
+    );
     let (net_minor, tax_minor, previous_minor): (i64, i64, i64) = sqlx::query_as(fixed(format!(
         "SELECT coalesce(sum(net_minor), 0)::bigint, coalesce(sum(tax_minor), 0)::bigint, coalesce(sum(previous_minor), 0)::bigint FROM {billed}"
     )))
