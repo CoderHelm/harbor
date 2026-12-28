@@ -529,7 +529,7 @@ async fn left_after(w: &World, payer: usize, month: NaiveDate) {
 
 /// What the page over all clubs says about this one: how much waits there, for how many payers in each month, and whether it is
 /// among the clubs where something waits for somebody. A line, the page, the filter and the places spread over it say the same.
-async fn waits(w: &World) -> (i64, Vec<(NaiveDate, i64)>, bool) {
+async fn waits_on_the_pages(w: &World) -> (i64, Vec<(NaiveDate, i64)>, bool) {
     let page = w.get("/v1/billing/clubs/page").await;
     let row = page["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(w.club)).unwrap();
     let found = w.get("/v1/billing/clubs/page?where=waits:empty:no").await;
@@ -559,14 +559,14 @@ async fn whoever_an_older_run_left_out_waits_for_somebody_until_they_are_billed(
     left_after(&w, 0, then).await;
     let newest = w.billed().await;
     assert_eq!(seen(&w, newest).await["left_over"], 0);
-    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(then, 1)], true));
 
     let rest = w.looked_at(then, false).await;
     // A run that has not ended says nothing about anybody yet.
-    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(then, 1)], true));
     w.say_start(rest).await;
     bill(&w, rest).await;
-    assert_eq!(waits(&w).await, (0, vec![], false));
+    assert_eq!(waits_on_the_pages(&w).await, (0, vec![], false));
     w.sound().await;
 }
 
@@ -578,9 +578,9 @@ async fn whoever_an_older_run_left_out_waits_no_more_when_somebody_decides(pool:
     let last = then + Months::new(1) - Days::new(1);
     left_after(&w, 0, then).await;
     w.billed().await;
-    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(then, 1)], true));
     billing_help::change(&w, 0, then, What::FreeDays { until: last }).await;
-    assert_eq!(waits(&w).await, (0, vec![], false));
+    assert_eq!(waits_on_the_pages(&w).await, (0, vec![], false));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -592,7 +592,7 @@ async fn a_payer_whom_two_runs_left_out_is_one_payer(pool: PgPool) {
     let this = billing_help::month().0;
     assert_eq!((states(&w, older).await[0].as_str(), states(&w, newest).await[0].as_str()), ("held", "held"));
     assert_eq!(seen(&w, newest).await["left_over"], 1);
-    assert_eq!(waits(&w).await, (1, vec![(this, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(this, 1)], true));
 
     // Somebody else whom only an older run left out comes on top.
     let long_ago = Uuid::now_v7();
@@ -615,7 +615,7 @@ async fn a_payer_whom_two_runs_left_out_is_one_payer(pool: PgPool) {
     .await
     .unwrap();
     let then = months_ago(&w, long_ago, 1, 3).await;
-    assert_eq!(waits(&w).await, (2, vec![(this, 1), (then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (2, vec![(this, 1), (then, 1)], true));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
