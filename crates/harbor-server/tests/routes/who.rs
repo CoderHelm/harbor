@@ -121,6 +121,9 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "addApp",
             "changeApp",
             "endApp",
+            "decideBillingByItself",
+            "lookAtBillingDays",
+            "decideBillingDays",
         ],
     ),
     (
@@ -237,7 +240,6 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "matchDeposit",
             "readBillingSettings",
             "readBillingByItself",
-            "decideBillingByItself",
             "pauseBillingByItself",
             "readProving",
             "changeProving",

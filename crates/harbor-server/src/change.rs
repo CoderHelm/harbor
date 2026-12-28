@@ -51,6 +51,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/clubs/{id}/billing"),
     ("PUT", "/v1/clubs/{id}/billing/by-itself"),
     ("POST", "/v1/clubs/{id}/billing/by-itself"),
+    ("POST", "/v1/billing/by-itself"),
     ("POST", "/v1/clubs/{id}/billing/works-again"),
     ("PUT", "/v1/companies/{id}/billing"),
     ("PATCH", "/v1/company-agreements/{id}"),
