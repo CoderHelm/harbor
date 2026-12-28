@@ -10,6 +10,8 @@ const move = (state: string) => ({
 });
 
 test("a switch whose state cannot be read is not called under way, and the page goes on by itself", async ({ page }) => {
+  // It waits several times for the page to ask again, which the page does more and more slowly.
+  test.setTimeout(90_000);
   let works = true, state = "switching", asked = 0;
   await world(page, { role: "administrator" });
   await page.route((url) => url.pathname.startsWith(`/v1/moves/${id}`), (route) => {

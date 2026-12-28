@@ -760,10 +760,6 @@ pub async fn payers(State(app): State<App>, caller: Caller, Path((id, at)): Path
 pub struct AllOff {
     /// How many payers are on the list you worked through. Harbor refuses when its list has another number.
     pub payers: i64,
-    /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
-    /// decided. It counts when the whole club moved, and takes `settings.manage`.
-    #[serde(default)]
-    pub bills_by_itself: Option<bool>,
 }
 
 fn as_listed(listed: usize, said: i64) -> Result<()> {
@@ -817,6 +813,10 @@ pub struct Confirm {
     /// When the compared export was made. Needed only when its files do not say it.
     #[serde(default)]
     pub made_at: Option<DateTime<Utc>>,
+    /// Whether Harbor bills the club by itself from its second run on. The first one is started by a person. Left out, nothing is
+    /// decided. It counts when the whole club moved, and takes `settings.manage`.
+    #[serde(default)]
+    pub bills_by_itself: Option<bool>,
 }
 
 /// Let Harbor charge these payers. Everything has to agree with an export made after the previous system was said to bill none of them.
