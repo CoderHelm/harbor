@@ -140,6 +140,8 @@ async fn it_is_on_the_first_bill_and_on_no_other(pool: PgPool) {
         .unwrap();
     let other: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = 'All Clubs'").fetch_one(&w.pool).await.unwrap();
     let on = month().1 + Days::new(1);
+    let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: with_person(&w.app, &[]).await };
+    club.price(&other.to_string(), &[], 15_900, -1).await;
     desk.change(id, json!({ "kind": "change_plan", "plan_id": other, "price_minor": 15_900, "price_reason": "staff_override", "on": on, "waive": true })).await;
     bill(&w, 1).await;
     bill(&w, 0).await;
