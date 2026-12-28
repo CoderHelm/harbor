@@ -6,6 +6,7 @@
 //! Starting again goes on with whoever is left.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -840,7 +841,9 @@ pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
     let soon = || Pass::Again(Utc::now() + tries::SOON);
     let went = match tries::take(app, id).await {
         Ok(Some(mut mine)) => {
-            let went = Box::pin(bill_alone(app, id, deadline, &mut mine)).await;
+            // Named by its type, or the compiler gives up on how deep everything below goes.
+            let going: Pin<Box<dyn Future<Output = Result<Pass>> + Send + '_>> = Box::pin(bill_alone(app, id, deadline, &mut mine));
+            let went = going.await;
             mine.let_go().await;
             went
         }
@@ -1802,7 +1805,11 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
     let sql = format!("{} WHERE r.id = $1", *ROWS);
     let row: RunRow = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("billing run"))?;
     // Whoever is not billed is left out of both months, so that everything adds up to what is billed.
-    let billed = format!("(SELECT i.* FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id {WAIT} WHERE r.id = $1 AND NOT {}) i", *APART);
+    let billed = format!(
+        "(SELECT i.how, i.net_minor, i.tax_minor, i.total_minor, i.credit_used_minor, i.previous_minor, i.lines, i.changes
+          FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id {WAIT} WHERE r.id = $1 AND NOT {}) i",
+        *APART
+    );
     let (net_minor, tax_minor, previous_minor): (i64, i64, i64) = sqlx::query_as(fixed(format!(
         "SELECT coalesce(sum(net_minor), 0)::bigint, coalesce(sum(tax_minor), 0)::bigint, coalesce(sum(previous_minor), 0)::bigint FROM {billed}"
     )))
@@ -2249,7 +2256,7 @@ pub async fn first(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     }
     // The same payers as at the start: whoever waits is set aside before.
     let few = few_of(&format!(
-        "(SELECT i.* FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id WHERE r.id = $1 AND i.state = 'new' AND NOT {}) i",
+        "(SELECT i.group_no, i.account_id, i.total_minor FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id WHERE r.id = $1 AND i.state = 'new' AND NOT {}) i",
         *APART
     ));
     let found = sqlx::query_as(fixed(format!(
@@ -2351,8 +2358,11 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     {
         return Err(Error::conflict(why));
     }
-    if done == "billing_run.started" && by_itself::set_aside(tx, &settings::club(tx, club).await?, id).await? {
-        return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+    if done == "billing_run.started" {
+        let of = settings::club(tx, club).await?;
+        if by_itself::set_aside(tx, &of, id).await? {
+            return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+        }
     }
     if few {
         let marked = sqlx::query(fixed(format!(

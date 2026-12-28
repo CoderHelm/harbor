@@ -241,6 +241,9 @@ impl Teams {
 
     /// The hourly work, as one job for each team, so that one with a lot to do holds up nobody.
     pub async fn tidy_all(&self) -> anyhow::Result<()> {
+        if let Err(e) = self.parts.main.files.clear_unfinished().await {
+            tracing::error!(error = %e, "unfinished files could not be cleared away");
+        }
         let open: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.team WHERE state = 'open' ORDER BY id").fetch_all(self.main()).await?;
         for id in open {
             // What goes wrong at one team is no reason to leave the others out.

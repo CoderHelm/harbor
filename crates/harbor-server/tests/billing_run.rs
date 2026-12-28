@@ -23,17 +23,22 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
     for n in 1.. {
         let w = club(app.clone(), &format!("k{n}x"), EVERYONE).await;
         let run = w.started().await;
-        let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
-        if finished.is_none() {
-            steps += 1;
-            w.nobody_at_a_run().await;
-            // Killed once more while it picks up the pieces, and then left to finish.
-            let again = stops::run(1 + n % 7, runs::bill(&crate::common::program(&app).await, run, None)).await;
-            if again.is_none() {
-                w.nobody_at_a_run().await;
-                assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
+        // Killed once more while it picks up the pieces, and then left to finish.
+        let mut said = Vec::new();
+        for after in [n, 1 + n % 7, usize::MAX] {
+            let went = stops::run(after, runs::bill(&crate::common::program(&app).await, run, None)).await;
+            said.push(went.map(|went| went.map_err(|e| format!("{e:?}"))));
+            if said.last().unwrap().is_some() {
+                break;
             }
+            w.nobody_at_a_run().await;
         }
+        let finished = said[0].is_some();
+        steps += usize::from(!finished);
+        // A try that gave up says so on the run, and the regular work would go on with it later. Here nothing is in the way of any try.
+        assert_eq!(said.last().unwrap(), &Some(Ok(true)), "stop {n}: what each try answered: {said:?}");
+        let failure = w.text("SELECT concat_ws(': ', state, failure) FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "stop {n}: a try gave up, {failure:?}: {said:?}");
         payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         // A charge that was saved just before the end leaves only now, and its answer can get lost as well.
         assert!(nobody_is_charged_beside_an_open_payment(&w).await, "stop {n}: {:?}", stands(&w).await);
@@ -66,7 +71,7 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
             0,
             "stop {n}: nothing is left open"
         );
-        if finished.is_some() {
+        if finished {
             break;
         }
     }

@@ -5,6 +5,7 @@
 mod billing_help;
 mod common;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -12,7 +13,7 @@ use billing_help::{World, club, send, world};
 use chrono::{Days, Months, NaiveDate, Utc};
 use common::app;
 use harbor::app::{App, Job, Later, Work};
-use harbor::billing::{runs, stops};
+use harbor::billing::{payments, runs, stops};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -152,6 +153,21 @@ async fn queue(app: &App) -> App {
 
 const TIME: Option<Duration> = Some(Duration::from_secs(60));
 
+/// The worker does a job. What it asks the provider leaves as files, which the function outside answers, and the answers are heard.
+async fn works(app: &App, job: Job) {
+    app.run(job, TIME).await.unwrap();
+    for question in app.files.list("payments/asks").await.unwrap() {
+        payments::tell(&app.files, &HashMap::new(), &question).await.unwrap();
+    }
+    for name in app.files.list("jobs").await.unwrap() {
+        let next: Job = serde_json::from_slice(&app.files.get(&name).await.unwrap().unwrap()).unwrap();
+        if matches!(next, Job::Heard(_)) {
+            app.run(next, TIME).await.unwrap();
+            app.files.remove(&name).await.unwrap();
+        }
+    }
+}
+
 /// Two payers, and a run that was cut off when the first was charged.
 async fn one_charged(app: &App, name: &str) -> (World, Uuid) {
     for n in 1..80 {
@@ -178,7 +194,7 @@ async fn a_try_without_a_database_is_not_the_end_of_the_run(pool: PgPool) {
     assert_eq!(jobs_for(&queue, run).await, 0, "not at once");
     let (job, minutes) = waits(&queue, run).await.unwrap();
     assert_eq!(minutes, 1);
-    queue.run(job, TIME).await.unwrap();
+    works(&queue, job).await;
     all_once(&w, run).await;
     assert!(waits(&queue, run).await.is_none());
 }
@@ -192,7 +208,7 @@ async fn an_error_that_always_comes_back_ends_with_a_person_and_not_in_a_circle(
     let queue = queue(&app).await;
     let tries = || w.number("SELECT max(i.tries)::bigint FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1");
     let job = Job::Bill(run);
-    queue.run(job, TIME).await.unwrap();
+    works(&queue, job).await;
     let next = "SELECT round(extract(epoch FROM w.next_at - w.updated_at) / 60)::bigint FROM billing.run_work w JOIN billing.run r ON r.id = w.run_id WHERE r.club_id = $1";
     for (n, minutes, step) in [(1, 1, 1), (2, 5, 5), (3, 15, 10), (4, 60, 10)] {
         assert_eq!(w.number(next).await, minutes);
@@ -201,12 +217,12 @@ async fn an_error_that_always_comes_back_ends_with_a_person_and_not_in_a_circle(
         assert_eq!(page["state"], "running");
         assert!(page["tries_again_at"].is_string() && page["failure"].as_str().unwrap().starts_with("1 payer is not done yet."), "{page}");
         // Whoever comes too early leaves it alone, and so does the regular work.
-        queue.run(job, TIME).await.unwrap();
+        works(&queue, job).await;
         assert_eq!((waits(&queue, run).await, tries().await), (Some((job, step)), n));
         runs::carry_on(&queue).await.unwrap();
         assert_eq!(jobs_for(&queue, run).await, 0, "try {n}");
         time_goes_by(&w, run).await;
-        queue.run(job, TIME).await.unwrap();
+        works(&queue, job).await;
     }
     let page = seen(&w, run).await;
     assert_eq!((tries().await, page["state"].as_str(), &page["tries_again_at"], troubles(&w, run).await), (5, Some("paused"), &Value::Null, 1), "{page}");
@@ -224,14 +240,14 @@ async fn small_troubles_in_a_large_run_do_not_add_up(pool: PgPool) {
         // One more gets through each time, and the others fail for the first time.
         let left = w.accounts[done..].iter().map(|a| format!("'{a}'")).collect::<Vec<_>>().join(", ");
         breaks(&w, "billing.invoice", 0, &format!("END IF; IF NEW.account_id IN ({left}) THEN RAISE EXCEPTION 'broken';")).await;
-        queue.run(Job::Bill(run), TIME).await.unwrap();
+        works(&queue, Job::Bill(run)).await;
         assert_eq!(waits(&queue, run).await, Some((Job::Bill(run), 1)), "after {done}");
         assert_eq!((seen(&w, run).await["state"].as_str(), w.provider_took().await), (Some("running"), PRICE * done as i64));
         sqlx::query("UPDATE billing.run_item SET tries = 0 WHERE run_id = $1").bind(run).execute(&w.pool).await.unwrap();
         time_goes_by(&w, run).await;
     }
     mended(&w, "billing.invoice").await;
-    queue.run(Job::Bill(run), TIME).await.unwrap();
+    works(&queue, Job::Bill(run)).await;
     all_once(&w, run).await;
     assert_eq!(troubles(&w, run).await, 0);
 }
@@ -241,7 +257,7 @@ async fn waits_for_its_next_try(app: &App, queue: &App) -> (World, Uuid) {
     let w = world(app.clone(), &["good", "good"]).await;
     breaks(&w, "billing.invoice", 0, "RAISE EXCEPTION 'broken';").await;
     let run = w.started().await;
-    queue.run(Job::Bill(run), TIME).await.unwrap();
+    works(&queue, Job::Bill(run)).await;
     mended(&w, "billing.invoice").await;
     assert!(seen(&w, run).await["tries_again_at"].is_string());
     (w, run)
@@ -259,7 +275,7 @@ async fn an_update_in_the_middle_of_the_wait_changes_nothing(pool: PgPool) {
     time_goes_by(&w, run).await;
     runs::carry_on(&new).await.unwrap();
     assert_eq!(jobs_for(&new, run).await, 1);
-    new.run(Job::Bill(run), TIME).await.unwrap();
+    works(&new, Job::Bill(run)).await;
     all_once(&w, run).await;
 }
 
@@ -272,7 +288,7 @@ async fn a_person_can_try_at_once(pool: PgPool) {
     assert_eq!((page["state"].as_str(), &page["tries_again_at"]), (Some("running"), &Value::Null));
     let again = send(&w.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), page["version"].as_i64()).await;
     assert_eq!(again.status, StatusCode::CONFLICT, "nothing waits any more: {}", again.body);
-    queue(&app).await.run(Job::Bill(run), TIME).await.unwrap();
+    works(&queue(&app).await, Job::Bill(run)).await;
     all_once(&w, run).await;
 }
 
@@ -351,7 +367,7 @@ async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_comes_back(pool: PgP
     assert!(!runs::bill(&queue, run, None).await.unwrap(), "the run is not through");
     let mut job = Job::Bill(run);
     for _ in 0..7 {
-        queue.run(job, TIME).await.unwrap();
+        works(&queue, job).await;
         assert_eq!(jobs_for(&queue, run).await, 0, "not at once");
         let minutes;
         (job, minutes) = waits(&queue, run).await.unwrap();
@@ -366,7 +382,7 @@ async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_comes_back(pool: PgP
     sqlx::query("SELECT pg_advisory_unlock_all()").execute(&mut *other).await.unwrap();
     runs::carry_on(&queue).await.unwrap();
     assert_eq!(jobs_for(&queue, run).await, 1, "nobody is at it any more");
-    queue.run(job, TIME).await.unwrap();
+    works(&queue, job).await;
     all_once(&w, run).await;
     assert!(waits(&queue, run).await.is_none());
 }
@@ -529,7 +545,7 @@ async fn left_after(w: &World, payer: usize, month: NaiveDate) {
 
 /// What the page over all clubs says about this one: how much waits there, for how many payers in each month, and whether it is
 /// among the clubs where something waits for somebody. A line, the page, the filter and the places spread over it say the same.
-async fn waits(w: &World) -> (i64, Vec<(NaiveDate, i64)>, bool) {
+async fn waits_on_the_pages(w: &World) -> (i64, Vec<(NaiveDate, i64)>, bool) {
     let page = w.get("/v1/billing/clubs/page").await;
     let row = page["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(w.club)).unwrap();
     let found = w.get("/v1/billing/clubs/page?where=waits:empty:no").await;
@@ -559,14 +575,14 @@ async fn whoever_an_older_run_left_out_waits_for_somebody_until_they_are_billed(
     left_after(&w, 0, then).await;
     let newest = w.billed().await;
     assert_eq!(seen(&w, newest).await["left_over"], 0);
-    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(then, 1)], true));
 
     let rest = w.looked_at(then, false).await;
     // A run that has not ended says nothing about anybody yet.
-    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(then, 1)], true));
     w.say_start(rest).await;
     bill(&w, rest).await;
-    assert_eq!(waits(&w).await, (0, vec![], false));
+    assert_eq!(waits_on_the_pages(&w).await, (0, vec![], false));
     w.sound().await;
 }
 
@@ -578,9 +594,9 @@ async fn whoever_an_older_run_left_out_waits_no_more_when_somebody_decides(pool:
     let last = then + Months::new(1) - Days::new(1);
     left_after(&w, 0, then).await;
     w.billed().await;
-    assert_eq!(waits(&w).await, (1, vec![(then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(then, 1)], true));
     billing_help::change(&w, 0, then, What::FreeDays { until: last }).await;
-    assert_eq!(waits(&w).await, (0, vec![], false));
+    assert_eq!(waits_on_the_pages(&w).await, (0, vec![], false));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -592,7 +608,7 @@ async fn a_payer_whom_two_runs_left_out_is_one_payer(pool: PgPool) {
     let this = billing_help::month().0;
     assert_eq!((states(&w, older).await[0].as_str(), states(&w, newest).await[0].as_str()), ("held", "held"));
     assert_eq!(seen(&w, newest).await["left_over"], 1);
-    assert_eq!(waits(&w).await, (1, vec![(this, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (1, vec![(this, 1)], true));
 
     // Somebody else whom only an older run left out comes on top.
     let long_ago = Uuid::now_v7();
@@ -615,7 +631,7 @@ async fn a_payer_whom_two_runs_left_out_is_one_payer(pool: PgPool) {
     .await
     .unwrap();
     let then = months_ago(&w, long_ago, 1, 3).await;
-    assert_eq!(waits(&w).await, (2, vec![(this, 1), (then, 1)], true));
+    assert_eq!(waits_on_the_pages(&w).await, (2, vec![(this, 1), (then, 1)], true));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -736,10 +752,13 @@ async fn a_run_is_free_as_soon_as_its_worker_is_done(pool: PgPool) {
 /// connections of a team, here after a second.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_run_that_is_quiet_for_long_keeps_its_lock(pool: PgPool) {
-    let quiet = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
-    let pool = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(quiet).await.unwrap();
-    let w = world(app(pool), &["good", "good", "good"]).await;
+    let short = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
+    let mut w = world(app(pool), &["good", "good", "good"]).await;
     let run = w.started().await;
+    // Only the run works with the short time. Another number of connections keeps its pool apart from the one of the test.
+    let short = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(short).await.unwrap();
+    assert_ne!(w.pool.options().get_max_connections(), 8);
+    w.app.pool = short;
     let mut tx = w.pool.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *tx).await.unwrap();
     let others = async {
@@ -755,6 +774,7 @@ async fn a_run_that_is_quiet_for_long_keeps_its_lock(pool: PgPool) {
     all_once(&w, run).await;
     let tries: i32 = sqlx::query_scalar("SELECT tries FROM billing.run_work WHERE run_id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
     assert_eq!((tries, troubles(&w, run).await), (1, 0));
+    w.app.pool.close().await;
 }
 
 /// Then two workers are at the run for a moment, and each payer is still held by one of them at a time.

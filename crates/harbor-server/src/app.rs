@@ -383,6 +383,7 @@ impl App {
 
 /// Clears what is no longer needed: uploaded files, old answers, dead links and sessions.
 async fn tidy(app: &App) -> Result<()> {
+    app.files.clear_unfinished().await?;
     let old: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT b.id, array_agg(f.object_key) FROM platform.import_batch b JOIN platform.import_file f ON f.batch_id = b.id
          WHERE b.files_removed_at IS NULL AND b.updated_at < now() - interval '7 days' GROUP BY b.id",
