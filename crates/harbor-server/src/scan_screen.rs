@@ -123,7 +123,8 @@ fn short(of: ScanAnswer, club: &Club, seen_by: SeenBy) -> ScreenAnswer {
     };
     let staff = (seen_by == SeenBy::Staff).then(|| match (&of.card, &of.guest) {
         (Some(c), _) => {
-            let class = c.classes.iter().find(|k| k.state != "waiting");
+            // When a class lets them in, the words name it already.
+            let class = c.classes.iter().find(|k| k.state != "waiting" && c.decision.reason != "booked");
             ForStaff {
                 person_id: Some(c.person_id),
                 name: Some(format!("{} {}", c.first_name, c.last_name)),

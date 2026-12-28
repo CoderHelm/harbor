@@ -15,6 +15,7 @@ const cards: Record<string, Said> = {
   "10000001": {}, "10000002": {}, "10000003": { reason: "owes", words: "Overdue: 45.00 USD since 2026-12-01.", card: { classes: [klass], payers: [{ person_id: someone(3).id, name: someone(3).name, owes_minor: 4500, overdue_minor: 4500, overdue_since: "2026-12-01", credit_minor: 0 }] } },
   "10000004": {}, "10000005": { reason: "ended", words: "One Club ended on 2026-12-14." }, "10000006": { reason: "blocked", words: "Blocked from coming in. Unpaid damage.", card: { classes: [klass] } },
   "10000007": { again: true }, "10000008": { hold: 1_500 }, "10000009": { status: 503 },
+  "10000010": { reason: "booked", words: "Booked for Strength Hour at 18:00.", card: { classes: [klass] } },
   "20000001": { kind: "unknown", reason: "code_old", words: "This code is old. Ask them to open the app again." }, "20000002": { kind: "unknown", reason: "unknown", words: "Nothing matches that code." },
 };
 async function open(page: Page, role: Parameters<typeof desk>[4] = "front-desk") {
@@ -25,10 +26,10 @@ async function open(page: Page, role: Parameters<typeof desk>[4] = "front-desk")
   });
   await desk(page, 3, ["ended"], 0, role);
   await page.route("**/v1/desk/scan", async (route) => {
-    const { text } = route.request().postDataJSON() as { text: string }, { reason = "ok", words = "One Club", card, kind = "person", again = false, hold = 0, status } = cards[text]!, n = Number(text.slice(-1)), p = someone(n), [first, ...last] = p.name.split(" ");
+    const { text } = route.request().postDataJSON() as { text: string }, { reason = "ok", words = "One Club", card, kind = "person", again = false, hold = 0, status } = cards[text]!, n = Number(text.slice(-1)), p = someone(n || 10), [first, ...last] = p.name.split(" ");
     if (hold) await new Promise((done) => setTimeout(done, hold));
     if (status) return route.fulfill({ status, contentType: "application/problem+json", body: JSON.stringify({ type: "down", title: "Down", status, detail: "Harbor does not answer. Try again." }) });
-    const decision = { allowed: reason === "ok", reason, words, plan: reason === "ended" ? null : "One Club", until: null };
+    const decision = { allowed: ["ok", "booked"].includes(reason), reason, words, plan: ["ended", "booked"].includes(reason) ? null : "One Club", until: null };
     const entry = { id: `scan-${text}`, happened_at: `${NOW}T22:${again ? "49" : "52"}:00Z`, person_id: kind === "person" ? p.id : null, name: p.name, photo: null, point: "Front desk", let_in: decision.allowed, how: "card", reason, words, overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" };
     const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, photo: null, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
     return route.fulfill({ json: { kind, again, words, card: kind === "person" ? whole : null, guest: null, item: null, entry } });
@@ -40,7 +41,7 @@ const band = (page: Page) => page.locator(".answer"), said = (page: Page) => pag
 const still = (page: Page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 
 const shown = [
-  ["yes", "10000001", "Let in", YES], ["yet", "10000003", "Don’t let in yet", NO], ["no", "10000005", "Don’t let in", NO], ["again", "20000001", "Scan again", AGAIN], ["nobody", "20000002", "Don’t let in yet", NO],
+  ["yes", "10000001", "Let in", YES], ["booked", "10000010", "Let in", YES], ["yet", "10000003", "Don’t let in yet", NO], ["no", "10000005", "Don’t let in", NO], ["again", "20000001", "Scan again", AGAIN], ["nobody", "20000002", "Don’t let in yet", NO],
 ] as const;
 
 test("each answer has its word, its colour and its sound, on every screen", async ({ page }) => {
@@ -125,6 +126,10 @@ test("what speaks for somebody stands with the reason, and the button that puts 
   await scan(page, "10000006");
   await expect(said(page)).toHaveText("Don’t let in");
   await expect(band(page)).not.toContainText("Booked for");
+  // Their plan does not open the club now, and the class does.
+  await scan(page, "10000010");
+  await expect(said(page)).toHaveText("Let in");
+  await expect(band(page).getByRole("status")).toContainText("Checked in at 5:52 PM. Booked for Strength Hour at 6:00 PM.");
   await expect(band(page).getByRole("button")).toHaveCount(0);
   // The second scan of one visit is a yes with the time of the first.
   await scan(page, "10000007");
