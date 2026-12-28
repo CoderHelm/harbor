@@ -239,7 +239,9 @@ async fn starts_by_itself(app: &App, club: Uuid, run: Uuid) -> Result<()> {
         sqlx::query("UPDATE billing.by_itself SET decided_at = now() - interval '40 days' WHERE club_id = $1").bind(club).execute(&app.pool).await?;
     }
     sqlx::query("UPDATE billing.by_itself SET month = $2, looked_at = now() WHERE club_id = $1").bind(club).bind(month).execute(&app.pool).await?;
-    bills_itself(app, run).await
+    // The first run after a move is a person's.
+    let first: bool = sqlx::query_scalar("SELECT billing.first_run_due($1)").bind(club).fetch_one(&app.pool).await?;
+    if first { Ok(()) } else { bills_itself(app, run).await }
 }
 
 /// From this month on Harbor bills the club by itself. Says whether that was decided just now.

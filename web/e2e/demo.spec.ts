@@ -351,6 +351,34 @@ test("the front desk opens with people in line, and a sample card is scanned lik
 
 const screens = [[1440, 900], [1024, 768], [390, 844]] as const;
 
+test("the bar of the demo is one line on every screen, and a phone has the time in the menu of the roles", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  const role = bar().getByRole("button", { name: "Viewing as Front desk. Change" });
+  const beside = bar().locator(".rest").getByText(/^Deleted at \d/);
+  const under = page.getByRole("menu").getByText(/^This copy is deleted at \d/);
+  for (const [width, height] of screens) {
+    await page.setViewportSize({ width, height });
+    const phone = width === 390;
+    await expect(beside).toBeVisible({ visible: !phone });
+    const tops = await bar().getByRole("button").evaluateAll((all) => all.map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), r.height]; }));
+    expect(new Set(tops.map(String)).size, `${width}`).toBe(1);
+    expect(await bar().evaluate((b) => b.getBoundingClientRect().height), `${width}`).toBeLessThanOrEqual(phone ? 41 : 33);
+    await role.click();
+    await expect(page.getByRole("menuitemradio")).toHaveCount(6);
+    await expect(under).toBeVisible({ visible: phone });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      expect(await problems(page), `${width} ${colorScheme}`).toEqual([]);
+      await page.screenshot({ path: `shots/demo-bar-${width}-${colorScheme}.png` });
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await become("Front desk", "Administrator");
+});
+
 test("what fills the window ends where the window ends, below the bar of the demo", async () => {
   await page.goto("/?as=front-desk");
   await expect(page).toHaveURL("/desk");
