@@ -259,6 +259,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             }
             other => other,
         })?;
+        changes::price_was_shown(&p, &ask)?;
         if changes::other_payer(&p.record, &p.before.life, p.worked.on, &p.worked.what) {
             caller.proved_person()?;
         }
