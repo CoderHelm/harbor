@@ -149,7 +149,7 @@ function Doors({ club }: { club: Club }) {
   );
 }
 
-const states: Record<string, string> = { waiting: "Not paired yet", connected: "Connected", ready: "Ready", off: "Switched off" };
+const states: Record<string, string> = { waiting: "Not paired yet", connected: "Connected", off: "Switched off" };
 const stateOf = (m: Machine) => (m.state === "quiet" ? <Problem>No connection</Problem> : m.devices.some((d) => !d.working) ? <Problem>{m.devices.find((d) => !d.working)!.name} does not work</Problem> : states[m.state] ?? m.state);
 
 /** The code to pair with, and what it is for. */

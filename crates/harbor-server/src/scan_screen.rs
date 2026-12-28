@@ -187,8 +187,13 @@ pub struct EntranceScan {
 pub struct EntranceAnswer {
     pub answer: AtScreen,
     pub first_name: Option<String>,
-    /// How many letters and digits a card of this club has, when the club said so.
-    pub card_lengths: Vec<i32>,
+}
+
+/// Whether the key of a screen still works. The screen asks twice a minute, so that one that was switched off does not go on looking alive.
+#[utoipa::path(get, path = "/v1/machine/screen", operation_id = "readEntrance", tag = "Machines", params(("X-Harbor-Machine" = String, Header)),
+    responses((status = 200, body = ScreenRule), (status = 401, body = Problem)))]
+pub async fn entrance(State(app): State<App>, AtEntrance(at): AtEntrance) -> Result<Json<ScreenRule>> {
+    Ok(Json(ScreenRule { card_lengths: rule(&mut *app.pool.acquire().await?, at.club.id).await?.card_lengths }))
 }
 
 /// Read a code or a card at a screen that nobody is signed in at. The visit is written down as at the desk, and whoever is refused
@@ -205,10 +210,9 @@ pub async fn at_entrance(State(app): State<App>, AtEntrance(at): AtEntrance, bod
     let actor = json!({ "kind": "machine", "id": at.id, "name": at.name });
     let read = Scan { club_id: at.club.id, point_id: Some(at.point), text: body.text, again: body.again, by_hand: false };
     let said = short(scanned(&mut tx, &actor, &read, false).await?, &at.club, SeenBy::Members);
-    let card_lengths = rule(&mut tx, at.club.id).await?.card_lengths;
     tx.commit().await?;
     app.publish().await;
-    Ok(Json(EntranceAnswer { answer: said.answer, first_name: said.first_name, card_lengths }))
+    Ok(Json(EntranceAnswer { answer: said.answer, first_name: said.first_name }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

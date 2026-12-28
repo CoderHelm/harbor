@@ -16,12 +16,12 @@ function found({ list, filters, filter }: { list?: string; filters?: string[]; f
 type Waits = { key: string; n: string; what: string; since?: string; to?: string };
 const FIRST = 3;
 
-/** What waits for somebody at `club` or at all of them: how much, and the way to the list with exactly these. Nothing is counted here. */
-export function Attention({ club }: { club: string }) {
+/** What waits for somebody at `club`, at those of `scope` or at all of them: how much, and the way to the list with exactly these. Nothing is counted here. */
+export function Attention({ club, scope }: { club: string; scope?: string }) {
   const [all, setAll] = useState(false);
   const approves = useMay("content.publish", "content.write"), sees = useMay("people.read");
   const reviews = useQuery({ queryKey: ["content", "reviews"], queryFn: () => ask(api.GET("/v1/content/reviews")), enabled: approves, staleTime: 60_000 });
-  const people = useOverview(club, sees);
+  const people = useOverview(club, sees, scope);
   const waits: Waits[] = [], moves = useMay("imports.run");
   // The server of before an update does not say which moves stand still.
   for (const s of people.data?.stands_still ?? []) waits.push({ key: s.turn_id, n: s.club, what: s.rehearsal ? "stands still in the rehearsal of its switch" : s.state === "switching" ? "stands still on the way to Harbor" : "stands still on the way back", since: s.since, to: moves ? `/move/club/${s.move_id}/switch/${s.turn_id}` : undefined });

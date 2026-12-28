@@ -66,6 +66,7 @@ fn desk() -> Vec<Route> {
         // A machine shows the key it got when it was paired.
         ("pairMachine", ItsOwnKey, json!({ "code": "x" })),
         ("pairScreen", ItsOwnKey, none()),
+        ("readEntrance", ItsOwnKey, none()),
         ("scanAtEntrance", ItsOwnKey, json!({ "text": "x" })),
         ("machineCheck", ItsOwnKey, json!({ "text": "x" })),
         ("sendMachineEntries", ItsOwnKey, json!({ "entries": [] })),

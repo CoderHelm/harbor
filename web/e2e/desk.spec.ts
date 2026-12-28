@@ -792,7 +792,7 @@ test("with the length of its cards known, a scan that pauses is waited for and o
   await expect(personAt(nameOf(member))).toBeVisible();
   await page.keyboard.press("Escape");
   await digits(value.slice(0, 6));
-  await expect(page.getByText("This card was not read completely. It says nothing about the person.")).toBeVisible();
+  await expect(page.getByText("This card was not read completely. Scan it once more, slowly.")).toBeVisible();
   await say("");
   await page.goto("/entries?view=unread");
   await expect(rows().first()).toContainText("Card not read");
@@ -806,7 +806,7 @@ test("a card nobody has is said, stays in the field, and can be given to somebod
   await openDesk();
   await digits("9990001112223");
   await expect(page.getByText("Scan again", { exact: true })).toBeVisible();
-  await expect(page.getByText("It says nothing about the person.")).toBeVisible();
+  await expect(page.getByText(/completely\. Scan it once more, slowly\.$/)).toBeVisible();
   await expect(field()).toHaveValue("");
   await expect(page.getByRole("region", { name: "Not let in" }).getByText("Card not read").first()).toBeVisible();
   await axe();

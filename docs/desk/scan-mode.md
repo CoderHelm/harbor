@@ -58,7 +58,7 @@ A paired screen has a key of its own. It sends a scan at its club and shows the 
 3. Type the code. It works once, for 15 minutes.
 4. Tick the camera if there is no scanner, try the sounds and press **Pair**.
 
-The screen starts by itself from then on, also after the computer was off. **Machines** shows when it was last used. If it is lost, open it there and press **Switch off**. Its key stops working at once, and the screen asks for a new code.
+The screen starts by itself from then on, also after the computer was off. **Machines** shows when it was last seen. If it is lost, open it there and press **Switch off**. Its key stops working at once, and within a minute the screen asks for a new code.
 
 ## Troubleshooting
 
@@ -69,7 +69,7 @@ The screen starts by itself from then on, also after the computer was off. **Mac
 | **Checking** stays for some seconds | Harbor is still asking. Without an answer after ten seconds the screen says **No answer**. |
 | The sign in page | The session ended. Sign in again, and open **Scan mode**. |
 | **Pair this screen** | The screen was switched off, or the browser forgot it. Make a new code under **Machines**. |
-| **No answer** after very many scans | One paired screen takes 120 scans a minute. Wait a moment. |
+| **Scan again** for everybody | One paired screen takes 120 scans a minute. Wait a moment. |
 
 ## Next steps
 

@@ -117,7 +117,7 @@ async fn a_screen_nobody_is_signed_in_at_hears_one_word_and_a_first_name(pool: P
     let (screen, key) = paired(&p, "Tablet at the entrance").await;
 
     let yes = at_entrance(&p, &key, "TW0001").await;
-    assert_eq!((yes.status.as_u16(), yes.body), (200, json!({ "answer": "yes", "first_name": "Ada", "card_lengths": [] })));
+    assert_eq!((yes.status.as_u16(), yes.body), (200, json!({ "answer": "yes", "first_name": "Ada" })));
     // Sent twice, it is one visit, written down with the name of the screen.
     assert_eq!(at_entrance(&p, &key, "TW0001").await.body["answer"], "yes");
     assert_eq!(p.one::<i64>("SELECT count(*) FROM access.entry").await, 1);
@@ -128,7 +128,7 @@ async fn a_screen_nobody_is_signed_in_at_hears_one_word_and_a_first_name(pool: P
     let block = json!({ "scope": ["enter"], "reason": "Took a towel" });
     assert_eq!(p.staff.send("POST", &format!("/v1/people/{}/blocks", p.ada), Some(block)).await.status, 201);
     for (card, name) in [("TW0001", "Ada"), ("TW0002", "Leo")] {
-        assert_eq!(at_entrance(&p, &key, card).await.body, json!({ "answer": "no", "first_name": name, "card_lengths": [] }));
+        assert_eq!(at_entrance(&p, &key, card).await.body, json!({ "answer": "no", "first_name": name }));
     }
     let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}", p.club)).await.body;
     assert_eq!(floor["waiting"].as_array().unwrap().len(), 2, "{floor}");
@@ -141,13 +141,19 @@ async fn a_screen_nobody_is_signed_in_at_hears_one_word_and_a_first_name(pool: P
 
     let list = async || p.staff.get("/v1/access/machines").await.body;
     assert_eq!((&list().await[0]["kind"], &list().await[0]["state"]), (&json!("screen"), &json!("connected")));
-    // Nobody scans at night, and that is no fault.
-    sqlx::query("UPDATE access.machine SET last_seen_at = now() - interval '3 days'").execute(&p.app.pool).await.unwrap();
-    assert_eq!(list().await[0]["state"], "ready");
+    // Switched off for the night it is quiet, and that is no fault of the desk.
+    let quiet = "UPDATE access.machine SET last_seen_at = now() - interval '3 days'";
+    sqlx::query(quiet).execute(&p.app.pool).await.unwrap();
+    assert_eq!(list().await[0]["state"], "quiet");
     assert_eq!(p.staff.get(&format!("/v1/desk/floor?club_id={}", p.club)).await.body["not_working"], json!([]));
+    let looks = async || Client::new(&p.app).with("x-harbor-machine", &key).get("/v1/machine/screen").await;
+    let r = looks().await;
+    assert_eq!((r.status.as_u16(), r.body), (200, json!({ "card_lengths": [] })), "it says nothing about anybody");
+    assert_eq!(list().await[0]["state"], "connected");
 
     assert_eq!(p.post(&format!("/v1/access/machines/{screen}/switch-off"), json!({ "reason": "Lost" })).await.status, 200);
     assert_eq!(at_entrance(&p, &key, "TW0001").await.status, 401);
+    assert_eq!(looks().await.status, 401);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM access.machine WHERE screen_key_hash IS NOT NULL").await, 0);
 }
 
@@ -164,7 +170,7 @@ async fn the_key_of_a_screen_opens_nothing_else(pool: PgPool) {
             real.push_str(&if part.starts_with('{') { if path.contains("machines") { screen } else { p.ada }.to_string() } else { part.to_string() });
         }
         for (method, what) in methods.as_object().unwrap() {
-            if what["operationId"] == "scanAtEntrance" {
+            if ["scanAtEntrance", "readEntrance"].contains(&what["operationId"].as_str().unwrap()) {
                 continue;
             }
             let method = method.to_uppercase();

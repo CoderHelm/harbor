@@ -45,7 +45,7 @@ pub struct Machine {
     pub devices: Vec<Device>,
     pub paired_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
-    /// `waiting` to be paired, `connected`, `quiet` or `off`. A screen is heard from only when somebody scans, so it is `ready` in between.
+    /// `waiting` to be paired, `connected`, `quiet` or `off`.
     #[sqlx(default)]
     pub state: String,
     pub switched_off_at: Option<DateTime<Utc>>,
@@ -63,7 +63,6 @@ impl Machine {
             (Some(_), _) => "off",
             (_, None) => "waiting",
             _ if heard(self.last_seen_at) => "connected",
-            _ if self.kind == "screen" => "ready",
             _ => "quiet",
         }
         .into();
@@ -83,7 +82,8 @@ pub struct NotWorking {
     pub last_seen_at: Option<DateTime<Utc>>,
 }
 
-/// How many machines a club has in use that are always on, and what of them does not work. What belongs to a quiet machine is not told apart.
+/// How many machines a club has in use, and what of them does not work. A screen at the entrance is not among them, since the desk lets people in
+/// without it. What belongs to a quiet machine is not told apart.
 pub async fn not_working(db: &mut PgConnection, club: Uuid) -> Result<(i64, Vec<NotWorking>)> {
     let sql = format!(
         "{MACHINE} WHERE m.club_id = $1 AND m.paired_at IS NOT NULL AND m.switched_off_at IS NULL AND m.kind <> 'screen' ORDER BY m.last_seen_at, m.id"

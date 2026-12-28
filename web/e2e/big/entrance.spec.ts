@@ -15,13 +15,16 @@ async function open(page: Page, paired: boolean) {
     if (paired) localStorage.setItem("harbor-entrance", JSON.stringify({ ...its, camera: false }));
     Object.defineProperty(navigator, "wakeLock", { configurable: true, value: { request: async () => ({ release: async () => undefined }) } });
   }, { its, paired });
-  const asked: string[] = [], state = { off: false };
+  const asked: string[] = [], state = { off: false, crowded: false };
   await page.route("**/v1/**", async (route) => {
     const r = route.request(), path = new URL(r.url()).pathname, problem = (type: string, detail: string) => route.fulfill({ status: 401, contentType: "application/problem+json", body: JSON.stringify({ type, status: 401, detail }) });
     asked.push(`${r.method()} ${path}`);
     if (path === "/v1/machine/screen/pair") return r.headers()["x-harbor-pair"] === "ABCD-EFGH-JKLM" ? route.fulfill({ json: its }) : problem("code_used", "This code has already been used or has expired. Create a new one in Harbor.");
-    if (path !== "/v1/machine/screen/scan" || state.off || r.headers()["x-harbor-machine"] !== its.key) return problem("switched_off", "Harbor does not know this machine, or it was switched off. Pair it again.");
-    return route.fulfill({ json: { ...cards[(r.postDataJSON() as { text: string }).text], card_lengths: [8] } });
+    const known = path === "/v1/machine/screen" || path === "/v1/machine/screen/scan";
+    if (!known || state.off || r.headers()["x-harbor-machine"] !== its.key) return problem("switched_off", "Harbor does not know this machine, or it was switched off. Pair it again.");
+    if (path === "/v1/machine/screen") return route.fulfill({ json: { card_lengths: [8] } });
+    if (state.crowded) return route.fulfill({ status: 429, contentType: "application/problem+json", body: JSON.stringify({ type: "too_many", status: 429, detail: "Too many requests." }) });
+    return route.fulfill({ json: cards[(r.postDataJSON() as { text: string }).text] });
   });
   await page.goto("/screen");
   return { asked, state };
@@ -63,7 +66,7 @@ test("a screen is paired with a code, shows each answer, and leads nowhere else"
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/screen$/);
   await expect(page.getByRole("link")).toHaveCount(0);
-  expect([...new Set(asked)].sort()).toEqual(["POST /v1/machine/screen/pair", "POST /v1/machine/screen/scan"]);
+  expect([...new Set(asked)].sort()).toEqual(["GET /v1/machine/screen", "POST /v1/machine/screen/pair", "POST /v1/machine/screen/scan"]);
 });
 
 test("a screen that was switched off lets nobody in and asks for a new code", async ({ page }) => {
@@ -75,6 +78,29 @@ test("a screen that was switched off lets nobody in and asks for a new code", as
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pair this screen");
   await expect(page.getByRole("alert")).toHaveText("This screen was switched off in Harbor. It needs a new code.");
   expect(await page.evaluate(() => localStorage.getItem("harbor-entrance"))).toBeNull();
+});
+
+test("a screen that was switched off says so within a minute without a scan", async ({ page }) => {
+  await page.clock.install();
+  const { state } = await open(page, true);
+  await expect(word(page)).toHaveText("Scan your card or phone");
+  state.off = true;
+  await page.clock.runFor(60_000);
+  await expect(page.getByRole("alert")).toHaveText("This screen was switched off in Harbor. It needs a new code.");
+});
+
+test("a lost connection does not make a screen forget its key, and too many scans are no yes", async ({ page }) => {
+  await page.clock.install();
+  const { state } = await open(page, true);
+  await expect(word(page)).toHaveText("Scan your card or phone");
+  state.crowded = true;
+  await scan(page, "10000001");
+  await expect(word(page)).toHaveText("Scan again");
+  await page.route("**/v1/**", (r) => r.abort());
+  await page.clock.runFor(120_000);
+  await expect(word(page)).toHaveText("Scan your card or phone");
+  await scan(page, "10000001");
+  await expect(word(page)).toHaveText("No answer");
 });
 
 test("a screen is given up only after a second question", async ({ page }) => {
@@ -96,7 +122,7 @@ test("a screen is given up only after a second question", async ({ page }) => {
 test("whoever manages the doors gets the address and the code of a new screen", async ({ page }) => {
   await world(page, { role: "administrator", at: "club-0-3" });
   await page.route("**/v1/access/points?*", (r) => r.fulfill({ json: [{ id: "point-1", club_id: "club-0-3", name: "Front desk", kind: "desk", state: "ok", version: 1 }] }));
-  const screen = { id: "m1", club_id: "club-0-3", club: "Tidewater Foundry", point_id: "point-1", point: "Front desk", name: "Tablet at the entrance", kind: "screen", kind_name: "Screen at the entrance", program_version: null, platform: null, devices: [], paired_at: "2026-12-01T12:00:00Z", last_seen_at: "2026-12-01T12:00:00Z", state: "ready", switched_off_at: null, switched_off_why: null, pair_until: null };
+  const screen = { id: "m1", club_id: "club-0-3", club: "Tidewater Foundry", point_id: "point-1", point: "Front desk", name: "Tablet at the entrance", kind: "screen", kind_name: "Screen at the entrance", program_version: null, platform: null, devices: [], paired_at: "2026-12-01T12:00:00Z", last_seen_at: "2026-12-01T12:00:00Z", state: "quiet", switched_off_at: null, switched_off_why: null, pair_until: null };
   let sent: unknown;
   await page.route("**/v1/access/machines*", (r) => {
     if (r.request().method() === "GET") return r.fulfill({ json: [screen] });
@@ -104,7 +130,7 @@ test("whoever manages the doors gets the address and the code of a new screen", 
     return r.fulfill({ status: 201, json: { machine_id: "m2", code: "ABCD-EFGH-JKLM", expires_at: "2030-01-01T00:00:00Z" } });
   });
   await page.goto("/access/machines");
-  await expect(page.getByText("Ready", { exact: true })).toBeVisible();
+  await expect(page.getByText("No connection", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add a machine" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Side entrance");

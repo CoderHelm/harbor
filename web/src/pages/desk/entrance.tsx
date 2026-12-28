@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { Button, Failed, Field, Logo, Tick } from "../../ui";
@@ -10,6 +11,8 @@ import "../desk.css";
 
 type Kept = Schemas["PairedScreen"] & { camera: boolean };
 const KEPT = "harbor-entrance";
+/** So often the screen asks whether it is still one of this club. */
+const ASKS = 30_000;
 const kept = (): Kept | undefined => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "") as Kept; } catch { return undefined; } };
 
 /** Scan mode on a computer nobody is signed in at. It has a key of its own, which sends a scan and does nothing else. */
@@ -23,7 +26,7 @@ export function Entrance() {
   };
   if (!its) return <Pair off={off} onPaired={(now) => { setOff(false); keep(now); }} />;
   if (changing) return <Change its={its} onSave={(camera) => { keep({ ...its, camera }); setChanging(false); }} onClose={() => setChanging(false)} onForget={() => { setChanging(false); keep(undefined); }} />;
-  return <Screen key={its.machine_id} its={its} onLengths={(card_lengths) => keep({ ...its, card_lengths })} onChange={() => setChanging(true)} onOff={() => { setOff(true); keep(undefined); }} />;
+  return <Screen key={its.machine_id} its={its} onChange={() => setChanging(true)} onOff={() => { setOff(true); keep(undefined); }} />;
 }
 
 const Camera = ({ checked, onCheck }: { checked: boolean; onCheck: (on: boolean) => void }) => hasCamera() && <Tick label="Read codes with the camera of this device" checked={checked} onChange={(e) => onCheck(e.target.checked)} />;
@@ -72,7 +75,10 @@ function Change({ its, onSave, onClose, onForget }: { its: Kept; onSave: (camera
   );
 }
 
-function Screen({ its, onLengths, onChange, onOff }: { its: Kept; onLengths: (lengths: number[]) => void; onChange: () => void; onOff: () => void }) {
+function Screen({ its, onChange, onOff }: { its: Kept; onChange: () => void; onOff: () => void }) {
+  const still = useQuery({ queryKey: ["entrance", its.machine_id], refetchInterval: ASKS, refetchIntervalInBackground: true, retry: false, queryFn: () => ask(api.GET("/v1/machine/screen", { params: { header: { "X-Harbor-Machine": its.key } } })) });
+  const ended = still.error instanceof Failure && still.error.status === 401;
+  useEffect(() => { if (ended) onOff(); }, [ended]);
   /** What was scanned last and not read whole. When the same comes once more, it was. */
   const unread = useRef<string>(undefined);
   const { now, hear } = useTurns<Said>({
@@ -81,16 +87,17 @@ function Screen({ its, onLengths, onChange, onOff }: { its: Kept; onLengths: (le
         const signal = AbortSignal.timeout(LIMIT), again = unread.current === text;
         const said = await ask(api.POST("/v1/machine/screen/scan", { signal, params: { header: { "X-Harbor-Machine": its.key } }, body: { text, again } }));
         unread.current = said.answer === "again" ? text : undefined;
-        if (String(said.card_lengths) !== String(its.card_lengths)) onLengths(said.card_lengths);
         return { answer: said.answer, first_name: said.first_name, entry_id: null, staff: null };
       } catch (e) {
         if (e instanceof Failure && e.status === 401) onOff();
+        // More scans than a hall makes. Nobody is let in and nobody is refused.
+        if (e instanceof Failure && e.status === 429) return { answer: "again", first_name: null, entry_id: null, staff: null };
         return "none";
       }
     },
     stays: (said) => SHOWN[soundOf(said)],
     onShow: (said) => void play(soundOf(said)),
   });
-  useDeskKeys({ search: () => null, live: false, lengths: its.card_lengths, onScan: hear, onType: () => undefined, onEscape: () => undefined });
+  useDeskKeys({ search: () => null, live: false, lengths: still.data?.card_lengths ?? its.card_lengths, onScan: hear, onType: () => undefined, onEscape: () => undefined });
   return <Board name={its.club} zone={its.time_zone} seenBy="members" camera={its.camera} now={now} hear={hear} onChange={onChange} />;
 }

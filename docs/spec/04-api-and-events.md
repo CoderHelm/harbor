@@ -68,7 +68,7 @@ With `billing.write` a key sends bills to accounts that are billed by invoice, w
 
 At the desk a key reads, counts the stock and writes down deliveries. Selling, taking money, giving it back, the drawer, prices, and who comes in take a person.
 
-A machine beside a desk or a door has its own key, and reads codes with it. It can open only `/v1/machine`, for its own club, until it is switched off. The key of a screen at the entrance opens one route of these, `POST /v1/machine/screen/scan`, which answers with a yes, a no and a first name.
+A machine beside a desk or a door has its own key, and reads codes with it. It can open only `/v1/machine`, for its own club, until it is switched off. The key of a screen at the entrance opens two routes of these: `POST /v1/machine/screen/scan`, which answers with a yes or a no and a first name, and `GET /v1/machine/screen`, which says that the key still works.
 
 In a move, a key delivers files and reads. Switching, going back, saying that the other system stopped, letting Harbor charge, saying that nobody shares a bill, that somebody was never billed or that Harbor is right about a payer or a price, excusing a row and passing a gate take a person who signed in a moment ago. A key gets `403`.
 

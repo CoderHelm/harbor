@@ -639,7 +639,7 @@ async fn doors(db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
     if !missing.is_empty() {
         return Ok(seen("todo", format!("No desk or door yet: {}.", some(&missing)), how));
     }
-    // A desk may be switched off at night, and a screen is heard from only when somebody scans. A door is always on.
+    // A desk or a screen may be switched off at night. A door may not.
     let quiet: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM access.machine WHERE kind NOT IN ('desk', 'screen') AND switched_off_at IS NULL AND paired_at IS NOT NULL AND last_seen_at < now() - interval '1 day' ORDER BY last_seen_at, id",
     )

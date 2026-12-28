@@ -696,6 +696,7 @@ pub const ANYONE: &[&str] = &[
     "readPublishedImage",
     "pairMachine",
     "pairScreen",
+    "readEntrance",
     "scanAtEntrance",
     "machineCheck",
     "sendMachineEntries",
