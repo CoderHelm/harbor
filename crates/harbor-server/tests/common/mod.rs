@@ -208,7 +208,7 @@ const SIGN_IN_PAGES: &[(&str, &str)] = &[
 pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut all: Vec<(String, String)> = SIGN_IN_PAGES.iter().map(|(method, page)| (method.to_string(), format!("/v1/oauth/{page}"))).collect();
-    let mut found = std::collections::BTreeSet::new();
+    let mut found: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for (path, methods) in spec["paths"].as_object().unwrap() {
         let area = NOT_FOR_ANYONE.iter().find(|area| path.strip_prefix(**area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
         // Also one that a member's token or a website's key opens, wherever it stands.
@@ -217,7 +217,7 @@ pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
         if area.is_none() && !theirs && !open::is_closed(path) {
             continue;
         }
-        found.extend(area);
+        found.extend(area.copied());
         let path = path.replace("{id}", &uuid::Uuid::nil().to_string());
         assert!(!path.contains('{'), "{path}");
         // Also with a method it does not have.
