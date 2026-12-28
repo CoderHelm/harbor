@@ -13,6 +13,8 @@ export const NAME = "harbor-${Stage}";
 // A bucket can outlive its stack, so its name is never used twice.
 export const bucketName = (kind) => `${NAME}-${kind}-\${Own}`;
 export const arn = (service, rest) => `arn:\${AWS::Partition}:${service}:\${AWS::Region}:\${AWS::AccountId}:${rest}`;
+/** AWS keeps the firewall in front of CloudFront, and that firewall's log, in this one region whatever region an install is in. */
+export const atEdge = (service, rest) => arn(service, rest).replace("${AWS::Region}", "us-east-1");
 export const s3 = (kind, rest = "") => `arn:\${AWS::Partition}:s3:::${bucketName(kind)}${rest}`;
 export const iam = (rest) => `arn:\${AWS::Partition}:iam::\${AWS::AccountId}:${rest}`;
 

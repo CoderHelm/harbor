@@ -135,7 +135,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
     if (v["Fn::Sub"]) return [v["Fn::Sub"]].flat()[0].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "123456789012").replaceAll("${Stage}", "hosted").replaceAll(/\$\{[^}]+\}/g, "0a1b2c3d4e5f");
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, filled(x)]));
   };
-  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases"))).length;
+  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases", "AwayFromEdge"))).length;
   for (const kind of ["HoldsOne", "HoldsMany"]) {
     const boundary = long(t.Resources.Boundary.Properties.PolicyDocument, kind);
     assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
@@ -317,8 +317,21 @@ test("only the program that looks after teams reaches the copies of them", () =>
   assert.deepEqual(reach, ["KeeperRole"]);
 });
 
+test("the limit already leaves room for a firewall in another region, by this install's own names, and no function has it yet", () => {
+  const limit = (...yes) => where(t.Resources.Boundary.Properties.PolicyDocument, ...yes);
+  const reach = (...yes) => limit(...yes).Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("wafv2:")));
+  assert.deepEqual(reach("HoldsOne"), [], "in us-east-1 CloudFormation makes it");
+  const there = reach("HoldsOne", "AwayFromEdge");
+  assert.ok(there.length > 0);
+  for (const s of there) for (const a of [s.Action].flat()) if (a !== "wafv2:ListWebACLs") assert.ok(s.Resource.every((r) => /:us-east-1:\$\{AWS::AccountId\}:global\/(webacl\/harbor-\$\{Stage\}\/|managedruleset\/)/.test(r["Fn::Sub"])), a);
+  // What AWS cannot narrow by a name is only for a service that asks in the function's name.
+  const open = limit("HoldsOne", "AwayFromEdge").Statement.filter((s) => [s.Action].flat().includes("logs:PutResourcePolicy"));
+  assert.deepEqual(open.map((s) => s.Condition), [{ Bool: { "aws:ViaAWSService": "true" } }]);
+  for (const [id, role] of of("AWS::IAM::Role")) if (id !== "DeployRole") assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+});
+
 test("whatever a role is given, the boundary allows", () => {
-  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany").Action].flat());
+  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany", "HoldsOne", "AwayFromEdge").Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);

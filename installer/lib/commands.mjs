@@ -22,7 +22,8 @@ On a server with many teams, for whoever runs it. None of it shows what is in a 
                                  Put one team back as it was. The others are not touched
 
 Options: --name prod  --region us-east-1  --version v1.2.3  --email you@example.com  --yes
-         --restore <snapshot>  Install with the database kept from an earlier install`;
+         --restore <snapshot>  Install with the database kept from an earlier install
+         --role <arn>          Update with a role of your own, when an update says it needs one`;
 
 const STAGE = /^[a-z][a-z0-9]{0,14}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -40,7 +41,7 @@ export async function partOf(io, stack, id, region) {
 
 export function options(args) {
   const out = { command: "install", yes: false };
-  const names = new Set(["name", "region", "version", "email", "restore", "by", "from"]);
+  const names = new Set(["name", "region", "version", "email", "restore", "by", "from", "role"]);
   const words = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -201,6 +202,8 @@ async function status(io, o) {
 
 /** Things that hold data. An update that would replace or remove one is never applied. */
 const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool"]);
+/** What Harbor's own update role may not change. CloudFormation goes on using that role after the first update from Harbor. */
+const RIGHTS = new Set(["Boundary", "DeployRole"]);
 
 async function update(io, o) {
   const at = await where(io, o);
@@ -211,7 +214,7 @@ async function update(io, o) {
   const parts = (v) => (v ?? "v0.0.0").slice(1).split(".").map(Number);
   const [a, b] = [parts(release.version), parts(now)];
   if ((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) < 0) throw new Error(`${release.version} is older than ${now}. Harbor only moves forward.`);
-  const after = await change(io, at, stack, release, { sure: () => yes(io, o, "Update") });
+  const after = await change(io, at, stack, release, { role: o.role, sure: () => yes(io, o, "Update") });
   if (!after) { io.say("Nothing was changed."); return 1; }
   if (after.StackStatus !== "UPDATE_COMPLETE") throw new Error(`The update was taken back. Harbor ${now} is still running.\n${await why(io, at.name, at.region)}`);
   io.say(`Harbor is now ${release.version}.`);
@@ -241,6 +244,10 @@ export async function change(io, at, stack, release, { sure, role, given = {} })
     const changes = made.Changes.map((c) => c.ResourceChange);
     const lost = changes.filter((c) => HOLDS_DATA.has(c.ResourceType) && (c.Action === "Remove" || (c.Action === "Modify" && c.Replacement === "True")));
     if (lost.length) { await drop(); throw new Error(`This update would replace ${lost.map((c) => c.LogicalResourceId).join(", ")}, which holds your data, so it was not applied.`); }
+    if (!role && stack.RoleARN?.includes(":role/harbor-update/") && changes.some((c) => RIGHTS.has(c.LogicalResourceId))) {
+      await drop();
+      throw new Error(`This release needs more permission than the update role of ${at.name} can give, and AWS uses that role for this stack. Nothing was changed. An administrator runs this once: npx -y github:CoderHelm/harbor update --name ${at.name.slice("harbor-".length)} --region ${at.region} --version ${release.version} --role <the ARN of a role that CloudFormation may take and that may change IAM>`);
+    }
     io.say(`Harbor ${output(stack, "Version")} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
     if (!await sure()) { await drop(); return undefined; }
     await io.aws(["cloudformation", "execute-change-set", ...on], { region: at.region });

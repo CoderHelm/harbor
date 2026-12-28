@@ -54,7 +54,18 @@ If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a
 
 ## Releases that need more permission
 
-The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
+The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once:
+
+1. In IAM, find or make a role that CloudFormation may take and that may change IAM in this account. The one your company uses for its own stacks will do.
+2. Run the update with it:
+
+   ```sh
+   npx -y github:CoderHelm/harbor update --role arn:aws:iam::<account>:role/<role>
+   ```
+
+3. From then on update from Harbor as before. It goes back to its own role by itself.
+
+If you have never updated from Harbor, leave `--role` out. AWS then works with your own sign-in. After the first update from Harbor, AWS uses the update role for this stack, also when an administrator is signed in, so `--role` is needed.
 
 ## Time zones
 

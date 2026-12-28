@@ -67,9 +67,11 @@ function faults(from) {
   const documents = Object.entries(r).flatMap(([id, x]) => (x.PolicyDocument ? [[id, x.PolicyDocument]] : (x.Policies ?? []).map((p) => [id, p.PolicyDocument])));
   for (const [id, document] of documents) for (const s of document.Statement.filter((x) => x.Effect === "Allow")) {
     const tied = Object.entries(s.Condition ?? {}).some(([op, keys]) => ["StringEquals", "ArnLike"].includes(op) && Object.entries(keys).some(([k, v]) => /Tag\/harbor:install$|FunctionArn$|ViaService$/.test(k) && list(v).every((x) => x.includes("harbor-") || x.startsWith("ssm."))));
+    // AWS lets nobody narrow these. A service asks for them while it sets up the log of the firewall, and nobody can directly.
+    const byService = s.Condition?.Bool?.["aws:ViaAWSService"] === "true" && list(s.Action).every((a) => /^logs:(DeleteLogDelivery|PutResourcePolicy)$/.test(a));
     for (const resource of list(s.Resource)) {
       const named = theirs.test(resource) || ids.some((i) => resource.includes(i)) || /rds-db:.*dbuser:\*\/harbor_/.test(resource);
-      if (!named && !tied && !(resource === "*" && list(s.Action).every((a) => looks.test(a)))) found.push(`${id} reaches ${resource} with ${list(s.Action).join(" ")}`);
+      if (!named && !tied && !byService && !(resource === "*" && list(s.Action).every((a) => looks.test(a)))) found.push(`${id} reaches ${resource} with ${list(s.Action).join(" ")}`);
     }
   }
   // A role is made only with the limit for parts.

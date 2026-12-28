@@ -12,7 +12,7 @@
  * With RolesBoundary filled in, a pipeline outside the stack does the updates (infra/deploys). Then
  * the stack makes neither: its roles carry that boundary, and nothing in it can start an update.
  */
-import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
+import { allow, arn, assumedBy, atEdge, iam, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
 
 /** Only on a server with many teams. Elsewhere it is not part of the policy at all. */
 export const ifMany = (statement) => when("HoldsMany", statement);
@@ -35,6 +35,13 @@ const ZONE = "arn:${AWS::Partition}:route53:::hostedzone/${HostedZone}";
 export function access() {
   const boundaryArn = ref("Boundary");
   const deployRole = iam("role/harbor-update/${Stage}/*");
+  const wall = [atEdge("wafv2", `global/webacl/${NAME}/*`), atEdge("wafv2", "global/managedruleset/*/*")], wallLog = atEdge("logs", `log-group:aws-waf-logs-${NAME}*`);
+  const firewall = [
+    allow(["wafv2:*WebACL", "wafv2:TagResource", "wafv2:*LoggingConfiguration"], wall),
+    allow("wafv2:ListWebACLs", "*"),
+    // The firewall asks for these itself while its log is set up, in the name of whoever sets it up. Nobody can ask directly.
+    allow(["logs:*LogDelivery", "logs:PutResourcePolicy", "logs:Describe*"], "*", { Condition: { Bool: { "aws:ViaAWSService": "true" } } }),
+  ];
   const boundary = policy(
     allow(["logs:CreateLogStream", "logs:PutLogEvents"], arn("logs", `log-group:/aws/lambda/${NAME}-*:*`)),
     allow(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], "*"),
@@ -52,11 +59,12 @@ export function access() {
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
     allow("lambda:GetAccountSettings", "*"),
-    allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
+    allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], [arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`), when("AwayFromEdge", sub(wallLog))]),
     allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], ["directory", "directory/*", "connections", "connections/*"].map((p) => arn("ssm", `parameter/${NAME}/${p}`))),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
-    allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
+    // With many teams this is in makesPools, and AWS takes 6,144 characters for all of it.
+    when("HoldsOne", allow(PEOPLE, arn("cognito-idp", "userpool/*"), { Condition: tagged })),
     allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
     allow("cloudformation:GetTemplateSummary", "*"),
     allow("iam:PassRole", deployRole),
@@ -65,6 +73,8 @@ export function access() {
     ifMany(allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))),
     ifMany(allow("s3:BypassGovernanceRetention", s3("kept", "/kept/*"), isKeeper)),
     ...makesPools().map(ifMany),
+    // In another region CloudFormation cannot make the firewall, so a function has to. Until one is given this too, none can.
+    ...firewall.map((s) => when("AwayFromEdge", s)),
   );
 
   const deploy = policy(
@@ -76,7 +86,7 @@ export function access() {
     allow(["sns:*"], arn("sns", `${NAME}-*`)),
     allow(["events:*"], [arn("events", `event-bus/${NAME}`), arn("events", `rule/${NAME}-*`)]),
     allow(["ses:CreateConfigurationSet", "ses:GetConfigurationSet*", "ses:DeleteConfigurationSet*", "ses:PutConfigurationSet*", "ses:CreateConfigurationSetEventDestination", "ses:UpdateConfigurationSetEventDestination", "ses:TagResource", "ses:UntagResource", "ses:ListTagsForResource"], arn("ses", `configuration-set/${NAME}`)),
-    allow(["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource"], [arn("logs", `log-group:/aws/lambda/${NAME}-*`), arn("logs", `log-group:/aws/apigateway/${NAME}*`)]),
+    allow(["logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource"], [arn("logs", `log-group:/aws/lambda/${NAME}-*`), arn("logs", `log-group:/aws/apigateway/${NAME}*`), wallLog]),
     allow(["logs:DescribeLogGroups", "logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery", "logs:ListLogDeliveries", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"], "*"),
     allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource"], arn("cloudwatch", `alarm:${NAME}-*`)),
     allow("cloudwatch:DescribeAlarms", "*"),
@@ -104,7 +114,7 @@ export function access() {
     allow(["ec2:CreateVpc", "ec2:CreateSubnet", "ec2:CreateRouteTable", "ec2:CreateInternetGateway", "ec2:CreateSecurityGroup", "ec2:CreateNatGateway", "ec2:CreateVpcEndpoint", "ec2:AllocateAddress"], "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
     allow("ec2:CreateTags", "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) }, Null: { "ec2:CreateAction": "false" } } }),
     allow(["ec2:Describe*"], "*"),
-    allow(["wafv2:*"], [arn("wafv2", `global/webacl/${NAME}/*`), arn("wafv2", "global/managedruleset/*/*")]),
+    allow(["wafv2:*"], wall),
     allow(["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:DeleteRole", "iam:DeleteRolePolicy"], iam(`role/${NAME}-*`)),
     // A role can be made or changed only while it carries the boundary.
     allow(["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"], iam(`role/${NAME}-*`), { Condition: { StringEquals: { "iam:PermissionsBoundary": boundaryArn } } }),

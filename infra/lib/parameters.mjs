@@ -126,6 +126,7 @@ export const conditions = {
   Sleeps: is("DatabaseMin", "0"),
   LimitsRequests: { "Fn::And": [is("Hosting", "many"), not(is("RequestsAtOnce", "auto")), not(is("RequestsAtOnce", "0"))] },
   HasStandby: is("Standby", "on"),
+  AwayFromEdge: { "Fn::Not": [is("AWS::Region", "us-east-1")] },
   HasFirewall: { "Fn::And": [is("Firewall", "on"), is("AWS::Region", "us-east-1")] },
   FromSnapshot: not(is("RestoreFromSnapshot", "")),
 };

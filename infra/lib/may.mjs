@@ -5,7 +5,7 @@ const list = (v) => [v].flat();
 const holds = {
   StringEquals: (has, want) => has !== undefined && list(has).some((h) => want.includes(h)), StringNotEquals: (has, want) => !list(has).some((h) => want.includes(h)),
   StringLike: (has, want) => has !== undefined && list(has).some((h) => want.some((w) => like(w, h))), "ForAllValues:StringLike": (has, want) => list(has ?? []).every((h) => want.some((w) => like(w, h))),
-  Null: (has, want) => String(has === undefined) === want[0],
+  Bool: (has, want) => String(has) === want[0], Null: (has, want) => String(has === undefined) === want[0],
 };
 holds.ArnLike = holds.ArnEquals = holds.StringLike;
 holds.ArnNotEquals = (has, want) => !holds.ArnEquals(has, want);
