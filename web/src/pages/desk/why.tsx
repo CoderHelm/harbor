@@ -7,7 +7,7 @@ const short: Record<string, string> = {
   owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
   not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known", not_read: "Not read",
 };
-export const shortWhy = (reason: string) => short[reason] ?? "Check first";
+export const shortWhy = (reason: string) => short[reason] ?? "Not let in";
 /** What the desk can put right, or somebody may decide. */
 export const isSettled = (reason: string) => ["unsigned", "owes", "outside_hours", "frozen"].includes(reason);
 /** These say something about the code and nothing about the person who holds it. */

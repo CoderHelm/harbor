@@ -329,12 +329,14 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
             : <span className="quiet">{club.name}</span>}
           {!small && <Button onClick={() => safely(() => navigate("/desk/scan"))}>Scan mode</Button>}
           <AllWorks club={club} />
-          <button type="button" className="icon-button desk-sound" aria-pressed={loud} aria-label="Sound" title={loud ? "Sound on" : "Sound off"} onClick={switchSound}><Icon name={loud ? "sound" : "silent"} size={20} /></button>
+          {!small && <button type="button" className="icon-button desk-sound" aria-pressed={loud} aria-label="Sound" title={loud ? "Sound on" : "Sound off"} onClick={switchSound}><Icon name={loud ? "sound" : "silent"} size={20} /></button>}
           <Clock zone={club.time_zone} />
           <Menu words="More" items={[
             ...(sample ? [{ name: "Scan a sample card", do: sample }] : []),
             { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, ...(small ? [{ name: "Scan mode", ...leaveTo("/desk/scan") }] : []), { name: "Check-ins", ...leaveTo("/entries") }, { name: "Sales", ...leaveTo("/sales") },
-            { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
+            { name: "Return items", do: () => setPanel("return") }, { name: "Cash drawer", do: () => setPanel("drawer") }, { name: "Check-ins", ...leaveTo("/entries") }, { name: "Sales", ...leaveTo("/sales") },
+            ...(small ? [{ name: loud ? "Sound off" : "Sound on", line: true, do: switchSound }] : []),
+            { name: dark ? "Light screen" : "Dark screen", line: !small, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
             ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),
             ...(away ? [] : [{ name: "Your account", line: true, ...leaveTo("/account") }]),
             ...(small && points.length > 1 ? choices.map((d, n) => (n ? d : { ...d, group: club.name })) : []),

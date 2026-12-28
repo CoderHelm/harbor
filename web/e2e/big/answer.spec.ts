@@ -66,7 +66,10 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
         await page.screenshot({ path: `shots/answer-${name}-${width}-${colorScheme}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 900 });
-      colours.push(await band(page).evaluate((e) => { const s = getComputedStyle(e); return `${s.backgroundColor} ${s.color}`; }));
+      colours.push(await band(page).evaluate((e) => { const s = getComputedStyle(e); return `${s.backgroundColor} ${getComputedStyle(e.querySelector("strong")!).color}`; }));
+      // The word itself is asked, since letters can have a colour of their own.
+      const letters = await said(page).evaluate((e) => getComputedStyle(e).color);
+      if (name === "again") expect(letters).toBe(await band(page).evaluate((e) => getComputedStyle(e).color)); else expect(letters, `${name}, ${colorScheme}: white on its colour`).toBe("rgb(255, 255, 255)");
       expect(await problems(page), `${name}, ${colorScheme}`).toEqual([]);
     }
     if (name !== "again") expect(colours[0], `${name} is the same in the dark`).toBe(colours[1]);
@@ -111,7 +114,7 @@ test("the answers are told apart 160 pixels wide, in grey and without red or gre
 test("what speaks for somebody stands with the reason, and the button that puts it right comes first", async ({ page }) => {
   await open(page);
   await scan(page, "10000003");
-  await expect(band(page).getByRole("status")).toContainText("Overdue: $45.00 since December 1. Booked for Strength Hour at 6:00 PM.");
+  await expect(band(page).getByRole("status")).toContainText("Overdue: $45.00 since Dec 1, 2026. Booked for Strength Hour at 6:00 PM.");
   await expect(band(page).getByRole("button").first()).toHaveText(/^Take \$45\.00/);
   // A block is a block, whatever is booked.
   await scan(page, "10000006");
@@ -164,6 +167,14 @@ test("the sound is switched off on this computer, and stays off", async ({ page 
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   await sound.click();
   await expect.poll(() => heard(page)).toEqual(YES);
+  // A phone has no room for it in the bar.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(sound).toHaveCount(0);
+  await page.getByRole("button", { name: "More" }).first().click();
+  await page.getByRole("menuitem", { name: "Sound off" }).click();
+  await scan(page, "10000001");
+  await expect(said(page)).toHaveText("Let in");
+  expect(await heard(page)).toEqual([]);
 });
 
 test("the way out of the desk is the first thing in its bar, with somebody there and on a phone", async ({ page }) => {
