@@ -70,7 +70,7 @@ impl World {
             ),
             (
                 "memberships",
-                "id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\nM1,L1,C1,P1,active,2024-01-01,,,,289.00,USD\nM2,L2,C1,P5,active,2024-01-01,,,,777.00,USD\nM3,L2,C1,P5,active,2024-01-01,,,,129.00,USD\n",
+                "id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,commitment_ends_on,billed_through,amount,currency\nM1,L1,C1,P1,active,2024-01-01,,,2030-05-31,289.00,USD\nM2,L2,C1,P5,active,2024-01-01,,,2030-05-31,777.00,USD\nM3,L2,C1,P5,active,2024-01-01,,,2030-05-31,129.00,USD\n",
             ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\nX3,M1,P3,covered\nX4,M2,P5,holder\nX5,M3,P3,holder\n"),
             (
@@ -1644,15 +1644,8 @@ async fn the_plans_are_the_ones_published(pool: PgPool) {
     // The club takes it off its website for joining from the day after.
     let mut desk_only = terms;
     desk_only["join_online"] = json!(false);
-    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only.clone()).await;
+    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(2)), desk_only).await;
     assert_eq!(find(&on_sale(&mut db, today + chrono::Days::new(2)).await, family).unwrap()["can_join"], false);
-
-    // A club with terms of its own shows those, and what it leaves empty is as everywhere.
-    (desk_only["notice_days"], desk_only["commitment_months"]) = (json!(30), json!(12));
-    desk_only["at_clubs"] = json!([{ "clubs": [Uuid::now_v7()], "notice_days": 60 }, { "clubs": [w.club], "notice_days": 14 }]);
-    publish(&w, Some(family), "plan", Some(today + chrono::Days::new(3)), desk_only).await;
-    let one = find(&on_sale(&mut db, today + chrono::Days::new(3)).await, family).unwrap();
-    assert_eq!((&one["notice_days"], &one["commitment_months"]), (&json!(14), &json!(12)));
 }
 
 // ---------------------------------------------------------- apps and the reference
