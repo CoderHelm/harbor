@@ -231,12 +231,13 @@ async fn a_copy_looks_like_half_a_year_of_work(pool: PgPool) {
     assert_eq!(count(&copy, &format!("SELECT count(*) FROM billing.invoice WHERE club_id = {second}")).await, 0);
     assert_eq!(count(&copy, &format!("SELECT count(*) FROM billing.ledger_line WHERE club_id = {second} AND entry_date < '{day}'")).await, 0);
 
-    // The days of grace of such a balance begin today as well.
+    // The days of grace of such a balance begin today as well, by the clock of its own club, where it may be a day later already.
     let owed = format!(
         "SELECT count(*) FROM billing.unpaid u JOIN billing.account a ON a.id = u.account_id WHERE a.club_id = {second} AND NOT EXISTS (SELECT 1 FROM billing.old_invoice o WHERE o.account_id = a.id AND o.open_minor > 0)"
     );
     assert!(count(&copy, &owed).await > 0, "somebody owes a balance without a bill");
-    assert_eq!(count(&copy, &format!("{owed} AND u.late_since IS DISTINCT FROM '{day}'")).await, 0);
+    let its_day = format!("(SELECT platform.local(now(), zone_moments, zone_offsets)::date FROM platform.club WHERE id = {second})");
+    assert_eq!(count(&copy, &format!("{owed} AND (u.late_since IS NULL OR u.late_since NOT BETWEEN '{day}' AND {its_day})")).await, 0);
 
     // It says so: a move is planned, and until then the other system runs all of the club.
     assert_eq!(
