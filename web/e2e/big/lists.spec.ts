@@ -56,18 +56,21 @@ test("a reminder says how many companies are left out before it goes to people",
   await world(page);
   const dialog = page.getByRole("dialog", { name: "Send a reminder" });
   const left = dialog.getByRole("button", { name: /^A company, and this goes to people/ });
-  await page.goto("/owed?view=all");
-  await row(page, 1).locator(".pick").click();
-  await page.getByRole("button", { name: /^Choose all/ }).click();
-  await page.getByRole("button", { name: "Send a reminder" }).first().click();
-  await expect(left).toContainText("240 left out");
-  await page.keyboard.press("Escape");
   // With companies alone there is nobody to send it to.
-  await page.goto("/owed?where=kind:any:company");
+  await page.goto("/owed?own=1&where=kind:any:company");
+  await expect(page.locator(".how-many")).toHaveText(/^\d+ payers$/);
+  const companies = (await page.locator(".how-many").textContent())!.split(" ")[0]!;
   await row(page, 1).locator(".pick").click();
   await page.getByRole("button", { name: "Send a reminder" }).first().click();
   await expect(left).toContainText("1 left out");
   await expect(dialog.getByRole("button", { name: /^Send/ })).toBeDisabled();
+  // Among everybody who owes, all of them are left out and counted.
+  await page.goto("/owed?view=all");
+  await row(page, 1).locator(".pick").click();
+  await page.getByRole("button", { name: /^Choose all/ }).click();
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  await expect(left).toContainText(`people${companies} left out`);
+  await expect(dialog.getByRole("button", { name: /^Send to [\d,]+$/ })).toBeEnabled();
 });
 
 test("a press after a lost answer reminds nobody twice", async ({ page }) => {
