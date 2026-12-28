@@ -157,13 +157,17 @@ A person is standing at the door, so it never waits for the other system longer 
 1. **An answer asked ahead.** Harbor asks when a member opens their card and before a class they booked. A fresh one, 10 minutes at first, decides, whether yes or no.
 2. **Asking now**, where Harbor can call out by itself.
 3. **The desk.** While the other system does not answer, nobody is let in by Harbor alone, and staff look at the person there.
-4. **The copy**, only at a club that chose it: the same rules Harbor uses for itself, on the copied membership. What the copy cannot answer goes to the desk, such as a person it does not know, or a copy that is older than the club allows.
+4. **The copy**, only at a club that chose it: the same rules Harbor uses for itself, on the copied membership. Somebody whose membership was frozen or ended there since could then come in, so only an administrator who has just signed in can choose it, or allow older data. The desk reads each time that there was no answer and how old the data is, and the audit log has `entry.without_answer` for each such entry, also for a door that had no connection. What the copy cannot answer goes to the desk, such as a person it does not know, or a copy that is older than the club allows.
 
 A block always counts, however old the copy is.
 
 **Harbor also asks about the card itself,** wherever the other system knows its cards. When it says that nobody has this card, the card does not open the door, also when its holder may come in. Staff read that the card has ended there. Harbor remembers it, so that the copy does not let it in later. The next complete read takes ended cards away.
 
-**Each door has the ID that the other system uses for it.** It is typed in once, with the connected data. Some systems say who may come in only for a door they know. There, a yes for one door opens no other, and a door without an ID stays closed unless the club has allowed it to open by the data in Harbor. A desk uses that data and says so. The page of the club and the page of the connection list each door that has no ID, also before the first scan.
+**Each door has the ID that the other system uses for it.** It is typed in once, with the connected data. Some systems say who may come in only for a door they know. There, a yes for one door opens no other, and a door without an ID stays closed unless the club has allowed it to open by the data in Harbor. A desk without an ID lets nobody in by itself. It says that it is not linked yet, and staff who may make exceptions let somebody in with a reason. So entry cannot be connected while a desk of the club has no ID there, and Harbor names each one, and each door. The page of the club and the page of the connection list each door that has no ID, also before the first scan.
+
+**A code that nobody has can be given to somebody** only when the other system has said that it does not know the code either. Without that answer the desk is not offered it, and the API refuses it.
+
+**The words of the other system are for staff.** A door says "Please ask at the front desk".
 
 The visit is written there afterwards, once. If the other system would have refused it, the visit is on a list for staff.
 
@@ -250,7 +254,7 @@ Each club has one page and one button. **Before you can switch** lists what is o
 
 `GET /v1/clubs/{id}/front` lists all of it, and warns of a copy that is older than the club allows.
 
-Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on with the copy. Then one transaction checks everything again and changes who decides. An action is either before the switch or after it, never both: each saves who decided while the switch cannot happen.
+Pressing it first holds new actions for up to a minute, until the last answers are in. Doors go on asking who may come in, unless a question would write a visit there. Then one transaction checks everything again and changes who decides. An action is either before the switch or after it, never both: each saves who decided while the switch cannot happen.
 
 - **People see that the request is waiting to be processed**, at the desk and in the app, and not an error. What they asked for is saved as `held`. Anything about money is refused, and they are asked to try again.
 - **Held requests are processed automatically**, once, in the system that then decides.

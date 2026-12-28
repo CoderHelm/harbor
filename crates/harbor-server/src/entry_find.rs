@@ -36,6 +36,12 @@ const REASONS: &[&str] = &[
     "guest",
     "unknown",
     "not_read",
+    "without_answer",
+    "ask_desk",
+    "refused_there",
+    "copy_old",
+    "not_here_yet",
+    "two_people",
 ];
 const HOW: &[&str] = &["code", "card", "no_card", "guest"];
 

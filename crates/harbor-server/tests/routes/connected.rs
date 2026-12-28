@@ -5,7 +5,7 @@ use super::Where::{Every, Its};
 use super::{Route, none, person};
 
 pub fn routes() -> Vec<Route> {
-    let doors = json!({ "door_ms": 1200, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "copy" });
+    let doors = json!({ "door_ms": 1200, "fresh_minutes": 10, "copy_hours": 48, "without_answer": "desk" });
     vec![
         ("readClubFront", May("imports.run", Its), none()),
         ("saveClubFront", May("imports.run", Its), json!({ "areas": [], "doors": doors })),

@@ -363,7 +363,17 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
         }
     };
     let mut answer = match found {
-        Found::Person(person, _) => MachineAnswer { person_id: Some(person), decision: asked.or(may_enter(&mut db, person, at.club.id, now).await?) },
+        Found::Person(person, _) => {
+            let own = may_enter(&mut db, person, at.club.id, now).await?;
+            let words = own.words.clone();
+            let mut decision = asked.or(own);
+            // The reason tells the entry log how they came in. Whoever stands at the door reads their plan, as always.
+            if decision.reason == door::WITHOUT_ANSWER {
+                decision.words = words;
+            }
+            MachineAnswer { person_id: Some(person), decision }
+        }
+        Found::No(None, decision) => MachineAnswer { person_id: None, decision: asked.or_nobody(decision) },
         Found::No(person_id, decision) => MachineAnswer { person_id, decision },
         Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
     };
@@ -371,8 +381,8 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     if answer.person_id.is_none() && ["unknown", "not_read"].contains(&answer.decision.reason.as_str()) {
         answer.decision.words = "This card was not read. Scan it again, or ask at the front desk.".into();
     }
-    // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
-    if matches!(answer.decision.reason.as_str(), "blocked" | "refused_there") {
+    // Anybody near a door can read what it shows, so the reason for a block and the words of another system stay with the staff.
+    if matches!(answer.decision.reason.as_str(), "blocked" | "refused_there" | "ask_desk" | "copy_old" | "not_here_yet" | "two_people") {
         answer.decision.words = "Please ask at the front desk.".into();
     }
     Ok(Json(answer))
@@ -389,7 +399,7 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
     // The lock makes two copies of one batch wait for each other.
     let (mut last,): (i64,) = sqlx::query_as("SELECT last_sequence FROM access.machine WHERE id = $1 FOR UPDATE").bind(at.id).fetch_one(&mut *tx).await?;
     let (actor, mut visits) = (json!({ "kind": "machine", "id": at.id, "name": at.name }), Vec::new());
-    for e in body {
+    for mut e in body {
         if e.sequence <= last {
             continue;
         }
@@ -397,6 +407,17 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
             return Err(Error::conflict(format!("Entry {} is missing. Send from there.", last + 1)));
         }
         let how = if e.how == "code" { "code" } else { "card" };
+        // A door without its link goes by its list, and that is Harbor's data too.
+        let mut by_data = None;
+        if let Some(person) = e.person_id.filter(|_| e.let_in && (e.offline || e.reason == door::WITHOUT_ANSWER))
+            && let Ok(person) = crate::people::now(&mut tx, person).await
+            && let Some((as_of, words)) =
+                door::let_in_by_data(&mut tx, door::AtGate { club: &at.club, person, place: &at.place, at: e.happened_at.min(Utc::now()), offline: e.offline })
+                    .await?
+        {
+            (e.reason, e.words) = (door::WITHOUT_ANSWER.into(), words);
+            by_data = Some((person, as_of));
+        }
         sqlx::query(
             "INSERT INTO access.entry (id, club_id, point_id, machine_id, sequence, person_id, let_in, how, reason, words, offline, actor, happened_at)
              VALUES ($1, $2, $3, $4, $5, (SELECT id FROM people.person WHERE id = $6), $7, $8, $9, $10, $11, $12, least($13, now()))",
@@ -416,6 +437,9 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
         .bind(e.happened_at)
         .execute(&mut *tx)
         .await?;
+        if let Some((person, as_of)) = by_data {
+            door::note_without_answer(&mut tx, &actor, e.id, at.club.id, Some(person), as_of).await?;
+        }
         let kind = if e.let_in { "entry.let_in" } else { "entry.refused" };
         event(&mut tx, &actor, kind, ("entry", e.id), 1, json!({ "club_id": at.club.id, "person_id": e.person_id, "reason": e.reason })).await?;
         // A machine may name somebody who is no longer here.

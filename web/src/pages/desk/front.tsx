@@ -129,7 +129,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     const same = person === id, mine = same ? turn.current : (show(undefined, !person), ++turn.current);
     if (!same) { coming.current = id; setOpening(name || "Opening"); }
     try {
-      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } }));
+      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id, point_id: await atDesk() } } }));
       if (mine !== turn.current) return;
       setOpening(undefined);
       // A refusal is settled by what is read now. That somebody came in stays said.
@@ -196,7 +196,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Nothing matches that code." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
     // Whatever was typed since is a name or the next scan, and keeps its letters.
-    else { show(answer, true, true); setStray(!cut && answer.kind === "unknown" ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
+    else { show(answer, true, true); setStray(answer.may_give ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
   }, (e, { value }) => { setError(e); setText((t) => t || value); });
   const send = (value: string, hand?: boolean) => { scan({ value, hand }); setText(""); setError(undefined); };
   const sample = useSample(club.id, send, setError);
@@ -248,7 +248,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const close = () => { if (ours()) setPanel(undefined); }, again = () => { close(); reread(); };
   const centre = () => {
     if (typed.length > 1) return (
-      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : now?.kind === "unknown" ? <><strong>{now.words}</strong> Type a name to give it to somebody.</> : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
+      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : now?.kind === "unknown" ? <><strong>{now.words}</strong>{now.may_give && " Type a name to give it to somebody."}</> : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
     );
     if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;
     if (opening) return <div className="desk-opening" aria-busy="true"><h2>{opening}</h2><Loading rows={4} /></div>;

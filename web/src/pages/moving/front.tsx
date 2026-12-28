@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import api, { ask, Failure, type Schemas } from "../../api";
+import api, { ask, Failure, type Schemas, sure } from "../../api";
 import { ago, count, local, many, moment, money } from "../../format";
 import { Button, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Now, Problem, Section, TextButton, Tick } from "../../ui";
 import { match, type Move, useDo } from "./use";
@@ -54,7 +54,7 @@ export function InFront({ move: m }: { move: Move }) {
       </Section>
       {!ran && f.places.length > 0 && (
         <Section title="Doors and desks" aside={<TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
-          {noId.length > 0 && <p>Without an ID, {f.system} may not say who can come in. A desk then uses the data in Harbor. A door {f.doors.gates_without_id ? "does the same" : "stays closed"}.</p>}
+          {f.needs_ids && noId.length > 0 && <p>{f.system} says who can come in only for a door or desk whose ID it knows. Until a desk has one, Harbor lets nobody in there by itself{noId.some((p) => p.kind === "desk") && !on.some((a) => a.area === "access") ? ", and entry cannot be connected" : ""}. A door without one {f.doors.gates_without_id ? "uses the data in Harbor" : "stays closed"}.</p>}
           <List label="Doors and desks" first="Name" rows={f.places} id={(p) => p.point_id} name={(p) => p.name} columns={[{ name: `ID in ${f.system}`, phone: true, right: true, cell: (p) => p.id_there ?? <Problem>No ID</Problem> }]} />
         </Section>
       )}
@@ -72,7 +72,7 @@ export function InFront({ move: m }: { move: Move }) {
 }
 
 function Choose({ club, front: f, onClose }: { club: string; front: Front; onClose: () => void }) {
-  const save = useDo((body: Schemas["ClubFrontChoice"], key) => ask(api.PUT("/v1/clubs/{id}/front", { params: { path: { id: club }, header: { "If-Match": `"${f.version}"` } }, headers: { ...key, ...match(f.version) }, body })), onClose);
+  const save = useDo((body: Schemas["ClubFrontChoice"], key) => sure(() => api.PUT("/v1/clubs/{id}/front", { params: { path: { id: club }, header: { "If-Match": `"${f.version}"` } }, headers: { ...key, ...match(f.version) }, body })), onClose);
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
@@ -90,7 +90,9 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
         <fieldset className="ticks"><legend>Sent to {f.system}</legend>{f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}</fieldset>
         <Field label="Door timeout in seconds" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
         <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="If there is no response, use the data in Harbor" />
+        <p className="quiet">Somebody whose membership was frozen or ended in {f.system} since the last import could then come in. Each entry without a response is in the activity log. If this is off, staff decide.</p>
         <Tick name="gates" defaultChecked={f.doors.gates_without_id} label={`Open doors that have no ID from ${f.system}, using the data in Harbor`} />
+        <p className="quiet">The same could happen here, and nobody is at the door to look. An administrator can turn on these two.</p>
         <Field label="Maximum age of the data in hours" name="hours" type="number" min={1} max={336} required defaultValue={f.doors.copy_hours} error={wrong("copy_hours")} hint="Older data does not open a door." />
         {f.places.map((p) => <Field key={p.point_id} label={`ID of ${p.name} in ${f.system}`} name={p.point_id} defaultValue={p.id_there ?? ""} autoComplete="off" error={wrong("places")} />)}
         {save.error !== null && !wrong("door_ms") && !wrong("copy_hours") && <Failed error={save.error} />}

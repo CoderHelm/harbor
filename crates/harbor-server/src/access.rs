@@ -474,6 +474,8 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     if !["card", "band", "barcode"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Use card, band or barcode."));
     }
+    // Asked before anything is held. A request that is only repeated still gets the answer it had.
+    let taken = door::card_taken_there(&app, id, value).await?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
@@ -484,6 +486,9 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         Some(Found::Person(other, _)) if other != id => return Err(Error::conflict("Someone else has this card. Switch it off on their page first.")),
         Some(Found::Person(..)) => return Err(Error::conflict("They already have this card.")),
         _ => {}
+    }
+    if let Some(no) = taken {
+        return Err(no);
     }
     let made: Card = sqlx::query_as(
         "INSERT INTO access.entry_credential (id, person_id, kind, value) VALUES ($1, $2, $3, $4) RETURNING id, kind, value, ended_at, ended_why, created_at",

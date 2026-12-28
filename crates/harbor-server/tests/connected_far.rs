@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{SubsecRound, TimeDelta, Utc};
 use common::far::{self, BLIND, COUNTS, KEY, LOOK, NAMED, SLY, Stand, Trouble, UNSURE};
-use common::front::{Front, copied_plan, followed_with, follows};
+use common::front::{Front, by_the_data, copied_plan, followed_with, follows};
 use common::{Client, Reply, program, with_person};
 use harbor::app::{App, Job, Work};
 use harbor::connected::command::due;
@@ -456,6 +456,7 @@ async fn at_the_door(pool: PgPool, code: &str) -> Club {
     c.through(code).await;
     let saved = c.f.save(1, &["access", "classes"]).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
+    by_the_data(&c.f).await;
     copied_plan(&c.f).await;
     follows(&c.f, "INSERT INTO people.person_external_ref (id, person_id, system, value) VALUES (gen_random_uuid(), '{ada}', 'card', '0042')").await;
     c
@@ -541,14 +542,76 @@ async fn a_door_without_an_id_is_never_opened_by_the_copy_unless_the_club_chose_
     assert!(!ends().await, "also not while the door has no link");
     // Somebody of the club is at the desk, and reads what the answer goes by.
     let got = c.staff.send("POST", "/v1/desk/scan", Some(json!({ "club_id": c.f.club, "text": "0042" }))).await.body;
-    assert_eq!((&got["entry"]["let_in"], &got["said"]["by"], &got["said"]["no_door_id"]), (&json!(true), &json!("copy"), &json!(true)), "{got}");
+    assert_eq!((&got["entry"]["let_in"], &got["entry"]["reason"], &got["said"]["no_door_id"]), (&json!(false), &json!("ask_desk"), &json!(true)), "{got}");
+    assert!(got["card"]["decision"]["words"].as_str().unwrap().starts_with("This desk is not linked to"), "{got}");
+    let read = c.staff.get(&format!("/v1/desk/people/{}?club_id={}", c.f.ada, c.f.club)).await.body;
+    assert_eq!((&read["decision"]["allowed"], &read["decision"]["reason"]), (&json!(false), &json!("ask_desk")), "also when they are found by name: {read}");
+    // Only somebody who may make an exception lets them in, and with a reason.
+    let entry = |note: Option<&str>| json!({ "club_id": c.f.club, "person_id": c.f.ada, "let_in": true, "note": note });
+    assert_eq!(c.staff.send("POST", "/v1/desk/entries", Some(entry(Some("Known to us")))).await.status, 403);
+    let may = common::with_person(&c.f.app, &["desk.use", "people.read", "memberships.except"]).await;
+    assert_eq!(may.send("POST", "/v1/desk/entries", Some(entry(None))).await.status, 422);
+    let made = may.send("POST", "/v1/desk/entries", Some(entry(Some("Known to us")))).await;
+    assert_eq!((made.status.as_u16(), &made.body["overruled"]), (201, &json!(true)), "{}", made.body);
     assert_eq!(c.far.system.lock().unwrap().visits.len(), 0);
     let front = c.f.boss.get(&format!("/v1/clubs/{}/front", c.f.club)).await.body;
     assert_eq!((&front["doors"]["gates_without_id"], &front["visits_not_sent"][0]["why"]), (&json!(false), &json!("no_door_id")), "{front}");
 
     sqlx::query("UPDATE platform.connected SET gates_without_id = true").execute(&c.f.pool).await.unwrap();
-    assert_eq!(at_gate(&gate).await, (json!(true), json!("ok")));
+    assert_eq!(at_gate(&gate).await, (json!(true), json!("without_answer")));
     assert!(ends().await);
+}
+
+#[sqlx::test]
+async fn entry_is_not_connected_while_a_desk_has_no_id_there(pool: PgPool) {
+    let c = club(pool).await;
+    c.through(NAMED).await;
+    gate(&c, "Sauna", None).await;
+    sqlx::query("INSERT INTO access.point (id, club_id, name, kind) SELECT gen_random_uuid(), $1, n, 'desk' FROM unnest(ARRAY['Front desk', 'Pool desk']) n")
+        .bind(c.f.club)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    let path = format!("/v1/clubs/{}/front", c.f.club);
+    let front = async || c.f.boss.get(&path).await.body;
+    let ids = async |given: &[(&str, &str)], areas: &[&str]| {
+        let now = front().await;
+        let of = |name: &str| now["places"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["point_id"].clone();
+        let mut body = common::front::choice(areas);
+        body["places"] = given.iter().map(|(name, id)| json!({ "point_id": of(name), "id_there": id })).collect();
+        let boss = Client { app: c.f.app.clone(), headers: c.f.boss.headers.clone() }.with("if-match", &format!("\"{}\"", now["version"]));
+        boss.send("PUT", &path, Some(body)).await
+    };
+    assert_eq!(front().await["needs_ids"], json!(true));
+    let no = ids(&[], &["access"]).await;
+    let words = no.body["detail"].as_str().unwrap_or_default().to_string();
+    assert_eq!((no.status.as_u16(), &no.body["field"]), (422, &json!("places")), "{}", no.body);
+    assert!(["Front desk", "Pool desk", "Sauna"].iter().all(|n| words.contains(n)), "{words}");
+    let no = ids(&[("Front desk", "4r1")], &["access"]).await;
+    let words = no.body["detail"].as_str().unwrap_or_default();
+    assert!(no.status == 422 && words.contains("Pool desk") && !words.contains("Front desk"), "{}", no.body);
+    // The ids can be typed in before, and other data does not wait for them.
+    assert_eq!(ids(&[("Front desk", "4r1")], &["classes"]).await.status, 200);
+    // The gate is still named, and stays closed.
+    assert_eq!(ids(&[("Pool desk", "4r2")], &["access", "classes"]).await.status, 200);
+    let taken = ids(&[("Pool desk", "")], &["access", "classes"]).await;
+    assert_eq!(taken.status, 422, "no desk loses its id while entry is connected: {}", taken.body);
+    sqlx::query("INSERT INTO access.point (id, club_id, name, kind) VALUES (gen_random_uuid(), $1, 'New desk', 'desk')")
+        .bind(c.f.club)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    assert_eq!(ids(&[], &["access"]).await.status, 200, "a desk made later is in nobody's way");
+}
+
+#[sqlx::test]
+async fn where_asking_is_a_visit_nobody_is_said_to_be_let_in_before_it_is_asked(pool: PgPool) {
+    let c = at_the_door(pool, COUNTS).await;
+    let read = c.staff.get(&format!("/v1/desk/people/{}?club_id={}", c.f.ada, c.f.club)).await.body;
+    assert_eq!((&read["decision"]["allowed"], &read["decision"]["reason"]), (&json!(false), &json!("not_asked")), "{read}");
+    let entry = json!({ "club_id": c.f.club, "person_id": c.f.ada, "let_in": true });
+    let made = c.staff.send("POST", "/v1/desk/entries", Some(entry)).await;
+    assert_eq!((made.status.as_u16(), &made.body["reason"]), (201, &json!("ok")), "it is asked now: {}", made.body);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

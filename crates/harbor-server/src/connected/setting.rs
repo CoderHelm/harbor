@@ -41,6 +41,9 @@ pub struct ClubFront {
     pub doors: FrontDoors,
     /// The desks and doors of the club, and which ones they are there.
     pub places: Vec<PlaceThere>,
+    /// The current system says who may come in only for a desk or door it knows. Without an id a desk lets nobody in by itself,
+    /// so no club can send entry there while one of its desks has none.
+    pub needs_ids: bool,
     /// What Harbor cannot confirm about that system, in sentences.
     pub unknown: Vec<String>,
     /// Requests without a confirmed result.
@@ -121,10 +124,13 @@ pub struct FrontDoors {
     /// A copy older than this opens no door.
     #[schema(minimum = 1, maximum = 336, example = 48)]
     pub copy_hours: i32,
-    /// Who decides when the other system does not answer: `desk`, where nobody is let in without somebody looking, or `copy`.
+    /// Who decides when the other system does not answer: `desk`, where nobody is let in without somebody looking, or `copy`, the
+    /// data in Harbor. By that data somebody can come in whose membership was frozen or ended there since, so only an
+    /// administrator who signed in a moment ago can choose it. Each such entry is in the audit log as `entry.without_answer`.
     #[schema(example = "desk")]
     pub without_answer: String,
-    /// Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system.
+    /// Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system. It is chosen as
+    /// `copy` is.
     #[serde(default)]
     pub gates_without_id: bool,
 }
@@ -149,6 +155,8 @@ pub struct ClubFrontChoice {
 pub struct PlaceThere {
     pub point_id: Uuid,
     pub name: String,
+    /// `desk` or `door`.
+    pub kind: String,
     /// The id it has in the current system. Null when nobody has given it.
     pub id_there: Option<String>,
 }
@@ -345,7 +353,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
     .fetch_all(&mut *db)
     .await?;
     let places =
-        sqlx::query_as("SELECT id AS point_id, name, id_there FROM access.point WHERE club_id = $1 AND closed_at IS NULL ORDER BY kind, created_at, id")
+        sqlx::query_as("SELECT id AS point_id, name, kind, id_there FROM access.point WHERE club_id = $1 AND closed_at IS NULL ORDER BY kind, created_at, id")
             .bind(club)
             .fetch_all(&mut *db)
             .await?;
@@ -383,6 +391,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
         unknown: about.unknown.iter().copied().chain([UNSEEN]).chain(ends::may_end(&mut *db, club, &about).await?).map(Into::into).collect(),
         checking,
         places,
+        needs_ids: about.needs_door,
         visits_not_sent,
         holding_until: row.holding_until.filter(|t| *t > Utc::now()),
         version: row.version.unwrap_or(0),
@@ -437,6 +446,16 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     let before = front(tx, club).await?;
     if before.version != expected {
         return Err(Error::stale());
+    }
+    // More than was allowed before, and somebody could come in who may not. Older data is more as well.
+    let was = &before.doors;
+    let by_data = d.without_answer == "copy" || d.gates_without_id;
+    let more = (d.without_answer == "copy" && was.without_answer != "copy") || (d.gates_without_id && !was.gates_without_id) || d.copy_hours > was.copy_hours;
+    if by_data && more {
+        if !caller.is_administrator() {
+            return Err(Error::forbidden("Only an administrator can let people in without an answer from the current system."));
+        }
+        caller.proved_person()?;
     }
     for a in before.areas.iter().filter(|a| body.areas.contains(&a.area)) {
         if let Some(why) = &a.why_not {
@@ -502,6 +521,15 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     let after = front(tx, club).await?;
+    let entry_on = |f: &ClubFront| f.areas.iter().any(|a| a.area == "access" && a.state == "connected");
+    let without = |f: &ClubFront, kind: &str| f.places.iter().filter(|p| p.kind == kind && p.id_there.is_none()).map(|p| p.name.clone()).collect::<Vec<_>>();
+    let (desks, gates) = (without(&after, "desk"), without(&after, "door"));
+    // A desk made later must not be in the way of another change. It lets nobody in by itself, and stands in the list.
+    let lost = desks.iter().any(|d| !without(&before, "desk").contains(d));
+    if after.needs_ids && entry_on(&after) && !desks.is_empty() && (lost || !entry_on(&before)) {
+        let also = if gates.is_empty() { String::new() } else { format!(" These doors have none either and stay closed: {}.", gates.join(", ")) };
+        return bad("places", &format!("Enter the ID from {} for each desk first. Without one: {}.{also}", after.system, desks.join(", ")));
+    }
     let actor = caller.actor();
     let on = |f: &ClubFront| f.areas.iter().filter(|a| a.state == "connected").map(|a| a.area.clone()).collect::<Vec<_>>();
     audit(

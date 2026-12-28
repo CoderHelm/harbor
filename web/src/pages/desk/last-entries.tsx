@@ -3,7 +3,7 @@ import api, { ask } from "../../api";
 import { Failed, Loading, Problem } from "../../ui";
 import { dayThere, todayThere, when } from "./common";
 import { useFloor } from "./line";
-import { inColumn } from "./why";
+import { inColumn, isUnanswered } from "./why";
 
 const unread = (reason: string) => reason === "not_read";
 
@@ -21,8 +21,8 @@ export function LastEntries({ id, last }: { id: string; last?: string }) {
           <li key={e.id}>
             <time dateTime={e.happened_at}>{when(e.happened_at, e.time_zone)}</time>
             <span>{e.point ?? "Front desk"}</span>
-            {e.undone ? <span>Undone</span> : e.let_in ? <span>{e.overruled ? "Let in" : "Came in"}</span> : <Problem>{unread(e.reason) ? "Not read" : "Not let in"}</Problem>}
-            <span title={e.note ?? (e.let_in ? undefined : inColumn(e.words))}>{e.note ?? (e.let_in ? "" : inColumn(e.words))}</span>
+            {e.undone ? <span>Undone</span> : e.let_in ? <span>{e.overruled ? "Let in" : isUnanswered(e.reason) ? "Without an answer" : "Came in"}</span> : <Problem>{unread(e.reason) ? "Not read" : "Not let in"}</Problem>}
+            <span title={e.note ?? (e.let_in && !isUnanswered(e.reason) ? undefined : inColumn(e.words))}>{e.note ?? (e.let_in ? "" : inColumn(e.words))}</span>
           </li>
         ))}
       </ul>

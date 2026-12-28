@@ -125,7 +125,7 @@ test("a key is tried, refused, corrected, and then the app is followed", async (
   await page.reload();
   await expect(page.getByRole("button", { name: "Read now" })).toBeVisible();
   await works("following");
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).and(page.locator(":not(.tab)")).click();
   await expect(page.getByRole("menuitem", { name: "Stop reading" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.unroute("**/v1/connected-apps");

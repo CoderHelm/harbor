@@ -12075,6 +12075,7 @@ export interface components {
              */
             move_id: string;
             /** @description The desks and doors of the club, and which ones they are there. */
+            needs_ids: boolean;
             places: components["schemas"]["PlaceThere"][];
             /** Format: date-time */
             switched_at?: string | null;
@@ -19952,6 +19953,8 @@ export interface components {
         PlaceThere: {
             /** @description The id it has in the current system. Null when nobody has given it. */
             id_there?: string | null;
+            /** @description `desk` or `door`. */
+            kind: string;
             name: string;
             /** Format: uuid */
             point_id: string;
@@ -22305,6 +22308,8 @@ export interface components {
             just_in?: components["schemas"]["JustIn"] | null;
             /** @description `person`, `guest`, `item` or `unknown`. */
             kind: string;
+            /** @description For `unknown`: the code was read whole and is nobody's, here or in the current system, so it can be given to somebody. */
+            may_give: boolean;
             said?: components["schemas"]["EntrySaid"] | null;
             /**
              * @description For `unknown`: what to say. The reason in `entry` is `not_read` when the card has to be scanned again, and `unknown` when
@@ -36237,6 +36242,8 @@ export interface operations {
         parameters: {
             query: {
                 club_id: string;
+                /** @description The desk that asks. Some systems say who may come in only for a desk or door they know. */
+                point_id?: string;
             };
             header?: never;
             path: {

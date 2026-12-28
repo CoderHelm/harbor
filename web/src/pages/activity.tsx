@@ -20,6 +20,7 @@ function sentence(e: AuditEntry, own?: boolean) {
   switch (e.action) {
     case "person.created": return "Added";
     case "person.updated": return "Changed";
+    case "entry.without_answer": return own ? "Let in without an answer from the other system" : "Let in without an answer from the other system:";
     case "person.adult_said": return `${after.adult_said == null ? "Took back whether they are an adult" : after.adult_said ? "Said they are an adult" : "Said they are a child"}. ${after.reason}${own ? "" : ":"}`;
     case "note.added": return "Wrote a note about";
     case "session.started": return "Signed in";

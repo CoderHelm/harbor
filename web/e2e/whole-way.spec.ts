@@ -132,7 +132,7 @@ test("a key connects the system, and the page names the desk that has no ID ther
 test("their card and Harbor's code open the desk, and a card of Harbor works there too", async () => {
   await shown("WEST-0001");
   await expect(page.getByRole("heading", { name: "Mara Lind" })).toBeVisible();
-  await expect(page.getByText("Come in", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Checked in, /)).toBeVisible();
   await picture("4-their-card");
   await expect.poll(async () => (await inside()).visits, { timeout: 30_000 }).toMatchObject([{ person: "W1", place: "4r2" }]);
 

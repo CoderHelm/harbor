@@ -12,7 +12,7 @@ import { inColumn, shortWhy } from "./why";
 type Entry = Schemas["ListedEntry"];
 const ways: Record<string, string> = { code: "Code on a phone", card: "Card", no_card: "Without a card", guest: "Guest" };
 const answers: Record<string, string> = { in: "Came in", anyway: "Let in anyway", refused: "Not let in", not_read: "Not read", undone: "Undone" };
-const reasons = ["owes", "unsigned", "frozen", "ended", "no_membership", "other_club", "not_started", "outside_hours", "blocked", "card_ended", "code_old", "not_on_list", "turned_away", "unknown", "closed"];
+const reasons = ["owes", "unsigned", "frozen", "ended", "no_membership", "other_club", "not_started", "outside_hours", "blocked", "card_ended", "code_old", "not_on_list", "turned_away", "unknown", "closed", "without_answer", "ask_desk", "refused_there", "copy_old", "not_here_yet", "two_people"];
 /** The scanner told nothing, so nothing is said about whoever holds the card. */
 const whose = (e: Pick<Entry, "name" | "answer">) => e.name ?? (e.answer === "not_read" ? "Card not read" : "Nobody's card");
 const why = (e: Entry) => (e.reason === "ok" || e.answer === "not_read" ? null : shortWhy(e.reason));

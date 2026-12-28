@@ -5,7 +5,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::front::{Front, connected, copied_plan, follows};
+use common::front::{Front, by_the_data, choice, connected, copied_plan, follows};
 use common::{Client, Reply, program};
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
@@ -34,6 +34,7 @@ fn system() -> System {
 
 async fn club(pool: PgPool) -> Front {
     let f = connected(pool, &["access"]).await;
+    by_the_data(&f).await;
     f.faults(system(), &[]).await;
     follows(&f, "INSERT INTO people.person_external_ref (id, person_id, system, value) VALUES (gen_random_uuid(), '{ada}', 'card', 'TW0007')").await;
     f
@@ -170,6 +171,162 @@ async fn a_code_of_a_phone_is_no_card_and_is_kept_nowhere(pool: PgPool) {
     }
 }
 
+/// Entries on record that nobody but Harbor's data allowed.
+async fn unanswered(f: &Front) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM platform.audit_log a JOIN access.entry e ON e.id = a.subject_id
+         WHERE a.action = 'entry.without_answer' AND a.after ? 'data_as_of' AND a.person_id = e.person_id AND e.reason = 'without_answer'",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn a_door_says_who_came_in_without_an_answer(pool: PgPool) {
+    let f = club(pool).await;
+    copied_plan(&f).await;
+    let door = door(&f).await;
+    let entry = |sequence: i64, reason: &str, offline: bool| json!([{ "id": Uuid::now_v7(), "sequence": sequence, "person_id": f.ada, "let_in": true, "how": "card", "reason": reason, "words": "Gold", "offline": offline, "happened_at": chrono::Utc::now() }]);
+    let send = async |entry: Value| assert_eq!(door.send("POST", "/v1/machine/entries", Some(entry)).await.status, 200);
+    let yes = at_door(&door, "TW0007").await;
+    assert_eq!(yes["reason"], json!("ok"));
+    send(entry(1, "ok", false)).await;
+    assert_eq!(unanswered(&f).await, 0, "the other system said yes");
+
+    silent(&f).await;
+    let yes = at_door(&door, "TW0007").await;
+    assert_eq!(
+        (&yes["allowed"], &yes["reason"], &yes["words"]),
+        (&json!(true), &json!("without_answer"), &json!("Gold")),
+        "whoever is at the door reads no more than their plan"
+    );
+    send(entry(2, "without_answer", false)).await;
+    assert_eq!(unanswered(&f).await, 1);
+    // By the list that the door keeps for when it has no connection.
+    send(entry(3, "ok", true)).await;
+    assert_eq!(unanswered(&f).await, 2);
+    // Harbor decides about somebody who moved, so nothing was missing.
+    sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'access'").execute(&f.pool).await.unwrap();
+    send(entry(4, "ok", true)).await;
+    assert_eq!(unanswered(&f).await, 2);
+}
+
+/// Whether the desk is told that this code can be given to somebody, and what happens to a page that does it all the same.
+async fn offered(f: &Front, code: &str) -> (Value, bool, u16) {
+    let got = scan(f, code).await.body;
+    let made = f.boss.send("POST", &format!("/v1/people/{}/cards", f.ada), Some(json!({ "kind": "card", "value": code }))).await;
+    let decision = if got["card"].is_null() { &got["entry"] } else { &got["card"]["decision"] };
+    (decision["reason"].clone(), got["may_give"] == json!(true), made.status.as_u16())
+}
+
+#[sqlx::test]
+async fn a_code_nobody_has_in_either_system_can_be_given_to_somebody(pool: PgPool) {
+    let f = with_cards(pool).await;
+    assert_eq!(offered(&f, "TW0900").await, (json!("not_read"), false, 201), "the first time it may only have been read badly");
+    let twice = f.boss.send("POST", "/v1/desk/scan", Some(json!({ "club_id": f.club, "text": "TW0901", "again": true }))).await.body;
+    assert_eq!((&twice["entry"]["reason"], &twice["may_give"]), (&json!("unknown"), &json!(true)), "{twice}");
+    let typed = f.boss.send("POST", "/v1/desk/scan", Some(json!({ "club_id": f.club, "text": "TW0902", "by_hand": true }))).await.body;
+    assert_eq!(typed["may_give"], json!(true), "{typed}");
+}
+
+#[sqlx::test]
+async fn a_code_is_given_to_nobody_while_the_other_system_does_not_answer(pool: PgPool) {
+    let f = with_cards(pool).await;
+    for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
+        sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
+        f.next(&[fault; 6]).await;
+        for how in ["again", "by_hand"] {
+            let got = f.boss.send("POST", "/v1/desk/scan", Some(json!({ "club_id": f.club, "text": "TW0900", how: true }))).await.body;
+            assert_eq!((&got["kind"], &got["may_give"]), (&json!("unknown"), &json!(false)), "{fault:?}: {got}");
+            assert!(got["words"].as_str().unwrap().contains("is not responding"), "{got}");
+        }
+        f.next(&[fault; 6]).await;
+        let made = f.boss.send("POST", &format!("/v1/people/{}/cards", f.ada), Some(json!({ "kind": "card", "value": "TW0900" }))).await;
+        assert_eq!(made.status, 409, "{fault:?}: {}", made.body);
+    }
+}
+
+#[sqlx::test]
+async fn a_code_of_somebody_who_is_only_there_is_given_to_nobody(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let mut s = system();
+    s.people.insert("P9".into(), Person { card: Some("NEW9".into()), ..Default::default() });
+    f.faults(s, &[]).await;
+    assert_eq!(offered(&f, "NEW9").await, (json!("not_here_yet"), false, 409));
+}
+
+#[sqlx::test]
+async fn a_code_of_two_people_is_given_to_nobody(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let mut s = system();
+    s.people.get_mut("P1").unwrap().card = None;
+    s.people.get_mut("P2").unwrap().card = Some("TW0007".into());
+    f.faults(s, &[]).await;
+    assert_eq!(offered(&f, "TW0007").await, (json!("two_people"), false, 409));
+}
+
+#[sqlx::test]
+async fn an_old_code_of_a_phone_is_given_to_nobody(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let code = format!("PT{}.P1", chrono::Utc::now().timestamp() - 90);
+    assert_eq!(offered(&f, &code).await, (json!("code_old"), false, 422));
+}
+
+#[sqlx::test]
+async fn an_ended_card_is_not_offered_to_somebody_else(pool: PgPool) {
+    let f = with_cards(pool).await;
+    let mut lost = system();
+    lost.people.get_mut("P1").unwrap().card = None;
+    f.faults(lost, &[]).await;
+    let got = scan(&f, "TW0007").await;
+    assert_eq!((says(&got).1, &got.body["may_give"]), (json!("card_ended"), &json!(false)), "{}", got.body);
+}
+
+#[sqlx::test]
+async fn a_refusal_of_the_other_system_is_read_by_staff_only(pool: PgPool) {
+    let f = club(pool).await;
+    let mut s = system();
+    s.memberships.clear();
+    f.faults(s, &[]).await;
+    let (staff, door) = (scan(&f, "TW0007").await, door(&f).await);
+    assert_eq!(says(&staff).1, json!("refused_there"));
+    let theirs = staff.body["card"]["decision"]["words"].clone();
+    let there = at_door(&door, "TW0007").await;
+    assert_eq!((&there["reason"], &there["words"]), (&json!("refused_there"), &json!("Please ask at the front desk.")));
+    assert_ne!(theirs, there["words"]);
+}
+
+#[sqlx::test]
+async fn only_an_administrator_who_just_signed_in_lets_people_in_without_an_answer(pool: PgPool) {
+    let f = connected(pool, &["access"]).await;
+    let mut wanted = choice(&["access"]);
+    wanted["doors"]["without_answer"] = json!("copy");
+    let mut gates = choice(&["access"]);
+    gates["doors"]["gates_without_id"] = json!(true);
+    let path = format!("/v1/clubs/{}/front", f.club);
+    let boss = Client { app: f.app.clone(), headers: f.boss.headers.clone() }.with("if-match", "\"1\"");
+    for body in [&wanted, &gates] {
+        let no = boss.send("PUT", &path, Some(body.clone())).await;
+        assert_eq!(no.status, 403, "{}", no.body);
+    }
+    let admin = common::Browser::new(&f.app);
+    admin.link("administrator@example.com").await;
+    let aged = "UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'";
+    sqlx::query(aged).execute(&f.pool).await.unwrap();
+    for body in [&wanted, &gates] {
+        let no = admin.send("PUT", &path, Some(1), Some(body.clone())).await;
+        assert_eq!((no.status.as_u16(), &no.body["type"]), (403, &json!("prove_again")), "{}", no.body);
+    }
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&f.pool).await.unwrap();
+    let yes = admin.send("PUT", &path, Some(1), Some(wanted.clone())).await;
+    assert_eq!((yes.status.as_u16(), &yes.body["doors"]["without_answer"]), (200, &json!("copy")), "{}", yes.body);
+    // Whoever changes something else later leaves it as it was chosen.
+    let boss = Client { app: f.app.clone(), headers: f.boss.headers.clone() }.with("if-match", "\"2\"");
+    let kept = boss.send("PUT", &path, Some(wanted)).await;
+    assert_eq!(kept.status, 200, "{}", kept.body);
+}
+
 #[sqlx::test]
 async fn no_answer_is_never_a_no(pool: PgPool) {
     let f = club(pool).await;
@@ -184,7 +341,14 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
     sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
     f.next(&[Fault::Down; 6]).await;
     let got = scan(&f, "TW0007").await;
-    assert_eq!(says(&got), (json!(true), json!("ok"), json!("copy")));
+    assert_eq!(says(&got), (json!(true), json!("without_answer"), json!("copy")));
+    // It is said each time, with the age of the data, and it is on record.
+    let words = |of: &Value| of["words"].as_str().unwrap_or_default().to_string();
+    assert!(words(&got.body["entry"]).ends_with("did not answer. The data in Harbor is less than a minute old."), "{}", got.body);
+    assert_eq!(words(&got.body["entry"]), words(&got.body["card"]["decision"]));
+    let again = scan(&f, "TW0007").await.body;
+    assert_eq!((&again["again"], &again["entry"]["reason"]), (&json!(true), &json!("without_answer")), "{again}");
+    assert_eq!(unanswered(&f).await, 1);
 
     // The copy is too old, or the club wants the desk to look.
     for sql in ["UPDATE platform.import_batch SET finished_at = now() - interval '49 hours'", "UPDATE platform.connected SET without_answer = 'desk'"] {
@@ -276,7 +440,7 @@ async fn doors_go_on_through_a_switch(pool: PgPool) {
     let door = door(&f).await;
     assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true));
     sqlx::raw_sql("UPDATE platform.connected SET holding_until = now() + interval '1 minute'; DELETE FROM access.asked").execute(&f.pool).await.unwrap();
-    assert_eq!(says(&scan(&f, "TW0007").await), (json!(true), json!("ok"), json!("copy")));
+    assert_eq!(says(&scan(&f, "TW0007").await), (json!(true), json!("ok"), json!("current_system")), "a question changes nothing there, so it is still asked");
     sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'access'").execute(&f.pool).await.unwrap();
     f.faults(System::default(), &[]).await;
     assert_eq!(at_door(&door, "TW0007").await["allowed"], json!(true), "the same card opens, and nobody was asked");
@@ -329,22 +493,17 @@ async fn a_card_given_out_or_switched_off_here_is_so_there_too(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_card_of_somebody_else_there_is_shown_to_staff(pool: PgPool) {
+async fn a_card_of_somebody_else_there_is_given_to_nobody_here(pool: PgPool) {
     let f = club(pool).await;
     follows(&f, "UPDATE people.person SET home_club_id = '{club}' WHERE id = '{ada}'").await;
     let mut s = system();
     s.people.get_mut("P2").unwrap().card = Some("TW0200".into());
     f.faults(s, &[]).await;
     let made = f.boss.send("POST", &format!("/v1/people/{}/cards", f.ada), Some(json!({ "kind": "card", "value": "TW0200" }))).await;
-    assert_eq!(made.status, 201, "Harbor's doors know it: {}", made.body);
-    for _ in 0..50 {
-        let open = f.boss.get("/v1/requests?open=true").await.body;
-        if open.as_array().unwrap().iter().any(|r| r["what"] == "give_card" && r["state"] == "refused") {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("nobody hears that it opens nothing there");
+    assert_eq!(made.status, 409, "{}", made.body);
+    assert!(made.body["detail"].as_str().unwrap().starts_with("Someone else has this card in"), "{}", made.body);
+    let given: i64 = sqlx::query_scalar("SELECT count(*) FROM access.entry_credential WHERE value = 'TW0200'").fetch_one(&f.pool).await.unwrap();
+    assert_eq!(given, 0);
 }
 
 /// The export of the other system, in which only Ada's card changes.
@@ -359,6 +518,7 @@ async fn export(f: &Front, card: Option<&str>) {
 /// A club whose cards came with the export.
 async fn with_cards(pool: PgPool) -> Front {
     let f = connected(pool, &["access"]).await;
+    by_the_data(&f).await;
     export(&f, Some("TW0007")).await;
     follows(&f, "UPDATE people.person SET home_club_id = '{club}' WHERE id = '{ada}'").await;
     f.faults(system(), &[]).await;

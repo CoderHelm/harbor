@@ -1,5 +1,6 @@
 //! Who may come in while another system decides. A door never waits long: an answer from a moment ago comes first, then
-//! the other system itself, then the copy, and then the desk. No answer is never a no.
+//! the other system itself, and then the desk, or the copy where the club chose that. No answer is never a no, and a yes
+//! without one says so.
 
 use std::time::{Duration, Instant};
 
@@ -17,12 +18,15 @@ use super::command::{self, Command, New};
 use super::{About, Link, Way, their_id, way, way_now, wire};
 use crate::access::{Club, Found, blocked, who};
 use crate::app::App;
-use crate::error::Result;
+use crate::change::audit;
+use crate::error::{Error, Result};
 use crate::stock;
 
 /// After so many questions without an answer, nobody waits for one for a while.
 const MISSED: i32 = 3;
 const QUIET_SECONDS: f64 = 30.0;
+/// Nobody stands at a door while a card is given out, so that question may take longer.
+const CARD_WAIT: Duration = Duration::from_secs(3);
 /// Where asking writes a visit, the same person at the door again this soon is not asked about twice.
 const SAME_VISIT: TimeDelta = TimeDelta::seconds(60);
 
@@ -45,21 +49,43 @@ pub struct Asked {
     /// Empty when Harbor's own rules decide.
     pub decision: Option<EntryDecision>,
     pub said: Option<EntrySaid>,
+    /// Harbor's own data decides because nobody answered: what is said when it lets somebody in.
+    pub unanswered: Option<String>,
+    /// The current system did not say whose code this is. A code that nobody has here may then be somebody's there.
+    pub whose_unknown: Option<String>,
 }
+
+/// Why somebody was let in by Harbor's data alone.
+pub const WITHOUT_ANSWER: &str = "without_answer";
 
 impl Asked {
     fn no(decision: EntryDecision, by: &str, as_of: DateTime<Utc>) -> Self {
-        Self { found: None, decision: Some(decision), said: Some(EntrySaid { by: by.into(), as_of, no_door_id: false }) }
+        Self { decision: Some(decision), said: Some(EntrySaid { by: by.into(), as_of, no_door_id: false }), ..Self::default() }
     }
     fn nobody(reason: &str, words: String) -> Self {
         Self { found: Some(Found::No(None, EntryDecision::no(reason, words))), ..Self::default() }
     }
     fn here(found: Option<Found>) -> Self {
-        Self { found, decision: None, said: Some(EntrySaid { by: "harbor".into(), as_of: Utc::now(), no_door_id: false }) }
+        Self { found, said: Some(EntrySaid { by: "harbor".into(), as_of: Utc::now(), no_door_id: false }), ..Self::default() }
     }
-    /// The decision, when it was not left to Harbor.
+    /// The decision of the current system, or else Harbor's own, which says so when it lets somebody in without an answer.
     pub fn or(&self, own: EntryDecision) -> EntryDecision {
-        self.decision.clone().unwrap_or(own)
+        match (&self.decision, &self.unanswered) {
+            (Some(theirs), _) => theirs.clone(),
+            (None, Some(words)) if own.allowed => EntryDecision { reason: WITHOUT_ANSWER.into(), words: words.clone(), ..own },
+            _ => own,
+        }
+    }
+    /// The same about a code that nobody has here.
+    pub fn or_nobody(&self, own: EntryDecision) -> EntryDecision {
+        match &self.whose_unknown {
+            Some(words) if own.reason == "unknown" => EntryDecision::no("ask_desk", words.clone()),
+            _ => own,
+        }
+    }
+    /// How old the data was that let somebody in without an answer.
+    pub fn data_as_of(&self) -> Option<DateTime<Utc>> {
+        self.said.as_ref().filter(|_| self.unanswered.is_some()).map(|s| s.as_of)
     }
 }
 
@@ -152,7 +178,9 @@ pub async fn scan(app: &App, club: &Club, at: At<'_>, text: &str) -> Result<Aske
             Some(Theirs::Old) => return Ok(Asked::nobody("code_old", "This code is old. Open the app again.".into())),
             // The code names a person, and everybody can write a name. So without a word from there it opens nothing.
             None if begins(&about, text) => return Ok(Asked::nobody("ask_desk", format!("{} is not responding. Check this person there.", about.name))),
-            Some(Theirs::Person(None)) | None => return Ok(Asked::default()),
+            Some(Theirs::Person(None)) => return Ok(Asked::default()),
+            None if is_card(text) => return Ok(Asked { whose_unknown: Some(cannot_say_whose(&about)), ..Asked::default() }),
+            None => return Ok(Asked::default()),
         };
         let Some(person) = our_id(&mut *app.pool.acquire().await?, &link, &theirs).await? else {
             let words = format!("{} has this person, and Harbor does not yet. Check them there.", about.name);
@@ -196,15 +224,126 @@ pub async fn person(app: &App, club: &Club, place: &str, person: Uuid) -> Result
     }
 }
 
-/// The same while nobody stands at the door: to show it, or so that the door has the answer when they come. It asks
-/// nothing where a question would write a visit, or needs a door.
-pub async fn ahead(app: &App, club: &Club, who: Uuid) -> Result<Asked> {
-    let link = door_link(&mut *app.pool.acquire().await?, club.id).await?;
-    if link.map(|l| l.connector.about()).is_some_and(|a| a.asking_is_a_visit != Counts::No || a.needs_door) {
-        Ok(Asked::default())
-    } else {
-        person(app, club, "", who).await
+/// The same before they come in: to show it, or so that the door has the answer when they come. Where a question would
+/// write a visit nothing is asked, and nobody is told that they may come in.
+pub async fn ahead(app: &App, club: &Club, place: &str, who: Uuid) -> Result<Asked> {
+    let mut db = app.pool.acquire().await?;
+    let Some(link) = door_link(&mut db, club.id).await? else { return Ok(Asked::default()) };
+    let about = link.connector.about();
+    if about.asking_is_a_visit == Counts::No {
+        drop(db);
+        return person(app, club, place, who).await;
     }
+    if harbor_decides(&mut db, club, who).await? {
+        return Ok(Asked::here(None));
+    }
+    let no = EntryDecision::no("not_asked", format!("{} is asked when they check in.", about.name));
+    Ok(Asked { decision: Some(no), ..Asked::default() })
+}
+
+fn cannot_say_whose(about: &harbor_core::acting::About) -> String {
+    if about.knows_codes {
+        format!("{} is not responding. Check this person there.", about.name)
+    } else {
+        format!("{} cannot tell Harbor whose card this is. Check this person there.", about.name)
+    }
+}
+
+/// Why this card cannot be given to this person now. Only the current system knows whom it gave the card to, so without its
+/// clear word that nobody has it there, Harbor gives it to nobody.
+pub async fn card_taken_there(app: &App, person: Uuid, text: &str) -> Result<Option<Error>> {
+    if !is_card(text) {
+        return Ok(None);
+    }
+    let mut db = app.pool.acquire().await?;
+    // Clubs of one system share its cards, so one of them is asked.
+    let clubs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT ON (c.connection_id) c.club_id FROM platform.connected c JOIN platform.run_by r ON r.club_id = c.club_id
+         WHERE 'access' = ANY(c.areas) AND r.area = 'access' AND r.activity_id IS NULL AND r.runner = 'there' ORDER BY c.connection_id, c.club_id",
+    )
+    .fetch_all(&mut *db)
+    .await?;
+    let mut links = Vec::new();
+    for club in clubs {
+        if let Some(link) = door_link(&mut db, club).await? {
+            links.push((their_id(&mut db, &link.source, "people", person).await?, link));
+        }
+    }
+    drop(db);
+    for (theirs, link) in links {
+        let about = link.connector.about();
+        if !about.knows_codes {
+            return Ok(Some(Error::conflict(format!("{0} cannot tell Harbor whether somebody has this card there. Give out the card in {0}.", about.name))));
+        }
+        let question = Ask::WhoHas { text: text.into(), had_by: theirs.clone() };
+        let no = match ask(app, &link, &question, Instant::now() + CARD_WAIT).await? {
+            Some(Word::Person(None)) => continue,
+            Some(Word::Person(Some(has))) if Some(&has) == theirs.as_ref() => {
+                format!("They already have this card in {}. Harbor gets it with the next import.", about.name)
+            }
+            Some(Word::Person(Some(_))) => format!("Someone else has this card in {0}. Switch it off in {0} first.", about.name),
+            Some(Word::Old) => "This is the code of a phone, and it is only good for a moment. Scan the card.".into(),
+            _ => format!("{} is not responding, so Harbor cannot tell whether somebody has this card there. Try again in a moment.", about.name),
+        };
+        return Ok(Some(Error::conflict(no)));
+    }
+    Ok(None)
+}
+
+/// Somebody a gate let in at this moment.
+pub struct AtGate<'a> {
+    pub club: &'a Club,
+    pub person: Uuid,
+    /// The id of the gate in the current system, or empty.
+    pub place: &'a str,
+    pub at: DateTime<Utc>,
+    /// The gate went by its list, because it had no connection.
+    pub offline: bool,
+}
+
+/// When the data in Harbor was true that let them in, and what the entry log says. Empty where Harbor decides about them.
+pub async fn let_in_by_data(db: &mut PgConnection, who: AtGate<'_>) -> Result<Option<(Option<DateTime<Utc>>, String)>> {
+    let Some(link) = door_link(&mut *db, who.club.id).await? else { return Ok(None) };
+    if harbor_decides(&mut *db, who.club, who.person).await? {
+        return Ok(None);
+    }
+    let as_of: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT max(least(taken_at, finished_at)) FROM platform.import_batch WHERE source = $1 AND state = 'done' AND finished_at <= $2")
+            .bind(&link.source)
+            .bind(who.at)
+            .fetch_one(db)
+            .await?;
+    let about = link.connector.about();
+    let why = match who.offline {
+        true => format!("The door had no connection, so {} was not asked.", about.name),
+        false if about.needs_door && who.place.is_empty() => format!("This door is not linked to {} yet.", about.name),
+        false => format!("{} did not answer.", about.name),
+    };
+    let old = as_of.map(|t| format!(" The data in Harbor was {} old.", age(who.at - t))).unwrap_or_default();
+    Ok(Some((as_of, why + &old)))
+}
+
+/// The entry log keeps every visit. That somebody came in without an answer is one for whoever asks later why.
+pub async fn note_without_answer(
+    tx: &mut PgConnection,
+    actor: &Value,
+    entry: Uuid,
+    club: Uuid,
+    person: Option<Uuid>,
+    as_of: Option<DateTime<Utc>>,
+) -> Result<()> {
+    audit(tx, actor, "entry.without_answer", ("entry", entry), person, None, Some(json!({ "club_id": club, "data_as_of": as_of }))).await
+}
+
+/// How old something is, as somebody would say it.
+fn age(of: TimeDelta) -> String {
+    let (n, what) = match (of.num_minutes(), of.num_hours()) {
+        (m, _) if m < 1 => return "less than a minute".into(),
+        (m, 0) => (m, "minute"),
+        (_, h) if h < 48 => (h, "hour"),
+        (_, h) => (h / 24, "day"),
+    };
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 async fn decide(app: &App, link: &Link, club: &Club, at: At<'_>, person: Uuid, until: Instant) -> Result<Asked> {
@@ -214,9 +353,11 @@ async fn decide(app: &App, link: &Link, club: &Club, at: At<'_>, person: Uuid, u
         return Ok(Asked::here(None));
     }
     let no_door_id = about.needs_door && at.place.is_empty();
-    if no_door_id && at.gate && !link.gates_without_id {
-        let words = format!("This door has no ID in {} yet. Please ask at the desk.", about.name);
-        return Ok(Asked::no(EntryDecision::no("ask_desk", words), "harbor", now));
+    // Only the club can choose otherwise, and only for a gate where nobody could look.
+    if no_door_id && !(at.gate && link.gates_without_id) {
+        let what = if at.gate { "door" } else { "desk" };
+        let no = EntryDecision::no("ask_desk", format!("This {what} is not linked to {0} yet. Check this person in {0}.", about.name));
+        return Ok(Asked { decision: Some(no), said: Some(EntrySaid { by: "harbor".into(), as_of: now, no_door_id }), ..Asked::default() });
     }
     let door = if about.needs_door { at.place } else { "" };
     let fresh = if about.asking_is_a_visit != Counts::No { SAME_VISIT } else { TimeDelta::minutes(link.fresh_minutes.into()) };
@@ -235,9 +376,9 @@ async fn decide(app: &App, link: &Link, club: &Club, at: At<'_>, person: Uuid, u
         return Ok(Asked { decision: Some(yes), said: Some(EntrySaid { by: "current_system".into(), as_of, no_door_id }), ..Asked::default() });
     }
     let theirs = their_id(&mut db, &link.source, "people", person).await?;
-    // While a switch waits for the last answers, doors go on with the copy.
+    // While a switch waits for the last answers nothing new is written there, and a question that writes a visit would.
     if about.knows_entry
-        && !link.holding
+        && (!link.holding || about.asking_is_a_visit == Counts::No)
         && !no_door_id
         && let Some(theirs) = theirs
         && !quiet(&mut db, link).await?
@@ -283,7 +424,9 @@ async fn decide(app: &App, link: &Link, club: &Club, at: At<'_>, person: Uuid, u
             as_of,
         ));
     }
-    Ok(Asked { said: Some(EntrySaid { by: "copy".into(), as_of, no_door_id }), ..Asked::default() })
+    let why = if no_door_id { format!("This door is not linked to {} yet.", about.name) } else { format!("{} did not answer.", about.name) };
+    let unanswered = format!("{why} The data in Harbor is {} old.", age(now - as_of));
+    Ok(Asked { said: Some(EntrySaid { by: "copy".into(), as_of, no_door_id }), unanswered: Some(unanswered), ..Asked::default() })
 }
 
 /// Whether Harbor's own rules are the ones that count for this person: they were blocked here, they moved already, or
@@ -309,7 +452,7 @@ async fn is_copied(db: &mut PgConnection, text: &str) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM access.entry_credential WHERE lower(value) = lower($1))").bind(text.trim()).fetch_one(db).await?)
 }
 
-fn is_card(text: &str) -> bool {
+pub fn is_card(text: &str) -> bool {
     !is_code(text) && !is_phone_code(text)
 }
 
@@ -511,5 +654,5 @@ pub async fn card_given(tx: &mut PgConnection, command: &Command) -> Result<()> 
         .bind(command.subject_id)
         .fetch_one(tx)
         .await?;
-    if ended { Err(crate::error::Error::conflict("This card was switched off in Harbor. Switch it off in the current system too.")) } else { Ok(()) }
+    if ended { Err(Error::conflict("This card was switched off in Harbor. Switch it off in the current system too.")) } else { Ok(()) }
 }
