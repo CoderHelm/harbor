@@ -46,7 +46,9 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
   const { status, headers } = reply.response;
-  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
+  // The firewall in front of Harbor answers with a page and not with words of ours.
+  const why = crowded(status) ? "Harbor is busy right now. Try again in a moment." : status === 403 ? "This was turned away before it reached Harbor. If it happens again, tell whoever looks after Harbor in your company." : "Something went wrong. Try again.";
+  throw new Failure(problem.detail ?? why, status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
 }
 
 let prove: (() => Promise<boolean>) | undefined;

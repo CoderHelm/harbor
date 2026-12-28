@@ -40,7 +40,7 @@ export const parameters = {
   },
   Firewall: {
     Type: "String", Default: "on", AllowedValues: ["off", "on"],
-    Description: "on puts AWS WAF in front, with a limit on requests from one address. Works only for installs in us-east-1.",
+    Description: "on puts AWS WAF in front: a limit on requests from one address, and lists of known attacks. Works only for installs in us-east-1.",
   },
   RestoreFromSnapshot: {
     Type: "String", Default: "", MaxLength: 300,
@@ -126,6 +126,7 @@ export const conditions = {
   Sleeps: is("DatabaseMin", "0"),
   LimitsRequests: { "Fn::And": [is("Hosting", "many"), not(is("RequestsAtOnce", "auto")), not(is("RequestsAtOnce", "0"))] },
   HasStandby: is("Standby", "on"),
+  AwayFromEdge: { "Fn::Not": [is("AWS::Region", "us-east-1")] },
   HasFirewall: { "Fn::And": [is("Firewall", "on"), is("AWS::Region", "us-east-1")] },
   FromSnapshot: not(is("RestoreFromSnapshot", "")),
 };

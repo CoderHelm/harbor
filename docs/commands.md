@@ -96,6 +96,7 @@ npx -y github:CoderHelm/harbor
 | `--version v1.2.3` | A release other than the newest |
 | `--email you@example.com` | The first admin, who also gets the alarms |
 | `--restore <snapshot>` | Installs with the database kept from an earlier install |
+| `--role <arn>` | For `update`: a role of your own that CloudFormation works with, for a [release that needs more permission](updating.md#releases-that-need-more-permission) |
 | `--by "Your name"` | Who closes, opens or helps a team. The team sees it |
 | `--from <copy>` | For `teams restore`: the id of a copy, `before` to take back the last restore, or the address of a server that AWS brought back |
 | `--yes` | Answers yes, for a script. Installing with it needs `--email` too |

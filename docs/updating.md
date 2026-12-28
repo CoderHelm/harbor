@@ -62,6 +62,12 @@ The update role cannot give itself more permission. If a release needs more, Har
 4. Leave the parameters as they are, and leave **Permissions** empty. AWS then works with your own rights. A role chosen there stays with the stack for good, and Harbor makes no update by itself on such a stack.
 5. Tick the box about IAM, and press **Submit**.
 
+From a terminal, one command does steps 2 to 5 with your own sign-in:
+
+```sh
+npx -y github:CoderHelm/harbor update
+```
+
 The same steps are for a release with a step that takes long. AWS lets Harbor work on itself for an hour at most, so it does not begin what may take longer.
 
 ## Time zones

@@ -101,6 +101,22 @@ test("an update that would replace the database is refused, also with --yes", as
   cleaned(it);
 });
 
+test("an update that changes what Harbor may do says how, when the update role is attached, and goes with another", async () => {
+  const changes = [{ ResourceType: "AWS::IAM::ManagedPolicy", LogicalResourceId: "Boundary", Action: "Modify", Replacement: "False" }];
+  const attached = { ...running(), RoleARN: "arn:aws:iam::123456789012:role/harbor-update/prod/harbor-prod-DeployRole-x" };
+  const it = account({ stack: attached, changes });
+  await assert.rejects(main(["update", "--yes"], it.io), /update --name prod --region us-east-1 --version v1\.1\.0 --role </);
+  assert.deepEqual([it.did("execute-change-set").length, it.did("delete-change-set").length], [0, 1]);
+  cleaned(it);
+  // With a role of one's own, or with none attached, it goes on. So does any other update.
+  for (const [stack, given, more] of [[attached, changes, ["--role", "arn:aws:iam::123456789012:role/mine"]], [running(), changes, []], [attached, [], []]]) {
+    const other = account({ stack, changes: given, statuses: ["CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_COMPLETE"] });
+    assert.equal(await main(["update", "--yes", ...more], other.io), 0);
+    const set = other.did("create-change-set")[0];
+    assert.equal(set[set.indexOf("--role-arn") + 1], more[1] ?? set[0]);
+  }
+});
+
 test("an update that failed says the cause and not the clean-up", async () => {
   const it = account({ stack: running(), statuses: ["CREATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE"] });
   await assert.rejects(main(["update", "--yes"], it.io), (e) => /Migration: bad column/.test(e.message) && !/cancelled/.test(e.message));
