@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { ago, local, money } from "../../format";
+import { ago, dayOrTime, local, money } from "../../format";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Bone, Button, type Col, Empty, Failed, type FilterField, LinkButton, ListPage, Loading, Page, Panel, type View } from "../../ui";
@@ -18,13 +18,15 @@ type Rule = Schemas["RuleRow"];
 type Code = "freeze_policy" | "cancel_policy" | "plan_change" | "exception_rule" | "freeze_kind" | "reason";
 
 const states: Record<string, string> = { live: "Live", later: "Starts later", draft: "Not published", not_applied: "Not applied yet", gone: "Not offered any more" };
+/** With the change that is on its way to it. */
+const status = (r: Rule) => (r.draft && r.state !== "draft" ? `${states[r.state]}, ${r.draft === "writing" ? "has a draft" : `change ${draftWord(r.draft).toLowerCase()}`}` : r.draft && r.draft !== "writing" ? draftWord(r.draft) : states[r.state]!);
 const said = (field: string, none?: string) => (r: Rule) => local(r.says[field] ?? none ?? "");
 const plans: Col<Rule> = { key: "plans", name: "Plans", width: 140, sort: "plans", cell: (r) => r.plans };
 const clubs: Col<Rule> = { key: "club", name: "Clubs", width: 140, sort: "club", cell: (r) => r.where, phone: "below" };
 const last: Col<Rule>[] = [
-  { key: "state", name: "Status", width: 90, sort: "state", cell: (r) => states[r.state], phone: "right" },
+  { key: "state", name: "Status", width: 90, sort: "state", cell: (r) => <span className={r.state === "gone" || r.state === "live" ? "quiet" : "stands"}>{states[r.state]}</span>, phone: "below", small: (r) => (r.state === "live" && !r.draft ? null : <b>{status(r)}</b>) },
   { key: "asked_at", name: "In review", width: 110, sort: "asked_at", cell: (r) => r.asked_at && ago(r.asked_at) },
-  { key: "changed_at", name: "Changed", width: 115, sort: "changed_at", cell: (r) => ago(r.changed_at) },
+  { key: "changed_at", name: "Last change", width: 115, sort: "changed_at", cell: (r) => dayOrTime(r.changed_at) },
   { key: "changed_by", name: "By", width: 120, spare: 2, sort: "changed_by", cell: (r) => r.changed_by },
 ];
 const own: Record<Code, Col<Rule>[]> = {
@@ -87,7 +89,7 @@ function View({ code }: { code: Code }) {
     <>
       <ListPage<Rule>
         list="rules" title="Policies" noun={named?.[1] ?? ["rule", "rules"]} hint="Name" sort="name" always={always} views={views} fields={fields} actions={add} first={{ name: "Name", width: 230, sort: "name", cell: (r) => r.name || `Unnamed ${kind.name.toLowerCase()}` }}
-        columns={named ? columns.filter((c) => c.key !== "asked_at") : columns} more={uses[code]?.map((c) => ({ name: names[c]![0], do: () => void go(at(c)) }))} to={(r) => address(r.kind, r.id)} empty={{ title: named ? "None yet" : "No rules yet", children: kind.about }}
+        columns={named ? columns.filter((c) => c.key !== "asked_at") : columns} more={uses[code]?.map((c) => ({ name: names[c]![0], do: () => void go(at(c)) }))} to={(r) => address(r.kind, r.id)} empty={{ title: named ? "None yet" : "No rules yet", children: kind.about, action: add }}
         panel={(r, close) => (
           <Panel key={r.id} title={r.name} about={kind.name} to={address(r.kind, r.id)} follows onClose={close} foot={<LinkButton to={address(r.kind, r.id)}>{writes ? "Edit" : "Open"}</LinkButton>}>
             {!named && <Sentence of={r} />}

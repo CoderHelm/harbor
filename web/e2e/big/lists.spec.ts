@@ -360,13 +360,13 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
 test("an empty list has one button for the first of it", async ({ page }) => {
   await world(page);
   await page.goto("/discounts");
-  const add = page.getByRole("button", { name: "New discount", exact: true });
+  const add = page.getByRole("button", { name: "Add a discount", exact: true });
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(add).toHaveCount(1);
   await page.route((url) => url.pathname === "/v1/content/page", (route) => route.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
   await page.reload();
   await expect(page.locator(".state").getByRole("heading", { name: "No discounts yet" })).toBeVisible();
-  await expect(page.locator(".state").getByRole("button", { name: "New discount" })).toBeVisible();
+  await expect(page.locator(".state").getByRole("button", { name: "Add a discount" })).toBeVisible();
   await expect(add).toHaveCount(1);
 });
 
@@ -435,7 +435,7 @@ test("every kind of rule has a list of its own, and what rules name opens from t
   await page.goto("/rules");
   const views = page.getByRole("navigation", { name: "Views" }), head = (name: string) => page.getByRole("columnheader", { name, exact: true });
   await expect(views.getByRole("link")).toHaveText(["Freezes", "Changing plan", "Leaving", "Exceptions"]);
-  for (const name of ["Kind", "Plans", "Limit in a year", "Fee", "Status", "In review", "Changed"]) await expect(head(name)).toBeVisible();
+  for (const name of ["Kind", "Plans", "Limit in a year", "Fee", "Status", "In review", "Last change"]) await expect(head(name)).toBeVisible();
   await expect(page.locator(".how-many")).toHaveText(/^300 rules$/);
   await expect(page.getByRole("button", { name: "Add a freeze rule" })).toBeVisible();
   const asked = page.waitForRequest((r) => r.url().includes("/v1/rules/page") && r.url().includes("sort=-days_a_year"));
