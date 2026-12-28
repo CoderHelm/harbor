@@ -66,7 +66,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
     ]
     .join(" OR ");
     // The same as `twice_minor` of the row, so that what waits for a decision can stand first.
-    let first = format!("(SELECT CASE WHEN {} IS NULL THEN '' ELSE 'twice' END FROM billing.payment p WHERE p.id = r.id)", twice());
+    let first: &str = String::leak(format!("(SELECT CASE WHEN {} IS NULL THEN '' ELSE 'twice' END FROM billing.payment p WHERE p.id = r.id)", twice()));
     List {
         name: "payments",
         from: "billing.payment r {sample}",
@@ -78,7 +78,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         short: "",
         fields: Vec::leak(vec![
             Field::new("on", Holds::Moment).is("r.created_at").local(on!()).sort(&["r.created_at"]),
-            Field::new("paid_twice", Holds::Text).sort(Vec::leak(vec![String::leak(first)])),
+            Field::new("paid_twice", Holds::Text).sort(Vec::leak(vec![first])),
             Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)).alone(ALONE),
             Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
             Field::new("how", Holds::OneOf(WAYS)).is("r.how = ANY({})"),
