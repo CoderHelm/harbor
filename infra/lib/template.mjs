@@ -629,9 +629,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ],
   };
   add("Wall", "AWS::WAFv2::WebACL", { Name: sub(NAME), Scope: "CLOUDFRONT", ...wall, Tags: tags }, { Condition: "HasFirewall" });
-  // AWS keeps this kind only in us-east-1, so for a stack in another region the helper makes it. It keeps no log there, and
-  // AWS shows samples of what was turned away. As text, because CloudFormation makes a word of every number on its way to a function.
-  const away = (...kind) => JSON.stringify({ ...where(wall, ...kind), Rules: where(wall.Rules, ...kind).map((r) => ({ ...r, VisibilityConfig: { ...r.VisibilityConfig, SampledRequestsEnabled: true } })) });
+  // AWS keeps this kind only in us-east-1, so for a stack in another region the helper makes it. It keeps no log and no samples there,
+  // since both would lie in the United States. As text, because CloudFormation makes a word of every number on its way to a function.
+  const away = (...kind) => JSON.stringify(where(wall, ...kind));
   custom("AwayWall", { Kind: "wall", Wall: when("HoldsMany", away("HoldsMany"), when("IsDemo", away("IsDemo"), away())), Tags: tags }, { DependsOn: "HelperRole", Condition: "HasFirewallAway" });
   // AWS takes only a name that starts like this.
   add("WallLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`aws-waf-logs-${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", Condition: "HasFirewall" });

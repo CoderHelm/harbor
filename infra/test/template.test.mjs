@@ -394,9 +394,9 @@ test("the firewall is the same in every region, and stands before anybody can co
   assert.deepEqual([AwayWall.Condition, AwayWall.Properties.Kind], ["HasFirewallAway", "wall"]);
   for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsDemo"], ["HoldsMany"]]) {
     const { Name, Scope, Tags, ...here } = where(Wall.Properties, ...kind), other = there(...kind);
-    // Without a log AWS shows samples, and only of what a rule took.
-    assert.ok(other.Rules.every((r) => r.VisibilityConfig.SampledRequestsEnabled) && !other.VisibilityConfig.SampledRequestsEnabled);
-    assert.deepEqual({ ...other, Rules: other.Rules.map((r) => ({ ...r, VisibilityConfig: { ...r.VisibilityConfig, SampledRequestsEnabled: false } })) }, here, kind.join());
+    assert.deepEqual(other, here, kind.join());
+    // AWS would keep a sample of a request, with its address, in the United States.
+    assert.ok([other, ...other.Rules].every((r) => r.VisibilityConfig.SampledRequestsEnabled === false), kind.join());
     assert.ok(!JSON.stringify(other).match(/Fn::|"Ref"|\$\{/), "it goes to AWS as it is");
   }
   const attached = (...yes) => where(Edge.Properties.DistributionConfig, ...yes).WebACLId;
