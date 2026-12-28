@@ -331,6 +331,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
       allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
+      when("IsForAClub", allow("rds:ModifyDBCluster", arn("rds", `cluster:${NAME}`))),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
     toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
@@ -349,6 +350,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
+  // Last, when nothing can fail any more. A server with many teams is protected from the first moment.
+  custom("Protected", { Kind: "protected", Cluster: ref("Database"), Version: version }, { DependsOn: ["Room", "FirstAdmin", "Worker", "HelperRole"], ...clubOnly });
   custom("FilesEnd", { Kind: "files", Keep: ref("KeepFilesOnDelete") }, { DependsOn: ["Files", "HelperRole"] });
   custom("DirectoryEnd", { Kind: "secrets", Path: sub(`/${NAME}/directory`) }, { DependsOn: "HelperRole" });
   custom("ConnectionsEnd", { Kind: "secrets", Path: sub(`/${NAME}/connections`) }, { DependsOn: "HelperRole" });
@@ -613,7 +616,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
       when("IsDemo", often("new-visits", 2, 100, address, { ByteMatchStatement: { FieldToMatch: { UriPath: {} }, PositionalConstraint: "STARTS_WITH", SearchString: "/v1/demo", TextTransformations: asWritten } })),
       // One busy team, or an attack on one, does not take the whole server.
-      ifMany(often("one-team", 3, 30000, { AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] })),
+      ifMany(often("one-team", 3, FROM_ONE_ADDRESS.all, { AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] })),
       rule("bad-addresses", 4, "AWSManagedRulesAmazonIpReputationList"),
       rule("bad-inputs", 5, "AWSManagedRulesKnownBadInputsRuleSet"),
       // Bodies hold photos, files and emails written in HTML, a provider's answer to a sign in can be long, and a program may leave out its name.

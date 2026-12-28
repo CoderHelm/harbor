@@ -70,6 +70,15 @@ test("a server with many teams has no accounts of its own, never sleeps and is n
   const db = where(t.Resources.Database.Properties, "HoldsMany");
   assert.deepEqual([db.DeletionProtection, db.BackupRetentionPeriod], [true, 35]);
   assert.equal(where(t.Resources.Database.Properties, "HoldsOne").DeletionProtection, undefined);
+  // One organization's is protected at the end, so that a first install that fails can be taken back by AWS alone.
+  const { Condition, Properties, DependsOn } = t.Resources.Protected;
+  assert.deepEqual([Condition, Properties.Kind, Properties.Cluster, Properties.Version], ["IsForAClub", "protected", { Ref: "Database" }, "v1.2.3"]);
+  assert.ok(["Room", "FirstAdmin", "Worker"].every((id) => DependsOn.includes(id)));
+  for (const id of ["Boundary", "HelperRole"]) {
+    const lets = (...yes) => JSON.stringify(where(t.Resources[id].Properties, ...yes)).includes("rds:ModifyDBCluster");
+    assert.deepEqual([lets("HoldsOne", "IsForAClub"), lets("HoldsOne", "IsDemo"), lets("HoldsMany")], [true, false, false], id);
+  }
+  assert.ok(!only("HoldsMany", "MakesDatabases").includes("Protected") && !only("HoldsOne", "IsDemo").includes("Protected"));
   const { RuleCondition, Assertions } = t.Rules.ManyTeamsNeed;
   assert.deepEqual(RuleCondition, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] });
   assert.match(JSON.stringify(Assertions), /"DatabaseMin"},"0"/);
@@ -323,6 +332,7 @@ test("the firewall limits one address, says so in words, and only counts what a 
   const own = rules("HoldsOne");
   assert.deepEqual(Object.keys(own), ["one-address", "signing-in", "bad-addresses", "bad-inputs", "common", "sql"]);
   assert.deepEqual([...Object.keys(rules("HoldsMany")).filter((n) => !own[n]), ...Object.keys(rules("HoldsOne", "IsDemo")).filter((n) => !own[n])], ["one-team", "new-visits"]);
+  assert.equal(rules("HoldsMany")["one-team"].Statement.RateBasedStatement.Limit, 60000);
   assert.deepEqual([own["one-address"], own["signing-in"]].map((r) => r.Statement.RateBasedStatement.Limit), [60000, 6000]);
   for (const r of [...Object.values(rules("HoldsMany")), ...Object.values(rules("HoldsOne", "IsDemo"))].filter((x) => x.Statement.RateBasedStatement)) {
     const { ResponseCode, CustomResponseBodyKey, ResponseHeaders } = r.Action.Block.CustomResponse;

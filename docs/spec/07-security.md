@@ -89,6 +89,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 
 - **Every function has its own role** and can do only its own job. A boundary caps all of them, and the role that applies updates cannot loosen it.
 - **The database** is encrypted, has no public address and takes no password from Harbor: functions sign in with short lived passes. The program that serves requests cannot change the database's structure or edit the audit log and ledger.
+- **Deleting the database** by itself is refused by AWS. Only deleting the whole install lets go of it, and that keeps a last copy.
 - **Buckets** are private, encrypted and refuse plain HTTP. The one with signed papers and seals keeps every version and stays when the install is deleted.
 - **The account's number** is left out of the names people see in a new install. The signed addresses for uploads and downloads still carry an access key id, from which it can be worked out. Only someone who is signed in gets one.
 - **Requests** that did not come through the front door are refused.

@@ -139,6 +139,23 @@ def log_days(props, deleting):
             time.sleep(10)
 
 
+def protect(deleting):
+    """The database cannot be deleted by itself. This is set last and taken away first, so that a first install that
+    fails, and an install that is deleted, need nothing done by hand."""
+    rds, name = boto3.client("rds"), os.environ["NAME"]
+    for attempt in range(12):
+        try:
+            rds.modify_db_cluster(DBClusterIdentifier=name, DeletionProtection=not deleting, ApplyImmediately=True)
+            return
+        except Exception as error:
+            if deleting and code(error) == "DBClusterNotFoundFault":
+                return
+            # The database may be busy with something else, and a right that was just given takes a moment to hold.
+            if attempt == 11 or code(error) not in ("AccessDenied", "AccessDeniedException", "InvalidDBClusterStateFault"):
+                raise
+            time.sleep(10)
+
+
 # What AWS leaves free in an account whatever is asked for.
 LEFT_FREE = 100
 # More has no use: at a tenth of a second for each, it is more than the gateway lets through.
@@ -273,6 +290,8 @@ def act(event):
         enough()
     elif kind == "log-days":
         log_days(props, deleting)
+    elif kind == "protected":
+        protect(deleting)
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":
