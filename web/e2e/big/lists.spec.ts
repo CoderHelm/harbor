@@ -421,6 +421,46 @@ test("one holiday is set for several clubs at once", async ({ page }) => {
   expect(sent.map((s) => s.set)).toEqual([{ on: "2027-01-01", closed: true, why: null }]);
 });
 
+for (const all of [false, true]) test(`work on ${all ? "all rows that match" : "chosen rows"} waits for a fresh sign in, and then goes out once`, async ({ page }) => {
+  await world(page);
+  let proved = false;
+  const sent: { key?: string; body: unknown; done: boolean }[] = [];
+  await page.route("**/v1/bulk/club-hours.day", (r) => {
+    const body = r.request().postDataJSON();
+    if (body.dry_run) return r.fallback();
+    sent.push({ key: r.request().headers()["idempotency-key"], body, done: proved });
+    return proved ? r.fallback() : r.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({ type: "prove_again", detail: "Sign in again to do this." }) });
+  });
+  await page.goto("/settings/club-hours");
+  await row(page, 1).locator(".pick").click();
+  if (all) await page.getByRole("button", { name: /^Choose all/ }).click();
+  else await row(page, 3).locator(".pick").click();
+  const chosen = page.getByRole("region", { name: "Chosen rows" }).getByRole("status"), before = await chosen.textContent();
+  await page.getByRole("button", { name: "Set a different day" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Set a different day" }), box = page.getByRole("dialog").filter({ hasNotText: "Set a different day" });
+  await dialog.getByLabel("Day", { exact: true }).fill("1/1/2027");
+  await dialog.getByLabel("Day", { exact: true }).press("Tab");
+  const go = dialog.getByRole("button", { name: /^Set for/ });
+  await go.click();
+  await expect(box).toBeVisible();
+  // Whoever closes it has changed nothing, and has the same rows chosen.
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(dialog.getByText("Nothing was changed. This needs a fresh sign in.")).toBeVisible();
+  await expect(chosen).toHaveText(before!);
+  expect(sent).toHaveLength(1);
+  await go.click();
+  await expect(box).toBeVisible();
+  proved = true;
+  await page.evaluate(() => { const c = new BroadcastChannel("harbor-sign-in"); c.postMessage("again"); c.close(); });
+  await expect(dialog).toHaveCount(0);
+  expect(sent.filter((s) => s.done)).toHaveLength(1);
+  expect(sent).toHaveLength(3);
+  expect(sent[0]!.key).toBeTruthy();
+  for (const s of sent) expect([s.key, s.body]).toEqual([sent[0]!.key, sent[0]!.body]);
+  expect(Object.keys((sent[0]!.body as { select: object }).select).includes("except")).toBe(all);
+});
+
 test("prices are one row a product, and the clubs without one are named", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await world(page);
