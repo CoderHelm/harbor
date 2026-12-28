@@ -528,7 +528,7 @@ async fn a_card_that_was_cut_short_lets_nobody_in_and_is_counted(pool: PgPool) {
 
     // Without knowing how a card looks, one scan is not enough to say that nobody has it.
     let first = answer("55501234", json!({})).await;
-    assert_eq!((reason(&first).unwrap().as_str(), &first["words"]), ("not_read", &json!("This card may not have been read completely. Scan it again.")));
+    assert_eq!((reason(&first).unwrap().as_str(), &first["words"]), ("not_read", &json!("This card may not have been read completely. Scan it once more, slowly.")));
     let second = answer("55501234", json!({ "again": true })).await;
     assert_eq!((reason(&second).unwrap().as_str(), &second["words"]), ("unknown", &json!("Nothing matches that code.")));
     // What a hand typed is no scan, and is not written down.
@@ -573,7 +573,7 @@ async fn codes_change_and_cards_end(pool: PgPool) {
     let cut = p.scan(&forged[..130]).await;
     assert_eq!(
         (&cut["kind"], &cut["entry"]["reason"], &cut["words"]),
-        (&json!("unknown"), &json!("not_read"), &json!("This card was not read completely. Scan it again."))
+        (&json!("unknown"), &json!("not_read"), &json!("This card was not read completely. Scan it once more, slowly."))
     );
 
     let cards = format!("/v1/people/{}/cards", p.ada);

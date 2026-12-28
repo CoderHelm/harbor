@@ -88,7 +88,7 @@ You see what your role allows. The last three need a role that can change member
 | --- | --- |
 | 8 of 1,204. Keep typing. | Many people match. Add letters, or use the phone number. |
 | There is no birth date | Your role may not look at members. The photo and the plan still tell them apart. |
-| **Scan again** | The scanner did not send the whole number, or the code is old. It says nothing about the person. Scan the card once more, slowly, or ask them to open the code again. |
+| **Scan again** | The scanner did not send the whole number, or the code is old. Scan the card once more, slowly, or ask them to open the app again. |
 | Nothing matches that code. | The card was read whole and is nobody's. Type the name, open the person and press **Give it to** and their name. |
 | There is no sound | Look at the loudspeaker in the bar, then at the volume of the computer. A browser is silent until a key or a button was pressed on the page. |
 | The wrong person was let in | Open them under **Came in** and press **Undo**. It works for ten minutes. |

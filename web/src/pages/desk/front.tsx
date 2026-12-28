@@ -372,7 +372,7 @@ function Ready({ club, unread, onGuest, onAddGuest, onNext, onSample }: { club: 
   const expected = guests.data?.filter((g) => !g.used_at && !g.cancelled_at) ?? [];
   return (
     <div className="desk-ready">
-      {unread ? <AnswerBand key={unread.scan} look="again" word="Scan again" why={`${(unread.words ?? "").replace(/ Scan it again\.$/, "")} It says nothing about the person.`} /> : <h2>Ready to scan</h2>}
+      {unread ? <AnswerBand key={unread.scan} look="again" word="Scan again" why={unread.words} /> : <h2>Ready to scan</h2>}
       <div className="desk-acts">{onSample && <Button kind="main" onClick={onSample}>Scan a sample card</Button>}{onNext && <Button kind={onSample ? undefined : "main"} onClick={onNext}>Next in line</Button>}<Button onClick={onAddGuest}>Add a guest</Button></div>
       <NextClasses club={club} most={8} onFresh={() => undefined} />
       <NotLetIn club={club.id} />
