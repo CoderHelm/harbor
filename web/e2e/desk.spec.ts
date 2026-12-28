@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Browser, type BrowserContext, expect, type Page, type Request, type Response, test } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { createServer, request as forward } from "node:http";
 import type { AddressInfo } from "node:net";
 import { link, signIn } from "./sign-in";
@@ -938,12 +939,12 @@ test("scanned items are sold for cash, and one comes back", async () => {
 });
 
 /** Different people of the demo who are refused for this reason at this club, read from the search of the desk. */
-async function refused(reason: string, most: number) {
+async function refused(reason: string, most: number, fits = (_: { here_today: boolean }) => true) {
   const out = new Map<string, string>();
   for (const a of "abcdefghijklmnoprstvwz") {
     for (const b of "aeiou") {
-      const { people } = await get<{ people: { person_id: string; name: string; reason: string }[] }>(`/v1/desk/find?club_id=${club}&text=${a}${b}`);
-      for (const p of people) if (p.reason === reason) out.set(p.person_id, p.name);
+      const { people } = await get<{ people: { person_id: string; name: string; reason: string; here_today: boolean }[] }>(`/v1/desk/find?club_id=${club}&text=${a}${b}`);
+      for (const p of people) if (p.reason === reason && fits(p)) out.set(p.person_id, p.name);
       if (out.size >= most) return [...out].slice(0, most).map(([id, name]) => ({ id, name }));
     }
   }
@@ -1152,6 +1153,56 @@ test("asking about a sale on account charges nobody", async () => {
   expect([method, amount_minor]).toEqual(["on_account", 2613]);
   const back = await page.request.post(`/v1/desk/sales/${id}/returns`, { headers: { "x-harbor-request": "1", "idempotency-key": `goggles back ${Date.now()}` }, data: { reason: "Not opened", lines: [{ line_id: whole.lines[0]!.id, quantity: 1, to_shelf: true }], payments: [{ method, amount_minor, payer_id }] } });
   expect(back.status()).toBe(201);
+});
+
+test("what was just bought on account stops nobody, and the same balance does once the days of grace are over", async () => {
+  // This club asks about everything that is overdue, and its days of grace are none.
+  const found = await refused("ok", 60, (p) => !p.here_today);
+  type Paying = Card & { payers: { owes_minor: number }[] };
+  let buyer: Paying | undefined;
+  for (const { id } of found) {
+    const card = await get<Paying>(`/v1/desk/people/${id}?club_id=${club}`);
+    // Two people may share a name, and the story opens them by it.
+    const { people } = await get<{ people: object[] }>(`/v1/desk/find?club_id=${club}&text=${encodeURIComponent(nameOf(card))}`);
+    if (people.length === 1 && card.age >= 18 && card.payers.every((p) => p.owes_minor === 0)) { buyer = card; break; }
+  }
+  expect(buyer, "the demo has somebody who owes nothing and has not come in today").toBeTruthy();
+  const name = nameOf(buyer!), now = personAt(name), lines = basketOn(page);
+  await openDesk();
+  await field().fill(name);
+  await page.getByRole("option", { name: new RegExp(name) }).first().click();
+  await expect(now.getByText("May come in")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Find an item" }).fill("Swim goggles");
+  await page.getByRole("button", { name: /^Swim goggles/ }).click();
+  await lines.getByRole("button", { name: /^On account/ }).click();
+  await expect(page.getByText("Sold for $26.13")).toBeVisible();
+
+  await scan(await codeOf(buyer!));
+  await expect(now.getByText(/^Checked in, /)).toBeVisible();
+  await expect(now.getByText("$26.13", { exact: true })).toBeVisible();
+  await expect(now.getByText("Check first")).toHaveCount(0);
+  await axe();
+  await pictures("desk-bought-on-account");
+  await now.getByRole("button", { name: "Undo" }).click();
+  await expect(now.getByText("May come in")).toBeVisible();
+
+  // The next day. The books are only ever added to, so the day of this one sale is moved past that rule.
+  const [{ id }] = await get<[{ id: string }]>(`/v1/desk/sales?club_id=${club}&limit=1`);
+  const moved = execFileSync("psql", [process.env.DATABASE_URL ?? "postgres://harbor:harbor@127.0.0.1:5432/harbor", "-qAtc", `SET session_replication_role = replica; UPDATE billing.ledger_entry SET entry_date = entry_date - 1 WHERE txn_id = (SELECT id FROM billing.ledger_txn WHERE source_id = '${id}') RETURNING 1`]);
+  expect(moved.toString().trim()).toMatch(/^1/);
+  await scan(await codeOf(buyer!));
+  // The band says it, and the last entries below repeat it.
+  await expect(now.locator(".verdict")).toHaveText(/^Check firstOverdue: \$26\.13 since .+\.$/);
+  await expect(now.locator(".button.main")).toHaveText([/\$26\.13/]);
+  await axe();
+  await pictures("desk-overdue-on-account");
+
+  // The goggles come back, and nothing stands in the way any more.
+  const whole = await get<{ lines: { id: string }[]; payments: { method: string; amount_minor: number; payer_id: string }[] }>(`/v1/desk/sales/${id}`);
+  const back = await page.request.post(`/v1/desk/sales/${id}/returns`, { headers: { "x-harbor-request": "1", "idempotency-key": `goggles back ${Date.now()}` }, data: { reason: "Not opened", lines: [{ line_id: whole.lines[0]!.id, quantity: 1, to_shelf: true }], payments: whole.payments.map(({ method, amount_minor, payer_id }) => ({ method, amount_minor, payer_id })) } });
+  expect(back.status()).toBe(201);
+  await scan(await codeOf(buyer!));
+  await expect(now.getByText(/^Checked in, /)).toBeVisible();
 });
 
 test("a return whose answer is lost gives the money back once", async () => {
@@ -1642,7 +1693,7 @@ test("a paper says who signed it, stops counting when somebody says so, and a ho
   await expect(page.getByRole("button", { name: "Withdraw" })).toBeVisible();
   await axe();
   await pictures("member-papers");
-  const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("link", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);
+  const [zip] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Prepare" }).click().then(() => page.getByRole("button", { name: "Download", exact: true }).click({ timeout: 30_000 }))]);
   expect(zip.suggestedFilename()).toMatch(/\.zip$/);
 });
 

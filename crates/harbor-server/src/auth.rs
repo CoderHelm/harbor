@@ -97,6 +97,8 @@ pub struct Access {
     everything: bool,
     /// Roles that count only for someone who came in with the company directory, which this person did not.
     waiting: Vec<Held>,
+    /// Was let in to help, and may only read.
+    helps: bool,
 }
 
 impl Access {
@@ -309,6 +311,18 @@ impl Caller {
         }
     }
 
+    /// For taking everything out. `export.read` alone is for the lists of the clubs somebody works at, so a person needs
+    /// `settings.manage` as well. A key has it only to take everything out.
+    pub fn may_take_all(&self) -> Result<()> {
+        self.need("export.read")?;
+        if matches!(self, Caller::Key { .. }) { Ok(()) } else { self.need("settings.manage") }
+    }
+
+    /// Refuses whoever was let in to help. They look, and change nothing, whatever permission a change asks for.
+    pub fn may_change(&self) -> Result<()> {
+        if self.access().helps { Err(Error::forbidden("Whoever is let in to help can look and change nothing.")) } else { Ok(()) }
+    }
+
     /// Whether a program asks, where it depends on what it asks for.
     pub fn is_key(&self) -> bool {
         matches!(self, Caller::Key { .. })
@@ -479,6 +493,7 @@ struct Held {
     permissions: Vec<String>,
     clubs: Option<Vec<Uuid>>,
     waits: bool,
+    helps: bool,
 }
 
 /// What someone may do. Groups count only from the directory they signed in with this time, and a role that needs
@@ -488,10 +503,10 @@ pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid
         return Ok(Access::emergency());
     }
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT r.name AS role, r.everything, r.permissions, h.clubs, r.needs_directory AND NOT $3 AS waits
+        "SELECT r.name AS role, r.everything, r.permissions, h.clubs, r.needs_directory AND NOT $3 AS waits, false AS helps
          FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND (h.identity_id IS NULL OR h.identity_id = $2)
          UNION ALL
-         SELECT '', false, permissions, NULL, false FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
+         SELECT '', false, permissions, NULL, false, true FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
     )
     .bind(staff)
     .bind(identity)
@@ -501,8 +516,27 @@ pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid
     let mut access = Access::default();
     let (waiting, held): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.waits);
     held.iter().for_each(|h| access.role(h.everything, &h.permissions, h.clubs.as_deref()));
+    access.helps = held.iter().any(|h| h.helps);
     access.waiting = waiting;
     Ok(access)
+}
+
+/// Somebody as they are now, for work that goes on without them. Nothing when they could no longer come in the way they did.
+/// They proved nothing lately.
+pub async fn away(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>) -> Result<Option<Caller>> {
+    let known: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT u.name, u.email, p.id IS NOT NULL FROM platform.staff_user u CROSS JOIN platform.sign_in_setting c
+         LEFT JOIN platform.staff_identity i ON i.id = $2 AND i.staff_user_id = u.id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id
+         WHERE u.id = $1 AND u.disabled_at IS NULL AND (p.id IS NULL OR p.on_at IS NOT NULL) AND (NOT c.directory_only OR u.support OR p.id IS NOT NULL)",
+    )
+    .bind(staff)
+    .bind(identity)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((name, email, directory)) = known else { return Ok(None) };
+    let came = if directory { Came::Directory } else { Came::Otherwise };
+    let access = access_of(db, staff, identity, came).await?;
+    Ok(Some(Caller::Staff { id: staff, name, email, session: Uuid::nil(), proved_at: DateTime::UNIX_EPOCH, came, access: access.into() }))
 }
 
 /// Anyone who signed in, also without a role. Only for what is about themselves.
