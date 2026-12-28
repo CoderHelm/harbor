@@ -777,18 +777,21 @@ pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         place.allow_export(tx).await?;
     }
     let (export, actor) = (Uuid::now_v7(), caller.actor());
-    // The day it is due counts from the first time it was asked for, also when that one never came.
-    let (created_at, asked_at): (DateTime<Utc>, Option<DateTime<Utc>>) = sqlx::query_as(
-        "INSERT INTO platform.export (id, state, started_by, asked_at) VALUES ($1, 'writing', $2,
-           (SELECT CASE WHEN e.state <> 'done' THEN coalesce(e.asked_at, e.created_at) END FROM platform.export e JOIN platform.export_person p ON p.export_id = e.id
-            WHERE p.person_id = $3 ORDER BY e.created_at DESC LIMIT 1)) RETURNING created_at, asked_at",
-    )
+    let created_at: DateTime<Utc> = sqlx::query_scalar("INSERT INTO platform.export (id, state, started_by) VALUES ($1, 'writing', $2) RETURNING created_at")
         .bind(export)
         .bind(&actor)
-        .bind(id)
         .fetch_one(&mut **tx)
         .await?;
-    sqlx::query("INSERT INTO platform.export_person (export_id, person_id) VALUES ($1, $2)").bind(export).bind(id).execute(&mut **tx).await?;
+    // The day it is due counts from the first time it was asked for, also when that one never came.
+    let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "INSERT INTO platform.export_person (export_id, person_id, asked_at) VALUES ($1, $2,
+           (SELECT CASE WHEN e.state <> 'done' THEN coalesce(p.asked_at, e.created_at) END FROM platform.export e JOIN platform.export_person p ON p.export_id = e.id
+            WHERE p.person_id = $2 ORDER BY e.created_at DESC LIMIT 1)) RETURNING asked_at",
+    )
+    .bind(export)
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
     audit(tx, &actor, "person.exported", ("person", id), Some(id), None, None).await?;
     let answer = Answer::new(
         StatusCode::ACCEPTED,

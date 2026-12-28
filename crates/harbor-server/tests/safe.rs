@@ -590,7 +590,7 @@ async fn an_export_that_was_cut_off_goes_on_and_keeps_its_day(pool: PgPool) {
     let server = App { work: Work::Here, ..crate::common::program(&p.app).await };
     let first = ask().await;
     // As a server from before the update makes one: without the day it was asked for.
-    sqlx::query("UPDATE platform.export SET asked_at = NULL, created_at = now() - interval '9 days'").execute(db).await.unwrap();
+    sqlx::query("UPDATE platform.export SET created_at = now() - interval '9 days'").execute(db).await.unwrap();
     let asked = read(first).await["asked_at"].clone();
     assert_eq!(asked, read(first).await["created_at"]);
 
