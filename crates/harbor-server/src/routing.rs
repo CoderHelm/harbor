@@ -8,11 +8,12 @@ use uuid::Uuid;
 
 use crate::app::{App, Work};
 use crate::documents;
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::files::Put;
 use crate::hosted::teams::allowance;
 use crate::messages::kinds::About;
 use crate::messages::{self, coaches, facts, prepare};
-use crate::outside::{End, Outcome, Parcel, Way, sign};
+use crate::outside::{self, End, Outcome, Parcel, Way, sign};
 use crate::schedule::uncovered;
 use crate::webhooks;
 
@@ -21,6 +22,10 @@ const WAITS: [i64; 7] = [1, 5, 30, 120, 360, 720, 1440];
 /// Something handed on this long ago with no word back is lost.
 const LOST_MINUTES: i64 = 15;
 const AT_ONCE: i64 = 40;
+/// How long a store that does not answer is asked whether a message left.
+const ASK_MINUTES: i64 = 60;
+/// What Harbor writes into the mark of a message that it takes back.
+const TAKEN_BACK: &[u8] = b"taken back";
 
 /// An event some rule or webhook is waiting for. `$1` are those that some message is on for.
 const WANTED: &str = "EXISTS (SELECT 1 FROM platform.webhook_endpoint w WHERE w.switched_off_at IS NULL AND (w.events = '{}' OR e.type = ANY(w.events)))
@@ -140,15 +145,18 @@ async fn sets_off(tx: &mut PgConnection, app: &App, e: &Happened, copy: bool) ->
     Ok(())
 }
 
-/// Sends everything that is due, and arranges to be woken for what is due later.
+/// Sends everything that is due, and arranges to be woken for what is due later. One that fails stops no other,
+/// and is told at the end.
 pub async fn send(app: &App) -> Result<()> {
-    if uncovered::end_sets_left_open(app).await? {
-        each(app).await?;
+    match uncovered::end_sets_left_open(app).await {
+        Ok(true) => each(app).await?,
+        Ok(false) => {}
+        Err(e) => tracing::error!(error = %e, "classes that were settled together could not be told yet"),
     }
     if stays(app).await? {
         return would_send(&mut *app.pool.acquire().await?).await;
     }
-    give_up_on_the_lost(app).await?;
+    look_for_the_lost(app).await?;
     loop {
         let mut tx = app.pool.begin().await?;
         let more = prepare::gather_kept(&mut tx).await?;
@@ -157,12 +165,16 @@ pub async fn send(app: &App) -> Result<()> {
             break;
         }
     }
+    // What fails now is due again later, and later is not in this round.
+    let until: DateTime<Utc> = sqlx::query_scalar("SELECT now()").fetch_one(&app.pool).await?;
+    let mut failed: Option<Error> = None;
     loop {
-        let mut parcels = messages_due(app).await?;
-        parcels.extend(deliveries_due(app).await?);
+        let mut parcels = messages_due(app, until).await?;
+        parcels.extend(deliveries_due(app, until).await?);
         if parcels.is_empty() {
             break;
         }
+        crate::billing::stops::here().await;
         // Many at once, so that one slow receiver does not hold up the others.
         let mut going = tokio::task::JoinSet::new();
         for (parcel, outbox) in parcels {
@@ -170,12 +182,13 @@ pub async fn send(app: &App) -> Result<()> {
             going.spawn(async move { hand_over(&app, parcel, outbox).await });
         }
         while let Some(done) = going.join_next().await {
-            done.map_err(|e| anyhow::anyhow!("{e}"))??;
+            let done = done.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}").into()));
+            failed = failed.or(done.err());
         }
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT min(at) FROM (SELECT CASE m.state WHEN 'sending' THEN m.sending_since + make_interval(mins => $1) ELSE m.due_at END AS at FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
-             WHERE m.state IN ('sending', 'kept') OR (m.state = 'waiting' AND (a.switched_on OR m.notice))
+        "SELECT min(at) FROM (SELECT CASE m.state WHEN 'sending' THEN greatest(m.sending_since + make_interval(mins => $1), now() + interval '5 minutes') ELSE m.due_at END AS at
+             FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id WHERE m.state IN ('sending', 'kept') OR (m.state = 'waiting' AND (a.switched_on OR m.notice))
            UNION ALL SELECT CASE state WHEN 'waiting' THEN due_at ELSE sending_since + make_interval(mins => $1) END FROM platform.webhook_delivery WHERE state IN ('waiting', 'sending')
            UNION ALL SELECT touched_at + interval '5 minutes' FROM bookings.settling WHERE ended_at IS NULL) x",
     )
@@ -185,7 +198,7 @@ pub async fn send(app: &App) -> Result<()> {
     if let Some(at) = next {
         app.wake(at).await?;
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Marks what a copy of the demo would have sent. No sender looks at this state.
@@ -212,13 +225,44 @@ pub(crate) async fn let_go(db: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// A message with no word back may have been read already, so it is never sent again. A webhook may
-/// come twice, and says which event it is about, so it is.
-async fn give_up_on_the_lost(app: &App) -> Result<()> {
-    sqlx::query(crate::db::fixed(format!("UPDATE messages.message SET state = 'unsure', why = 'It was handed on, and no word came back.', {CLEARED} WHERE state = 'sending' AND sending_since < now() - make_interval(mins => $1)")))
-        .bind(LOST_MINUTES as i32)
+/// What was taken to be sent and has no word. A message goes again only when it is certain that it never left:
+/// whoever may have read it never gets it twice. A webhook may come twice, and says which event it is about.
+async fn look_for_the_lost(app: &App) -> Result<()> {
+    let lost: Vec<Lost> = sqlx::query_as(
+        "SELECT m.id, m.tries, m.sending_since AS since, m.reference, a.kind = 'outbox' AS outbox FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+         WHERE m.state = 'sending' AND m.sending_since < now() - make_interval(mins => $1) ORDER BY m.sending_since LIMIT 1000",
+    )
+    .bind(LOST_MINUTES as i32)
+    .fetch_all(&app.pool)
+    .await?;
+    for l in lost {
+        let left = match left(app, &l).await {
+            Ok(left) => left,
+            Err(e) => {
+                tracing::warn!(message = %l.id, error = %e, "nobody can say yet whether a message left");
+                // Our own folder can still tell later. Whoever reads the other place may have it by then.
+                if l.outbox || Utc::now() - l.since < Duration::minutes(ASK_MINUTES) {
+                    continue;
+                }
+                Left::Perhaps
+            }
+        };
+        if left == Left::No {
+            back(app, (l.id, l.tries, l.reference), true, false).await?;
+            continue;
+        }
+        let (state, why) = if left == Left::Yes { ("sent", None) } else { ("unsure", Some("It was handed on, and no word came back.")) };
+        sqlx::query(crate::db::fixed(format!(
+            "UPDATE messages.message SET state = $4, why = $5, reference = NULL, sent_at = CASE WHEN $4 = 'sent' THEN now() END, {CLEARED} WHERE id = $1 AND tries = $2 AND reference IS NOT DISTINCT FROM $3 AND state = 'sending'"
+        )))
+        .bind(l.id)
+        .bind(l.tries)
+        .bind(&l.reference)
+        .bind(state)
+        .bind(why)
         .execute(&app.pool)
         .await?;
+    }
     sqlx::query(
         "UPDATE platform.webhook_delivery SET state = 'waiting', due_at = now() WHERE state = 'sending' AND sending_since < now() - make_interval(mins => $1)",
     )
@@ -228,8 +272,57 @@ async fn give_up_on_the_lost(app: &App) -> Result<()> {
     Ok(())
 }
 
+#[derive(FromRow)]
+struct Lost {
+    id: Uuid,
+    tries: i32,
+    since: DateTime<Utc>,
+    /// Which handing on it was. None where an older program began it.
+    reference: Option<String>,
+    outbox: bool,
+}
+
+#[derive(PartialEq)]
+enum Left {
+    Yes,
+    No,
+    Perhaps,
+}
+
+/// Whether a message left that was taken to be sent.
+async fn left(app: &App, l: &Lost) -> anyhow::Result<Left> {
+    if l.outbox {
+        // On AWS nothing is ever written there.
+        let there = app.work != Work::Queue && app.files.get(&format!("outbox/{}.json", l.id)).await?.is_some();
+        return Ok(if there { Left::Yes } else { Left::No });
+    }
+    // Sent from here, it may have gone in the moment before. The marks of the function outside are deleted after 30 days.
+    let began = l.reference.as_deref().and_then(|r| r.parse().ok()).filter(|_| !app.calls_out() && Utc::now() - l.since < Duration::days(14));
+    let Some(began) = began else { return Ok(Left::Perhaps) };
+    // That function sends nothing whose mark is there already. So once this one is stored, it never will.
+    let mark = outside::mark(l.id, l.tries, began);
+    let ours = app.files.put_new(&mark, TAKEN_BACK.into()).await? || app.files.get(&mark).await?.as_deref() == Some(TAKEN_BACK);
+    Ok(if ours { Left::No } else { Left::Perhaps })
+}
+
+/// Lets something wait again that never left. That was no try, and no email of this day. The place it could not be
+/// put is our own and soon mended, so it is asked again after a minute, and later every five.
+async fn back(app: &App, (id, number, reference): (Uuid, i32, Option<String>), is_message: bool, later: bool) -> Result<()> {
+    let due =
+        if later { "now() + CASE WHEN now() - created_at < interval '5 minutes' THEN interval '1 minute' ELSE interval '5 minutes' END" } else { "now()" };
+    let waits = format!("state = 'waiting', tries = tries - 1, sending_since = NULL, due_at = {due}");
+    let (table, more, this) = if is_message {
+        ("messages.message", ", reference = NULL", " AND reference IS NOT DISTINCT FROM $3")
+    } else {
+        ("platform.webhook_delivery", "", " AND $3::text IS NOT NULL")
+    };
+    let sql = format!("UPDATE {table} SET {waits}{more} WHERE id = $1 AND tries = $2 AND state = 'sending'{this}");
+    sqlx::query(crate::db::fixed(sql)).bind(id).bind(number).bind(reference).execute(&app.pool).await?;
+    Ok(())
+}
+
 /// Takes messages that are due. Each is marked as going out before it goes.
-async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
+async fn messages_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bool)>> {
     #[derive(FromRow)]
     struct Due {
         id: Uuid,
@@ -251,9 +344,10 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
         "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred, m.notice FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
-         WHERE m.state = 'waiting' AND m.due_at <= now() AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
+         WHERE m.state = 'waiting' AND m.due_at <= $2 AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
     )
     .bind(AT_ONCE)
+    .bind(until)
     .fetch_all(&mut *tx)
     .await?;
     let home = prepare::setup(&mut tx).await?.address;
@@ -287,10 +381,12 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
             }
             left -= 1;
         }
-        sqlx::query("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1")
-            .bind(m.id)
-            .execute(&mut *tx)
-            .await?;
+        // It names this handing on until a word about it comes.
+        let began: i64 =
+            sqlx::query_scalar("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1, reference = (extract(epoch FROM now()) * 1000000)::bigint::text WHERE id = $1 RETURNING reference::bigint")
+                .bind(m.id)
+                .fetch_one(&mut *tx)
+                .await?;
         let text = |name: &str| m.settings[name].as_str().unwrap_or_default().to_string();
         // Mailboxes show a button of their own for these two, and one press of it is enough.
         let stop: Vec<(String, String)> = match (&home, &m.stop_code) {
@@ -311,7 +407,7 @@ async fn messages_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         } else {
             Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body, html: m.html, headers: stop }
         };
-        out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, way }, m.kind == "outbox"));
+        out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, began, way }, m.kind == "outbox"));
     }
     tx.commit().await?;
     Ok(out)
@@ -333,7 +429,7 @@ fn headers(id: Uuid, signature: String) -> Vec<(String, String)> {
     vec![("Content-Type".into(), "application/json".into()), ("Harbor-Id".into(), id.to_string()), ("Harbor-Signature".into(), signature)]
 }
 
-async fn deliveries_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
+async fn deliveries_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bool)>> {
     #[derive(FromRow)]
     struct Due {
         id: Uuid,
@@ -347,9 +443,10 @@ async fn deliveries_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
         "SELECT d.id, d.event_id, d.body, d.tries, e.url, e.secret, CASE WHEN e.old_secret_until > now() THEN e.old_secret END AS old_secret
-         FROM platform.webhook_delivery d JOIN platform.webhook_endpoint e ON e.id = d.endpoint_id WHERE d.state = 'waiting' AND d.due_at <= now() ORDER BY d.due_at, d.id LIMIT $1 FOR UPDATE OF d SKIP LOCKED",
+         FROM platform.webhook_delivery d JOIN platform.webhook_endpoint e ON e.id = d.endpoint_id WHERE d.state = 'waiting' AND d.due_at <= $2 ORDER BY d.due_at, d.id LIMIT $1 FOR UPDATE OF d SKIP LOCKED",
     )
     .bind(AT_ONCE)
+    .bind(until)
     .fetch_all(&mut *tx)
     .await?;
     let mut out = Vec::new();
@@ -361,7 +458,7 @@ async fn deliveries_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
         let secrets: Vec<&str> = [Some(d.secret.as_str()), d.old_secret.as_deref()].into_iter().flatten().collect();
         let signature = sign(&secrets, Utc::now().timestamp(), &d.body);
         let way = Way::Http { url: d.url, headers: headers(d.event_id, signature), body: d.body };
-        out.push((Parcel { id: d.id, number: d.tries + 1, is_message: false, way }, false));
+        out.push((Parcel { id: d.id, number: d.tries + 1, is_message: false, began: Utc::now().timestamp_micros(), way }, false));
     }
     tx.commit().await?;
     Ok(out)
@@ -369,20 +466,36 @@ async fn deliveries_due(app: &App) -> Result<Vec<(Parcel, bool)>> {
 
 /// Sends a parcel from here, or leaves it for the function that can call out.
 async fn hand_over(app: &App, parcel: Parcel, outbox: bool) -> Result<()> {
-    if outbox {
-        let started = std::time::Instant::now();
-        if app.work == Work::Queue {
-            let why = "There is no way for email to leave Harbor yet. Add one under Messages.";
-            return finish(app, &parcel.outcome(End::Never, None, Some(why.into()), None, started)).await;
-        }
-        app.files.put(&format!("outbox/{}.json", parcel.id), serde_json::to_vec_pretty(&parcel.way)?).await?;
-        return finish(app, &parcel.outcome(End::Taken, None, None, None, started)).await;
+    let started = std::time::Instant::now();
+    if outbox && app.work == Work::Queue {
+        let why = "There is no way for email to leave Harbor yet. Add one under Messages.";
+        return finish(app, &parcel.outcome(End::Never, None, Some(why.into()), None, started)).await;
     }
-    if app.calls_out() {
+    if !outbox && app.calls_out() {
         return finish(app, &parcel.send().await).await;
     }
-    app.files.put(&format!("outgoing/{}-{}.json", parcel.id, parcel.number), serde_json::to_vec(&parcel)?).await?;
-    Ok(())
+    let (key, file) = if outbox {
+        (format!("outbox/{}.json", parcel.id), serde_json::to_vec_pretty(&parcel.way)?)
+    } else {
+        (format!("outgoing/{}-{}.json", parcel.id, parcel.number), serde_json::to_vec(&parcel)?)
+    };
+    match app.files.put_to_send(&key, file).await {
+        // Word comes from the function outside.
+        Put::Stored if !outbox => Ok(()),
+        Put::Stored => finish(app, &parcel.outcome(End::Taken, None, None, None, started)).await,
+        Put::Refused(e) => {
+            back(app, (parcel.id, parcel.number, Some(parcel.began.to_string())), parcel.is_message, true).await?;
+            Err(e.into())
+        }
+        Put::Unclear(e) => {
+            // Outside, whoever has it says so, and look_for_the_lost asks about the rest.
+            if outbox {
+                let end = if app.files.get(&key).await?.is_some() { End::Taken } else { End::Unsure };
+                finish(app, &parcel.outcome(end, None, None, None, started)).await?;
+            }
+            Err(e.into())
+        }
+    }
 }
 
 /// What the function outside writes down.

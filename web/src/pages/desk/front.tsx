@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Link } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
@@ -32,6 +32,7 @@ import "../desk.css";
 
 type Club = Schemas["Club"];
 const POINT = "harbor-desk-point";
+const phone = window.matchMedia("(max-width: 820px)"), turns = (tell: () => void) => { phone.addEventListener("change", tell); return () => phone.removeEventListener("change", tell); };
 /** Nobody's page stays open to the lobby for longer than this. */
 const LEFT_ALONE = 120_000;
 /** Whom an answer is about. One that comes late may not put somebody back who has left the desk. */
@@ -84,7 +85,9 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const desks = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
   const chosen = (of: Schemas["Point"][]) => of.find((p) => p.id === kept) ?? of[0];
   const points = desks(usePoints(club.id).data), gone = useGone();
-  const point = chosen(points);
+  const point = chosen(points), small = useSyncExternalStore(turns, () => phone.matches);
+  // On a phone the bar has no room for the name of the desk, so the choice stands under More.
+  const choices = points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }));
   // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
   const atDesk = async () => (point ?? chosen(desks(await Promise.race([client.ensureQueryData(pointsOf(club.id)).catch(() => undefined), gone]))))?.id;
   const [text, setText] = useState("");
@@ -275,11 +278,11 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
           <kbd aria-hidden="true">Esc</kbd>
           {hasCamera() && <IconButton icon="camera" label="Scan with the camera" size={20} onClick={() => setLooking(true)} />}
         </div>
-        {adds && <Button data-key="N" onClick={() => safely(() => { show(); setAdding(true); })}>New member</Button>}
+        {adds && <Button data-key="N" onClick={() => safely(() => { show(); setAdding(true); })}><Icon name="plus" size={20} /><span>New member</span></Button>}
         <div className="desk-where">
           <span className="when-narrow"><Button data-key="V" onClick={() => setSelling(true)}>Sell</Button></span>
-          {points.length > 1
-            ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" items={points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }))} />
+          {points.length > 1 && !small
+            ? <Menu label={`Desk: ${point?.name}. Change`} words={`${club.name}, ${point?.name}`} look="quiet" items={choices} />
             : <span className="quiet">{club.name}</span>}
           <AllWorks club={club} />
           <Clock zone={club.time_zone} />
@@ -289,6 +292,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
             { name: dark ? "Light screen" : "Dark screen", line: true, do: () => { applyTheme(dark ? "light" : "dark"); setDark(!dark); } },
             ...(onLeave ? [{ name: "Another club", do: onLeave }] : []),
             { name: "Leave the front desk", to: away, line: true },
+            ...(small && points.length > 1 ? choices.map((d, n) => (n ? d : { ...d, group: club.name })) : []),
           ]} />
         </div>
       </header>

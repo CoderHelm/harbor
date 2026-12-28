@@ -28,7 +28,7 @@ const OWNER_ONLY: [(&str, &str, &str); 10] = [
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 21] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 22] = [
     ("copy.rs", "{}", &["every table"]),
     ("billing/demo/past.rs", "{table}", &["every table with days"]),
     (
@@ -37,6 +37,7 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 21] = [
         &["platform.team_person", "platform.team_job", "platform.team_copy", "platform.team_restore", "platform.team_log"],
     ),
     ("moving_payments/settling.rs", "{table}", &["memberships.brought_price", "memberships.membership_freeze"]),
+    ("routing.rs", "{table}", &["messages.message", "platform.webhook_delivery"]),
     // Asked of the database below.
     ("merge.rs", "{table}", &[]),
     ("billing/fees.rs", "FOR NO KEY UPDATE OF b SKIP LOCKED", &["bookings.booking"]),

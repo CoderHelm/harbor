@@ -135,7 +135,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   };
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
-  // A wake file rests here until something is due, so it is received a few times on the way.
+  // A wake file rests here until something is due. It is announced anew before it counts as late.
   queue("Outgoing", "outgoing", 180, 10, {}, [{
     Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att("Outgoing"),
     Condition: { ArnEquals: { "aws:SourceArn": sub(arn("events", `rule/${NAME}-mail`)) } },
@@ -431,7 +431,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.
       allow("s3:GetObject", s3("files", "/documents/*")), allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/seals/*")),
       allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")),
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*")), ...stops],
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*")),
+      // A mark takes a message back that nobody has begun to send.
+      allow("s3:PutObject", s3("files", "/sent/*.mark")), ...stops],
     forMany: asATeam,
   });
   // A club sends from any address it has proved. Teams share the one this server has, and its name is the only one it can use.
@@ -439,7 +441,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("courier", { HARBOR_QUEUE: ref("Outgoing"), HARBOR_MAIL: ref("MailSet"), HARBOR_MAIL_FROM: when("HoldsMany", sender) }), Timeout: 30, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Outgoing"), allow("sqs:ChangeMessageVisibility", att("Outgoing")), canTellMissing,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*")]),
+      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*"), s3("files", "/outgoing/*wake-*.json")]),
       allow("ses:SendEmail", [when("HoldsMany", senderArn, sub(arn("ses", "identity/*"))), arn("ses", `configuration-set/${NAME}`)]),
     ],
   });

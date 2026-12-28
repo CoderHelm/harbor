@@ -5,7 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, many, weekdayDate } from "../../format";
 import type { List } from "../../lists";
-import { useClubAsked, useScope } from "../../scope";
+import { useByRegion, useClubAsked, useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Bone, type Col, ColumnsButton, Icon, Loading, Page, Panel, Pop, Slow, State, Table, useLayout, ViewLine } from "../../ui";
 import { addDays } from "../../ui/dates";
@@ -27,6 +27,7 @@ const ALL = "all";
 export function Overview() {
   const { all, clubs } = useScope(), begun = useBegun(), asked = useClubAsked(), balances = useSearchParams()[0].get("view") === "balances";
   const reports = useMay("reports.read"), counted = useMay("memberships.read", "schedule.read"), bills = useMay("billing.read"), silent = useWhoCharges();
+  useByRegion();
   if (asked) return <Navigate to={balances ? BALANCES : "/"} replace />;
   if (begun === undefined || !silent) return <Page title="Overview" fill={clubs.length !== 1}><div className="report-top"><Loading rows={6} /></div></Page>;
   if (!all.length || !begun) return <NothingYet clubs={all.length} />;
@@ -42,7 +43,7 @@ function Standing({ views, bills }: { views?: ReactNode; bills: boolean }) {
   return (
     <Page title="Overview" views={views} fill>
       <div className="balances whole-text">
-        <div className="report-top">{top}<Attention club="" /></div>
+        <div className="report-top">{top}<Attention club="" scope={param} /></div>
         {bills && <Balances all={all} clubs={clubs} scope={param} />}
       </div>
     </Page>
@@ -97,7 +98,7 @@ function Day({ views }: { views?: ReactNode }) {
         <WhoCharges />
         <SetUpToday />
         {strip}
-        <Attention club={its?.id ?? ""} />
+        <Attention club={its?.id ?? ""} scope={its ? undefined : scope.param} />
       </div>
       {one ? first && (
         <section className="report-one">
@@ -198,12 +199,12 @@ function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen,
   const [params, setParams] = useSearchParams();
   const sort = params.get("sort") ?? LARGEST, [typed, setTyped] = useState("");
   const figure = (c: Club, code: string) => c.numbers.find((n) => n.code === code);
-  const regionOf = useMemo(() => new Map(regions.flatMap((r) => r.clubs.map((id) => [id, r.name]))), [regions]);
+  const regionOf = useMemo(() => new Map(regions.flatMap((r) => r.own.map((id) => [id, r.name]))), [regions]);
   const isOdd = useCallback((code: string, club: string) => Boolean(odd?.some((u) => u.code === code && u.club_id === club)), [odd]);
   const middle = useMemo(() => share(median((clubs ?? []).map((c) => fill(figure(c, "attendance"))))), [clubs]);
 
   const columns = useMemo((): Col<Club>[] => [
-    ...(regionOf.size ? [{ key: "region", name: "Region", width: 140, sort: "region", cell: (c: Club) => regionOf.get(c.id) }] : []),
+    ...(regionOf.size ? [{ key: "region", name: "Region", width: 140, spare: 5, sort: "region", cell: (c: Club) => regionOf.get(c.id) }] : []),
     ...numbers.map((n, at): Col<Club> => ({
       key: n.code, name: n.name, width: 176, right: true, sort: n.code, phone: at ? "below" : "right",
       ...(at ? { small: (c: Club) => <>{isOdd(n.code, c.id) && <em className="unusual">Unusual</em>}{n.name} <b>{count(figure(c, n.code)?.value ?? 0)}</b></> } : {}),
