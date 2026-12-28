@@ -115,6 +115,8 @@ async fn days_later(w: &World, days: i32) {
         .execute(&w.pool)
         .await
         .unwrap();
+    // What was sent is known by its day, which moves with the rest.
+    sqlx::query("UPDATE messages.reminded SET due = (due::date - $1)::text WHERE kind LIKE 'payment_%'").bind(days).execute(&w.pool).await.unwrap();
     sql(w, "UPDATE billing.run SET finished_at = finished_at - interval '1 day'; UPDATE billing.by_itself SET looked_at = now() - interval '1 day'").await;
     work(w).await;
 }
@@ -276,9 +278,12 @@ async fn a_change_of_plan_by_the_staff_counts_once_the_payer_was_sent_its_messag
 async fn whoever_is_told_twice_is_charged_the_last_amount_whose_day_has_come(pool: PgPool) {
     let w = tells(pool, &[PRICE]).await;
     eight_days_before(&w).await;
-    price(&w, 0, PRICE + 500).await;
+    let first = price(&w, 0, PRICE + 500).await;
     at_the_hour(&w).await;
     days_later(&w, 5).await;
+    // One price is called off before another one starts on the same day.
+    let undone = "UPDATE memberships.membership_change SET state = 'undone', undone_at = now(), undone_by = $2 WHERE id = $1";
+    sqlx::query(undone).bind(first).bind(common::actor()).execute(&w.pool).await.unwrap();
     price(&w, 0, PRICE + 2_000).await;
     days_later(&w, 1).await;
     assert_eq!((w.provider_took().await, sent(&w).await.len()), (0, 2));
