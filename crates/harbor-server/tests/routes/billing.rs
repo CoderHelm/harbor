@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{Bills, May};
+use super::Asks::{Bills, BillsAndSets, May};
 use super::Where::{Every, Its, Named};
 use super::{NOBODY, Route, none, person};
 
@@ -86,7 +86,9 @@ pub fn routes() -> Vec<Route> {
         // The club is named in the path.
         ("readBillingSettings", May("billing.read", Named), none()),
         ("readBillingByItself", May("billing.read", Named), none()),
-        ("decideBillingByItself", person(Bills(Named)), json!({ "bills": true })),
+        ("decideBillingByItself", person(BillsAndSets(Named)), json!({ "bills": true })),
+        ("lookAtBillingDays", person(BillsAndSets(Named)), json!({ "clubs": [NOBODY], "bills": false })),
+        ("decideBillingDays", person(BillsAndSets(Named)), json!({ "clubs": [NOBODY], "bills": false })),
         ("pauseBillingByItself", Bills(Named), json!({ "action": "pause" })),
         ("changeBillingSettings", person(May("settings.manage", Named)), none()),
         ("listRunsToGoOn", Bills(Named), none()),
