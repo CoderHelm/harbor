@@ -251,7 +251,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
 
 /// What a key can still do with money, and why it may: a person decides after it, the payer acts on the provider's own page,
 /// or it writes down what already happened. Everything else that takes money or changes what somebody owes is for a person.
-const MONEY_FOR_A_KEY: [&str; 24] = [
+const MONEY_FOR_A_KEY: [&str; 25] = [
     // It works something out. A person starts it.
     "previewBillingRun",
     "compareBillingRun",
@@ -281,6 +281,8 @@ const MONEY_FOR_A_KEY: [&str; 24] = [
     "cancelPayment",
     "promiseToPay",
     "askToWriteOff",
+    // It stops the runs that start by themselves. Only a person lets them go on, as tests/by_itself.rs shows.
+    "pauseBillingByItself",
 ];
 
 #[test]
