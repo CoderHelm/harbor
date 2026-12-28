@@ -531,6 +531,67 @@ async fn an_amount_that_comes_up_before_the_hour_of_the_first_run_leaves_it_to_a
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_worked_out_before_harbor_could_charge_does_not_end_the_month(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    on_and_due(&w).await;
+    came_over(&w).await;
+    sqlx::query("UPDATE platform.run_by SET charge_from = NULL WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    work(&w).await;
+    let runs = all(&w).await;
+    assert_eq!((runs.len(), runs[0]["state"].as_str(), runs[0]["total_minor"].as_i64()), (1, Some("ready"), Some(0)));
+    assert!(runs[0]["stopped"].as_str().unwrap().contains("Nobody has confirmed"), "{}", runs[0]);
+
+    // Something to pay comes up, and then somebody lets Harbor charge.
+    extra(&w, 0, month().0, "Locker", PRICE / 2).await;
+    sqlx::query("UPDATE platform.run_by SET charge_from = now() WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    let all = a_person_makes_the_first_run(&w, month().0).await;
+    assert!(all > 0 && all <= PRICE / 2, "{all}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whose_credit_did_not_come_in_is_left_out_until_somebody_has_decided(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let waits = "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, amount_minor, file, line, cause, why)
+         SELECT gen_random_uuid(), 'old', 'b1', id, 'b1', 'people', 'Pa0', 'Ca', 'USD', '-5.00', -500, 'balances', 2, 'as_of', 'as_of is not a date.'
+         FROM platform.import_batch WHERE source = 'old'";
+    assert_eq!(sqlx::query(waits).execute(&w.pool).await.unwrap().rows_affected(), 1);
+    on_and_due(&w).await;
+    work(&w).await;
+    let billed = async || w.text("SELECT account_id::text FROM billing.invoice WHERE club_id = $1 ORDER BY created_at, id").await;
+    assert_eq!((w.provider_took().await, billed().await), (PRICE, vec![w.accounts[1].to_string()]));
+    due_for(&w, month().0 + Months::new(1), -Duration::days(9)).await;
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!(w.provider_took().await, PRICE, "nobody has decided yet");
+
+    sqlx::query("UPDATE platform.balance_out SET gone_at = now()").execute(&w.pool).await.unwrap();
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!((w.provider_took().await, billed().await), (PRICE * 2, vec![w.accounts[1].to_string(), w.accounts[0].to_string()]));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn while_an_import_is_not_finished_nobody_is_billed_and_then_everybody_once(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    on(&w).await;
+    due(&w, -Duration::days(2)).await;
+    work(&w).await;
+    assert_eq!(all(&w).await[0]["state"], "ready", "worked out before its hour");
+    // The hour comes with the run worked out and an import half way.
+    sqlx::query("UPDATE platform.import_batch SET half_written = true").execute(&w.pool).await.unwrap();
+    due(&w, Duration::minutes(1)).await;
+    sqlx::query("UPDATE billing.run SET previewed_at = now() WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    work(&w).await;
+    nobody_billed(&w).await;
+    assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND started_at IS NOT NULL").await, 0);
+
+    sqlx::query("UPDATE platform.import_batch SET half_written = false").execute(&w.pool).await.unwrap();
+    work(&w).await;
+    all_once(&w).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_club_with_nothing_but_free_memberships_ends_its_month_by_itself(pool: PgPool) {
     let app = app(pool);
     for (name, approve) in [("a", false), ("b", true)] {

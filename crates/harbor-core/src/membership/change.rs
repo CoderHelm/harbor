@@ -4,6 +4,14 @@ use uuid::Uuid;
 use super::{Addon, Charge, Cover, Day, Free, Freeze, Life, Price, Share, Term, before, overlap, within};
 use crate::money;
 
+/// Where a price came from, when it is a published one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Published {
+    pub versions: Vec<Uuid>,
+    /// Lower prices at the beginning, each as the difference from the price that stays.
+    pub at_first: Vec<Price>,
+}
+
 /// What a change does, with everything it needs already decided. It never looks anything
 /// up again, so it means the same thing on the day it takes effect as on the day it was made.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,6 +47,8 @@ pub enum What {
         commitment_ends_on: Option<Day>,
         /// Who stays covered. None keeps everyone.
         keep: Option<Vec<Uuid>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        published: Option<Published>,
     },
     TransferClub {
         from_club: Uuid,
@@ -46,6 +56,9 @@ pub enum What {
         account_id: Uuid,
         currency: String,
         amount_minor: i64,
+        /// Set when they take the price of the new club.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        published: Option<Published>,
     },
     TransferPerson {
         from_person: Uuid,
@@ -240,7 +253,7 @@ impl Life {
                 self.void_from = Some(on);
                 self.ends_on = Some(on.max(self.starts_on));
             }
-            What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, commitment_ends_on, keep } => {
+            What::ChangePlan { from_plan, term, amount_minor, reason, note, approved_by, commitment_ends_on, keep, published } => {
                 let now = self.term_on(on);
                 if now.plan_id != *from_plan {
                     return Err(format!("By {on} it is already on {}.", now.plan));
@@ -257,10 +270,11 @@ impl Life {
                 self.set_term(term);
                 self.set_price(on, *amount_minor, reason, note, *approved_by);
                 stop!(self.extras, on, |_: &Price| true);
+                self.take(published);
                 self.settle_commitment(on);
                 self.commitment_ends_on = self.commitment_ends_on.max(*commitment_ends_on);
             }
-            What::TransferClub { from_club, club_id, account_id, currency, amount_minor } => {
+            What::TransferClub { from_club, club_id, account_id, currency, amount_minor, published } => {
                 let now = self.term_on(on);
                 if now.club_id != *from_club {
                     return Err(format!("By {on} it has already moved to another club."));
@@ -269,11 +283,12 @@ impl Life {
                     return Err(format!("Another change to its plan, club or payer takes effect on {on}."));
                 }
                 let moved = Term { from: on, club_id: *club_id, account_id: *account_id, currency: currency.clone(), ..now.clone() };
-                let same = moved.currency == now.currency && self.base_on(on).is_some_and(|p| p.amount_minor == *amount_minor);
+                let same = published.is_none() && moved.currency == now.currency && self.base_on(on).is_some_and(|p| p.amount_minor == *amount_minor);
                 self.set_term(moved);
                 if !same {
-                    self.set_price(on, *amount_minor, "transfer", &None, None);
+                    self.set_price(on, *amount_minor, if published.is_some() { "list_price" } else { "transfer" }, &None, None);
                     stop!(self.extras, on, |_: &Price| true);
+                    self.take(published);
                 }
             }
             What::TransferPerson { from_person, to_person, account_id } => {
@@ -344,6 +359,7 @@ impl Life {
                             reason: reason.clone(),
                             note: note.clone(),
                             approved_by: *approved_by,
+                            versions: vec![],
                         });
                         self.extras.sort_by_key(|p| p.from);
                     }
@@ -445,7 +461,17 @@ impl Life {
 
     fn set_price(&mut self, on: Day, amount_minor: i64, reason: &str, note: &Option<String>, approved_by: Option<Uuid>) {
         stop!(self.prices, on, |_: &Price| true);
-        self.prices.push(Price { from: on, to: None, amount_minor, reason: reason.into(), note: note.clone(), approved_by });
+        self.prices.push(Price { from: on, to: None, amount_minor, reason: reason.into(), note: note.clone(), approved_by, versions: vec![] });
+    }
+
+    /// Where the price that was just set came from, and what is taken off it at first.
+    fn take(&mut self, published: &Option<Published>) {
+        let Some(p) = published else { return };
+        if let Some(price) = self.prices.last_mut() {
+            price.versions = p.versions.clone();
+        }
+        self.extras.extend(p.at_first.iter().cloned());
+        self.extras.sort_by_key(|p| p.from);
     }
 
     fn not_below_zero(&self) -> Result<(), String> {

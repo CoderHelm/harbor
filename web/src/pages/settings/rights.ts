@@ -10,7 +10,7 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors, entry and what is sold"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Products", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
-  { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Export lists of their clubs"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
+  { group: "Data", items: [["imports.run", "Move data in"], ["imports.deliver", "Hand over files for one import source"], ["export.read", "Export lists of their clubs"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys, websites and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
 /** Only someone who may do everything can give these to a key. */

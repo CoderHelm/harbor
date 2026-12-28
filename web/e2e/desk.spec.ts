@@ -1553,6 +1553,8 @@ async function colleague(browser: Browser) {
 
 test("a paper says who signed it, stops counting when somebody says so, and a hold keeps it", async ({ browser }) => {
   await colleague(browser);
+  // The file with everything about a person is only for whoever signed in within the last ten minutes.
+  await signIn(page);
   await page.goto(`/members/${child.person_id}/documents`);
   await page.getByRole("button", { name: /^Open / }).first().click();
   const dialog = page.getByRole("dialog");

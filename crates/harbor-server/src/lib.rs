@@ -65,6 +65,7 @@ pub mod people_find;
 pub mod plan_find;
 pub mod plans;
 pub mod providers;
+pub mod reader;
 pub mod ready;
 pub mod regions;
 pub mod reports;

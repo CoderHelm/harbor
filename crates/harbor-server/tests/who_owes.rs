@@ -305,10 +305,14 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     // out again each time the regular work goes round, and that list is filled by the payment or the dispute before the row is renewed.
     let known = [
         "billing.billed_days",
+        "billing.opening_balance",
         "billing.owing_rules",
         "billing.refund",
+        "billing.run",
         "billing.unread",
         "memberships.membership",
+        "memberships.membership_price_line",
+        "platform.balance_out",
         "platform.import_batch",
         "platform.import_record",
         "platform.person_here",
