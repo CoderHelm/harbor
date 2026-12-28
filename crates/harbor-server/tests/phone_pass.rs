@@ -8,9 +8,9 @@ use common::Client;
 use common::desk::{Place, member, person, place};
 use harbor::connected::pass::{self, Holder};
 use harbor_core::access::{AllowList, SignedList, decide_offline, open_list};
-use harbor_core::phone_code::{Seen, message, write};
+use harbor_core::phone_code::{Seen, message, write, write_harbors};
 use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -137,10 +137,70 @@ async fn the_pass_is_on_one_phone_and_moves_a_few_times_a_day(pool: PgPool) {
         assert_eq!(check(&side, &last.code(pass, Utc::now())).await, "pass_ended");
         (last, pass) = (next, moved.unwrap()[0].1);
     }
-    // A phone whose sign-in is tied to no key can sign nothing.
+    // It is the same for a phone that signs nothing itself.
     let bare = Holder { person: p.ada, session: sign_in(&p, p.ada, None).await };
     let mut tx = p.app.pool.begin().await.unwrap();
-    assert!(pass::keep(&mut tx, &common::actor(), bare, &[p.ada], true).await.unwrap().is_empty());
+    let no = format!("{:?}", pass::keep(&mut tx, &common::actor(), bare, &[p.ada], false).await.unwrap_err());
+    assert!(no.contains("pass_elsewhere"), "{no}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_code_from_harbor_opens_each_door_once_and_ends_with_the_sign_in(pool: PgPool) {
+    let p = family(pool).await;
+    let (side, back) = (door(&p).await, door(&p).await);
+    let session = sign_in(&p, p.ada, None).await;
+    let mut tx = p.app.pool.begin().await.unwrap();
+    let pass = pass::keep(&mut tx, &common::actor(), Holder { person: p.ada, session }, &[p.ada], false).await.unwrap()[0].1;
+    let harbor = harbor::access::signing(&mut tx).await.unwrap().pair;
+    tx.commit().await.unwrap();
+    let code = |ago: i64| write_harbors(&harbor, pass, Utc::now() - Duration::seconds(ago));
+
+    // The lobby, and the turnstile behind it.
+    let text = code(0);
+    assert_eq!((check(&side, &text).await, check(&side, &text).await), ("ok".into(), "ok".into()), "held still");
+    assert_eq!(check(&back, &text).await, "ok");
+    sqlx::query("UPDATE access.used_code SET used_at = used_at - interval '6 seconds'").execute(&p.app.pool).await.unwrap();
+    assert_eq!((check(&side, &text).await, check(&back, &text).await), ("code_used".into(), "code_used".into()));
+
+    assert_eq!(check(&side, &code(38)).await, "ok");
+    let old = side.send("POST", "/v1/machine/check", Some(json!({ "text": code(43) }))).await.body;
+    assert_eq!(old["decision"]["words"], "This code is old. Open the app again.");
+    let forger = Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref()).unwrap();
+    assert_eq!(check(&side, &write_harbors(&forger, pass, Utc::now())).await, "unknown");
+    // A phone that signs nothing has no key, and nobody can sign in its place.
+    let thief = Phone::of(&p, p.leo).await;
+    assert_eq!(check(&side, &thief.code(pass, Utc::now())).await, "unknown");
+
+    // A door without its link takes it by its list, once.
+    let kept = list(&p, &side).await;
+    let key: Vec<u8> = p.one("SELECT public_key FROM access.signing_key WHERE retired_at IS NULL").await;
+    let (mut seen, now, text) = (Seen::default(), Utc::now(), code(0));
+    let mut says = |after| decide_offline(&kept, &key, &mut seen, &text, now + Duration::seconds(after)).1.reason;
+    assert_eq!((says(1), says(10)), ("ok".into(), "code_used".into()));
+
+    sqlx::query("UPDATE members.app SET clubs = ARRAY[$1::uuid]").bind(p.other_club).execute(&p.app.pool).await.unwrap();
+    assert_eq!(check(&side, &code(1)).await, "pass_ended", "the app does not show this club");
+    sqlx::query("UPDATE members.app SET clubs = NULL").execute(&p.app.pool).await.unwrap();
+    assert_eq!(check(&side, &code(2)).await, "ok");
+    sqlx::query("UPDATE members.session SET ended_at = now(), ended_why = 'signed_out' WHERE id = $1").bind(session).execute(&p.app.pool).await.unwrap();
+    assert_eq!(check(&side, &code(3)).await, "pass_ended");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_sees_that_somebody_just_came_in_at_another_door(pool: PgPool) {
+    let p = family(pool).await;
+    let point = p.made("/v1/access/points", json!({ "club_id": p.club, "name": "Side door", "kind": "door" })).await;
+    let phone = Phone::of(&p, p.ada).await;
+    let pass = phone.pass(&p, p.ada).await;
+    let first = p.post("/v1/desk/scan", json!({ "club_id": p.club, "point_id": point["id"], "text": phone.code(pass, Utc::now()) })).await.body;
+    assert_eq!((&first["entry"]["let_in"], &first["just_in"]), (&json!(true), &json!(null)), "{first}");
+    let second = p.scan(&phone.code(pass, Utc::now() + Duration::seconds(5))).await;
+    assert_eq!(second["just_in"]["point"], "Side door", "{second}");
+    sqlx::raw_sql("ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '2 minutes'")
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(p.scan(&phone.code(pass, Utc::now() + Duration::seconds(10))).await["just_in"], json!(null));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

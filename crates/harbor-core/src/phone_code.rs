@@ -1,16 +1,24 @@
 //! The code a member's phone shows at the door. The phone makes it by itself, also without a network, and signs it with
 //! the key of its sign-in, which never leaves it. So a door can check a code with nothing but the public half, and a
 //! door that is stolen can make none.
+//!
+//! An app that signs nothing gets its code from Harbor. It stands on the same pass, and Harbor signed it.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+use ring::signature::{ECDSA_P256_SHA256_FIXED, ED25519, Ed25519KeyPair, UnparsedPublicKey};
 use uuid::Uuid;
 
 use crate::access::{EntryDecision, read32, write32};
 
 const CODE: &str = "HB2";
+/// What a code made by Harbor begins with.
+const HARBORS: &str = "HB3";
+/// When an app asks Harbor for the next one.
+pub const HARBORS_NEW_EVERY: i64 = 30;
+/// Longer than that, because the next one may come over a slow network.
+const HARBORS_GOOD_FOR: i64 = 40;
 /// A phone shows a new one this often.
 pub const NEW_EVERY: i64 = 15;
 /// How long one is good. Long enough to walk up to the reader, and too short to send it to somebody.
@@ -26,11 +34,13 @@ pub struct PhoneCode {
     pub pass: Uuid,
     /// When it was made, in seconds.
     pub at: u32,
+    /// Harbor made it, and not the phone.
+    pub harbors: bool,
     signed: [u8; 64],
 }
 
 pub fn is_phone_code(text: &str) -> bool {
-    text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE))
+    text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE) || t.eq_ignore_ascii_case(HARBORS))
 }
 
 /// What a phone signs. The words in front keep the signature from being taken for one over anything else.
@@ -43,32 +53,57 @@ pub fn write(pass: Uuid, at: u32, signed: &[u8; 64]) -> String {
     format!("{CODE}{}", write32(&[pass.as_bytes().as_slice(), &at.to_be_bytes(), signed].concat()))
 }
 
+fn harbors_message(pass: Uuid, at: u32) -> Vec<u8> {
+    [b"harbor entry code 3".as_slice(), pass.as_bytes(), &at.to_be_bytes()].concat()
+}
+
+/// A code for an app that signs nothing itself.
+pub fn write_harbors(key: &Ed25519KeyPair, pass: Uuid, at: DateTime<Utc>) -> String {
+    let at = at.timestamp() as u32;
+    let signed = key.sign(&harbors_message(pass, at));
+    format!("{HARBORS}{}", write32(&[pass.as_bytes().as_slice(), &at.to_be_bytes(), signed.as_ref()].concat()))
+}
+
 impl PhoneCode {
     pub fn read(text: &str) -> Option<Self> {
         let bytes = is_phone_code(text).then(|| read32(text.get(3..)?)).flatten()?;
         let (pass, rest) = bytes.split_first_chunk::<16>()?;
         let (at, signed) = rest.split_first_chunk::<4>()?;
-        Some(Self { pass: Uuid::from_bytes(*pass), at: u32::from_be_bytes(*at), signed: signed.try_into().ok()? })
+        let harbors = text.get(..3)?.eq_ignore_ascii_case(HARBORS);
+        Some(Self { pass: Uuid::from_bytes(*pass), at: u32::from_be_bytes(*at), harbors, signed: signed.try_into().ok()? })
     }
 
     /// Whether the phone with this key made it, and just now. The key is the point on the curve, 65 bytes long.
     pub fn check(&self, key: &[u8], now: DateTime<Utc>) -> Result<(), EntryDecision> {
-        if UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key).verify(&message(self.pass, self.at), &self.signed).is_err() {
+        if self.harbors || UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, key).verify(&message(self.pass, self.at), &self.signed).is_err() {
             return Err(unknown());
         }
         let age = now.timestamp() - i64::from(self.at);
         if age < -CLOCKS_DIFFER {
             return Err(EntryDecision::no("clock_wrong", "The clock of this phone is ahead. Set it to the network's time, or ask at the desk."));
         }
-        if age > GOOD_FOR + CLOCKS_DIFFER {
-            return Err(EntryDecision::no("code_old", "This code is old. Ask them to open it again."));
+        if age > GOOD_FOR + CLOCKS_DIFFER { Err(old()) } else { Ok(()) }
+    }
+
+    /// Whether Harbor made it, and just now. The phone's clock has no part in it. `alone` is a door without its link, whose own
+    /// clock may differ.
+    pub fn check_harbors(&self, keys: &[Vec<u8>], alone: bool, now: DateTime<Utc>) -> Result<(), EntryDecision> {
+        let message = harbors_message(self.pass, self.at);
+        if !self.harbors || !keys.iter().any(|k| UnparsedPublicKey::new(&ED25519, k).verify(&message, &self.signed).is_ok()) {
+            return Err(unknown());
         }
-        Ok(())
+        let age = now.timestamp() - i64::from(self.at);
+        let late = HARBORS_GOOD_FOR + if alone { CLOCKS_DIFFER } else { 0 };
+        if age > late || age < -CLOCKS_DIFFER { Err(old()) } else { Ok(()) }
     }
 }
 
 pub fn unknown() -> EntryDecision {
     EntryDecision::no("unknown", "This is not one of our codes.")
+}
+
+fn old() -> EntryDecision {
+    EntryDecision::no("code_old", "This code is old. Open the app again.")
 }
 
 pub fn ended() -> EntryDecision {
@@ -86,14 +121,14 @@ pub fn still_held(first: DateTime<Utc>, now: DateTime<Utc>) -> bool {
 
 /// What a door without its link remembers, so that a code opens it once.
 #[derive(Debug, Default)]
-pub struct Seen(HashMap<(Uuid, u32), DateTime<Utc>>);
+pub struct Seen(HashMap<(Uuid, u32, bool), DateTime<Utc>>);
 
 impl Seen {
     /// Whether this code may still open this door.
     pub fn may(&mut self, code: &PhoneCode, now: DateTime<Utc>) -> bool {
         // An older one is refused for its age.
-        self.0.retain(|_, first| (now - *first).num_seconds() <= GOOD_FOR + 2 * CLOCKS_DIFFER);
-        still_held(*self.0.entry((code.pass, code.at)).or_insert(now), now)
+        self.0.retain(|_, first| (now - *first).num_seconds() <= HARBORS_GOOD_FOR + 2 * CLOCKS_DIFFER);
+        still_held(*self.0.entry((code.pass, code.at, code.harbors)).or_insert(now), now)
     }
 }
 
@@ -188,6 +223,32 @@ mod tests {
         assert_eq!(ask(&phone.show(pass, now + Duration::seconds(30)), 30), (Some(who), "ok".into()));
         let late = now + Duration::hours(2);
         assert_eq!(ask(&phone.show(pass, late), 7200), (Some(who), "pass_ended".into()), "the list is good for longer than this phone");
+    }
+
+    #[test]
+    fn a_code_from_harbor_is_good_for_40_seconds_and_names_nobody() {
+        let key = || Ed25519KeyPair::from_pkcs8(Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref()).unwrap();
+        let (harbor, other, pass, now) = (key(), key(), Uuid::new_v4(), Utc::now());
+        let text = write_harbors(&harbor, pass, now);
+        assert!(text.len() == 138 && text.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()));
+        let code = PhoneCode::read(&text.to_lowercase()).unwrap();
+        assert!(is_phone_code(&text) && code.harbors && code.pass == pass);
+        let own = [harbor.public_key().as_ref().to_vec()];
+        let says = |alone, after| code.check_harbors(&own, alone, now + Duration::seconds(after)).map_err(|no| no.reason);
+        assert_eq!((says(false, 40), says(false, 41)), (Ok(()), Err("code_old".into())));
+        assert_eq!((says(true, 60), says(true, 61)), (Ok(()), Err("code_old".into())));
+        assert_eq!(says(false, -22), Err("code_old".into()));
+        let unknown = |no: Result<(), EntryDecision>| assert_eq!(no.unwrap_err().reason, "unknown");
+        unknown(code.check_harbors(&[other.public_key().as_ref().to_vec()], false, now));
+        unknown(code.check_harbors(&[], false, now));
+        // Neither kind passes for the other.
+        unknown(code.check(harbor.public_key().as_ref(), now));
+        let phone = Phone::new();
+        unknown(PhoneCode::read(&phone.show(pass, now)).unwrap().check_harbors(&own, false, now));
+        unknown(PhoneCode::read(&text.replacen("HB3", "HB2", 1)).unwrap().check(&phone.key(), now));
+        let another = write_harbors(&harbor, Uuid::new_v4(), now);
+        let mixed = format!("{}{}", &another[..29], &text[29..]);
+        unknown(PhoneCode::read(&mixed).unwrap().check_harbors(&own, false, now));
     }
 
     #[test]

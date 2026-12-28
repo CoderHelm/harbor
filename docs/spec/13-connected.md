@@ -109,7 +109,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | Route | While the current system decides |
 | --- | --- |
 | `POST /v1/me/bookings`, `DELETE /v1/me/bookings/{id}` | Done there |
-| `POST /v1/me/entry-cards` | The code that system gives, or [the phone's own](#phone-entry-codes) |
+| `POST /v1/me/entry-cards` | The code that system gives. When it does not answer, [Harbor's](#phone-entry-codes) |
 | `POST /v1/me/memberships/{id}/changes` | A freeze or a cancellation is asked for there, as far as the plan lets a member do it. The preview says that the club may charge for it |
 | `POST /v1/me/memberships`, `POST /v1/me/payment-pages` | Refused. Harbor sells nothing and collects nothing for another system |
 | `GET /v1/me/balance` | `kept_elsewhere`, and no number |
@@ -117,7 +117,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 
 **Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well. The site and the app show the club and its timetable as soon as Harbor sends something to the current system, and no plan there can be joined online until the switch.
 
-- **The app keeps its sign-in with Harbor.** When the current system does not answer, a member hears 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
+- **The app keeps its sign-in with Harbor.** When the current system does not answer, a member gets Harbor's entry code, 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
 - **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked.
 - **A refusal is in Harbor's words.** Staff see what the current system answered.
 
@@ -167,7 +167,7 @@ The visit is written there afterwards, once. If the other system would have refu
 
 | Must hold | How |
 | --- | --- |
-| A picture sent to a friend stops working | The phone makes a new code every 15 seconds. It is good for 30 seconds and 20 more for clocks, and each code once |
+| A picture sent to a friend stops working | The phone makes a new code every 15 seconds. It is good for 30 seconds and 20 more for clocks, and each code once at any door |
 | A phone without network opens the door | The phone signs the time with its own key. It needs nothing from Harbor |
 | Nothing about the person is in it | A random number, the time and a signature |
 | A reader without network can check it | Its list, signed by Harbor, has the public half of each phone's key, and until when each phone is good |
@@ -177,13 +177,19 @@ The usual answer is a [time-based code](https://www.rfc-editor.org/rfc/rfc6238) 
 
 **The format.** `HB2`, then base32 without padding of 84 bytes: the pass (16), the time in seconds (4, big endian) and an ECDSA P-256 signature (64, r then s) over `harbor entry code 2`, the pass and the time. That is 138 capital letters and digits.
 
+**For an app that signs nothing,** Harbor makes the code. It is `HB3`, then the same 84 bytes with an Ed25519 signature by Harbor over `harbor entry code 3`, the pass and the time. The app draws whatever text it gets, so nothing in it changes on the day of the switch.
+
+- **It is good for 40 seconds,** and an app asks for the next one after 30. Harbor's clock makes it and checks it. A reader without network allows 20 seconds more for its own clock.
+- **It opens each door once.** The member may pass the lobby and the turnstile behind it with one code. So a friend with a picture could pass another door of the same club within those 40 seconds. The desk then sees where the person has just come in.
+- **It is weaker than a code from the phone.** It needs a network. Whoever has the sign-in of such an app can ask for codes on any device until it ends, and whoever has Harbor's signing key can make codes for everybody.
+
 - **A pass only identifies a person. It never grants entry.** A reader with network asks each time. So a block counts at once, however long the phone was offline.
 - **A reader without network goes by its list,** which is good for 24 hours at first. A block made while the reader is cut off is late there, and nowhere else.
 - **The code of an app opens only the clubs of that app,** at a reader with network and without.
 - **A pass ends** with the sign-in it belongs to, with a new phone, with the right to act for a child, on the child's 18th birthday, or after 30 days in which the phone did not reach Harbor. It can move to another phone three times a day.
 - **A door without network cannot hear of a sign-out.** A person who signed out or left can still come in until its list ends. That is 24 hours at most, a club can make it shorter, and the page of doors shows how old each list is.
 - **What stays possible:** a live video of the screen. The member's photo at the desk is the answer to that.
-- **While the other system decides,** the same card shows the code it gives, for its own readers and for Harbor's. Harbor asks for it when the member opens the card and does not keep it. How long such a code lives is up to that system. If it does not answer, the card shows Harbor's code.
+- **While the other system decides,** the same card shows the code it gives, for its own readers and for Harbor's. Harbor asks for it when the member opens the card and does not keep it. How long such a code lives is up to that system. If it does not answer, the card shows Harbor's code, which only Harbor's readers take.
 
 ## Payments
 

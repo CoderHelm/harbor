@@ -307,10 +307,33 @@ pub struct ScanAnswer {
     pub words: Option<String>,
     /// Who decided, at a club where another system still does.
     pub said: Option<EntrySaid>,
+    /// They came in somewhere else in this club less than a minute ago. Compare the photo, since somebody may have sent the code on.
+    pub just_in: Option<JustIn>,
+}
+
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct JustIn {
+    /// The desk or the door. Empty when the entry names none.
+    pub point: Option<String>,
+    pub at: DateTime<Utc>,
+}
+
+async fn just_in(db: &mut PgConnection, person: Uuid, club: Uuid, here: Option<Uuid>, now: DateTime<Utc>) -> Result<Option<JustIn>> {
+    Ok(sqlx::query_as(
+        "SELECT pt.name AS point, e.happened_at AS at FROM access.entry e LEFT JOIN access.point pt ON pt.id = e.point_id
+         WHERE e.person_id = $1 AND e.club_id = $2 AND e.let_in AND e.point_id IS DISTINCT FROM $3 AND e.happened_at > $4 - interval '1 minute'
+           AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY e.happened_at DESC LIMIT 1",
+    )
+    .bind(person)
+    .bind(club)
+    .bind(here)
+    .bind(now)
+    .fetch_optional(db)
+    .await?)
 }
 
 fn empty(kind: &str) -> ScanAnswer {
-    ScanAnswer { kind: kind.into(), card: None, guest: None, item: None, entry: None, again: false, words: None, said: None }
+    ScanAnswer { kind: kind.into(), card: None, guest: None, item: None, entry: None, again: false, words: None, said: None, just_in: None }
 }
 
 struct NewEntry<'a> {
@@ -419,6 +442,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             if let Some(decision) = decision {
                 card.decision = decision;
             }
+            let just_in = just_in(tx, person, club.id, body.point_id, now).await?;
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
                 "SELECT id, happened_at FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
             )
@@ -452,7 +476,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
             if again {
                 card.last_in = Some(entry.happened_at);
             }
-            ScanAnswer { card: Some(card), entry: Some(entry), again, said, ..empty("person") }
+            ScanAnswer { card: Some(card), entry: Some(entry), again, said, just_in, ..empty("person") }
         }
         Some(Found::Guest(id)) => {
             let guest = guest(tx, id).await?;

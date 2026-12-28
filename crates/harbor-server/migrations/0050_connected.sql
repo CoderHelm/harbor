@@ -241,7 +241,7 @@ CREATE FUNCTION access.ended_there(card uuid, holder uuid) RETURNS timestamptz L
       FROM people.person p WHERE p.id = holder))
 $$;
 
--- A phone that may make entry codes for somebody, with the key of its sign-in. A pass that ended stays, to count how
+-- A phone that may show entry codes for somebody. It makes them with the key of its sign-in, or Harbor makes them. A pass that ended stays, to count how
 -- often it changed phones. Records that become one get new passes, so these do not point at the people either.
 CREATE TABLE access.pass (
   id          uuid PRIMARY KEY,
@@ -267,7 +267,7 @@ CREATE VIEW access.live_pass AS
     -- the clubs of the app it is in. Nothing means every club
     a.clubs
   FROM access.pass p
-  JOIN members.live_sign_in s ON s.session_id = p.session_id AND s.person_id = p.holder_id AND s.key_point IS NOT NULL
+  JOIN members.live_sign_in s ON s.session_id = p.session_id AND s.person_id = p.holder_id
   JOIN members.app a ON a.id = s.app_id
   JOIN people.person c ON c.id = p.person_id
   -- A right begins and ends with the day at the club of the child. Without one it is the club where the day begins last.
@@ -280,14 +280,16 @@ CREATE VIEW access.live_pass AS
   WHERE p.ended_at IS NULL AND p.good_until > now()
     AND (p.person_id = p.holder_id OR (c.status = 'active' AND NOT people.is_adult(c) AND t.until IS NOT NULL));
 
--- Codes that opened a door in the last minutes. Each opens one door once.
+-- Codes that opened a door in the last minutes.
 CREATE TABLE access.used_code (
   pass_id    uuid NOT NULL REFERENCES access.pass (id) ON DELETE CASCADE,
   -- the second it was made in
   made_at    bigint NOT NULL,
+  -- the reader where it is used up. All zeros when that is every reader, for codes that a phone made
+  counts_for uuid NOT NULL,
   reader_id  uuid NOT NULL,
   used_at    timestamptz NOT NULL,
-  PRIMARY KEY (pass_id, made_at)
+  PRIMARY KEY (pass_id, made_at, counts_for)
 );
 
 -- The list a machine took last, and until when it goes by it.

@@ -285,15 +285,29 @@ async fn the_entry_card_shows_the_code_of_whoever_decides_at_the_door(pool: PgPo
         .unwrap();
     assert_eq!(kept, 0, "the code is written down nowhere");
 
-    // A browser without a key has nothing else to show. A phone makes its own code.
+    // Without an answer from there it is Harbor's code, and Harbor's own reader takes it.
     p.f.next(&[Fault::Down]).await;
-    let down = p.ada("POST", "/v1/me/entry-cards", Some(ask)).await;
-    assert_eq!((down.status, down.error()), (503, "not_reachable"), "{}", down.text);
+    let down = p.ada("POST", "/v1/me/entry-cards", Some(ask.clone())).await;
+    let harbors = |r: &Reply| r.body["cards"][0]["code"]["text"].as_str().unwrap().to_string();
+    assert!(down.status == 200 && harbors(&down).starts_with("HB3"), "{}", down.text);
+    let scan = async |text: String| p.f.boss.send("POST", "/v1/desk/scan", Some(json!({ "club_id": p.f.club, "text": text }))).await.body;
+    let in_there = scan(harbors(&down)).await;
+    assert_eq!((&in_there["entry"]["let_in"], &in_there["said"]["by"]), (&json!(true), &json!("current_system")), "{in_there}");
+    // A phone that signs has a pass as well, once the member moved the code there.
     let mine = p.tied().await;
-    p.f.next(&[Fault::Down]).await;
-    let own = p.cards(&mine, false).await;
+    assert_eq!(p.cards(&mine, false).await.error(), "pass_elsewhere");
+    let own = p.cards(&mine, true).await;
     let card = &own.body["cards"][0];
-    assert_eq!((own.status, &card["code"], card["pass"]["id"].is_string()), (200, &Value::Null, true), "{}", own.text);
+    assert_eq!((own.status, card["code"]["text"].as_str().unwrap().ends_with(".P1"), card["pass"]["id"].is_string()), (200, true, true), "{}", own.text);
+
+    // After the switch the same request gives Harbor's code. The app asks as before and learns nothing.
+    sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'access'").execute(&p.f.pool).await.unwrap();
+    let after = p.ada("POST", "/v1/me/entry-cards", Some(json!({ "club_id": p.f.club, "move_here": true }))).await;
+    let card = &after.body["cards"][0];
+    assert_eq!((after.status, &card["code"]["drawn"], card["code"]["good_until"].is_string()), (200, &json!("qr"), true), "{}", after.text);
+    assert!(harbors(&after).starts_with("HB3"));
+    let entry = scan(harbors(&after)).await;
+    assert_eq!(entry["entry"]["let_in"], json!(true), "{entry}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

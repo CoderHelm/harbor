@@ -1,5 +1,5 @@
-//! What a member's app shows at the door: a pass for the codes the phone makes itself, and the code of the club's
-//! current system while that decides who comes in.
+//! What a member's app shows at the door: a code to draw, and a pass for the codes a phone makes itself. The code is from
+//! the club's current system while that decides who comes in, and from Harbor after that.
 
 use std::time::Duration;
 
@@ -7,8 +7,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use harbor_core::acting::{Ask, Drawn, Ended, Word};
+use harbor_core::phone_code::{HARBORS_NEW_EVERY, write_harbors};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use tokio::task::JoinSet;
@@ -18,6 +19,7 @@ use uuid::Uuid;
 use super::mine::refused;
 use super::pass::{self, Holder};
 use super::{About, Link, Way, their_id, way_now, wire};
+use crate::access::signing;
 use crate::app::App;
 use crate::developer::door::Member;
 use crate::developer::me::acts_for;
@@ -43,14 +45,14 @@ pub struct EntryCards {
     pub cards: Vec<EntryCard>,
 }
 
-/// Show `code` while it is good. Without one, show the codes the phone makes with `pass`.
+/// Draw `code` as it is and ask again at `good_until`. A phone that signs its own codes with `pass` works without a network too.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct EntryCard {
     pub person_id: Uuid,
     /// Empty when this sign-in is tied to no key, since such an app can sign no codes.
     pub pass: Option<EntryPass>,
-    /// What the club's current system gave for this moment.
-    pub code: Option<MemberEntryCode>,
+    /// From the club's current system or from Harbor, whichever decides at the door.
+    pub code: MemberEntryCode,
 }
 
 /// It names nobody and opens nothing without the key of this phone.
@@ -83,7 +85,7 @@ async fn giver(db: &mut PgConnection, club: Uuid, person: Uuid) -> Result<Option
 
 /// The codes for the door, for the member and their children. Ask again when the member opens the card.
 #[utoipa::path(post, path = "/v1/me/entry-cards", operation_id = "readMyEntryCards", tag = "Me", request_body = EntryAsk,
-    responses((status = 200, body = EntryCards), (status = 401, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 503, body = Problem)))]
+    responses((status = 200, body = EntryCards), (status = 401, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn cards(State(app): State<App>, me: Member, Json(body): Json<EntryAsk>) -> Result<Response> {
     me.asks("entry")?;
     let club = body.club_id;
@@ -107,7 +109,13 @@ pub async fn cards(State(app): State<App>, me: Member, Json(body): Json<EntryAsk
     let passes = pass::keep(&mut tx, &me.actor(), by, &people, body.move_here).await?;
     let ids: Vec<Uuid> = passes.iter().map(|(_, pass)| *pass).collect();
     let good: Vec<(Uuid, Uuid, DateTime<Utc>)> =
-        sqlx::query_as("SELECT person_id, id, until FROM access.live_pass WHERE id = ANY ($1)").bind(&ids).fetch_all(&mut *tx).await?;
+        sqlx::query_as("SELECT person_id, id, until FROM access.live_pass WHERE id = ANY ($1) ORDER BY array_position($2::uuid[], person_id)")
+            .bind(&ids)
+            .bind(&people)
+            .fetch_all(&mut *tx)
+            .await?;
+    let tied: bool = sqlx::query_scalar("SELECT key_point IS NOT NULL FROM members.session WHERE id = $1").bind(me.session).fetch_one(&mut *tx).await?;
+    let key = signing(&mut tx).await?.pair;
     tx.commit().await?;
     app.publish().await;
 
@@ -125,22 +133,23 @@ pub async fn cards(State(app): State<App>, me: Member, Json(body): Json<EntryAsk
             _ => {}
         }
     }
-    let cards: Vec<EntryCard> = people
-        .into_iter()
-        .map(|person| EntryCard {
-            person_id: person,
-            pass: good.iter().find(|g| g.0 == person).map(|(_, id, until)| EntryPass { id: *id, good_until: *until }),
-            code: codes.iter().find(|c| c.0 == person).map(|(_, text, drawn, good_until)| MemberEntryCode {
+    let now = Utc::now();
+    let cards: Vec<EntryCard> = good
+        .iter()
+        .map(|(person, pass, until)| {
+            let theirs = codes.iter().find(|c| c.0 == *person).map(|(_, text, drawn, good_until)| MemberEntryCode {
                 text: text.clone(),
                 drawn: if *drawn == Drawn::Qr { "qr" } else { "code_128" }.into(),
                 good_until: *good_until,
-            }),
+            });
+            // Without an answer from there Harbor's own code still works at Harbor's readers.
+            let code = theirs.unwrap_or_else(|| MemberEntryCode {
+                text: write_harbors(&key, *pass, now),
+                drawn: "qr".into(),
+                good_until: Some(now + TimeDelta::seconds(HARBORS_NEW_EVERY)),
+            });
+            EntryCard { person_id: *person, pass: tied.then_some(EntryPass { id: *pass, good_until: *until }), code }
         })
         .collect();
-    // Nothing to show for the member themselves.
-    if cards.first().is_none_or(|c| c.pass.is_none() && c.code.is_none()) {
-        let there = giver(&mut *app.pool.acquire().await?, club, me.id).await?.is_some();
-        return Err(if there { refused("not_reachable") } else { Error::because(409, "key_needed", "Entry codes need a sign-in that is tied to a key.") });
-    }
     Ok(([(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))], Json(EntryCards { club_id: club, cards })).into_response())
 }

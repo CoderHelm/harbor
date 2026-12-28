@@ -216,7 +216,7 @@ pub struct Listed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Phone {
     pub pass: Uuid,
-    /// 65 bytes, written with the digits 0 to 9 and a to f.
+    /// 65 bytes, written with the digits 0 to 9 and a to f. Empty for an app that signs nothing, and then only Harbor's codes work.
     pub key: String,
     /// The list may be good for longer than the sign-in of this phone, or than a child is a child.
     pub until: DateTime<Utc>,
@@ -285,7 +285,11 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], seen: &mut Seen, text
         let Some((person, phone)) = owner else {
             return (None, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk."));
         };
-        if let Err(no) = code.check(&hex::decode(&phone.key).unwrap_or_default(), now) {
+        let checked = match code.harbors {
+            true => code.check_harbors(&[public_key.to_vec()], true, now),
+            false => code.check(&hex::decode(&phone.key).unwrap_or_default(), now),
+        };
+        if let Err(no) = checked {
             // Without the right signature anybody may have made it.
             return ((no.reason != "unknown").then_some(person.id), no);
         }
