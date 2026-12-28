@@ -31,7 +31,7 @@ Under the classes stand the **Last entries** of this person: when, through which
 
 ## Hear the answer
 
-Two short rising notes are a yes, three low ones a no, and one dull click means scan again. The loudspeaker in the bar switches the sound off and on. This computer keeps it.
+Two short rising notes are a yes, three low ones a no, and one dull click means scan again. The loudspeaker in the bar switches the sound off and on, on a phone it is under **More**. This computer keeps it.
 
 ## Leave the front desk
 
