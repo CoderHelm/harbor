@@ -206,7 +206,17 @@ async fn a_door_says_who_came_in_without_an_answer(pool: PgPool) {
     // By the list that the door keeps for when it has no connection.
     send(entry(3, "ok", true)).await;
     assert_eq!(unanswered(&f).await, 2);
-    // Harbor decides about somebody who moved, so nothing was missing.
+    // Harbor decides about somebody who moved, so nothing was missing. The visits before that arrive first.
+    sqlx::query("UPDATE platform.connected SET quiet_until = NULL").execute(&f.pool).await.unwrap();
+    for _ in 0..50 {
+        f.pass(11).await;
+        due(&program(&f.app).await).await.unwrap();
+        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE state NOT IN ('done', 'refused')").fetch_one(&f.pool).await.unwrap();
+        if open == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'access'").execute(&f.pool).await.unwrap();
     send(entry(4, "ok", true)).await;
     assert_eq!(unanswered(&f).await, 2);
@@ -359,6 +369,11 @@ async fn no_answer_is_never_a_no(pool: PgPool) {
         assert!(no["reason"] == "copy_old" || no["reason"] == "ask_desk", "{no}");
     }
     sqlx::query("UPDATE platform.import_batch SET finished_at = now()").execute(&f.pool).await.unwrap();
+    // Longer ago, or a scan now would be the same visit.
+    sqlx::raw_sql("ALTER TABLE access.entry DISABLE TRIGGER USER; UPDATE access.entry SET happened_at = happened_at - interval '1 day'; ALTER TABLE access.entry ENABLE TRIGGER USER")
+        .execute(&f.pool)
+        .await
+        .unwrap();
     for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
         sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
         f.next(&[fault; 6]).await;

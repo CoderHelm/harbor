@@ -4413,7 +4413,7 @@ async fn nobody_is_billed_while_their_last_payment_there_is_open(pool: PgPool) {
         boss.get("/v1/overview").await.body["attention"]
             .as_array()
             .unwrap()
-            .contains(&json!({ "code": "not_billed_yet", "filter": "billing:any:waits", "count": 1 }))
+            .contains(&json!({ "code": "not_billed_yet", "list": "people", "filters": ["billing:any:waits"], "filter": "billing:any:waits", "count": 1 }))
     };
     assert!(needs().await);
     assert_eq!(boss.get("/v1/people?standing=not_billed_yet").await.body["count"], 1);
