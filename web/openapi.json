@@ -39760,7 +39760,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Schedule a drafted increase for everyone in it. Only a person can.",
+        "summary": "Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "commitPriceIncrease",
         "parameters": [
@@ -60664,9 +60664,15 @@
         "required": [
           "id",
           "state",
-          "created_at"
+          "created_at",
+          "asked_at"
         ],
         "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was asked for first. One about a person keeps this when it is asked for again because the one before never came."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -60674,6 +60680,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is none, once Harbor has given up."
           },
           "rows": {
             "type": [
@@ -63372,6 +63385,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "stands_still": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stands still. Harbor began it three times, and a person has to go on with it."
+          },
           "state": {
             "type": "string",
             "description": "`draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it."
@@ -65668,7 +65688,7 @@
             "properties": {
               "status": {
                 "type": "string",
-                "description": "`draft`, `scheduling`, `planned`, or `in_effect` from its day on."
+                "description": "`draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on."
               }
             }
           }
