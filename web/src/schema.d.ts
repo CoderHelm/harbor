@@ -56103,7 +56103,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description See the problem */
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
                 headers: {
                     [name: string]: unknown;

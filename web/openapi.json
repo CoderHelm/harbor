@@ -49582,7 +49582,7 @@
             }
           },
           "429": {
-            "description": "See the problem",
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
               "application/problem+json": {
                 "schema": {
