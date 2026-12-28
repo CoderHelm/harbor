@@ -631,12 +631,12 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await world(page, { role: "administrator" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/settings/keys/new");
-  await expect(page.getByRole("heading", { name: "Can do 1 of 25" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 1 of 24" })).toBeVisible();
   const members = page.getByRole("group", { name: "Members", exact: true });
   await expect(members.getByText("Sensitive. Edit members")).toBeVisible();
   await expect(page.getByRole("group", { name: "Memberships", exact: true }).getByRole("checkbox")).toHaveCount(1);
   await members.getByRole("checkbox", { name: "Edit" }).check();
-  await expect(page.getByRole("heading", { name: "Can do 2 of 25" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Can do 2 of 24" })).toBeVisible();
   await expect(page.locator("main input[type=checkbox]")).toHaveCount(25);
   const clubs = page.getByRole("button", { name: "At these clubs" });
   await clubs.click();
@@ -823,7 +823,7 @@ test("an amount is asked for in the currency its filter names", async ({ page })
 
 test("a joining fee that was not billed is decided apart from the days of its month", async ({ page }) => {
   await world(page, { role: "administrator", at: "club-0-3" });
-  const both = { membership_id: "m-1", month: "2026-11-01", club_id: "club-0-3", account_id: "a-1", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", from: "2026-11-09", currency: "USD", run_id: null, cannot_bill: null };
+  const both = { membership_id: "m-1", month: "2026-11-01", club_id: "club-0-3", account_id: "a-1", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", from: "2026-11-09", currency: "USD", run_id: null, cannot_bill: null, raised: [], large: false };
   await page.route((url) => url.pathname === "/v1/billing/unbilled", (route) => route.fulfill({ json: { count: 2, months: [{ ...both, joining_fee: false, to: "2026-11-30", amount_minor: 9460 }, { ...both, joining_fee: true, to: "2026-11-09", amount_minor: 5000 }] } }));
   await page.goto("/unbilled");
   await expect(row(page, 1)).toContainText("$94.60");

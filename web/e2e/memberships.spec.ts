@@ -244,7 +244,7 @@ const asks = {
   },
   async Buying(page: Page, person: Row, blocked: boolean) {
     await page.goto(`/members/join?person=${person.id}`);
-    await page.locator(".plans").getByText("One Club", { exact: true }).click();
+    await choosePlan(page, "One Club");
     await page.getByLabel("Why they join").fill("Walked in");
     const start = page.getByRole("button", { name: "Start the membership" });
     if (blocked) {
