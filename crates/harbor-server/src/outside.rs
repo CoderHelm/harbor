@@ -23,7 +23,7 @@ pub struct Parcel {
     /// Which try this is.
     pub number: i32,
     pub is_message: bool,
-    /// When this try began, in microseconds. One that never left gives its number to the next, and this tells the two apart.
+    /// When it was handed on, in microseconds. A try that never left gives its number to the next, and this tells the two apart.
     #[serde(default)]
     pub began: i64,
     pub way: Way,

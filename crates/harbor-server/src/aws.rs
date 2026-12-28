@@ -464,14 +464,13 @@ fn rests(left: i64, age: i64) -> Option<i32> {
 /// database's network and cannot reach the database, so it writes down how each one ended.
 async fn courier() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let (s3, bucket) = (aws_sdk_s3::Client::new(&config), var("HARBOR_BUCKET")?);
-    let files = Files::Bucket { client: s3.clone(), bucket: bucket.clone(), kept: String::new(), lists: true };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true };
     let (ses, sqs, queue) = (aws_sdk_sesv2::Client::new(&config), aws_sdk_sqs::Client::new(&config), var("HARBOR_QUEUE")?);
     let set = var("HARBOR_MAIL")?;
     // The address that all teams send from. Only this server's own name is proved for them, and no team can send as another.
     let shared = std::env::var("HARBOR_MAIL_FROM").ok();
     let (set, shared) = (&set, shared.as_deref());
-    let (s3, bucket, files, ses, sqs, queue) = (&s3, &bucket, &files, &ses, &sqs, &queue);
+    let (files, ses, sqs, queue) = (&files, &ses, &sqs, &queue);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         for (team, word) in came_back(&event.payload) {
             tell(&its(files, team), &Word::Heard(word)).await?;

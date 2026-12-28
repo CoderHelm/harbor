@@ -218,7 +218,7 @@ pub(crate) async fn let_go(db: &mut PgConnection) -> Result<()> {
 /// whoever may have read it never gets it twice. A webhook may come twice, and says which event it is about.
 async fn look_for_the_lost(app: &App) -> Result<()> {
     let lost: Vec<Lost> = sqlx::query_as(
-        "SELECT m.id, m.tries, m.sending_since AS since, a.kind = 'outbox' AS outbox FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+        "SELECT m.id, m.tries, m.sending_since AS since, m.reference, a.kind = 'outbox' AS outbox FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
          WHERE m.state = 'sending' AND m.sending_since < now() - make_interval(mins => $1) ORDER BY m.sending_since LIMIT 1000",
     )
     .bind(LOST_MINUTES as i32)
@@ -237,16 +237,16 @@ async fn look_for_the_lost(app: &App) -> Result<()> {
             }
         };
         if left == Left::No {
-            back(app, l.id, true, l.tries, l.since, false).await?;
+            back(app, (l.id, l.tries, l.reference), true, false).await?;
             continue;
         }
         let (state, why) = if left == Left::Yes { ("sent", None) } else { ("unsure", Some("It was handed on, and no word came back.")) };
         sqlx::query(crate::db::fixed(format!(
-            "UPDATE messages.message SET state = $4, why = $5, sent_at = CASE WHEN $4 = 'sent' THEN now() END, {CLEARED} WHERE id = $1 AND tries = $2 AND sending_since = $3 AND state = 'sending'"
+            "UPDATE messages.message SET state = $4, why = $5, reference = NULL, sent_at = CASE WHEN $4 = 'sent' THEN now() END, {CLEARED} WHERE id = $1 AND tries = $2 AND reference IS NOT DISTINCT FROM $3 AND state = 'sending'"
         )))
         .bind(l.id)
         .bind(l.tries)
-        .bind(l.since)
+        .bind(&l.reference)
         .bind(state)
         .bind(why)
         .execute(&app.pool)
@@ -266,6 +266,8 @@ struct Lost {
     id: Uuid,
     tries: i32,
     since: DateTime<Utc>,
+    /// Which handing on it was. None where an older program began it.
+    reference: Option<String>,
     outbox: bool,
 }
 
@@ -284,25 +286,27 @@ async fn left(app: &App, l: &Lost) -> anyhow::Result<Left> {
         return Ok(if there { Left::Yes } else { Left::No });
     }
     // Sent from here, it may have gone in the moment before. The marks of the function outside are deleted after 30 days.
-    if app.calls_out() || Utc::now() - l.since > Duration::days(14) {
-        return Ok(Left::Perhaps);
-    }
+    let began = l.reference.as_deref().and_then(|r| r.parse().ok()).filter(|_| !app.calls_out() && Utc::now() - l.since < Duration::days(14));
+    let Some(began) = began else { return Ok(Left::Perhaps) };
     // That function sends nothing whose mark is there already. So once this one is stored, it never will.
-    let mark = outside::mark(l.id, l.tries, l.since.timestamp_micros());
+    let mark = outside::mark(l.id, l.tries, began);
     let ours = app.files.put_new(&mark, TAKEN_BACK.into()).await? || app.files.get(&mark).await?.as_deref() == Some(TAKEN_BACK);
     Ok(if ours { Left::No } else { Left::Perhaps })
 }
 
 /// Lets something wait again that never left. That was no try, and no email of this day. The place it could not be
 /// put is our own and soon mended, so it is asked again after a minute, and later every five.
-async fn back(app: &App, id: Uuid, is_message: bool, number: i32, since: DateTime<Utc>, later: bool) -> Result<()> {
-    let table = if is_message { "messages.message" } else { "platform.webhook_delivery" };
+async fn back(app: &App, (id, number, reference): (Uuid, i32, Option<String>), is_message: bool, later: bool) -> Result<()> {
     let due =
         if later { "now() + CASE WHEN now() - created_at < interval '5 minutes' THEN interval '1 minute' ELSE interval '5 minutes' END" } else { "now()" };
-    let sql = format!(
-        "UPDATE {table} SET state = 'waiting', tries = tries - 1, sending_since = NULL, due_at = {due} WHERE id = $1 AND tries = $2 AND sending_since = $3 AND state = 'sending'"
-    );
-    sqlx::query(crate::db::fixed(sql)).bind(id).bind(number).bind(since).execute(&app.pool).await?;
+    let waits = format!("state = 'waiting', tries = tries - 1, sending_since = NULL, due_at = {due}");
+    let (table, more, this) = if is_message {
+        ("messages.message", ", reference = NULL", " AND reference IS NOT DISTINCT FROM $3")
+    } else {
+        ("platform.webhook_delivery", "", " AND $3::text IS NOT NULL")
+    };
+    let sql = format!("UPDATE {table} SET {waits}{more} WHERE id = $1 AND tries = $2 AND state = 'sending'{this}");
+    sqlx::query(crate::db::fixed(sql)).bind(id).bind(number).bind(reference).execute(&app.pool).await?;
     Ok(())
 }
 
@@ -366,8 +370,9 @@ async fn messages_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bo
             }
             left -= 1;
         }
-        let began: DateTime<Utc> =
-            sqlx::query_scalar("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1 RETURNING sending_since")
+        // It names this handing on until a word about it comes.
+        let began: i64 =
+            sqlx::query_scalar("UPDATE messages.message SET state = 'sending', sending_since = now(), tries = tries + 1, reference = (extract(epoch FROM now()) * 1000000)::bigint::text WHERE id = $1 RETURNING reference::bigint")
                 .bind(m.id)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -391,7 +396,7 @@ async fn messages_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bo
         } else {
             Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body, html: m.html, headers: stop }
         };
-        out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, began: began.timestamp_micros(), way }, m.kind == "outbox"));
+        out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, began, way }, m.kind == "outbox"));
     }
     tx.commit().await?;
     Ok(out)
@@ -435,16 +440,14 @@ async fn deliveries_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, 
     .await?;
     let mut out = Vec::new();
     for d in due {
-        let began: DateTime<Utc> = sqlx::query_scalar(
-            "UPDATE platform.webhook_delivery SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1 RETURNING sending_since",
-        )
-        .bind(d.id)
-        .fetch_one(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE platform.webhook_delivery SET state = 'sending', sending_since = now(), tries = tries + 1 WHERE id = $1")
+            .bind(d.id)
+            .execute(&mut *tx)
+            .await?;
         let secrets: Vec<&str> = [Some(d.secret.as_str()), d.old_secret.as_deref()].into_iter().flatten().collect();
         let signature = sign(&secrets, Utc::now().timestamp(), &d.body);
         let way = Way::Http { url: d.url, headers: headers(d.event_id, signature), body: d.body };
-        out.push((Parcel { id: d.id, number: d.tries + 1, is_message: false, began: began.timestamp_micros(), way }, false));
+        out.push((Parcel { id: d.id, number: d.tries + 1, is_message: false, began: Utc::now().timestamp_micros(), way }, false));
     }
     tx.commit().await?;
     Ok(out)
@@ -470,8 +473,7 @@ async fn hand_over(app: &App, parcel: Parcel, outbox: bool) -> Result<()> {
         Put::Stored if !outbox => Ok(()),
         Put::Stored => finish(app, &parcel.outcome(End::Taken, None, None, None, started)).await,
         Put::Refused(e) => {
-            let since = DateTime::from_timestamp_micros(parcel.began).unwrap_or_default();
-            back(app, parcel.id, parcel.is_message, parcel.number, since, true).await?;
+            back(app, (parcel.id, parcel.number, Some(parcel.began.to_string())), parcel.is_message, true).await?;
             Err(e.into())
         }
         Put::Unclear(e) => {

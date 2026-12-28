@@ -232,6 +232,18 @@ async fn a_message_the_function_took_never_goes_again(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_an_older_program_began_never_goes_again(pool: PgPool) {
+    let m = Mail::waits_for_the_function(pool).await;
+    assert!(m.send().await);
+    for before in ["UPDATE messages.message SET state = 'sending', reference = NULL", "UPDATE messages.message SET state = 'sending', reference = 'ses-1'"] {
+        m.does(before).await;
+        m.minutes_pass(20).await;
+        assert!(m.send().await);
+        assert_eq!(m.stands().await, ("unsure".into(), 1, true));
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_message_taken_back_twice_was_still_taken_back(pool: PgPool) {
     let m = Mail::waits_for_the_function(pool).await;
     assert!(m.send().await);
