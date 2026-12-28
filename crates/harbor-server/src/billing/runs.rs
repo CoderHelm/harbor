@@ -6,6 +6,7 @@
 //! Starting again goes on with whoever is left.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use axum::Json;
@@ -487,6 +488,8 @@ pub(crate) struct NewItem {
     tax_minor: i64,
     pub(super) total_minor: i64,
     credit_minor: i64,
+    credit_used_minor: i64,
+    waits_minor: i64,
     previous_minor: i64,
     currency: String,
     how: String,
@@ -635,7 +638,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             ("owes", bills && p.owes),
             ("gap", d.gap),
             ("nobody", d.nobody),
-            ("free", d.free),
+            ("free", d.free && priced.total() == 0),
+            ("part_free", d.free && priced.total() != 0),
             ("below_zero", priced.net < 0),
             ("not_corrected", d.memberships.iter().any(|m| unclear.contains(m))),
             ("raised", !too_high.is_empty()),
@@ -651,6 +655,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             tax_minor: priced.tax,
             total_minor: priced.total(),
             credit_minor: bill.credit(),
+            credit_used_minor: 0,
+            waits_minor: 0,
             previous_minor: w.net(),
             currency: p.currency,
             how: p.how,
@@ -677,6 +683,23 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
         found.into_iter().for_each(|i| i.odd.push("large"));
     }
     Ok(items)
+}
+
+/// How much of each bill credit pays, in the order in which they are billed.
+async fn use_up(db: &mut PgConnection, items: &mut [NewItem]) -> Result<()> {
+    let accounts: HashSet<Uuid> = items.iter().filter(|i| i.total_minor > 0).map(|i| i.account_id).collect();
+    let mut has = invoices::usable(db, &accounts.into_iter().collect::<Vec<_>>()).await?;
+    items.sort_by_key(|i| (i.group_no, i.account_id, i.id));
+    for i in items.iter_mut().filter(|i| i.total_minor > 0 || i.credit_minor > 0) {
+        let theirs = has.entry(i.account_id).or_default();
+        i.credit_used_minor = theirs.bill(i.total_minor, i.credit_minor);
+        // They are charged while the club holds money of theirs. That is looked at before anything else.
+        if theirs.waits > 0 && i.total_minor > i.credit_used_minor {
+            i.waits_minor = theirs.waits;
+            i.odd.insert(0, "waits");
+        }
+    }
+    Ok(())
 }
 
 /// Payers who share a membership get the same number, since they are billed together.
@@ -713,7 +736,12 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     let club = settings::to_bill(&mut tx, club).await?;
     let found = async {
         let items = Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await?;
-        if rest_of.is_some() { by_itself::only_the_rest(&mut tx, &club, month, items).await } else { Ok(items) }
+        let mut items = if rest_of.is_some() { by_itself::only_the_rest(&mut tx, &club, month, items).await? } else { items };
+        // A run that is only compared with another system uses nothing.
+        if kind == "bill" {
+            use_up(&mut tx, &mut items).await?;
+        }
+        Ok(items)
     };
     let items = match found.await {
         Ok(items) => items,
@@ -728,14 +756,15 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     };
     for some in items.chunks(1000) {
         sqlx::query(
-            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes, odd, raised)
-             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, previous_minor, currency, how, lines, changes,
+            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, credit_used_minor, waits_minor, previous_minor, currency, how, lines, changes, odd, raised)
+             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, CASE WHEN $3 THEN credit_used_minor END, waits_minor, previous_minor, currency, how, lines, changes,
                ARRAY(SELECT jsonb_array_elements_text(odd)), raised
-             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, previous_minor bigint, currency text,
+             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, credit_used_minor bigint, waits_minor bigint, previous_minor bigint, currency text,
                how text, lines jsonb, changes jsonb, odd jsonb, raised jsonb)",
         )
         .bind(id)
         .bind(serde_json::to_value(some)?)
+        .bind(kind == "bill")
         .execute(&mut *tx)
         .await?;
         stops::here().await;
@@ -823,10 +852,13 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     loop {
         mine.still().await?;
         // One that was billed and not charged is on its own. The others go by group.
+        // A payer with two ways to pay gets one bill after the other, so credit pays the one it did in the preview.
         // Whoever the provider refused before is asked for once nobody else is left, so that they stop nobody else a second time.
         let mut work: Vec<(bool, i32, Option<Uuid>)> = sqlx::query_as(
             "SELECT DISTINCT EXISTS (SELECT 1 FROM billing.untried u WHERE u.run_item_id = run_item.id), group_no, CASE WHEN state = 'invoiced' THEN id END FROM billing.run_item WHERE run_id = $1 AND state IN ('new', 'invoiced')
-               AND (first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)) AND NOT (state = 'new' AND group_no = ANY($2)) AND id <> ALL($3) ORDER BY 1, 2 LIMIT 200",
+               AND (first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)) AND NOT (state = 'new' AND group_no = ANY($2)) AND id <> ALL($3)
+               AND NOT (state = 'new' AND EXISTS (SELECT 1 FROM billing.run_item o WHERE o.run_id = $1 AND o.account_id = run_item.account_id AND o.state = 'new' AND o.group_no < run_item.group_no
+                 AND o.group_no <> ALL($2) AND (o.first OR NOT (SELECT first_only FROM billing.run WHERE id = $1)))) ORDER BY 1, 2 LIMIT 200",
         )
         .bind(id)
         .bind(&groups)
@@ -1053,6 +1085,9 @@ struct Row {
     memberships: Vec<Uuid>,
     net_minor: i64,
     tax_minor: i64,
+    /// What the preview said is charged, and what credit pays.
+    charged_minor: Option<i64>,
+    credit_used_minor: Option<i64>,
     how: String,
     #[sqlx(json)]
     lines: Vec<RunLine>,
@@ -1147,7 +1182,7 @@ impl Run<'_> {
     /// Sets a group aside with the reason.
     async fn aside(&self, tx: &mut PgConnection, items: &[Row], state: &str, note: &str) -> Result<()> {
         let ids: Vec<Uuid> = items.iter().map(|i| i.id).collect();
-        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, updated_at = now() WHERE id = ANY($1)")
+        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, credit_used_minor = 0, updated_at = now() WHERE id = ANY($1)")
             .bind(ids)
             .bind(state)
             .bind(note)
@@ -1198,6 +1233,20 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Whether somebody would be charged more than the preview said, because their credit was used for something else since.
+    async fn costs_more(&self, tx: &mut PgConnection, items: &[Row], due: &BTreeMap<Key, Due>, rates: &Rates) -> Result<bool> {
+        if !items.iter().any(|i| i.credit_used_minor.is_some_and(|c| c > 0)) {
+            return Ok(false);
+        }
+        let mut has = invoices::usable(tx, &items.iter().map(|i| i.account_id).collect::<Vec<_>>()).await?;
+        Ok(items.iter().any(|i| {
+            let Some(bill) = due.get(&i.key()).map(|d| d.bill(rates, self.club)) else { return false };
+            let total = bill.priced.total();
+            let charged = total - has.entry(i.account_id).or_default().bill(total, bill.credit());
+            i.charged_minor.is_some_and(|said| charged > said)
+        }))
+    }
+
     /// Bills everyone in a group in one transaction. None when the run was paused.
     async fn invoice(&self, group: i32) -> Result<Option<Vec<Uuid>>> {
         let mut tx = self.app.pool.begin().await?;
@@ -1209,7 +1258,7 @@ impl Run<'_> {
         }
         // Another worker may have this group, and then waiting here finds nothing left of it.
         let items: Vec<Row> = sqlx::query_as(
-            "SELECT id, account_id, method_id, memberships, net_minor, tax_minor, how, lines FROM billing.run_item WHERE run_id = $1 AND group_no = $2 AND state = 'new' ORDER BY account_id FOR UPDATE",
+            "SELECT id, account_id, method_id, memberships, net_minor, tax_minor, total_minor - credit_used_minor AS charged_minor, credit_used_minor, how, lines FROM billing.run_item WHERE run_id = $1 AND group_no = $2 AND state = 'new' ORDER BY account_id, id FOR UPDATE",
         )
         .bind(self.id)
         .bind(group)
@@ -1296,13 +1345,15 @@ impl Run<'_> {
             let p = due.get(&i.key()).map(|d| d.bill(&rates, club).priced).unwrap_or_default();
             waived.contains_key(&i.key()) || i.memberships.iter().any(|m| left_out.contains_key(m)) || (p.net == i.net_minor && p.tax == i.tax_minor)
         };
-        let stop = if !items.iter().all(same_tax) || due.keys().any(|k| !items.iter().any(|i| i.key() == *k)) {
-            Some(CHANGED)
-        } else if due.values().any(|d| d.net() < 0) {
-            Some("This comes to less than zero. Look at the prices.")
-        } else {
-            None
-        };
+        let stop =
+            if !items.iter().all(same_tax) || due.keys().any(|k| !items.iter().any(|i| i.key() == *k)) || self.costs_more(&mut tx, &items, &due, &rates).await?
+            {
+                Some(CHANGED)
+            } else if due.values().any(|d| d.net() < 0) {
+                Some("This comes to less than zero. Look at the prices.")
+            } else {
+                None
+            };
         if let Some(note) = stop {
             self.aside(&mut tx, &items, "held", note).await?;
             tx.commit().await?;
@@ -1342,28 +1393,30 @@ impl Run<'_> {
                 Some(Box::pin(invoices::give_back(&mut tx, club, &held[&i.account_id], bill.back, self.id, self.actor)).await?)
             };
             let (lines, priced) = (bill.lines, bill.priced);
-            let (state, invoice, note) = if priced.total() == 0 {
-                ("nothing", None, back.map(|_| "Kept as account credit."))
+            let (state, invoice, note, used) = if priced.total() == 0 {
+                ("nothing", None, back.map(|_| "Kept as account credit."), 0)
             } else {
                 let (from, to) = (lines.iter().filter_map(|l| l.period).map(|p| p.0).min(), lines.iter().filter_map(|l| l.period).map(|p| p.1).max());
                 let new = New { lines, due_on: None, period: from.zip(to), run_id: Some(self.id), taxed_on: self.month, actor: self.actor };
                 let made = Box::pin(invoices::issue(&mut tx, club, &held[&i.account_id], new)).await?;
+                let used = made.total - made.open;
                 match (made.open, i.how.as_str()) {
-                    (0, _) => ("paid", Some(made.id), Some("Paid from credit.")),
-                    (_, "invoice") => ("billed", Some(made.id), None),
-                    _ => ("invoiced", Some(made.id), None),
+                    (0, _) => ("paid", Some(made.id), Some("Paid from credit."), used),
+                    (_, "invoice") => ("billed", Some(made.id), None, used),
+                    _ => ("invoiced", Some(made.id), None, used),
                 }
             };
             if back.is_some() {
                 use_credit(&mut tx, club, &held[&i.account_id], self.actor).await?;
                 debts::look(&mut tx, club, i.account_id).await?;
             }
-            sqlx::query("UPDATE billing.run_item SET state = $2, invoice_id = $3, note = $4, credit_note_id = $5, updated_at = now() WHERE id = $1")
+            sqlx::query("UPDATE billing.run_item SET state = $2, invoice_id = $3, note = $4, credit_note_id = $5, credit_used_minor = $6, updated_at = now() WHERE id = $1")
                 .bind(i.id)
                 .bind(state)
                 .bind(invoice)
                 .bind(note.or(reason.map(|r| r.1)))
                 .bind(back)
+                .bind(used)
                 .execute(&mut *tx)
                 .await?;
             stops::here().await;
@@ -1445,7 +1498,11 @@ impl Run<'_> {
                 }
             }
         };
-        sqlx::query("UPDATE billing.run_item SET state = $2, note = $3, held_back = $4, updated_at = now() WHERE id = $1")
+        // Counted from the bill itself, so credit that came since is in it, and going on after a stop counts nothing twice.
+        sqlx::query(
+            "UPDATE billing.run_item SET state = $2, note = $3, held_back = $4, updated_at = now(),
+               credit_used_minor = (SELECT coalesce(sum(amount_minor), 0) FROM billing.settlement WHERE invoice_id = run_item.invoice_id AND kind IN ('credit', 'balance')) WHERE id = $1",
+        )
             .bind(item)
             .bind(state)
             .bind(note)
@@ -1505,8 +1562,22 @@ pub struct RunRow {
     /// What went wrong. While it is `running`, Harbor tries again by itself.
     pub failure: Option<String>,
     pub currency: String,
+    /// What is billed, with tax.
     pub total_minor: i64,
+    /// How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that
+    /// was made before this was written down.
+    pub credit_used_minor: Option<i64>,
+    /// What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is
+    /// counted apart in `by_how`.
+    pub charged_minor: Option<i64>,
     pub payers: i64,
+    /// What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them
+    /// aside, or nothing is owed any more. Before the start it is whoever waits for an answer
+    /// about an amount far above the usual. Neither starting nor approving the run is an answer.
+    pub not_billed_minor: i64,
+    pub not_billed_payers: i64,
+    /// Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it.
+    pub nothing_to_pay: i64,
     /// Somebody else has to approve it before it can start.
     pub needs_approval: bool,
     pub approved_by: Option<String>,
@@ -1536,13 +1607,35 @@ pub struct RunRow {
     pub version: i32,
 }
 
-const ROWS: &str = "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
+/// The groups of run `r` that wait for an answer, because an amount is far above the usual and nobody confirmed it. Whoever a later run
+/// of the month has billed does not wait any more.
+const WAIT: &str = "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS groups FROM billing.run_item f WHERE f.run_id = r.id AND r.kind = 'bill'
+    AND f.state IN ('new', 'held') AND f.group_no > 0 AND f.odd && '{large,raised}' AND f.confirmed_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM billing.run_item l JOIN billing.run lr ON lr.id = l.run_id WHERE l.account_id = f.account_id AND l.id > f.id AND lr.club_id = r.club_id AND lr.kind = 'bill'
+      AND lr.period_start = r.period_start AND l.state NOT IN ('new', 'held', 'gone'))) wait ON true";
+
+/// Whether item `i` waits with its group. They are set aside when the run starts.
+const WAITS: &str = "coalesce(i.group_no = ANY(wait.groups) AND (i.state = 'held' OR i.state = 'new' AND r.state = 'ready'), false)";
+
+/// Whether item `i` is not billed in its run.
+static APART: LazyLock<String> = LazyLock::new(|| format!("(i.state IN ('held', 'gone') OR {WAITS})"));
+
+static ROWS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT r.id, r.club_id, c.name AS club, r.kind, r.period_start, r.period_end, r.state,
       CASE WHEN r.refused AND EXISTS (SELECT 1 FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = r.id AND p.state IN ('paid', 'pending', 'unknown'))
         THEN 'The payment provider does not accept this club''s key any more. Nobody else was charged.' ELSE r.failure END AS failure, c.currency::text AS currency,
-    coalesce(t.total, 0)::bigint AS total_minor, coalesce(t.payers, 0) AS payers, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
+    coalesce(t.total, 0)::bigint AS total_minor, t.used::bigint AS credit_used_minor, t.charged::bigint AS charged_minor, coalesce(t.payers, 0) AS payers, coalesce(t.apart, 0)::bigint AS not_billed_minor, coalesce(t.apart_payers, 0) AS not_billed_payers, coalesce(t.nothing, 0) AS nothing_to_pay, r.needs_approval, r.approved_by ->> 'name' AS approved_by, w.who ->> 'name' AS worked_out_by, (w.who ->> 'id')::uuid AS worked_out_by_id, r.started_by ->> 'name' AS started_by, r.started_by -> 'decided_by' ->> 'name' AS decided_by, r.first_only, r.by_itself, r.due_at, r.rest_of, r.stopped, r.far_below, r.left_over, r.previewed_at, r.started_at, r.finished_at, r.created_at, r.version
   FROM billing.run r JOIN platform.club c ON c.id = r.club_id
-  LEFT JOIN LATERAL (SELECT sum(total_minor) AS total, count(*) FILTER (WHERE total_minor > 0) AS payers FROM billing.run_item WHERE run_id = r.id) t ON true
-  CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w";
+  {WAIT}
+  LEFT JOIN LATERAL (SELECT sum(i.total_minor) FILTER (WHERE NOT x.apart) AS total, CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.credit_used_minor) FILTER (WHERE NOT x.apart), 0) END AS used,
+      CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.total_minor - coalesce(i.credit_used_minor, 0)) FILTER (WHERE i.how IN ('card', 'bank') AND NOT x.apart), 0) END AS charged,
+      count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart) AS apart_payers, count(*) FILTER (WHERE i.total_minor <= 0) AS nothing
+    FROM billing.run_item i, LATERAL (SELECT {} AS apart) x WHERE i.run_id = r.id) t ON true
+  CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w",
+        *APART
+    )
+});
 
 /// How many payers there are of a kind, and what they come to.
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1558,10 +1651,11 @@ pub struct BillingRun {
     pub row: RunRow,
     pub net_minor: i64,
     pub tax_minor: i64,
-    /// What the same payers owed last month, without tax.
+    /// What the same payers owed last month, without tax. Whoever is not billed is left out of this and of all sums but `by_state` and `odd`.
     pub previous_minor: i64,
     pub by_state: Vec<Tally>,
-    /// How it will be collected: `card`, `bank`, `invoice` or `none`.
+    /// How it will be collected, after credit: `card`, `bank`, `invoice` or `none`, and `credit` for what account credit pays. A payer
+    /// can be in two of them. They come to `total_minor`.
     pub by_how: Vec<Tally>,
     /// Why it is not what it was last month. These come to the whole difference without tax.
     pub by_change: Vec<Tally>,
@@ -1571,11 +1665,20 @@ pub struct BillingRun {
     pub corrections: RunCorrections,
     /// Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it.
     pub prices: Vec<slips::PriceQuestion>,
+    /// Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one.
+    pub asked_one_by_one: AskedOneByOne,
     /// Why it cannot be started or go on as things are, such as a payment provider that refuses the club. To let a paused run go on
     /// is to say that the provider accepts the club again.
     pub cannot_charge: Option<String>,
     /// Whether it only stands still because the provider refused the club. `chargeAgain` lets such runs go on together.
     pub refused: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AskedOneByOne {
+    pub payers: i64,
+    /// The three with the largest amounts.
+    pub first: Vec<WaitsFor>,
 }
 
 /// Days that were billed before and cost something else now, with tax.
@@ -1592,37 +1695,51 @@ pub struct RunCorrections {
 }
 
 pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRun> {
-    let sql = format!("{ROWS} WHERE r.id = $1");
+    let sql = format!("{} WHERE r.id = $1", *ROWS);
     let row: RunRow = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("billing run"))?;
-    let (net_minor, tax_minor, previous_minor): (i64, i64, i64) = sqlx::query_as(
-        "SELECT coalesce(sum(net_minor), 0)::bigint, coalesce(sum(tax_minor), 0)::bigint, coalesce(sum(previous_minor), 0)::bigint FROM billing.run_item WHERE run_id = $1",
-    )
+    // Whoever is not billed is left out of both months, so that everything adds up to what is billed.
+    let billed = format!("(SELECT i.* FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id {WAIT} WHERE r.id = $1 AND NOT {}) i", *APART);
+    let (net_minor, tax_minor, previous_minor): (i64, i64, i64) = sqlx::query_as(fixed(format!(
+        "SELECT coalesce(sum(net_minor), 0)::bigint, coalesce(sum(tax_minor), 0)::bigint, coalesce(sum(previous_minor), 0)::bigint FROM {billed}"
+    )))
     .bind(id)
     .fetch_one(&mut *db)
     .await?;
     let mut tallies = Vec::new();
     for sql in [
-        "SELECT state AS key, count(*), sum(total_minor)::bigint AS amount_minor FROM billing.run_item WHERE run_id = $1 GROUP BY 1 ORDER BY 1",
-        "SELECT how AS key, count(*), sum(total_minor)::bigint AS amount_minor FROM billing.run_item WHERE run_id = $1 AND total_minor > 0 GROUP BY 1 ORDER BY 3 DESC",
-        "SELECT x ->> 'kind' AS key, count(*), sum((x ->> 'amount_minor')::bigint)::bigint AS amount_minor FROM billing.run_item, jsonb_array_elements(changes) x WHERE run_id = $1
-         GROUP BY 1 ORDER BY abs(sum((x ->> 'amount_minor')::bigint)) DESC",
-        "SELECT x AS key, count(*), sum(total_minor)::bigint AS amount_minor FROM billing.run_item, unnest(odd) x WHERE run_id = $1 GROUP BY 1 ORDER BY 2 DESC, 1",
-        "SELECT CASE WHEN (x ->> 'corrects')::boolean THEN 'Corrections' ELSE x ->> 'description' END AS key, count(*), sum((x ->> 'net_minor')::bigint)::bigint AS amount_minor
-         FROM billing.run_item, jsonb_array_elements(lines) x WHERE run_id = $1 AND NOT coalesce((x ->> 'to_credit')::boolean, false)
-         GROUP BY 1 ORDER BY 3 DESC, 1",
+        "SELECT state AS key, count(*), sum(total_minor)::bigint AS amount_minor FROM billing.run_item WHERE run_id = $1 GROUP BY 1 ORDER BY 1".to_owned(),
+        format!("SELECT x.key, count(*), sum(x.amount)::bigint AS amount_minor FROM {billed},
+           LATERAL (VALUES (i.how, i.total_minor - coalesce(i.credit_used_minor, 0)), ('credit', coalesce(i.credit_used_minor, 0))) x(key, amount) WHERE x.amount > 0 GROUP BY 1 ORDER BY x.key = 'credit', 3 DESC"),
+        format!("SELECT x ->> 'kind' AS key, count(*), sum((x ->> 'amount_minor')::bigint)::bigint AS amount_minor FROM {billed}, jsonb_array_elements(changes) x
+         GROUP BY 1 ORDER BY abs(sum((x ->> 'amount_minor')::bigint)) DESC"),
+        "SELECT x AS key, count(*), sum(total_minor)::bigint AS amount_minor FROM billing.run_item, unnest(odd) x WHERE run_id = $1 GROUP BY 1 ORDER BY x = 'waits' DESC, 2 DESC, 1".to_owned(),
+        format!("SELECT CASE WHEN (x ->> 'corrects')::boolean THEN 'Corrections' ELSE x ->> 'description' END AS key, count(*), sum((x ->> 'net_minor')::bigint)::bigint AS amount_minor
+         FROM {billed}, jsonb_array_elements(lines) x WHERE NOT coalesce((x ->> 'to_credit')::boolean, false)
+         GROUP BY 1 ORDER BY 3 DESC, 1"),
     ] {
-        tallies.push(sqlx::query_as::<_, Tally>(sql).bind(id).fetch_all(&mut *db).await?);
+        tallies.push(sqlx::query_as::<_, Tally>(fixed(sql)).bind(id).fetch_all(&mut *db).await?);
     }
-    let corrections = sqlx::query_as(
+    let corrections = sqlx::query_as(fixed(format!(
         "SELECT count(DISTINCT x ->> 'membership_id') AS count, coalesce(sum(t) FILTER (WHERE t < 0 AND NOT back), 0)::bigint AS less_minor, coalesce(sum(t) FILTER (WHERE t > 0), 0)::bigint AS more_minor,
            coalesce(-sum(t) FILTER (WHERE back), 0)::bigint AS to_credit_minor
-         FROM billing.run_item, jsonb_array_elements(lines) x, LATERAL (SELECT (x ->> 'net_minor')::bigint + (x ->> 'tax_minor')::bigint AS t, (x ->> 'to_credit')::boolean AS back) y
-         WHERE run_id = $1 AND (x ->> 'corrects')::boolean",
-    )
+         FROM {billed}, jsonb_array_elements(lines) x, LATERAL (SELECT (x ->> 'net_minor')::bigint + (x ->> 'tax_minor')::bigint AS t, (x ->> 'to_credit')::boolean AS back) y
+         WHERE (x ->> 'corrects')::boolean",
+    )))
     .bind(id)
     .fetch_one(&mut *db)
     .await?;
     let prices = slips::questions(db, id).await?;
+    // Whoever only has a price that is asked about for everybody is named there.
+    let alone: Vec<(Uuid, Option<String>, i64)> = sqlx::query_as(fixed(format!(
+        "SELECT i.id, {PAYER}, count(*) OVER () FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id
+         WHERE r.id = $1 AND {WAITS} AND i.odd && '{{large,raised}}' AND i.confirmed_at IS NULL
+           AND ('large' = ANY(i.odd) OR EXISTS (SELECT 1 FROM jsonb_array_elements(i.raised) x WHERE NOT (x ->> 'for_all')::boolean)) ORDER BY i.total_minor DESC, i.id LIMIT 3"
+    )))
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    let asked_one_by_one =
+        AskedOneByOne { payers: alone.first().map_or(0, |a| a.2), first: alone.into_iter().map(|(id, payer, _)| WaitsFor { id, payer }).collect() };
     let mut next = tallies.into_iter();
     let mut take = || next.next().unwrap_or_default();
     let refused = sqlx::query_scalar("SELECT refused AND state = 'paused' FROM billing.run WHERE id = $1").bind(id).fetch_one(&mut *db).await?;
@@ -1639,6 +1756,7 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
         by_line: take(),
         corrections,
         prices,
+        asked_one_by_one,
         cannot_charge,
         refused,
     })
@@ -1647,7 +1765,8 @@ pub async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<BillingRu
 /// The newest billing run of each club.
 pub async fn newest(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<RunRow>> {
     let sql = format!(
-        "{ROWS} WHERE r.id IN (SELECT DISTINCT ON (club_id) id FROM billing.run WHERE kind = 'bill' AND state <> 'dropped' AND ($1::uuid[] IS NULL OR club_id = ANY($1)) ORDER BY club_id, created_at DESC, id DESC)"
+        "{} WHERE r.id IN (SELECT DISTINCT ON (club_id) id FROM billing.run WHERE kind = 'bill' AND state <> 'dropped' AND ($1::uuid[] IS NULL OR club_id = ANY($1)) ORDER BY club_id, created_at DESC, id DESC)",
+        *ROWS
     );
     Ok(sqlx::query_as(fixed(sql)).bind(clubs).fetch_all(db).await?)
 }
@@ -1665,7 +1784,8 @@ pub struct RunFind {
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<RunFind>) -> Result<Json<Vec<RunRow>>> {
     let clubs = caller.clubs("billing.read")?;
     let sql = format!(
-        "{ROWS} WHERE ($1::uuid[] IS NULL OR r.club_id = ANY($1)) AND ($2::uuid IS NULL OR r.club_id = $2) AND ($3::text IS NULL OR r.kind = $3) AND r.state <> 'dropped' ORDER BY r.created_at DESC LIMIT 60"
+        "{} WHERE ($1::uuid[] IS NULL OR r.club_id = ANY($1)) AND ($2::uuid IS NULL OR r.club_id = $2) AND ($3::text IS NULL OR r.kind = $3) AND r.state <> 'dropped' ORDER BY r.created_at DESC LIMIT 60",
+        *ROWS
     );
     Ok(Json(sqlx::query_as(fixed(sql)).bind(clubs).bind(q.club_id).bind(q.kind).fetch_all(&app.pool).await?))
 }
@@ -1816,7 +1936,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 pub struct ItemFind {
     /// A state, as in `by_state`.
     pub state: Option<String>,
-    /// How it is collected, as in `by_how`.
+    /// How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums.
     pub how: Option<String>,
     /// A kind of change, as in `by_change`. `none` for the ones that did not change.
     pub change: Option<String>,
@@ -1826,9 +1946,19 @@ pub struct ItemFind {
     pub about: Option<Uuid>,
     /// Words on a line, as in `by_line`.
     pub line: Option<String>,
+    /// `true` for whoever waits for an answer and is not billed until somebody gives it.
+    pub waits: Option<bool>,
     pub search: Option<String>,
     pub offset: Option<i64>,
     pub limit: Option<i64>,
+}
+
+/// A payer whose amount is asked about.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct WaitsFor {
+    /// The payer in the run.
+    pub id: Uuid,
+    pub payer: Option<String>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -1843,6 +1973,13 @@ pub struct RunItem {
     pub total_minor: i64,
     /// What goes back as account credit, because corrections come to more than the bill.
     pub credit_minor: i64,
+    /// How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is
+    /// worked out again when they are billed. Empty as in the run.
+    pub credit_used_minor: Option<i64>,
+    /// What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else.
+    pub charged_minor: Option<i64>,
+    /// Credit of theirs that waits for a decision, so it pays nothing here.
+    pub waits_minor: i64,
     pub previous_minor: i64,
     pub currency: String,
     pub how: String,
@@ -1852,6 +1989,10 @@ pub struct RunItem {
     #[sqlx(json)]
     pub changes: Vec<BillChange>,
     pub odd: Vec<String>,
+    /// Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do
+    /// not wait.
+    #[sqlx(json)]
+    pub waits_for: Vec<WaitsFor>,
     /// Prices that are far above what they were or what the plan costs.
     #[sqlx(json)]
     pub raised: Vec<RaisedPrice>,
@@ -1894,6 +2035,8 @@ pub struct ItemPage {
     pub items: Vec<RunItem>,
     pub count: i64,
     pub total_minor: i64,
+    /// What cards and bank accounts are charged of it after credit. Empty as in the run.
+    pub charged_minor: Option<i64>,
 }
 
 /// The payers in a run.
@@ -1904,16 +2047,19 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     caller.need_of("billing.read", club.ok_or_else(|| Error::not_found("billing run"))?, "billing run")?;
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
     let filter = format!(
-        "FROM billing.run_item i JOIN billing.account a ON a.id = i.account_id WHERE i.run_id = $1 AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > 0))
+        "FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id WHERE r.id = $1 AND (coalesce($3::text, $4::text, $6::text) IS NULL OR NOT {apart}) AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > coalesce(i.credit_used_minor, 0)) OR ($3 = 'credit' AND i.credit_used_minor > 0))
          AND ($4::text IS NULL OR i.changes @> jsonb_build_array(jsonb_build_object('kind', $4)) OR ($4 = 'none' AND i.changes = '[]')) AND ($5::text IS NULL OR $5 = ANY(i.odd) OR ($5 = 'any' AND i.odd <> '{{}}'))
          AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)
-         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8)))"
+         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8))) AND ($9::bool IS NULL OR {WAITS} = $9)",
+        apart = *APART
     );
     let page = format!(
-        "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.previous_minor, i.currency::text AS currency, i.how,
-           (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
+        "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.credit_used_minor, CASE WHEN i.how IN ('card', 'bank') THEN i.total_minor - i.credit_used_minor WHEN i.credit_used_minor IS NOT NULL THEN 0 END AS charged_minor, i.waits_minor, i.previous_minor, i.currency::text AS currency, i.how,
+           (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd,
+           CASE WHEN {WAITS} THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'payer', w.payer) ORDER BY w.id), '[]') FROM (SELECT f.id, {PAYER} AS payer FROM billing.run_item f JOIN billing.account a ON a.id = f.account_id
+             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL) w) ELSE '[]' END AS waits_for, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
-         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $9 OFFSET $10"
+         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11"
     );
     let items = sqlx::query_as(fixed(page))
         .bind(id)
@@ -1924,12 +2070,15 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&q.line)
         .bind(&search)
         .bind(q.about)
+        .bind(q.waits)
         .bind(q.limit.unwrap_or(50).clamp(1, 200))
         .bind(q.offset.unwrap_or(0).max(0))
         .fetch_all(&app.pool)
         .await?;
-    let sums = format!("SELECT count(*), coalesce(sum(i.total_minor), 0)::bigint {filter}");
-    let (count, total_minor) = sqlx::query_as(fixed(sums))
+    let sums = format!(
+        "SELECT count(*), coalesce(sum(i.total_minor), 0)::bigint, (CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.total_minor - i.credit_used_minor) FILTER (WHERE i.how IN ('card', 'bank')), 0) END)::bigint {filter}"
+    );
+    let (count, total_minor, charged_minor) = sqlx::query_as(fixed(sums))
         .bind(id)
         .bind(&q.state)
         .bind(&q.how)
@@ -1938,9 +2087,10 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         .bind(&q.line)
         .bind(&search)
         .bind(q.about)
+        .bind(q.waits)
         .fetch_one(&app.pool)
         .await?;
-    Ok(Json(ItemPage { items, count, total_minor }))
+    Ok(Json(ItemPage { items, count, total_minor, charged_minor }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -2026,11 +2176,14 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     {
         return Err(Error::conflict(why));
     }
+    if done == "billing_run.started" && by_itself::set_aside(tx, id).await? {
+        return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+    }
     if few {
         let marked = sqlx::query(
             "UPDATE billing.run_item SET first = true WHERE run_id = $1 AND group_no IN (
                SELECT group_no FROM (SELECT group_no, bool_or(account_id = ANY($3)) AS chosen, sum(count(*) FILTER (WHERE total_minor > 0)) OVER (ORDER BY group_no) - count(*) FILTER (WHERE total_minor > 0) AS before,
-                 bool_or(total_minor > 0) AS bills FROM billing.run_item WHERE run_id = $1 GROUP BY group_no) g WHERE chosen OR (bills AND before < $2))",
+                 bool_or(total_minor > 0) AS bills FROM billing.run_item WHERE run_id = $1 AND state = 'new' GROUP BY group_no) g WHERE chosen OR (bills AND before < $2))",
         )
         .bind(id)
         .bind(body.first.unwrap_or(0))
@@ -2039,7 +2192,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .await?
         .rows_affected();
         if marked == 0 {
-            return Err(Error::invalid("first", "None of these payers are in this run."));
+            return Err(Error::invalid("first", "None of these payers can be billed in this run now."));
         }
         sqlx::query("UPDATE billing.run SET first_only = true WHERE id = $1").bind(id).execute(&mut **tx).await?;
     }
