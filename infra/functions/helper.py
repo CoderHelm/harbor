@@ -300,20 +300,32 @@ def enough():
 MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
 
 
-def going_back(event):
-    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
+def stack(event):
+    """What AWS says about this stack, or nothing where it does not say."""
     try:
-        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]["StackStatus"].startswith("UPDATE_ROLLBACK")
+        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]
     except Exception as error:
         print(json.dumps({"unknown": "stack", "why": str(error)}))
-        return False
+        return {}
+
+
+def going_back(now):
+    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
+    return now.get("StackStatus", "").startswith("UPDATE_ROLLBACK")
 
 
 def stays(event):
-    """Refuses an update that would replace the data. Everything else in the stack waits for this."""
+    """Refuses an update that would replace the data, or that AWS could not finish. Everything else in the stack waits for this."""
     old, new = event["OldResourceProperties"], event["ResourceProperties"]
-    changed = [name for name in MADE_WITH if name in old and old[name] != new.get(name)]
-    if changed and not going_back(event):
+    differ = lambda names: [name for name in names if name in old and old[name] != new.get(name)]
+    changed, rights = differ(MADE_WITH), new.get("UpdateRole") and differ(["Rights"])
+    now = stack(event) if changed or rights else {}
+    if going_back(now):
+        return
+    if rights and now.get("RoleARN", "").startswith(new["UpdateRole"]):
+        # AWS would refuse it halfway, and then refuse to put the role back too. Such a stack takes no update at all.
+        raise ValueError("This changes what Harbor's update role may do, and that role may not change its own rights. Start it again and choose a role of your own under Permissions. Nothing was changed, and Harbor goes on with the settings it had.")
+    if changed:
         raise ValueError(" ".join(f"{name} is chosen when Harbor is installed and stays {old[name] or 'empty'}." for name in changed) + " Nothing was replaced, and Harbor goes on with the settings it had.")
 
 

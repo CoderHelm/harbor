@@ -58,7 +58,7 @@ export const wrong = (error: unknown, field: string) => (error instanceof Failur
 export const Wrong = ({ error, fields = [] }: { error: unknown; fields?: string[] }) => (error && !(error instanceof Failure && error.field && fields.includes(error.field)) ? <Failed error={error} /> : null);
 
 export type ClubLine = Schemas["ClubBillingRow"];
-type Every = { columns: Col<ClubLine>[]; views: View[]; sort: string };
+type Every = { columns: Col<ClubLine>[]; views: View[]; sort: string; actions?: ReactNode };
 
 /** Billing is done one club at a time, since each has its own numbers, taxes and bank. With all clubs chosen it opens with a line about each. */
 export function OneClub({ title, every, children }: { title: string; every: Every; children: (club: Schemas["Club"]) => ReactNode }) {
@@ -66,7 +66,7 @@ export function OneClub({ title, every, children }: { title: string; every: Ever
   const { pathname } = useLocation(), asked = useClubAsked();
   if (asked) return <Navigate to={pathname} replace />;
   if (only) return children(only);
-  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
+  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} about={["name", ...every.columns.flatMap((c) => c.sort ?? [])]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
 }
 
 export const useSettings = (club: string) => useQuery({ queryKey: ["billing", "settings", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club } } })), enabled: Boolean(club) });

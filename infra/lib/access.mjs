@@ -39,6 +39,9 @@ export const awayWall = () => [
   allow("wafv2:ListWebACLs", "*"),
 ];
 
+/** The update role, put together from its name. CloudFormation knows the name. For the address it would have to ask as this role, which may not read itself. */
+export const updateRole = sub(iam("role/harbor-update/${Stage}/${DeployRole}"));
+
 export function access() {
   const boundaryArn = ref("Boundary");
   const deployRole = iam("role/harbor-update/${Stage}/*");

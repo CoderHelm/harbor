@@ -225,7 +225,7 @@ pub fn is_code(text: &str) -> bool {
 
 /// Only a part of a card or a code came from the scanner. It says nothing about the person who holds it.
 pub fn cut_short() -> EntryDecision {
-    EntryDecision::no("not_read", "This card was not read completely. Scan it again.")
+    EntryDecision::no("not_read", "This card was not read completely. Scan it once more, slowly.")
 }
 
 /// Whether this can only be a part of a code of Harbor, or of a card of a club that said how long its cards are.
@@ -255,7 +255,7 @@ pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTim
     }
     let old = now.timestamp() - i64::from(at);
     if old > seconds + CLOCKS_DIFFER || old < -CLOCKS_DIFFER {
-        return Err(EntryDecision::no("code_old", "This code is old. Ask them to open it again."));
+        return Err(EntryDecision::no("code_old", "This code is old. Ask them to open the app again."));
     }
     Ok(person)
 }
