@@ -24,7 +24,7 @@ const cost: Col<Its> = { key: "price", name: "Price", width: 165, right: true, s
 const changing: Col<Its> = { key: "changes_on", name: "Next price", width: 220, sort: "changes_on", cell: next };
 const said: Col<Its> = { key: "summary", name: "In short", width: 230, cell: (r) => r.summary.map(local).join(", ") };
 const ends: Col<Its>[] = [
-  { key: "state", name: "Status", width: 230, sort: "state", cell: status },
+  { key: "state", name: "Status", width: 230, sort: "state", cell: status, phone: "below", small: (r) => (r.state === "live" && !r.draft ? null : <b>{status(r)}</b>) },
   { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => ago(r.changed_at) },
   { key: "changed_by", name: "Changed by", width: 150, off: true, cell: (r) => r.changed_by },
 ];

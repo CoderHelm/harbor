@@ -95,7 +95,7 @@ export function DemoBar({ name }: { name: string }) {
   }, [asked, role, become, go, here.pathname, here.search]);
   return (
     <div className="demo-bar above" role="region" aria-label="About this demo">
-      <p><b>Demo.</b> Viewing as <Menu look="as" label={`Viewing as ${role?.job ?? name}. Change`} words={<>{role?.job ?? name}<Icon name="down" size={14} /></>} end={false} items={roles.map((r) => ({ name: r.job, note: r.does, on: r === role, do: () => { if (r !== role) void become(r); } }))} /></p>
+      <p><b>Demo.</b> Viewing as <Menu look="as" label={`Viewing as ${role?.job ?? name}. Change`} words={<>{role?.job ?? name}<Icon name="down" size={14} /></>} end={false} foot={ends && `This copy is deleted at ${clock(ends)}.`} items={roles.map((r) => ({ name: r.job, note: r.does, on: r === role, do: () => { if (r !== role) void become(r); } }))} /></p>
       {role && <TryThis as={role.as} />}
       {problem ? <span role="alert">{problem}</span> : looking && <span className="if-room">View only on this page</span>}
       <span className="rest">{ends && <span>Deleted at {clock(ends)}</span>}<a href={INSTALL}>Install Harbor</a></span>
