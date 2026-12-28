@@ -118,6 +118,7 @@ A preview of a sale, of a change of plan or of a move that takes the price of th
 | `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
 | `membership.change_applied` | Its day came |
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
+| `membership.exception_waits`, `membership.exception_answered` | A change that goes far against the rules was asked for, and a second person said yes or no. Until then nothing about the membership changes |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `membership.month_billed`, `membership.month_not_billed` | A month that no run bills any more was billed by hand, with the `invoice_ids`, or somebody decided not to bill it |
 | `price_increase.committed`, `price_increase.dropped` | A price increase was decided |
