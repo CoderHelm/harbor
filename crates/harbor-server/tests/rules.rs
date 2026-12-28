@@ -482,6 +482,7 @@ async fn far_against_the_rules_takes_a_second_person(pool: PgPool) {
 async fn what_waits_for_a_second_person_is_made_only_at_the_price_it_was_asked_at(pool: PgPool) {
     let c = open(pool).await;
     let office = Office::open(&c).await;
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), json!({ "max_days": 30 })).await;
     let limit = json!({ "name": "Second person", "second_days": 5 });
     let limit = ok(office.ada.post("/v1/content", json!({ "kind": "exception_rule", "values": limit })).await)["id"].as_str().unwrap().to_string();
     office.publish(&limit, json!({})).await;
