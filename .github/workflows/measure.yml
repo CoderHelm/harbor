@@ -1,0 +1,40 @@
+name: Measure
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  RUST_MIN_STACK: "8388608"
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          mkdir -p web/dist; test -e web/dist/index.html || echo '<!doctype html>' > web/dist/index.html
+          rustup toolchain install stable --profile minimal && rustup default stable
+          docker run -d --name pg --shm-size 1g -e POSTGRES_USER=harbor -e POSTGRES_PASSWORD=harbor postgres:16-alpine -c max_wal_size=4GB -c max_connections=200
+          nproc; free -g; df -h /
+      - name: Asking the provider
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_TARGET_DIR: target-asks
+        run: |
+          cargo test --release --locked -p harbor-server --no-run --test measure_payouts
+          for n in 5000 50000; do
+            python3 crates/harbor-server/tests/stripe_like.py $n & p=$!; sleep 2
+            cargo test --release --locked -p harbor-server --test measure_payouts read -- --exact --nocapture; cargo test --release --locked -p harbor-server --test measure_payouts file -- --exact --nocapture; kill $p; sleep 1
+          done
+          rm -rf target-asks
