@@ -344,7 +344,8 @@ test("the firewall limits one address, says so in words, and only counts what a 
   const counted = (name) => own[name].Statement.ManagedRuleGroupStatement.RuleActionOverrides.map((o) => (assert.deepEqual(o.ActionToUse, { Count: {} }), o.Name));
   // In a body only the size, HTML, paths and addresses are let through. What asks for AWS's own keys is not.
   assert.deepEqual(counted("common"), ["SizeRestrictions_BODY", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "SizeRestrictions_QUERYSTRING", "NoUserAgent_HEADER"]);
-  assert.ok(!counted("sql").some((n) => /QUERY|PATH/.test(n)) && counted("sql").length === 4);
+  // People search for "50% off -- today" and "Smith or Jones". The words of a search only count, on every page that has one.
+  assert.deepEqual(counted("sql").toSorted(), ["SQLiExtendedPatterns_BODY", "SQLiExtendedPatterns_HEADER", "SQLiExtendedPatterns_QUERYARGUMENTS", "SQLi_BODY", "SQLi_COOKIE", "SQLi_QUERYARGUMENTS"]);
 });
 
 test("signing in, codes and links count for the smaller limit, and the question every page asks does not", () => {

@@ -621,7 +621,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       rule("bad-inputs", 5, "AWSManagedRulesKnownBadInputsRuleSet"),
       // Bodies hold photos, files and emails written in HTML, a provider's answer to a sign in can be long, and a program may leave out its name.
       rule("common", 6, "AWSManagedRulesCommonRuleSet", ["SizeRestrictions_BODY", "CrossSiteScripting_BODY", "GenericLFI_BODY", "GenericRFI_BODY", "SizeRestrictions_QUERYSTRING", "NoUserAgent_HEADER"]),
-      rule("sql", 7, "AWSManagedRulesSQLiRuleSet", ["SQLi_BODY", "SQLiExtendedPatterns_BODY", "SQLi_COOKIE", "SQLiExtendedPatterns_HEADER"]),
+      // What staff type into a search can look like SQL, and Harbor hands it to the database apart from the statement.
+      rule("sql", 7, "AWSManagedRulesSQLiRuleSet", ["SQLi_QUERYARGUMENTS", "SQLiExtendedPatterns_QUERYARGUMENTS", "SQLi_BODY", "SQLiExtendedPatterns_BODY", "SQLi_COOKIE", "SQLiExtendedPatterns_HEADER"]),
     ],
   }, { Condition: "HasFirewall" });
   // AWS takes only a name that starts like this.
