@@ -19,7 +19,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
 html { -webkit-text-size-adjust: 100%; scroll-padding: 24px 0 96px; }
-body { background: var(--page); color: var(--text); font: 400 .875rem/1.25rem Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+body { background: var(--page); color: var(--text); font: 400 .875rem/1.25rem Inter, "Before Inter", system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 h1, h2 { color: var(--ink); font-weight: 600; font-variant-numeric: normal; text-wrap: balance; overflow-wrap: anywhere; }
 h1 { font-size: 1.75rem; line-height: 2.125rem; letter-spacing: -.02em; }
 h2 { font-size: 1.0625rem; line-height: 1.5rem; letter-spacing: -.01em; }

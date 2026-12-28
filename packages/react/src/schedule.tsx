@@ -42,6 +42,7 @@ export function Schedule({ className, level = 2, only }: ScheduleProps) {
   const days = Array.from({ length: 7 }, (_, n) => addDays(first, n));
   const on = day && days.includes(day) ? day : first;
   const list = (table?.classes ?? []).filter((c) => c.date === on && (!only || only(c)));
+  const over = on === today && list.length > 0 && list.every((c) => Date.parse(c.starts_at) <= Date.now());
   const Title = `h${level}` as "h2";
   const move = (by: number) => {
     const next = addDays(first, by);
@@ -53,7 +54,7 @@ export function Schedule({ className, level = 2, only }: ScheduleProps) {
       <div {...p("top")}>
         <div>
           <Title {...p("title")} aria-live="polite">{write.longDay(on)}</Title>
-          <p {...p("lead")}>{table ? words.classes(list.length) : words.loading}</p>
+          <p {...p("lead")}>{!table ? words.loading : over ? words.dayOver : words.classes(list.length)}</p>
         </div>
         <div {...p("week")}>
           {!fixed && clubs.length > 1 && <ClubChoice clubs={clubs} value={club?.id ?? ""} choose={choose} />}

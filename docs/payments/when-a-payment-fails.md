@@ -14,7 +14,7 @@ What Harbor does by itself, what waits for you, and what to say to the member. F
 
 Open the member and press **Payments**. The balance says why the last payment did not work, when the next try is, and what to tell the member. All payments that wait for you are under **Billing**, **Unpaid**, **To decide**, the ones with the soonest deadline first.
 
-**Billing**, **Unpaid** lists everybody who owes, the largest amount first, with the days, the reason, the way to pay and the last reminder. Press a row to take a payment, note a promise or ask for a write off beside the list. Above it are those to call, those who promised to pay, those who are blocked, and the write offs that wait for a second person.
+**Billing**, **Unpaid** lists every person and company that owes, the largest amount first, with the days, the reason, the way to pay and the last reminder. Press a row to take a payment, note a promise or ask for a write off beside the list. Above it are those to call, those who promised to pay, those who are blocked, and the write offs that wait for a second person.
 
 ![The list of who owes: how much, why, how often it was tried, and when they were last reminded](../images/unpaid-wide-light.webp)
 

@@ -263,6 +263,7 @@ test("the check of the live site names the header that is old", () => {
   // As many as the template adds, so that none is left out of the check.
   assert.equal(Object.keys(HEADERS).length, TEMPLATE.split("SecurityHeadersConfig:")[1].split("\n  Distribution:")[0].match(/Override: true/g).length);
   assert.deepEqual(otherHeaders(new Headers(HEADERS)), []);
+  assert.match(HEADERS["Permissions-Policy"], /camera=\(\)/, "the website needs no camera");
   const old = otherHeaders(new Headers({ ...HEADERS, "Content-Security-Policy": "default-src 'none'; script-src 'self'" }));
   assert.equal(old.length, 1);
   assert.match(old[0], /^The header Content-Security-Policy is not the one in site\/infra\/template\.yaml\.\n  people get: default-src 'none'; script-src 'self'\n/);

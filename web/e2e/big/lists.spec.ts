@@ -298,7 +298,7 @@ test("the panel says what is owed at which club, and takes the payment", async (
 test("those to call come by the hundreds as one looks further", async ({ page }) => {
   await world(page);
   await page.goto("/owed?filter=person");
-  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people$/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^[\d,]+ people/ })).toBeVisible();
   await page.locator(".row .lead a").first().click();
   await expect(panel(page).locator('a[href^="tel:"]')).toBeVisible();
   await page.keyboard.press("Escape");
@@ -416,15 +416,15 @@ test("every line of the overview leads to the list with its filter on, and to as
   for (const at of [undefined, "club-0-3"]) {
     await world(page, { role: "administrator", at });
     await page.goto("/");
-    const lines = page.getByRole("list", { name: "Needs attention" }).locator('a[href^="/members"]');
-    await expect(lines.first()).toContainText(at ? /(person owes|people owe) money/ : "people owe money");
+    const lines = page.getByRole("list", { name: "Needs attention" }).locator('a:is([href^="/members"], [href^="/owed"])');
+    await expect(lines.first()).toContainText(at ? /payers? owes? money/ : "payers owe money");
     await page.getByRole("button", { name: /^Show all \d+$/ }).click();
     const said = await lines.evaluateAll((all) => all.map((a) => ({ to: a.getAttribute("href")!, n: a.querySelector("b")!.textContent! })));
     expect(said.length).toBeGreaterThan(at ? 2 : 5);
     for (const { to, n } of said) {
       expect(n).not.toBe("0");
       await page.goto(to);
-      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people)$`));
+      await expect(page.locator(".how-many"), to).toHaveText(new RegExp(`^${n} (person|people|payers?)$`));
     }
   }
 });
@@ -486,7 +486,7 @@ test("the overview says what is overdue at each club, and each row opens that cl
   // One club has its numbers and no table, and each number opens exactly those it counts.
   await expect(page.getByRole("list", { name: "Balances" }).locator("li")).toHaveCount(6);
   await expect(table).toHaveCount(0);
-  for (const name of ["People who owe", "No payment method", "Frozen"]) {
+  for (const name of ["Payers who owe", "No payment method", "Frozen"]) {
     await page.goto("/?view=balances");
     const its = page.getByRole("list", { name: "Balances" }).getByRole("link", { name }), n = (await its.locator("b").textContent())!;
     await its.click();
@@ -576,7 +576,7 @@ test("who owes stands by currency, with the sums in one line below", async ({ pa
   await page.goto("/owed");
   await expect(page.getByRole("columnheader", { name: "Owes" })).toContainText("USD first");
   const foot = page.locator(".table-foot"), many = page.locator(".how-many");
-  await expect(foot).toContainText(/^[\d,]+ people owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
+  await expect(foot).toContainText(/^[\d,]+ payers owe:\$[\d,.]+£[\d,.]+CA\$[\d,.]+€[\d,.]+$/);
   // The same number above and below.
   expect(await many.textContent()).toBe((await foot.textContent())!.split(" owe:")[0]);
   expect((await foot.boundingBox())!.height).toBeLessThan(48);
