@@ -648,7 +648,10 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     // The provider's books are in the copy's own folder, and no question or event was written for anything outside.
     let files = stored(&main);
     assert!(files.contains(&format!("payments/demo/{name}/charges/{payment}.json")));
-    for file in &files {
+    // What its runs started is written down as in any install. It says nothing to anybody outside, and goes with the copy.
+    let started = format!("moves/{name}/by-itself/{club}.json");
+    assert!(files.contains(&started), "{files:?}");
+    for file in files.iter().filter(|file| **file != started) {
         assert!(file.starts_with("hosted/") || file.starts_with(&format!("jobs/{name}/")) || file.starts_with(&format!("payments/demo/{name}/")), "{file}");
     }
     assert_eq!(count(&of_b, payments).await, before);
@@ -1139,6 +1142,23 @@ async fn whoever_opens_a_copy_finds_people_at_the_desk_at_any_hour(pool: PgPool)
     assert_eq!(just_before(&copy, club, night).await, (5, 1, 0));
     demo_desk::up_to_now(&copy, night).await.unwrap();
     assert_eq!(just_before(&copy, club, night).await, (5, 1, 0), "nobody comes twice");
+
+    // Whatever the hour, somebody whose plan really is frozen was refused, also right after the invented day refused another.
+    for minutes in (0..24 * 60).step_by(20) {
+        let at = night + chrono::Duration::minutes(24 * 60 + minutes);
+        demo_desk::up_to_now(&copy, at).await.unwrap();
+        let frozen: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM access.entry e WHERE e.club_id = $1 AND NOT e.let_in AND e.happened_at BETWEEN $2 - interval '30 minutes' AND $2
+               AND (SELECT bool_and(m.state = 'frozen') FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+                 WHERE mp.person_id = e.person_id AND mp.ends_on IS NULL AND m.state IN ('active', 'frozen')))",
+        )
+        .bind(club)
+        .bind(at)
+        .fetch_one(&copy)
+        .await
+        .unwrap();
+        assert!(frozen, "{at}");
+    }
     copy.close().await;
     end(&main).await;
 }
