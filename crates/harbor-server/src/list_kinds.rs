@@ -9,11 +9,16 @@ use uuid::Uuid;
 
 use crate::auth::{Caller, overlap};
 use crate::billing::invoice_find::{self, INVOICES};
+use crate::billing::overview;
+use crate::billing::payment_find;
+use crate::companies::SEEN_BY;
+use crate::company_find::{self, COMPANIES};
 use crate::content::find::{self, HOURS, RECORDS};
 use crate::content::prices::{self, PRICED};
 use crate::entry_find::{self, ENTRIES};
 use crate::error::{Error, Result};
-use crate::lists::{Ask, Asked, List};
+use crate::lists::{Ask, Asked, List, Own};
+use crate::memberships::find::{self as planned, CHANGES, INCREASES};
 use crate::people_find::{self, PEOPLE, UNPAID, WITHOUT_MONEY};
 use crate::schedule::instructor_find::{self, INSTRUCTORS};
 use crate::staff_find::{self, STAFF};
@@ -48,19 +53,28 @@ const fn words(key: &'static str, title: &'static str) -> Column {
     column(key, title, key, Holds::Words)
 }
 
+/// Reads the words of a search, for the clubs somebody sees.
+type Words = for<'a> fn(&'a mut PgConnection, &'a str, &'a Option<Vec<Uuid>>) -> BoxFuture<'a, Result<Vec<Own>>>;
+/// Finds out what the list has to know before it is asked, for the clubs that are looked at.
+type Found = for<'a> fn(&'a mut PgConnection, Option<&'a [Uuid]>) -> BoxFuture<'a, Result<Value>>;
 type Rows = for<'a> fn(&'a mut PgConnection, &'a Caller, &'a Asked, &'a [Uuid]) -> BoxFuture<'a, Result<Vec<Value>>>;
 
 pub struct Kind {
-    pub list: &'static List,
+    pub list: fn() -> &'static List,
     /// The list for whoever may not do all that `also` asks for at these clubs. It does not know those conditions.
     pub without: Option<&'static List>,
     /// The same rows from a list that finds them sooner, for some questions.
     pub sooner: Option<fn(&Ask) -> &'static List>,
+    /// How a search is read, where a word can be more than a part of a name.
+    pub own: Option<Words>,
+    pub found: Option<Found>,
     pub title: &'static str,
     /// Whether its rows are about people. Such a file is asked for and fetched only by somebody who proved who they are a moment ago.
     pub personal: bool,
     /// What somebody needs to see it.
     pub right: &'static str,
+    /// One of these is needed at the same clubs. Empty when `right` is enough.
+    pub beside: &'static [&'static str],
     /// Conditions and columns that need another permission as well. `field:value` is one value of a condition.
     pub also: &'static [(&'static str, &'static str)],
     pub columns: &'static [Column],
@@ -92,6 +106,29 @@ const INVOICE: Holds = Holds::Says(&[
     ("written_off", "Written off"),
     ("credited", "Taken back"),
     ("credit_note", "Credit note"),
+]);
+const PAYMENT: Holds = Holds::Says(&[
+    ("sent", "Being charged"),
+    ("unknown", "No answer yet"),
+    ("pending", "On its way"),
+    ("paid", "Paid"),
+    ("declined", "Declined"),
+    ("missed", "Never charged"),
+    ("refunded", "Refunded"),
+    ("partly_refunded", "Partly refunded"),
+    ("disputed", "Disputed"),
+    ("taken_back", "Taken back"),
+    ("not_collected", "Not collected yet"),
+]);
+const RUN: Holds = Holds::Says(&[
+    ("previewing", "Being worked out"),
+    ("ready", "Ready to look at"),
+    ("waits", "Waits for you"),
+    ("starts", "Starts by itself"),
+    ("running", "Billing now"),
+    ("paused", "Paused"),
+    ("done", "Done"),
+    ("failed", "Could not be worked out"),
 ]);
 const NEEDS: Holds = Holds::Says(&[("guardian", "Guardian"), ("way_to_pay", "Payment method"), ("nobody_covered", "People"), ("no_end", "End of freeze")]);
 const NAME: Column = words("name", "Name");
@@ -145,12 +182,15 @@ const KIND: Holds = Holds::Says(&[
 
 pub static KINDS: &[Kind] = &[
     Kind {
-        list: &PEOPLE,
+        list: || &PEOPLE,
         without: Some(&WITHOUT_MONEY),
         sooner: None,
+        own: None,
+        found: None,
         title: "Members",
         personal: true,
         right: "people.read",
+        beside: &[],
         also: &[("owes", "billing.read"), ("way_to_pay", "billing.read"), ("currency", "billing.read"), ("needs:way_to_pay", "billing.read")],
         columns: &[
             NAME,
@@ -170,12 +210,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, caller, asked, ids| Box::pin(async move { values(people_find::member_rows(db, caller, asked, ids).await?) }),
     },
     Kind {
-        list: &UNPAID,
+        list: || &UNPAID,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Unpaid",
         personal: true,
         right: "billing.read",
+        beside: &[],
         also: &[],
         columns: &[
             NAME,
@@ -197,12 +240,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, asked, ids| Box::pin(async move { values(people_find::debt_rows(db, asked, ids).await?) }),
     },
     Kind {
-        list: &INVOICES,
+        list: || &INVOICES,
         without: None,
         sooner: Some(invoice_find::list),
+        own: None,
+        found: None,
         title: "Invoices",
         personal: true,
         right: "billing.read",
+        beside: &[],
         also: &[],
         columns: &[
             column("name", "Number", "number", Holds::Words),
@@ -220,12 +266,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, asked, ids| Box::pin(async move { values(invoice_find::rows(db, asked, ids).await?) }),
     },
     Kind {
-        list: &RECORDS,
+        list: || &RECORDS,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Records",
         personal: false,
         right: "content.read",
+        beside: &[],
         also: &[("members", "people.read"), ("billed", "billing.read")],
         columns: &[
             words("name", "Name"),
@@ -259,12 +308,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, caller, asked, ids| Box::pin(async move { values(find::record_rows(db, caller, asked, ids).await?) }),
     },
     Kind {
-        list: &PRICED,
+        list: || &PRICED,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Prices",
         personal: false,
         right: "content.read",
+        beside: &[],
         also: &[],
         columns: &[
             words("name", "Product"),
@@ -282,12 +334,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, asked, ids| Box::pin(async move { values(prices::priced_rows(db, asked, ids).await?) }),
     },
     Kind {
-        list: &HOURS,
+        list: || &HOURS,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Club hours",
         personal: false,
         right: "content.read",
+        beside: &[],
         also: &[],
         columns: &[
             words("name", "Club"),
@@ -302,12 +357,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, asked, ids| Box::pin(find::hours_in_words(db, asked, ids)),
     },
     Kind {
-        list: &STAFF,
+        list: || &STAFF,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Staff",
         personal: true,
         right: "staff.manage",
+        beside: &[],
         also: &[],
         columns: &[
             NAME,
@@ -326,12 +384,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, _, ids| Box::pin(async move { values(staff_find::rows(db, ids).await?) }),
     },
     Kind {
-        list: &INSTRUCTORS,
+        list: || &INSTRUCTORS,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Coaches",
         personal: true,
         right: "schedule.read",
+        beside: &[],
         also: &[],
         columns: &[
             NAME,
@@ -344,12 +405,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, _, ids| Box::pin(async move { values(instructor_find::rows(db, ids).await?) }),
     },
     Kind {
-        list: &ENTRIES,
+        list: || &ENTRIES,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Check-ins",
         personal: true,
         right: "desk.use",
+        beside: &[],
         also: &[],
         columns: &[
             words("happened_at", "When"),
@@ -366,12 +430,15 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, _, ids| Box::pin(entry_find::rows_in_words(db, ids)),
     },
     Kind {
-        list: &STOCK,
+        list: || &STOCK,
         without: None,
         sooner: None,
+        own: None,
+        found: None,
         title: "Stock",
         personal: false,
         right: "desk.use",
+        beside: &[],
         also: &[],
         columns: &[
             words("name", "Item"),
@@ -386,9 +453,154 @@ pub static KINDS: &[Kind] = &[
         ],
         rows: |db, _, _, ids| Box::pin(stock_find::rows_in_words(db, ids)),
     },
+    Kind {
+        list: payment_find::list,
+        without: None,
+        sooner: None,
+        own: Some(payment_find::own),
+        found: None,
+        title: "Payments",
+        personal: true,
+        right: "billing.read",
+        beside: &[],
+        also: &[],
+        columns: &[
+            column("name", "Payer", "payer", Holds::Words),
+            CLUB,
+            words("on", "Date"),
+            words("how", "Paid with"),
+            words("reference", "Reference"),
+            column("status", "Status", "standing", PAYMENT),
+            column("why", "What happened", "in_short", Holds::Words),
+            column("refunded", "Refunded", "refunded_minor", Holds::Money),
+            column("amount", "Amount", "amount_minor", Holds::Money),
+            column("amount", "Currency", "currency", Holds::Words),
+        ],
+        rows: |db, caller, _, ids| Box::pin(payment_find::rows_in_words(db, caller, ids)),
+    },
+    Kind {
+        list: || &COMPANIES,
+        without: None,
+        sooner: None,
+        own: None,
+        found: None,
+        title: "Companies",
+        personal: true,
+        right: "people.read",
+        beside: SEEN_BY,
+        also: &[],
+        columns: &[
+            words("name", "Company"),
+            column(
+                "until",
+                "Agreement",
+                "agreement",
+                Holds::Says(&[("current", "Agreed"), ("ends_soon", "Ends soon"), ("starts", "Starts later"), ("none", "None")]),
+            ),
+            column("until", "From", "starts_on", Holds::Words),
+            column("until", "Until", "until", Holds::Words),
+            column("contact", "Contact", "contact_name", Holds::Words),
+            column("email", "Email", "contact_email", Holds::Words),
+            column("people", "People", "people", Holds::Number),
+            column("memberships", "Memberships paid for", "memberships", Holds::Number),
+        ],
+        rows: |db, _, asked, ids| Box::pin(async move { values(company_find::rows(db, asked, ids).await?) }),
+    },
+    Kind {
+        list: || &CHANGES,
+        without: None,
+        sooner: None,
+        own: None,
+        found: None,
+        title: "Scheduled changes",
+        personal: true,
+        right: "memberships.read",
+        beside: SEEN_BY,
+        also: &[],
+        columns: &[
+            column("name", "Member", "person", Holds::Words),
+            CLUB,
+            words("kind", "Change"),
+            words("text", "Details"),
+            words("on", "On"),
+            column("on", "Will not happen", "why_not", Holds::Words),
+            words("by", "By"),
+            words("reason", "Reason"),
+            PLAN,
+        ],
+        rows: |db, _, _, ids| Box::pin(planned::changes_in_words(db, ids)),
+    },
+    Kind {
+        list: || &INCREASES,
+        without: None,
+        sooner: None,
+        own: None,
+        found: None,
+        title: "Price changes",
+        personal: false,
+        right: "memberships.read",
+        beside: SEEN_BY,
+        also: &[],
+        columns: &[
+            column("name", "Product", "plan", Holds::Words),
+            CLUB,
+            words("how", "Increase"),
+            words("effective_on", "From"),
+            column(
+                "status",
+                "Status",
+                "status",
+                Holds::Says(&[("draft", "Not decided"), ("scheduling", "Being planned"), ("planned", "Planned"), ("in_effect", "In effect")]),
+            ),
+            column("members", "Members", "members", Holds::Number),
+            column("more", "More in all", "more_minor", Holds::Money),
+            column("more", "Currency", "currency", Holds::Words),
+            column("more", "Billed", "cadence", EVERY),
+            words("reason", "Reason"),
+            words("by", "By"),
+            words("created", "Made on"),
+        ],
+        rows: |db, _, _, ids| Box::pin(planned::increases_in_words(db, ids)),
+    },
+    Kind {
+        list: || &overview::CLUBS,
+        without: None,
+        sooner: None,
+        own: None,
+        found: Some(|db, clubs| Box::pin(overview::known(db, clubs))),
+        title: "Billing by club",
+        personal: false,
+        right: "billing.read",
+        beside: &[],
+        also: &[],
+        columns: &[
+            words("name", "Club"),
+            column("waits", "Waiting", "waits", Holds::Number),
+            words("first", "What to look at"),
+            words("month", "Last run"),
+            column("state", "Status", "state", RUN),
+            column("payers", "Payers", "payers", Holds::Number),
+            column("total", "Total", "total_minor", Holds::Money),
+            column("not_billed", "Not billed", "not_billed", Holds::Number),
+            words("months", "Months not billed"),
+            column("to_match", "Lines that do not match", "unmatched", Holds::Number),
+            column("to_match", "Payments in no payout yet", "late", Holds::Number),
+            column("last_payout", "Last payout", "last_payout_on", Holds::Words),
+            column("to_deposit", "To deposit", "to_deposit_minor", Holds::Money),
+            column("missing", "Still needs", "needs", Holds::Words),
+            words("currency", "Currency"),
+        ],
+        rows: |db, _, _, ids| Box::pin(overview::rows_in_words(db, ids)),
+    },
 ];
 
 impl Kind {
+    /// The clubs whose rows somebody sees. None is every club.
+    pub fn mine(&self, caller: &Caller) -> Result<Option<Vec<Uuid>>> {
+        let clubs = caller.clubs(self.right)?;
+        Ok(if self.beside.is_empty() { clubs } else { overlap(clubs, caller.clubs_of(self.beside)?) })
+    }
+
     /// Whether somebody may see this column at all of these clubs. None is every club.
     pub fn may_see(&self, caller: &Caller, column: &str, clubs: Option<&[Uuid]>) -> bool {
         self.also.iter().filter(|a| a.0 == column).all(|(_, right)| covers(caller, right, clubs))
@@ -412,7 +624,7 @@ impl Kind {
 
     /// The clubs whose rows somebody sees when they ask this. A question about money finds nobody at a club whose bills they may not read.
     pub fn clubs(&self, caller: &Caller, filters: &[String], sort: Option<&str>) -> Result<Option<Vec<Uuid>>> {
-        let mut clubs = caller.clubs(self.right)?;
+        let mut clubs = self.mine(caller)?;
         for asked in filters.iter().map(String::as_str).chain(sort.into_iter().flat_map(|s| s.split(','))) {
             for right in self.needs(asked) {
                 clubs = overlap(clubs, caller.clubs(right)?);
@@ -424,17 +636,30 @@ impl Kind {
     /// The list as somebody may ask this at these clubs.
     pub fn list(&self, caller: &Caller, clubs: Option<&[Uuid]>, ask: &Ask) -> &'static List {
         let without = self.without.filter(|_| !self.also.iter().all(|(_, right)| covers(caller, right, clubs)));
-        without.unwrap_or_else(|| self.sooner.map_or(self.list, |sooner| sooner(ask)))
+        without.unwrap_or_else(|| self.sooner.map_or_else(self.list, |sooner| sooner(ask)))
+    }
+
+    /// Reads the question as the page of the list does. `at` are the clubs that are looked at, and `mine` those somebody sees.
+    pub async fn read(&self, db: &mut PgConnection, caller: &Caller, at: Option<&[Uuid]>, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<Asked> {
+        let own = match (self.own, ask.search.as_deref()) {
+            (Some(own), Some(text)) => Some(own(&mut *db, text, &mine).await?),
+            _ => None,
+        };
+        let asked = self.list(caller, at, ask).read_with(&mut *db, ask, mine, own).await?;
+        let Some(found) = self.found else { return Ok(asked) };
+        let found = found(db, asked.clubs().map(Vec::as_slice)).await?;
+        Ok(asked.with(found))
     }
 }
 
 /// Whether somebody may do this at every one of these clubs. None is every club.
 pub fn covers(caller: &Caller, right: &str, clubs: Option<&[Uuid]>) -> bool {
-    match (caller.clubs(right), clubs) {
-        (Ok(None), _) => true,
-        (Ok(Some(may)), Some(clubs)) => clubs.iter().all(|c| may.contains(c)),
-        _ => false,
-    }
+    caller.clubs(right).is_ok_and(|may| all_of(may.as_deref(), clubs))
+}
+
+/// Whether these are all among those that somebody may. None is every club.
+pub fn all_of(may: Option<&[Uuid]>, clubs: Option<&[Uuid]>) -> bool {
+    may.is_none_or(|may| clubs.is_some_and(|clubs| clubs.iter().all(|c| may.contains(c))))
 }
 
 fn values(rows: Vec<impl Serialize>) -> Result<Vec<Value>> {
@@ -442,8 +667,8 @@ fn values(rows: Vec<impl Serialize>) -> Result<Vec<Value>> {
 }
 
 pub fn kind(name: &str) -> Result<&'static Kind> {
-    KINDS.iter().find(|k| k.list.name == name).ok_or_else(|| {
-        let all: Vec<&str> = KINDS.iter().map(|k| k.list.name).collect();
+    KINDS.iter().find(|k| (k.list)().name == name).ok_or_else(|| {
+        let all: Vec<&str> = KINDS.iter().map(|k| (k.list)().name).collect();
         Error::invalid("list", format!("There is no list {name}. Use one of {}.", all.join(", ")))
     })
 }
@@ -457,11 +682,12 @@ mod tests {
 
     #[test]
     fn every_list_can_be_named_and_asked_for() {
-        assert_eq!(KINDS.iter().map(|k| k.list.name).collect::<BTreeSet<_>>().len(), KINDS.len());
+        assert_eq!(KINDS.iter().map(|k| (k.list)().name).collect::<BTreeSet<_>>().len(), KINDS.len());
         for k in KINDS {
             assert!(
                 PERMISSIONS.contains(&k.right)
-                    && k.also.iter().all(|(field, right)| k.list.has(field.split(':').next().unwrap()) && PERMISSIONS.contains(right)),
+                    && k.beside.iter().all(|right| PERMISSIONS.contains(right))
+                    && k.also.iter().all(|(field, right)| (k.list)().has(field.split(':').next().unwrap()) && PERMISSIONS.contains(right)),
                 "{}",
                 k.title
             );

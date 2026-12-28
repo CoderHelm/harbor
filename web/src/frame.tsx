@@ -178,7 +178,7 @@ function ScopeSwitch() {
 
 /** Shown while something goes on, and until its file is taken. */
 function RunningWork({ session }: { session: Session }) {
-  return may(session, ["export.read"]) ? <WorkButton /> : null;
+  return may(session, ["export.read", "content.publish"]) ? <WorkButton /> : null;
 }
 function WorkButton() {
   const { work } = useWork(), on = work.filter(going).length, n = work.filter(wants).length;

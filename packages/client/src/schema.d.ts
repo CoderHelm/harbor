@@ -1587,10 +1587,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The names of what you may do to many rows. `export` is writing a list to a file. */
+        /** What you may do to many rows of a list at once. `export` is writing them to a file, and the others are sent to `/v1/bulk/{action}`. */
         get: operations["listBulkActions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bulk/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Do one thing to many rows.
+         * @description First with `dry_run`: nothing changes, and the answer says what would happen, to whom, and who is left out and why. Then the same
+         *     with the `mark` of that answer. When something has changed since, the answer is `409`, and you look again.
+         */
+        post: operations["doToMany"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4217,7 +4238,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the files hold and what Harbor takes each column to be. */
+        /** What the files hold and what Harbor takes each column to be. A key gets the headings, and no row and no value. */
         get: operations["readMapping"];
         /** Save what the files are and check every row. Read the import again until it is `ready`. */
         put: operations["saveMapping"];
@@ -4254,7 +4275,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Try answers without saving them. Shows people as they will be in Harbor. */
+        /** Try answers without saving them. Shows a person how people will be in Harbor. */
         post: operations["tryMapping"];
         delete?: never;
         options?: never;
@@ -4309,7 +4330,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was refused or is worth knowing, 100 at a time. */
+        /** What was refused or is worth knowing, 100 at a time. For a key no reason names a person. */
         get: operations["importProblems"];
         put?: never;
         post?: never;
@@ -4326,7 +4347,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The same list as a spreadsheet file. */
+        /** The same list as a spreadsheet file. For a key no reason names a person. */
         get: operations["importProblemsFile"];
         put?: never;
         post?: never;
@@ -4739,6 +4760,23 @@ export interface paths {
         };
         /** Where a browser can download the file from. */
         get: operations["linkJobFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/jobs/{id}/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rows a job could not do, and why. The first 1,000. */
+        get: operations["listJobProblems"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10204,8 +10242,9 @@ export interface components {
             other?: string | null;
             /** Format: date */
             other_starts_on?: string | null;
-            /** @description Who pays. */
+            /** @description Who pays. Empty for a key, which has the number in `numbers`. */
             payer?: string;
+            /** @description Whom it covers. Empty for a key. */
             person: string;
             plan: string;
             /** Format: date */
@@ -10516,7 +10555,7 @@ export interface components {
             old_id: string;
             /** @description It holds the switch, and nobody charges its payer when it may be credit. */
             open: boolean;
-            /** @description Whoever the row names, by name when Harbor has them. */
+            /** @description Whoever the row names, by name when Harbor has them. Empty for a key. */
             payer: string;
             /** Format: uuid */
             person_id?: string | null;
@@ -10910,6 +10949,75 @@ export interface components {
              * @description Send it as `after` for more. Null at the end.
              */
             next?: string | null;
+        };
+        BulkAsk: {
+            /** @description Only look. Nothing changes. */
+            dry_run?: boolean;
+            /** @description How many rows the look shows, 5 when it is left out and 200 at most. */
+            limit?: number | null;
+            /**
+             * Format: uuid
+             * @description The `mark` of the look. Needed to do it.
+             */
+            mark?: string | null;
+            select: components["schemas"]["BulkSelect"];
+            /** @description What to do, as the action takes it. */
+            set?: Record<string, never>;
+            /** @description Which rows the look shows: `can`, or the `key` of a reason. `can` when it is left out. */
+            show?: string | null;
+        };
+        BulkEffect: {
+            name: string;
+            value: string;
+        };
+        /** @description What would happen. `can` and the counts of `cannot` add up to `count`. */
+        BulkLook: {
+            can: number;
+            /** @description Why some are left out. Each row counts for one reason, the first that holds. */
+            cannot: components["schemas"]["BulkReason"][];
+            count: number;
+            effect: components["schemas"]["BulkEffect"][];
+            /**
+             * Format: uuid
+             * @description Send this to do it. It lasts an hour. Null when there is nothing to do, or when the look shows the rows of a reason.
+             */
+            mark?: string | null;
+            rows: components["schemas"]["BulkRow"][];
+        };
+        BulkReason: {
+            count: number;
+            key: string;
+            why: string;
+        };
+        BulkRow: {
+            detail?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            note?: string | null;
+            /** @description How it will be. */
+            value?: string | null;
+            /** @description How it is now. */
+            was?: string | null;
+        };
+        /** @description Which rows: by their ids, or all that a question finds. */
+        BulkSelect: {
+            /** @description Rows of the question that are not meant. */
+            except?: string[];
+            ids?: string[] | null;
+            /** @description The name of the list, with `scope`, `search`, `where` and `sort` as its page takes them. */
+            list?: string | null;
+            scope?: string | null;
+            search?: string | null;
+            sort?: string | null;
+            where?: string[];
+        };
+        BulkStart: {
+            /**
+             * Format: uuid
+             * @description The work, to be followed at `/v1/jobs/{id}`. Up to 100 rows are done already.
+             */
+            job_id: string;
         };
         /** @description Time an instructor cannot be given: away, or teaching at another club. */
         Busy: {
@@ -15441,6 +15549,11 @@ export interface components {
              * @description How many rows are done.
              */
             done: number;
+            /**
+             * Format: int64
+             * @description How many rows could not be done. `/v1/jobs/{id}/problems` says which, and why.
+             */
+            failed: number;
             /** @description Whether you have opened the file. */
             fetched: boolean;
             /** @description Where to get the file, for a day after it was written. */
@@ -15449,7 +15562,7 @@ export interface components {
             finished_at?: string | null;
             /** Format: uuid */
             id: string;
-            /** @description `export` for a list that is written to a file. */
+            /** @description `export` for a list that is written to a file, `bulk` for one thing done to many rows. */
             kind: string;
             name: string;
             /** @description What went wrong, when it failed. */
@@ -15463,6 +15576,15 @@ export interface components {
              * @description How many there are. About so many until it is done.
              */
             total?: number | null;
+        };
+        LongJobProblem: {
+            /**
+             * Format: uuid
+             * @description The row it could not be done to.
+             */
+            id: string;
+            name: string;
+            why: string;
         };
         Machine: {
             club: string;
@@ -16439,7 +16561,7 @@ export interface components {
             currency: string;
             /** @description Its number in the other system. */
             id: string;
-            /** @description Who pays, by name. */
+            /** @description Who pays, by name. Empty for a key. */
             payer: string;
             /** Format: date */
             starts_on: string;
@@ -19905,7 +20027,7 @@ export interface components {
             reason_by?: string | null;
             /** Format: int64 */
             rows: number;
-            /** @description Some of the values that are wrong, when the rows differ. */
+            /** @description Some of the values that are wrong, when the rows differ. Empty for a key. */
             values: string[];
         };
         /** @description An account that the provider refuses, for whoever sees the settings. */
@@ -21397,6 +21519,8 @@ export interface components {
             idle_minutes?: number | null;
             /** @description `staff` or `key`. */
             kind: string;
+            /** @description The lists a view can be saved of, and that can be written to a file, among those this person sees. */
+            lists: string[];
             name: string;
             /** @description What happened with the emergency account since this administrator last read it. */
             notices: components["schemas"]["EmergencyNotice"][];
@@ -28924,6 +29048,77 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    doToMany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkAsk"];
+            };
+        };
+        responses: {
+            /** @description A look, with `dry_run` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkLook"];
+                };
+            };
+            /** @description Accepted, and still to be done */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkStart"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40572,6 +40767,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileLink"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listJobProblems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LongJobProblem"][];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -55148,6 +55392,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     lockSession: {
@@ -55342,6 +55595,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -56316,7 +56578,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description See the problem */
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
                 headers: {
                     [name: string]: unknown;

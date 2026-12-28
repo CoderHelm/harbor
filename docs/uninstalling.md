@@ -18,7 +18,7 @@ The command asks you to type the name of the install, and does so even with `--y
 ## What is kept
 
 - **A last snapshot of the database is always kept.**
-- **The files are kept too**, unless `KeepFilesOnDelete` is `false`. Then Harbor deletes them and their bucket while the stack is deleted. CloudFormation says **DELETE_SKIPPED** for the bucket all the same, so look in S3 whether `harbor-<name>-files-...` is gone. If there was not enough time for all the files, it is still there. Empty and delete it by hand.
+- **The files are kept too**, unless `KeepFilesOnDelete` is `false`. Then Harbor deletes them and their bucket while the stack is deleted. CloudFormation says **DELETE_SKIPPED** for the bucket all the same, because Harbor does it and not AWS. An install with millions of files can run out of time. Then the bucket `harbor-<name>-files-...` is still in S3, and you empty and delete it by hand.
 - **Signed papers are always kept**, in a bucket of their own. AWS refuses to empty it before the time each paper has to be kept is over, unless an administrator lifts the lock on purpose.
 
 AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure.
