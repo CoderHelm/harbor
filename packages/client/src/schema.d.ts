@@ -10172,6 +10172,11 @@ export interface components {
             corrections: components["schemas"]["RunCorrections"];
             /** Format: int64 */
             net_minor: number;
+            /**
+             * Format: int64
+             * @description Payers who are charged another amount than usual, although the message about it did not go out or came back, or nobody knows yet.
+             */
+            not_told: number;
             odd: components["schemas"]["Tally"][];
             /**
              * Format: int64
@@ -19631,6 +19636,11 @@ export interface components {
             account_id: string;
             changes: components["schemas"]["BillChange"][];
             /**
+             * Format: date
+             * @description They are not charged before this day. Harbor bills them by itself then.
+             */
+            charged_from?: string | null;
+            /**
              * Format: int64
              * @description What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else.
              */
@@ -19677,6 +19687,11 @@ export interface components {
             state: string;
             /** Format: int64 */
             tax_minor: number;
+            /**
+             * Format: date
+             * @description The day on which they were told a new amount, because it had grown since the first message about this month.
+             */
+            told_on?: string | null;
             /** Format: int64 */
             total_minor: number;
             /**
@@ -19802,9 +19817,22 @@ export interface components {
             stopped?: string | null;
             /**
              * Format: int64
+             * @description Of those, the ones whose amount has grown since they were told, and whoever shares a membership with them. They are told the new
+             *     one and charged from the day in `charged_from`, without anybody doing anything.
+             */
+            told_first_minor: number;
+            /** Format: int64 */
+            told_first_payers: number;
+            /**
+             * Format: int64
              * @description What is billed, with tax.
              */
             total_minor: number;
+            /**
+             * Format: date-time
+             * @description When Harbor tries it again after something went wrong. `resume` tries it at once.
+             */
+            tries_again_at?: string | null;
             /** Format: int32 */
             version: number;
             /** @description Whoever worked it out, or made the key that did. They cannot approve it. */
@@ -25941,6 +25969,8 @@ export interface operations {
                 line?: string;
                 /** @description `true` for whoever waits for an answer and is not billed until somebody gives it. */
                 waits?: boolean;
+                /** @description `true` for whoever is told a higher amount first and charged later. */
+                told_first?: boolean;
                 search?: string;
                 offset?: number;
                 limit?: number;

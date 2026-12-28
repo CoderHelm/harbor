@@ -5673,6 +5673,15 @@
             }
           },
           {
+            "name": "told_first",
+            "in": "query",
+            "description": "`true` for whoever is told a higher amount first and charged later.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "search",
             "in": "query",
             "required": false,
@@ -53443,6 +53452,7 @@
               "corrections",
               "prices",
               "asked_one_by_one",
+              "not_told",
               "refused"
             ],
             "properties": {
@@ -53490,6 +53500,11 @@
               "net_minor": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "not_told": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Payers who are charged another amount than usual, although the message about it did not go out or came back, or nobody knows yet."
               },
               "odd": {
                 "type": "array",
@@ -80541,6 +80556,14 @@
               "$ref": "#/components/schemas/BillChange"
             }
           },
+          "charged_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "They are not charged before this day. Harbor bills them by itself then."
+          },
           "charged_minor": {
             "type": [
               "integer",
@@ -80672,6 +80695,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "told_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day on which they were told a new amount, because it had grown since the first message about this month."
+          },
           "total_minor": {
             "type": "integer",
             "format": "int64"
@@ -80783,6 +80814,8 @@
           "payers",
           "not_billed_minor",
           "not_billed_payers",
+          "told_first_minor",
+          "told_first_payers",
           "nothing_to_pay",
           "needs_approval",
           "first_only",
@@ -80955,10 +80988,27 @@
             ],
             "description": "Why Harbor did not start it at its hour, a line for each reason. A person decides."
           },
+          "told_first_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, the ones whose amount has grown since they were told, and whoever shares a membership with them. They are told the new\none and charged from the day in `charged_from`, without anybody doing anything."
+          },
+          "told_first_payers": {
+            "type": "integer",
+            "format": "int64"
+          },
           "total_minor": {
             "type": "integer",
             "format": "int64",
             "description": "What is billed, with tax."
+          },
+          "tries_again_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor tries it again after something went wrong. `resume` tries it at once."
           },
           "version": {
             "type": "integer",
