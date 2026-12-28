@@ -7291,7 +7291,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it. Only a person can.
+         * Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -12696,10 +12696,17 @@ export interface components {
             tax_included_minor?: number | null;
         };
         Export: {
+            /**
+             * Format: date-time
+             * @description When it was asked for first. One about a person keeps this when it is asked for again because the one before never came.
+             */
+            asked_at: string;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
             id: string;
+            /** @description Why there is none, once Harbor has given up. */
+            reason?: string | null;
             /** Format: int64 */
             rows?: number | null;
             /** Format: int64 */
@@ -13612,6 +13619,8 @@ export interface components {
             reason: string;
             /** Format: int64 */
             refused: number;
+            /** @description Why it stands still. Harbor began it three times, and a person has to go on with it. */
+            stands_still?: string | null;
             /** @description `draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it. */
             state: string;
             /** Format: int32 */
@@ -14416,7 +14425,7 @@ export interface components {
             words: string;
         };
         ListedIncrease: components["schemas"]["IncreaseRow"] & {
-            /** @description `draft`, `scheduling`, `planned`, or `in_effect` from its day on. */
+            /** @description `draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on. */
             status: string;
         };
         ListedIncreases: components["schemas"]["ListPlace"] & {
