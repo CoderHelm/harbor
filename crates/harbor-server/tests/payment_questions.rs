@@ -1133,7 +1133,9 @@ async fn nobody_lets_go_of_a_payment_while_the_provider_is_asked(pool: PgPool) {
     let (wait, asking) = b.while_it_asks(&key).await;
     let no = b.let_go(payment).await;
     assert_eq!(no.status, StatusCode::CONFLICT);
-    assert!(no.body.to_string().contains("five minutes"), "{}", no.body);
+    let why =
+        "Harbor asked the provider about this a few minutes ago, so the money can still be taken. Try again in five minutes, and look at the provider first.";
+    assert_eq!(no.body["detail"], why);
     wait.1.notify_one();
     asking.await.unwrap();
     b.record().await;
@@ -1588,8 +1590,12 @@ async fn a_question_that_never_comes_back_holds_nobody_for_good(pool: PgPool) {
     b.files().put(&mark, key.clone().into_bytes()).await.unwrap();
     b.after(21).await;
     assert!(b.look(payment).await.is_some(), "it is listed for a person");
-    common::marks_are(b.files(), 119 * 60);
-    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    let why = "A question to the provider stopped halfway and will be asked again, within two hours at most. Until then this cannot be let go.";
+    for minutes in [6, 119] {
+        common::marks_are(b.files(), minutes * 60);
+        let no = b.let_go(payment).await;
+        assert_eq!((no.status, no.body["detail"].as_str()), (StatusCode::CONFLICT, Some(why)), "after {minutes} minutes");
+    }
     common::marks_are(b.files(), 121 * 60);
     let gone = b.let_go(payment).await;
     assert_eq!((gone.status, gone.body["state"].as_str()), (StatusCode::OK, Some("missed")), "{}", gone.body);

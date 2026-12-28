@@ -322,9 +322,21 @@ async fn stop_and_read(app: &App, of: Uuid) -> Result<provider::Asked> {
     })
 }
 
+const ASKED_LATELY: &str =
+    "Harbor asked the provider about this a few minutes ago, so the money can still be taken. Try again in five minutes, and look at the provider first.";
+const ASKED_AGAIN: &str = "A question to the provider stopped halfway and will be asked again, within two hours at most. Until then this cannot be let go.";
+
 /// The same for a person who lets go. A question that can still come back is not stopped, so that it brings its answer.
-pub(super) async fn stop_unless_asked(app: &App, of: Uuid) -> Result<bool> {
-    if leaves(app) && marks(app, of).await?.open { Ok(true) } else { stop(app, of).await }
+/// Gives back why it has to wait.
+pub(super) async fn stop_unless_asked(app: &App, of: Uuid) -> Result<Option<&'static str>> {
+    if leaves(app) {
+        let said = marks(app, of).await?;
+        if said.open {
+            // Later than that only a question that is still there holds it.
+            return Ok(Some(if said.lately { ASKED_LATELY } else { ASKED_AGAIN }));
+        }
+    }
+    Ok(stop(app, of).await?.then_some(ASKED_LATELY))
 }
 
 /// Records the answers of a provider that wait, so that nobody decides about a payment without them. One that cannot be

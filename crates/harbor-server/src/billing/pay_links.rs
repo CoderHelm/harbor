@@ -660,10 +660,8 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 "The card reader gives no answer at the moment, so only the provider's own records can say whether this was paid. Ask again later, or confirm that you looked there.",
             ));
         }
-        if payments::stop_unless_asked(&app, id).await? {
-            return Err(Error::conflict(
-                "Harbor asked the provider about this less than five minutes ago, or is about to ask again, so it can still be taken. Try again in five minutes. If it still says this then, a question waits to be asked again, and that ends after two hours at most. Look at the provider again before you let go.",
-            ));
+        if let Some(why) = payments::stop_unless_asked(&app, id).await? {
+            return Err(Error::conflict(why));
         }
         let club = settings::club(&mut tx, pay.club_id).await?;
         payments::not_taken(&mut tx, &club, &pay, &why, failures::LET_GO).await?;
