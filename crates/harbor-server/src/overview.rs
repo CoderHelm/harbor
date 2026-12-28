@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
+use crate::moves::again::{self, StandsStill};
 use crate::moving_payments::nobody::{self, NobodyCharges, billed_by, billed_monthly};
 use crate::people_find::{self, Attention, looked_after};
 
@@ -51,6 +52,8 @@ pub struct Overview {
     pub attention: Vec<Attention>,
     /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well, and for whoever does not see their billing.
     pub nobody_charges: Vec<NobodyCharges>,
+    /// Switches to Harbor, or back, that do not come to their end by themselves. Empty when all is well.
+    pub stands_still: Vec<StandsStill>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -120,14 +123,15 @@ async fn months(pool: &PgPool, mine: &Clubs) -> Result<Vec<Month>> {
 pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
     let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
-    let (totals, clubs, months, attention, nobody_charges) = tokio::try_join!(
+    let (totals, clubs, months, attention, nobody_charges, stands_still) = tokio::try_join!(
         totals(&app.pool, &mine),
         standings(&app.pool, &mine, &bills),
         months(&app.pool, &mine),
         async { people_find::attention(&mut *app.pool.acquire().await?, &caller, q.club_id).await },
         async { nobody::found(&mut *app.pool.acquire().await?, bills.as_deref()).await },
+        async { again::standing(&mut *app.pool.acquire().await?, mine.as_deref()).await },
     )?;
-    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
+    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges, stands_still }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

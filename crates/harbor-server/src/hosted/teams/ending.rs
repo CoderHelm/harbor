@@ -14,6 +14,7 @@ use crate::directory::{self, Question};
 use crate::error::{Error, Result};
 use crate::files::{Files, KEPT, TEAM_KINDS};
 use crate::mail::{self, Mail};
+use crate::reader::outside;
 use crate::{db, demo};
 
 /// Days a closed team is kept.
@@ -208,17 +209,19 @@ impl Teams {
                 sqlx::query("UPDATE platform.team SET asked = $2, asked_at = now() WHERE id = $1").bind(id).bind(asked).execute(&mut *tx).await?;
                 tx.commit().await?;
                 app.ask(asked, Question::Close).await?;
+                app.read(asked, outside::Question::Close).await?;
                 return Ok(true);
             };
-            let Some(answer) = directory::answer_to(&app.files, asked).await? else {
+            let answers = directory::answer_to(&app.files, asked).await?.zip(outside::answer_to(&app.files, asked).await?);
+            let Some((directory, reader)) = answers else {
                 if row.asked_at.is_some_and(|t| t < Utc::now() - chrono::Duration::minutes(5)) {
                     sqlx::query("UPDATE platform.team SET asked = NULL WHERE id = $1").bind(id).execute(&mut *tx).await?;
                     tx.commit().await?;
                 }
                 return Ok(false);
             };
-            if let Some(trouble) = answer.trouble {
-                return Err(Error::Broken(anyhow::anyhow!(trouble.text)));
+            if let Some(trouble) = directory.trouble.map(|t| t.text).or(reader.trouble.map(|t| t.text)) {
+                return Err(Error::Broken(anyhow::anyhow!(trouble)));
             }
         }
 
@@ -229,7 +232,9 @@ impl Teams {
         }
         // Signed papers too, also those whose day has not come: whose they were is gone.
         main.let_all_go(id).await?;
-        own.remove(&format!("directory/public/{id}.json")).await?;
+        for kind in ["directory", "reading"] {
+            own.remove(&format!("{kind}/public/{id}.json")).await?;
+        }
         for kind in ["data", "pictures"] {
             clear(main, main, &format!("copies/{kind}/{id}")).await?;
         }

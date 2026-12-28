@@ -73,7 +73,7 @@ for (const [what, to] of [["plans", "/plans"], ["products", "/plans?view=pack"]]
 });
 
 for (const [state, step] of [["mapping", "2. Match"], ["checking", "3. Check"], ["ready", "4. Load"], ["done", "5. Prove"]] as const) test(`an import that is ${state} shows at which step it is`, async ({ page }) => {
-  await told(page, `imports/${id}`, { id, name: "Autumn copy", state, mapped: true, whole: true, overwrite: false, source: "old", started_by: "Grace Lin", created_at: at, counts: [], preview: [], charged_there: [], held_why: [], needs_person: [], rows_done: 0, rows_total: 1200, warnings: 0, reconcile: state === "done" ? { agrees: true, files: [], money: [] } : null });
+  await told(page, `imports/${id}`, { id, name: "Autumn copy", state, mapped: true, whole: true, overwrite: false, source: "old", started_by: "Grace Lin", created_at: at, counts: [], preview: [], charged_there: [], held_why: [], needs_person: [], other_currency: [], never_billed: [], never_billed_count: 0, rows_done: 0, rows_total: 1200, warnings: 0, reconcile: state === "done" ? { agrees: true, files: [], money: [] } : null });
   await page.goto(`/move/${id}`);
   await expect(page.getByRole("list", { name: "Progress" }).locator("[aria-current=step]")).toHaveText(step);
   if (state === "done") await expect(page.getByRole("heading", { name: "Every row is accounted for" })).toBeVisible();

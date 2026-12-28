@@ -25,6 +25,7 @@ export const QUEUES = {
   Mail: { name: "mail", late: 900, what: "Emails with sign-in links and invitations" },
   Payments: { name: "payments", late: 900, what: "Charges and refunds on their way to the payment provider" },
   DirectoryRequests: { name: "directory-requests", late: 300, what: "Questions to the directory staff sign in with" },
+  ReaderRequests: { name: "reader-requests", late: 1800, what: "Reads of your current system's database" },
 };
 
 /** Every function: what does not work while it fails. */
@@ -33,6 +34,7 @@ export const FUNCTIONS = {
   Worker: { name: "worker", what: "Imports, exports, billing runs or the hourly work stop before they are done" },
   Directory: { name: "directory", what: "Staff may not be able to sign in, and invitations are not sent" },
   Teller: { name: "payments", what: "Charges and refunds do not reach the payment provider" },
+  Reader: { name: "reader", what: "Your current system's database is not read, so what Harbor has of it grows old" },
   Relay: { name: "relay", what: "Your other software is not told about changes" },
   Courier: { name: "courier", what: "Messages to members and webhooks are not sent" },
   Updater: { name: "updater", what: "Harbor cannot look for updates or start one" },

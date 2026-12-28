@@ -49,13 +49,26 @@ Look for a column called payer, billing member, responsible party or primary mem
 
 A payer has to be in the export of people, also when they are not a member.
 
+When several people pay for one membership, send a file with one row for each: the membership number, who pays, and an amount or a percent. Choose **Who shares a bill** for that file, and **Companies** for a list of companies.
+
+- The parts have to come to the price, to the cent. If they do not, Harbor leaves the membership out and says what is missing.
+- Give whoever pays what is left a row too, with **What is left**.
+- If nobody shares a bill, [say so](who-pays-what.md#say-who-shares-a-bill). Harbor asks before a club can switch.
+
 ## The last day already billed
 
 This is the most important column. It is called paid through, billed through, next billing date or valid until. Harbor bills from the day **after** it.
 
 A **next billing date** is one day later than a billed through date. Look at one member: if the report says April 1 and March is paid, it is the next billing date. Take a day off, or ask for the other report.
 
-Without this column every membership stands under **Days nobody has billed** after the switch, and a person has to answer for each.
+A membership that costs money and has no last billed day is **refused**, because a guess would charge somebody twice.
+
+| The membership | What to write |
+| --- | --- |
+| Nobody was ever billed for it, because it starts next month | `never` |
+| It began long ago and nobody was ever billed | `never`. Harbor lists it under **Never billed**, and a person signs that it is right |
+| It is free | A price of 0. The day may be empty |
+| It has ended | The day may be empty. What is still owed comes with the balances |
 
 ## Classes
 
