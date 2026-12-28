@@ -888,7 +888,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff) = (first(0), first(8), first(9));
+    let (role, key, staff) = (first(0), first(9), first(10));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -922,7 +922,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         } else {
             &staff
         };
-        let path = path.replace("{id}", its).replace("{rule}", NOBODY);
+        let path = path.replace("{id}", its).replace("{rule}", NOBODY).replace("{passkey}", NOBODY);
         a.extra = vec![("if-match".into(), "\"1\"".into()), ("idempotency-key".into(), (*name).into())];
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {
