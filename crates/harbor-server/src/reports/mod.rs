@@ -21,7 +21,7 @@ pub use numbers::{Also, NUMBERS, Number};
 pub use overview::*;
 pub use rows::*;
 pub use staying::*;
-pub use sums::keep;
+pub use sums::{keep, once_more};
 
 use axum::Json;
 use sqlx::{PgConnection, Postgres, Transaction};

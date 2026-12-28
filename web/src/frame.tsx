@@ -25,7 +25,7 @@ const icons: Record<string, IconName> = { Overview: "overview", "Front desk": "d
 type Area = ReturnType<typeof areasFor>[number];
 
 /** The frame of every page: the menu at the left, one thin bar on top, and room at the right for a panel. */
-export function Frame({ session, above, alone, children }: { session: Session; above?: ReactNode; alone?: boolean; children: ReactNode }) {
+export function Frame({ session, above, alone, still, children }: { session: Session; above?: ReactNode; alone?: boolean; /** Somebody else is about to be signed in here. */ still?: boolean; children: ReactNode }) {
   const { pathname } = useLocation();
   const [finding, setFinding] = useState(false);
   const size = useSyncExternalStore(sizes, sizeNow);
@@ -58,7 +58,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
     <>
       <a className="skip" href="#main">Skip to content</a>
       <div className="over" ref={top}>{above}</div>
-      {alone ? children : (
+      {still ? <Blank /> : alone ? children : (
         <div className={folded ? "frame folded" : "frame"} data-open={open || undefined}>
           <header className="topbar">
             <button type="button" ref={button} className="icon-button only-small" aria-expanded={open} aria-controls="menu" aria-label={open ? "Close the menu" : "Menu"} onClick={() => setOpen(!open)}><Icon name={open ? "close" : "menu"} /></button>
@@ -82,8 +82,8 @@ export function Frame({ session, above, alone, children }: { session: Session; a
         </div>
       )}
       <Toasts />
-      <Keys />
-      {finding && !session.emergency && <Palette onClose={() => setFinding(false)} />}
+      {!still && <Keys />}
+      {finding && !still && !session.emergency && <Palette onClose={() => setFinding(false)} />}
     </>
   );
 }

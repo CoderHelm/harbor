@@ -626,3 +626,12 @@ async fn a_guardian_signs_from_the_first_day_at_the_club_to_the_last(pool: PgPoo
         }
     }
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_harbors_own_pages_may_use_the_camera(pool: PgPool) {
+    let app = common::app(pool);
+    for path in ["/", "/desk", "/v1/health", "/v1/session"] {
+        let r = Client::new(&app).get(path).await;
+        assert_eq!(r.headers["permissions-policy"], "camera=(self), geolocation=(), microphone=(), usb=()", "{path}");
+    }
+}
