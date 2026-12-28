@@ -245,7 +245,8 @@ export function deploys() {
 
 /**
  * Plain YAML. What fits on a line is on one line, and text is written as JSON, which YAML reads the same way.
- * CloudFormation takes a file of 51,200 bytes, so its functions of one text are written in their short form.
+ * CloudFormation takes a file of 51,200 bytes, so its functions of one text are written in their short form,
+ * and a list stands level with its key.
  */
 export function yaml(value, indent = "") {
   const plain = (v) => typeof v === "string" && /^[A-Za-z][A-Za-z0-9 ]*$/.test(v) && !/^(yes|no|on|off|true|false|null|y|n)$/i.test(v);
@@ -261,5 +262,5 @@ export function yaml(value, indent = "") {
   };
   const fits = (v) => v === null || typeof v !== "object" || flow(v).length + indent.length < 190;
   if (Array.isArray(value)) return value.map((v) => (fits(v) ? `${indent}- ${flow(v)}\n` : `${indent}- ${yaml(v, `${indent}  `).trimStart()}`)).join("");
-  return Object.entries(value).map(([k, v]) => `${indent}${plain(k) ? k : JSON.stringify(k)}:${fits(v) ? ` ${flow(v)}\n` : `\n${yaml(v, `${indent}  `)}`}`).join("");
+  return Object.entries(value).map(([k, v]) => `${indent}${plain(k) ? k : JSON.stringify(k)}:${fits(v) ? ` ${flow(v)}\n` : `\n${yaml(v, Array.isArray(v) ? indent : `${indent}  `)}`}`).join("");
 }

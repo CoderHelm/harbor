@@ -17,6 +17,7 @@ Plan two weeks to the switch for one location with a few hundred members, and th
 | 9 | Trial load |
 | 8 to 6 | The desk looks at members |
 | 7 to 3 | Prove the last two months of billing |
+| 4 to 3 | Set the prices for new members |
 | 2 | Rehearse |
 | 0 | Switch |
 | 5 weeks after | The first month has closed |
@@ -31,6 +32,7 @@ Plan two weeks to the switch for one location with a few hundred members, and th
 | 10 to 7 | The desk looks, club by club |
 | 10 to 0 | Harbor follows your current system every day |
 | 9 to 1 | Prove two months of billing as they happen |
+| 3 to 1 | Set the prices for new members |
 | 1 | Rehearse |
 | 0 | Switch the first club. The others follow on their own dates |
 
