@@ -198,7 +198,7 @@ impl Outside {
                         answer.found = read.map_err(|f| said(f, &to))?.map(Into::into);
                     }
                     None => {
-                        let zone = time_zone.parse().map_err(|_| trouble("Harbor does not know that time zone."))?;
+                        let zone = time_zone.parse().map_err(|_| trouble("Harbor does not know this time zone."))?;
                         let proposed = reader.look(&source, place.engine, zone).await.map_err(|f| said(f, &to))?;
                         let none = "Harbor is let in, but no table there looks like members or memberships. The recipe has to be written by hand.";
                         answer.proposed = Some(proposed.ok_or_else(|| trouble(none))?);
