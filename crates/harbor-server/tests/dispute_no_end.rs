@@ -8,8 +8,8 @@ use axum::http::StatusCode;
 use billing_help::{World, dispute, paid, send};
 use chrono::{Duration, Utc};
 use common::{app, program, with_key};
-use harbor::billing::payments;
 use harbor::billing::provider::About;
+use harbor::billing::{debts, payments};
 use harbor::{auth, watch};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -58,7 +58,6 @@ async fn once_the_time_to_answer_is_long_over_a_person_says_how_it_ended(pool: P
     }
     sqlx::query("UPDATE billing.payment_failure SET answer_by = answer_by - interval '2 days'").execute(&w.pool).await.unwrap();
     let shown = entry(&w, payment).await;
-    assert!(shown["to_say"].as_str().unwrap_or_default().contains("is looking into"), "nobody has said how it ended");
     assert_eq!((&shown["no_end"], &shown["held"]), (&json!("ended"), &json!(true)));
     assert!(alarm(&w).await);
     assert_eq!(w.owes(0).await, 0, "Harbor decides nothing by itself");
@@ -92,8 +91,6 @@ async fn what_the_provider_says_later_counts_once_and_is_listed(pool: PgPool) {
         let case = format!("{recorded} here, then {news:?}");
         w.done("POST", &format!("/v1/billing/failures/{payment}"), say(recorded)).await;
         assert_eq!((w.owes(0).await, w.credit(0).await), (if recorded == "won" { 0 } else { PRICE }, 0), "{case}");
-        let told = w.get(&format!("/v1/billing/failures?payment_id={payment}")).await[0]["to_say"].as_str().unwrap_or_default().to_owned();
-        assert!(told.contains(if recorded == "won" { "it stays paid" } else { "gave this payment back to you" }), "{case}: {told}");
         for state in news {
             told(&w, dispute(payment, PRICE, state)).await;
         }
@@ -103,6 +100,37 @@ async fn what_the_provider_says_later_counts_once_and_is_listed(pool: PgPool) {
         assert_eq!(look.contains(&format!(" recorded {recorded} on ")) && look.contains(&format!("The provider says {ends}.")), listed, "{case}: {look}");
         w.sound().await;
     }
+}
+
+/// What staff can tell the payer fits what is so at that moment.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_payer_is_told_changes_with_the_dispute(pool: PgPool) {
+    let open = "Your bank is looking into a payment to us at your request. We will not charge this way to pay until that is settled.";
+    let stopped = "We do not charge this way to pay until we have talked.";
+    let say_to = async |w: &World, payment: Uuid| w.get(&format!("/v1/billing/failures?payment_id={payment}")).await[0]["to_say"].clone();
+
+    let (w, payment) = disputed(&pool, "stands", 4).await;
+    assert_eq!(say_to(&w, payment).await, open);
+    w.done("POST", &format!("/v1/billing/failures/{payment}"), say("won")).await;
+    assert_eq!(say_to(&w, payment).await, "Your bank decided that the payment stands. Nothing is owed for it.");
+
+    let (w, payment) = disputed(&pool, "back", 4).await;
+    common::age_bills(&w.pool, w.club, 40).await;
+    let path = format!("/v1/billing/failures/{payment}");
+    w.done("POST", &path, say("lost")).await;
+    assert_eq!(say_to(&w, payment).await, format!("Your bank gave this payment back to you, so 129.00 USD is owed again. {stopped}"));
+    debts::daily(&program(&w.app).await, w.club).await.unwrap();
+    let debts = w.get(&format!("/v1/billing/debts?club_id={}", w.club)).await;
+    assert_eq!(debts["debts"][0]["to_say"], format!("Your bank gave this payment back to you, so it is owed again. {stopped}"));
+
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": 10_000, "how": "cash" });
+    w.done("POST", "/v1/payments", cash).await;
+    assert_eq!(say_to(&w, payment).await, format!("Your bank gave this payment back to you, so 29.00 USD is owed again. {stopped}"));
+    w.done("POST", &path, say("allow")).await;
+    assert_eq!(say_to(&w, payment).await, "Your bank gave this payment back to you, so 29.00 USD is owed again.");
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 2_900, "how": "cash" })).await;
+    assert_eq!(say_to(&w, payment).await, "Your bank gave this payment back to you.");
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

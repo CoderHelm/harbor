@@ -397,6 +397,9 @@ pub struct Failure {
     /// How a dispute about it ended, once none is open.
     #[serde(skip)]
     pub ended: Option<String>,
+    /// What of the money that went back is still owed.
+    #[serde(skip)]
+    pub owed_again: i64,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -428,11 +431,13 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
     const ENDED: &str =
         "(SELECT CASE WHEN bool_or(d.state = 'open') THEN NULL WHEN bool_or(d.state = 'lost') THEN 'lost' WHEN bool_or(d.state = 'won') THEN 'won' END
        FROM billing.dispute d WHERE d.payment_id = p.id AND f.cause = 'disputed')";
+    const OWED_AGAIN: &str = "(CASE WHEN f.cause = 'disputed' THEN least((SELECT coalesce(sum(d.amount_minor), 0) FROM billing.dispute d WHERE d.payment_id = p.id AND d.state = 'lost'),
+       (SELECT coalesce(sum(s.open_minor), 0) FROM billing.invoice_standing s WHERE s.account_id = f.account_id)) ELSE 0 END)::bigint";
     const HELD: &str = "((f.lifted_at IS NULL AND f.next IN ('person', 'stop')) OR e.payment_id IS NOT NULL)";
     let sql = format!(
         "SELECT f.payment_id, p.club_id, f.account_id, a.person_id, {PAYER} AS payer, m.label AS method, p.amount_minor, p.currency::text AS currency, f.kind, f.code, f.cause, f.next,
            CASE WHEN {TO_ANSWER} THEN f.answer_by END AS answer_by, {TO_ANSWER} AS to_answer,
-           f.updated_at AS happened_at, {HELD} AS held, CASE WHEN f.kind = 'refused' THEN p.decline_text END AS said, {WAITS_LONG} AS waits_long, p.how, e.about AS no_end, {ENDED} AS ended, e.since AS no_end_since,
+           f.updated_at AS happened_at, {HELD} AS held, CASE WHEN f.kind = 'refused' THEN p.decline_text END AS said, {WAITS_LONG} AS waits_long, p.how, e.about AS no_end, {ENDED} AS ended, {OWED_AGAIN} AS owed_again, e.since AS no_end_since,
            {COLLECTS_UNTIL} AS collects_until, {MISSING_SINCE} AS missing_since
          FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id JOIN billing.account a ON a.id = f.account_id LEFT JOIN billing.payment_method m ON m.id = f.method_id LEFT JOIN {NO_END} e ON e.payment_id = p.id
          WHERE ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($3::uuid IS NULL OR f.account_id = $3)
@@ -454,15 +459,23 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Failur
         } else if f.kind == "news" {
             "We have to look at this payment with our payment provider first.".into()
         } else if f.ended.as_deref() == Some("lost") {
-            "Your bank gave this payment back to you. Please pay it another way, or talk to us.".into()
+            given_back((f.owed_again > 0).then(|| format!("{} {} is owed", harbor_core::money::format(f.owed_again, &f.currency), f.currency)), f.held)
         } else if f.ended.is_some() {
-            "Your bank has looked into this payment, and it stays paid. You do not have to do anything.".into()
+            "Your bank decided that the payment stands. Nothing is owed for it.".into()
         } else {
             Cause::named(&f.cause).unwrap_or(Cause::Unknown).told(f.how == "bank").into()
         };
     }
     let sight = super::desk::Sight::of(&caller);
     Ok(Json(rows.into_iter().map(|f| sight.failure(f)).collect()))
+}
+
+/// What a payer is told once their bank has given a payment back. `owed` says what is owed for it, and `stopped` whether this way to
+/// pay waits for a person.
+pub(super) fn given_back(owed: Option<String>, stopped: bool) -> String {
+    let owed = owed.map(|o| format!(", so {o} again")).unwrap_or_default();
+    let stopped = if stopped { " We do not charge this way to pay until we have talked." } else { "" };
+    format!("Your bank gave this payment back to you{owed}.{stopped}")
 }
 
 /// Tells other programs that nobody knows what became of a payment, once for each payment, whoever notices it and however often

@@ -105,7 +105,7 @@ test("a dispute whose end the provider never told is listed, and a person says t
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(panel.getByText(/^Lost/)).toBeVisible();
-  await expect(panel.getByText(/^Your bank gave this payment back to you\./)).toBeVisible();
+  await expect(panel.getByText(/^Your bank gave this payment back to you, so .+ is owed again\. We do not charge this way to pay until we have talked\.$/)).toBeVisible();
   for (const name of buttons) await expect(panel.getByRole("button", { name })).toHaveCount(0);
   await expect(page.getByText("Saved.")).toHaveCount(0, { timeout: 20_000 });
   await pictures(page, "lost");
@@ -138,6 +138,7 @@ test("a dispute that was answered while somebody decided is refused, and later t
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(its.getByText(/^Won/)).toBeVisible();
+  await expect(its.getByText("Your bank decided that the payment stands. Nothing is owed for it.")).toBeVisible();
   await expect(page.getByText("Saved.")).toHaveCount(0, { timeout: 20_000 });
   await pictures(page, "won");
   await says(page, other, "lost");
