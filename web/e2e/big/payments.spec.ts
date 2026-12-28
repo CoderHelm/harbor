@@ -111,7 +111,7 @@ test("the addresses of before lead to the same views", async ({ page }) => {
   await world(page);
   await page.goto("/payments?state=look");
   await expect(page).toHaveURL(/\/payments\?view=look$/);
-  await expect(page.getByRole("link", { name: "To look at" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "To look at", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
 test("whoever has one club does not read its name in every row", async ({ page }) => {

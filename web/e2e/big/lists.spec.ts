@@ -336,6 +336,19 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   expect(await page.getByRole("status").filter({ hasText: /prices$/ }).textContent()).not.toBe(usual);
 });
 
+test("an empty list has one button for the first of it", async ({ page }) => {
+  await world(page);
+  await page.goto("/discounts");
+  const add = page.getByRole("button", { name: "New discount", exact: true });
+  await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  await expect(add).toHaveCount(1);
+  await page.route((url) => url.pathname === "/v1/content/page", (route) => route.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.reload();
+  await expect(page.locator(".state").getByRole("heading", { name: "No discounts yet" })).toBeVisible();
+  await expect(page.locator(".state").getByRole("button", { name: "New discount" })).toBeVisible();
+  await expect(add).toHaveCount(1);
+});
+
 test("one holiday is set for several clubs at once", async ({ page }) => {
   await world(page);
   const sent: Record<string, unknown>[] = [];

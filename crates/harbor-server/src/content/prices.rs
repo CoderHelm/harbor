@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 
 /// Every club where a product is sold, with the price that counts there today, as [`crate::catalog::Shelf::standing_price`]
 /// finds it. One in another currency than the club's is none.
@@ -41,7 +41,7 @@ macro_rules! charged {
     };
 }
 
-const PRICED: List = List {
+pub(crate) static PRICED: List = List {
     name: "prices",
     from: concat!(
         "(",
@@ -117,14 +117,19 @@ pub struct PricedPage {
     pub place: ListPlace,
 }
 
+/// These rows of the list of what is sold, in this order.
+pub(crate) async fn priced_rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<PricedRow>> {
+    let columns = "r.id, r.kind, r.name, r.place, r.every, r.lowest AS lowest_minor, r.highest AS highest_minor, r.currency, r.currencies, r.prices, r.priced AS clubs, r.missing, r.next_on";
+    asked.read(db, columns, ids).await
+}
+
 /// A page of what is sold, with what it costs.
 #[utoipa::path(get, path = "/v1/prices/page", operation_id = "pagePrices", tag = "Content", params(Ask),
     responses((status = 200, body = PricedPage), (status = 422, body = Problem)))]
 pub async fn page_prices(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<PricedPage>> {
     let asked = PRICED.read(&mut *app.pool.acquire().await?, &question, drafts(&caller)?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let columns = "r.id, r.kind, r.name, r.place, r.every, r.lowest AS lowest_minor, r.highest AS highest_minor, r.currency, r.currencies, r.prices, r.priced AS clubs, r.missing, r.next_on";
-    Ok(Json(PricedPage { rows: asked.read(&app.pool, columns, &ids).await?, place }))
+    Ok(Json(PricedPage { rows: priced_rows(&mut *app.pool.acquire().await?, &asked, &ids).await?, place }))
 }
 
 /// Places spread over the list of prices, for moving through it quickly.
