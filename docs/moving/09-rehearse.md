@@ -5,7 +5,7 @@ needs: A quiet morning before you open, and no billing run in those hours
 also: practice practise dry run test rehearsal drill
 ---
 
-# 8. Rehearse
+# 9. Rehearse
 
 Practise the switch and the way back with everyone who works on the day. A rehearsal sends members nothing and charges nobody.
 
@@ -18,7 +18,7 @@ Practise the switch and the way back with everyone who works on the day. A rehea
 4. Press **Rehearse**, then **Start the rehearsal**.
 5. At the desk, change one phone number. Write down whose.
 6. Press **Go on with it**, then **Go back**. Say "rehearsal" as the reason.
-7. Find the phone number under **Changed in Harbor**. Type it into your current system.
+7. Find the phone number under **Changes to enter**. Type it into your current system.
 8. Look at the next billing run in your current system. It has to be on.
 9. Review the rehearsal together: what took too long, and who was missing.
 
@@ -39,4 +39,4 @@ The step is done when one rehearsal went there and back, and every change made i
 
 ## Next steps
 
-[Switch](09-switch.md)
+[Switch](10-switch.md)

@@ -29,6 +29,15 @@ fn payer(file: &str) -> Option<&'static str> {
     }
 }
 
+/// The company that pays, for the files where one can.
+fn company<'a>(file: &str, r: &'a Row) -> Option<&'a str> {
+    match file {
+        "payment_methods" => r.text("payer_company_id"),
+        "balances" | "membership_payers" => r.text("company_id"),
+        _ => None,
+    }
+}
+
 /// What the refused rows lead to, from the files and from Harbor.
 #[derive(Default)]
 struct Known {
@@ -42,6 +51,8 @@ struct Known {
     pays: HashMap<String, Clubs>,
     /// Where they belong and where they are covered.
     goes: HashMap<String, Clubs>,
+    /// Where a company pays for something.
+    companies: HashMap<String, Clubs>,
 }
 
 fn put(into: &mut HashMap<String, Clubs>, key: &str, club: Option<&str>) {
@@ -94,6 +105,23 @@ impl Known {
             let (clubs, payers) = known.memberships.entry(r.id.clone()).or_default();
             clubs.extend(r.text("club_id").map(String::from));
             payers.extend(r.text("payer_person_id").map(String::from));
+        }
+        for r in rows(checked, "membership_payers") {
+            if let (Some(m), Some(p)) = (r.text("membership_id").filter(|m| memberships.contains(*m)), r.text("person_id")) {
+                known.memberships.entry(m.into()).or_default().1.insert(p.into());
+            }
+        }
+        let companies: HashSet<String> = refused.iter().filter_map(|(file, r)| company(file, r)).map(String::from).collect();
+        for file in ["payment_methods", "balances"] {
+            for r in rows(checked, file) {
+                if let Some(c) = company(file, r).filter(|c| companies.contains(*c)) {
+                    put(&mut known.companies, c, r.text("club_id"));
+                }
+            }
+        }
+        let paid = "SELECT a.club_id AS club FROM billing.account a WHERE a.company_id = r.target_id";
+        for (key, club) in clubs(db, source, "companies", companies.iter().map(String::as_str).collect(), paid).await? {
+            put(&mut known.companies, &key, Some(&club));
         }
         let keys = || memberships.iter().map(String::as_str).collect::<Vec<_>>();
         for (key, club) in clubs(db, source, "memberships", keys(), "SELECT m.club_id AS club FROM memberships.membership m WHERE m.id = r.target_id").await? {
@@ -190,7 +218,7 @@ impl Known {
         match file {
             "clubs" => (!r.id.is_empty()).then(|| Clubs::from([r.id.clone()])),
             // They belong to all clubs.
-            "plans" | "class_types" | "coaches" => None,
+            "plans" | "class_types" | "coaches" | "companies" => None,
             "people" => self.person(&r.id),
             "households" => self.everyone(r.text("primary_person_id").into_iter().chain(self.households.get(&r.id).into_iter().flatten().map(String::as_str))),
             "household_members" => {
@@ -199,11 +227,18 @@ impl Known {
             }
             "relationships" => self.everyone([r.text("from_person_id")?, r.text("to_person_id")?]),
             "membership_people" | "freezes" | "price_changes" => self.membership(r.text("membership_id")?),
+            "membership_payers" => {
+                let mut all = self.membership(r.text("membership_id")?)?;
+                all.extend(r.text("person_id").and_then(|p| self.pays.get(p)).into_iter().flatten().cloned());
+                all.extend(company(file, r).and_then(|c| self.companies.get(c)).into_iter().flatten().cloned());
+                Some(all)
+            }
             "class_bookings" => self.sessions.get(r.text("session_id")?).cloned(),
             _ if r.values.contains_key("club_id") => {
                 let mut all = Clubs::from([r.text("club_id")?.to_string()]);
                 // One bill for two clubs, and a payer of two, are about both.
                 all.extend(payer(file).and_then(|c| r.text(c)).and_then(|p| self.pays.get(p)).into_iter().flatten().cloned());
+                all.extend(company(file, r).and_then(|c| self.companies.get(c)).into_iter().flatten().cloned());
                 let bills = r.text("invoice_id").into_iter().chain((file == "invoices").then_some(r.id.as_str())).filter_map(|i| self.invoices.get(i));
                 let mut memberships: HashSet<&str> = r.text("membership_id").into_iter().chain((file == "memberships").then_some(r.id.as_str())).collect();
                 for (clubs, of) in bills {

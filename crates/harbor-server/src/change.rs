@@ -25,6 +25,7 @@ use crate::error::{Error, OldPlan, Result};
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
 pub const NEEDS_KEY: &[(&str, &str)] = &[
+    ("POST", "/v1/imports/{id}/balances/{balance}"),
     ("PATCH", "/v1/billing/accounts/{id}"),
     ("POST", "/v1/billing/accounts/{id}/credit"),
     ("POST", "/v1/billing/accounts/{id}/gift-card"),
@@ -74,6 +75,8 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/moves/{id}/turns"),
     ("POST", "/v1/moves/{id}/turns/{turn}/back"),
     ("POST", "/v1/moves/{id}/turns/{turn}/confirm"),
+    ("POST", "/v1/moves/{id}/turns/{turn}/go-on"),
+    ("POST", "/v1/moves/{id}/turns/{turn}/off"),
     ("POST", "/v1/old-payments/{id}/take-on"),
     ("POST", "/v1/old-payments/{id}/what-for"),
     ("POST", "/v1/switch-exceptions/{id}/settle"),
@@ -362,6 +365,14 @@ pub async fn audit(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+/// Says in the activity list that somebody downloaded a file about people of this club. It is written before they get it.
+pub async fn fetched(app: &App, caller: &Caller, what: &str, club: Uuid, mut about: Value) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut *db).await?;
+    about["name"] = name.ok_or_else(|| Error::not_found("club"))?.into();
+    audit(&mut db, &caller.actor(), what, ("club", club), None, None, Some(about)).await
 }
 
 /// Somebody looked at something that is not for everybody, or was refused. The same again within the hour adds no line.

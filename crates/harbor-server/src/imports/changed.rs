@@ -250,7 +250,7 @@ impl Listed {
             .collect();
         let all: Vec<Stands> = sqlx::query_as(
             "SELECT r.number, m.id, m.club_id, c.name AS club, platform.today(m.club_id) AS today, a.person_id AS payer_id, p.id AS plan_id, p.name AS plan, p.billing_cadence AS cadence,
-               platform.may_charge(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.may_charge(r.club_id, r.payer) AS charged,
+               platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer) AS charged,
                (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS payer,
                (SELECT string_agg(h.first_name || ' ' || h.last_name, ', ' ORDER BY h.id) FROM memberships.membership_person o JOIN people.person h ON h.id = o.person_id
                  WHERE o.membership_id = m.id AND (o.ends_on IS NULL OR o.ends_on >= platform.today(m.club_id))) AS people,

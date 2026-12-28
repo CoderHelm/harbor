@@ -88,7 +88,7 @@ const SHOTS = {
   run: { at: "/billing", show: (p) => downTo(main(p).getByRole("table", { name: "Needs attention" }).or(main(p).getByRole("list", { name: "Needs attention" })).first(), 860), wide: 860, tall: 1400, phone: 700 },
   day: { at: `/schedule?view=day&day=${monday}&class=${smallest.id}`, folded: true, wide: 1344, high: 860 },
   "day-list": { at: `/schedule?view=day&day=${monday}`, phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
+  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1700, phone: 610 },
 };
 
 const webp = await encoder(browser, 0.86);

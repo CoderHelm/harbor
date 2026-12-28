@@ -168,6 +168,7 @@ pub(super) struct Brief {
     ends: Option<NaiveDate>,
     pub ended: bool,
     pub billed: Option<NaiveDate>,
+    /// The price, or one from `price_changes` when the usual one is nothing.
     amount: i64,
     currency: String,
     /// Everybody it covers.
@@ -266,6 +267,12 @@ impl Listed {
                 Some((r.id.clone(), brief))
             })
             .collect();
+        for r in file("price_changes") {
+            let later = r.values.get("amount").and_then(Value::as_i64).unwrap_or(0);
+            if let Some(m) = r.text("membership_id").and_then(|m| rows.get_mut(m)).filter(|m| m.amount == 0) {
+                m.amount = later;
+            }
+        }
         let mut covered = HashMap::new();
         for r in file("membership_people") {
             let (membership, person) = (text(r, "membership_id"), text(r, "person_id"));
@@ -373,7 +380,7 @@ impl Listed {
 
     /// Leaves out what is said a second time, and lets what points at it find the one it stands for.
     pub fn leave_out(&self, checked: &Checked, reach: &mut Reach, links: &mut Links) {
-        for f in checked.files.iter().filter(|f| ["memberships", "membership_people", "freezes", "price_changes"].contains(&f.spec.name)) {
+        for f in checked.files.iter().filter(|f| ["memberships", "membership_people", "membership_payers", "freezes", "price_changes"].contains(&f.spec.name)) {
             for r in &f.rows {
                 let of = if f.spec.name == "memberships" { Some(r.id.as_str()) } else { r.text("membership_id") };
                 if let Some(other) = of.and_then(|m| self.stands_for(m)) {
@@ -468,7 +475,7 @@ impl Listed {
                  (SELECT max(period_to) FROM billing.old_invoice WHERE membership_id = m.id), (SELECT max(period_to) FROM billing.old_payment WHERE membership_id = m.id),
                  (SELECT max(nullif(i.values ->> 'billed_through', '')::date) FROM platform.incoming_change i WHERE i.source = $2 AND i.file = 'memberships' AND i.source_key = r.number AND i.fingerprint <> $3)) AS known
                FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid) JOIN memberships.membership m ON m.id = r.id JOIN billing.account a ON a.id = m.account_id
-               WHERE platform.may_charge(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.may_charge(r.club_id, r.payer)) x
+               WHERE platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer)) x
              WHERE known IS NOT NULL",
         )
         .bind(&told)
@@ -499,7 +506,7 @@ impl Listed {
                -- A plan that was changed in Harbor stays as it is there. Any other one becomes what the files say.
                coalesce((SELECT i.target_version IS DISTINCT FROM p.version FROM platform.import_record i WHERE i.source = $3 AND i.file = 'plans' AND i.target_id = p.id LIMIT 1), true) AS plan_kept
              FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid, plan_id uuid, people uuid[]) LEFT JOIN catalog.plan p ON p.id = r.plan_id
-             WHERE r.id IS NULL AND r.club_id IS NOT NULL AND platform.may_charge(r.club_id, r.payer)
+             WHERE r.id IS NULL AND r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer)
                AND (EXISTS (SELECT 1 FROM platform.run_by b WHERE b.club_id = r.club_id AND b.area = 'payments') OR billing.charged_here(r.club_id, $2))",
         )
         .bind(&told)
@@ -515,7 +522,7 @@ impl Listed {
             let (says, raised) = self.billed(number);
             // A run looks one month back and no further.
             let first = today.with_day(1).unwrap_or(*today) - Months::new(1);
-            if says.is_none() && b.starts < *today && b.ends.is_none_or(|e| e >= first) {
+            if says.is_none() && b.amount > 0 && b.starts < *today && b.ends.is_none_or(|e| e >= first) {
                 let message = format!(
                     "The membership of {} began on {}, and the row has no last billed day. Harbor would bill days that may be paid. Write the last day that was billed, or the day before it began when none was.",
                     self.name("people", &b.payer),
@@ -614,7 +621,7 @@ impl Listed {
             currency: b.currency.clone(),
             cadence: cadence.into(),
             starts_on: b.starts,
-            billed_through: b.billed,
+            billed_through: b.billed.filter(|d| *d >= b.starts),
             other_starts_on: None,
             membership_id: None,
             payer: self.name("people", &b.payer),

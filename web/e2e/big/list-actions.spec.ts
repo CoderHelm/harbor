@@ -104,6 +104,28 @@ test("a file about people waits for a fresh sign in, and then comes by itself", 
   await expect(box).toHaveCount(0);
 });
 
+for (const [what, at, button, path, name] of [
+  ["the payroll", "/coaches/pay", "Download for payroll", "/v1/payroll.csv", /^payroll-\d{4}-\d\d-\d\d-to-\d{4}-\d\d-\d\d\.csv$/],
+  ["the cards on file", "/moving-payments/cards", "Download as a spreadsheet", "/proving/methods.csv", /^stored-methods\.csv$/],
+  ["the list of cards to move", "/moving-payments/new-cards", "Download the list to send", "/moving/to-send.csv", /^cards-to-move\.csv$/],
+] as const) test(`${what} comes as a file after a fresh sign in`, async ({ page }) => {
+  await world(page, { role: "administrator", at: "club-0-3" });
+  await page.route((url) => url.pathname.endsWith("/proving"), (r) => r.fulfill(said({ last: null, findings: [{ finding: "several", count: 2 }] })));
+  await page.route((url) => url.pathname.endsWith("/proving/methods"), (r) => r.fulfill(said([])));
+  let proved = false;
+  await page.route((url) => url.pathname.endsWith(path), (r) => r.fulfill(proved ? { contentType: "text/csv", body: "id\n" } : said({ type: "prove_again", detail: "Sign in again to do this." }, 403)));
+  await page.route((url) => url.pathname.endsWith("/method-links"), (r) => r.fulfill(said([])));
+  await page.goto(at);
+  await page.getByRole("button", { name: button }).click();
+  const box = page.getByRole("dialog");
+  await expect(box).toBeVisible();
+  const file = page.waitForEvent("download");
+  proved = true;
+  await page.evaluate(() => { const c = new BroadcastChannel("harbor-sign-in"); c.postMessage("again"); c.close(); });
+  expect((await file).suggestedFilename()).toMatch(name);
+  await expect(box).toHaveCount(0);
+});
+
 test("the button for running work goes when nothing goes on and every file was taken", async ({ page }) => {
   await world(page);
   let work: unknown[] = [{ id: "j1", kind: "export", name: "Members", state: "running", done: 0, total: 5, problem: null, clubs_left_out: 0, created_at: "2026-12-23T22:50:00Z", finished_at: null, file: null, fetched: false }];

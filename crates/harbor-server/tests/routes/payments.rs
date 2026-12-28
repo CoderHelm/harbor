@@ -10,7 +10,7 @@ pub fn routes() -> Vec<Route> {
         ("readProving", May("billing.read", Named), none()),
         ("changeProving", Bills(Named), json!({ "action": "start" })),
         ("listProvedMethods", May("billing.read", Named), none()),
-        ("downloadProvedMethods", May("billing.read", Named), none()),
+        ("downloadProvedMethods", person(May("billing.read", Named)), none()),
         ("fixStoredMethods", person(Bills(Named)), json!({ "fixes": [] })),
         ("testProviderAccount", May("settings.manage", Its), none()),
         ("readProviderTest", May("settings.manage", Its), none()),
@@ -32,7 +32,7 @@ pub fn routes() -> Vec<Route> {
         ("readMethodLink", Nothing, json!({ "secret": "x" })),
         ("openMethodLink", Nothing, json!({ "secret": "x" })),
         ("backFromMethodLink", Nothing, json!({ "secret": "x" })),
-        ("downloadCardsToMove", Bills(Named), none()),
+        ("downloadCardsToMove", person(Bills(Named)), none()),
         // Reading it is open to a key, and saving what it says is not.
         ("readStoredFile", Bills(Named), none()),
         ("compareLastRun", May("billing.read", Named), none()),

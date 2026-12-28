@@ -4,6 +4,7 @@
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, Utc};
 use harbor_core::check::Folder;
 use harbor_core::format::{self, FILES};
+use harbor_core::shares::billed::NEVER;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -121,6 +122,8 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     if staff {
         demo_staff::load(&app.pool).await?;
     }
+    // Before the stories of the members, because a plan without a published price cannot be sold or changed to.
+    Box::pin(content::demo::prices(app)).await?;
     if !mistakes {
         Box::pin(demo_memberships::more(app, staff)).await?;
     }
@@ -267,6 +270,8 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
 
     let mut made = 0;
     let mut homes = 0;
+    // Memberships that two people pay for, with who pays first, the other, and the club.
+    let mut shared: Vec<(String, String, String, String)> = Vec::new();
     while made < people {
         homes += 1;
         let home = [0, 0, 0, 1, 1, 2, 2, 3][d.roll(8)];
@@ -332,7 +337,7 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
             }
         }
 
-        let paid_to = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today) + Months::new(1) - Days::new(1);
+        let paid_to = paid_to(today);
         let holds = |f: &mut Files, d: &mut Dice, plan: usize, covered: &[&Person]| {
             let (plan_id, price, _) = &plans[plan];
             // Some joined when the price was lower and still pay it.
@@ -360,7 +365,8 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
             let billed = match (state, plan) {
                 ("active" | "frozen", 4) => year_to().to_string(),
                 ("active" | "frozen", _) => paid_to.to_string(),
-                _ => String::new(),
+                ("pending", _) => NEVER.into(),
+                _ => ends_text.clone(),
             };
             let m = f.add("memberships", "M", &[plan_id, club, &payer.id, state, &starts.to_string(), &ends_text, &stay, &billed, &amount, "USD"]);
             for (n, p) in covered.iter().enumerate() {
@@ -371,7 +377,7 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
                 let to = if d.chance(75) { (today + Days::new(5 + d.roll(70) as u64)).to_string() } else { String::new() };
                 f.add("freezes", "F", &[&m, &from.to_string(), &to, d.pick(&["Travel", "Injury", "Moving house", ""])]);
             }
-            state != "ended" && state != "pending"
+            (state != "ended" && state != "pending").then_some(m)
         };
         let live = if children > 0 {
             let everyone: Vec<&Person> = grown.iter().chain(&young).collect();
@@ -379,12 +385,15 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
             if d.chance(25) {
                 holds(&mut f, &mut d, 5, &[&young[0]]);
             }
-            family
+            if let (Some(m), Some(other), 0) = (&family, grown.get(1), homes % 4) {
+                shared.push((m.clone(), payer.id.clone(), other.id.clone(), club.clone()));
+            }
+            family.is_some()
         } else {
             let mut any = false;
             for p in &grown {
                 let plan = [0, 0, 1, 1, 1, 1, 3, 4][d.roll(8)];
-                any |= holds(&mut f, &mut d, plan, &[p]);
+                any |= holds(&mut f, &mut d, plan, &[p]).is_some();
             }
             any
         };
@@ -401,6 +410,7 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
                 "T",
                 &[
                     &payer.id,
+                    "",
                     club,
                     "demo",
                     &format!("tok_demo_{homes}"),
@@ -414,12 +424,19 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
         }
         if live && d.chance(7) {
             let owed = if d.chance(70) { "129.00" } else { "-45.50" };
-            f.add("balances", "B", &[&payer.id, club, owed, "USD", &today.to_string()]);
+            f.add("balances", "B", &[&payer.id, "", club, owed, "USD", &today.to_string()]);
         }
         if d.chance(18) {
             let day = today - Days::new(d.roll(300) as u64);
             f.add("notes", "N", &[&payer.id, d.pick(NOTES), "Front desk", &format!("{}T{:02}:{:02}:00Z", day.max(joined), 13 + d.roll(9), d.roll(60))]);
         }
+    }
+    for (n, (membership, first, other, club)) in shared.iter().enumerate() {
+        let part = if n % 2 == 0 { ["amount", "100.00", "USD", ""] } else { ["percent", "", "", "50"] };
+        f.add("membership_payers", "MB", &[membership, other, "", part[0], part[1], part[2], part[3], "", "", "Paid by both parents"]);
+        f.add("membership_payers", "MB", &[membership, first, "", "rest", "", "", "", "", "", ""]);
+        let (token, payer) = (format!("tok_demo_other_{n}"), format!("payer_demo_other_{n}"));
+        f.add("payment_methods", "T", &[other, "", club, "demo", &token, &payer, "card", &format!("Visa ending {:04}", 1_200 + n), "", "true"]);
     }
     if mistakes {
         let (a, club) = ("P-00001", clubs[0].as_str());
@@ -430,9 +447,14 @@ fn written(people: usize, mistakes: bool, today_at: impl Fn(&str) -> NaiveDate) 
         f.add("contacts", "K", &[a, "email", "second.primary@example.com", "", "", "", "", "", "", "", "true"]);
         f.add("memberships", "M", &["L-00099", club, a, "active", "2024-01-01", "", "", "", "129.00", "USD"]);
         f.add("memberships", "M", &["L-00001", club, a, "active", "2024-01-01", "", "", "", "$129", "USD"]);
-        f.add("payment_methods", "T", &[a, club, "demo", "4111 1111 1111 1111", "", "card", "", "", ""]);
+        f.add("payment_methods", "T", &[a, "", club, "demo", "4111 1111 1111 1111", "", "card", "", "", ""]);
     }
     f.folder()
+}
+
+/// The last day of the month, up to which everybody is billed.
+fn paid_to(today: NaiveDate) -> NaiveDate {
+    NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today) + Months::new(1) - Days::new(1)
 }
 
 /// What a small invented club, Saltmarsh, would get out of its old system: a wide list of
@@ -445,7 +467,8 @@ pub fn old_system(today: NaiveDate) -> Folder {
         w
     };
     let mut people = sheet(&["Member No", "First", "Surname", "DOB", "E-mail", "Mobile", "Street", "Town", "Zip", "Joined", "Site", "Key Fob", "T-Shirt Size"]);
-    let mut agreements = sheet(&["Agreement No", "Member No", "Package", "Start", "End", "Agreement Status", "Monthly Rate", "Site", "Sold By"]);
+    let mut agreements =
+        sheet(&["Agreement No", "Member No", "Package", "Start", "End", "Agreement Status", "Monthly Rate", "Paid Through", "Site", "Sold By"]);
     let day = |d: NaiveDate| d.format("%m/%d/%Y").to_string();
     const SITE: &str = "Saltmarsh Swim and Racquet";
     for n in 0..160 {
@@ -470,10 +493,11 @@ pub fn old_system(today: NaiveDate) -> Folder {
             1 => ("On Hold", String::new()),
             _ => ("Active", String::new()),
         };
+        let paid = if end.is_empty() { day(paid_to(today)) } else { end.clone() };
         // One agreement is for a member the list does not have.
         let member = if n == 120 { "99999" } else { &number };
         agreements
-            .write_record([&format!("A{}", 5_000 + n), member, package, &day(joined), &end, status, rate, SITE, "Front desk"])
+            .write_record([&format!("A{}", 5_000 + n), member, package, &day(joined), &end, status, rate, &paid, SITE, "Front desk"])
             .expect("as many values as headings");
     }
     [("Member list.csv", people), ("Agreements.csv", agreements)].map(|(name, w)| (name.to_string(), w.into_inner().expect("writing to memory"))).into()
@@ -483,15 +507,24 @@ pub fn old_system(today: NaiveDate) -> Folder {
 mod tests {
     use super::*;
     use harbor_core::check::{Known, Severity, check};
+    use harbor_core::shares::billed;
+
+    fn known(day: NaiveDate) -> Known {
+        let mut known = Known::new();
+        billed::made_on(&mut known, day);
+        known
+    }
 
     #[test]
     fn the_demo_is_clean_and_repeatable() {
         let day = NaiveDate::from_ymd_opt(2030, 3, 31).unwrap();
         let folder = tidewater(400, false, day);
         assert_eq!(folder, tidewater(400, false, day));
-        let checked = check(&folder, &Known::new()).unwrap();
+        let checked = check(&folder, &known(day)).unwrap();
         assert_eq!(checked.problems, []);
         assert_eq!(checked.files.len(), FILES.len());
+        let shared = harbor_core::shares::first_bills(&checked.files).values().filter(|b| b.len() == 2).count();
+        assert!(shared > 3, "some families share a bill");
     }
 
     #[test]
@@ -521,7 +554,7 @@ mod tests {
         assert!(review.needs.iter().all(|n| !n.must), "{:?}", review.needs);
         let made = bring::convert(&tables, &recipe, day);
         assert_eq!(made.left, []);
-        let checked = check(&made.folder, &Known::new()).unwrap();
+        let checked = check(&made.folder, &known(day)).unwrap();
         // Everybody in the old system is loaded or named as a problem, and so is every agreement.
         let refused = |name: &str| {
             let file = checked.files.iter().find(|f| f.spec.name == name).unwrap();
@@ -551,7 +584,8 @@ mod tests {
 
     #[test]
     fn its_mistakes_are_all_found() {
-        let checked = check(&tidewater(50, true, NaiveDate::from_ymd_opt(2030, 3, 31).unwrap()), &Known::new()).unwrap();
+        let day = NaiveDate::from_ymd_opt(2030, 3, 31).unwrap();
+        let checked = check(&tidewater(50, true, day), &known(day)).unwrap();
         assert_eq!(checked.refused(), 7);
         assert_eq!(checked.problems.len(), 8);
     }
