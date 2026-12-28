@@ -25,7 +25,7 @@ export function install({ asset, code }) {
 <form id="questions" data-releases="${ADDRESS}" novalidate>
 ${question("Region", "Where the database and the files are. Choose one near your clubs. It cannot be changed later.", `<div class="field"><label for="region">AWS region</label><select id="region" name="region">${REGIONS.map(([id, name]) => option(id, `${name} (${id})`, id === "us-east-1")).join("")}</select></div>
 <p class="note" id="firewall" hidden>Outside us-east-1, Harbor is installed without the firewall, and it cannot make a certificate for your domain by itself.</p>`)}
-${question("Address", "What your staff type to open Harbor.", `<div class="answers">
+${question("Address", "What your staff type to open Harbor. You can change it later.", `<div class="answers">
 ${answer("address", "aws", "An address from AWS", "Free and ready at once. It looks like d1234abcd.cloudfront.net.", true)}
 ${answer("address", "zone", "A domain in Route 53", "Its zone is in the same AWS account. Harbor makes the certificate and the records.")}
 ${answer("address", "certificate", "A domain somewhere else", "You make the certificate first, and add one record at the end.")}
@@ -37,11 +37,11 @@ ${question("Size", "The least the database runs at. It grows by itself when it i
 ${answer("size", "0.5", "One club, or a few", "The database is always awake.", true)}
 ${answer("size", "1", "Many clubs", "Twice the room before it has to grow.")}
 </div>`)}
-${question("Standby copy", "A second copy of the database in another data center, ready to take over. Backups are there either way.", `<div class="answers two">
+${question("Standby copy", "A second copy of the database in another data center, ready to take over. Backups are there either way. You can change this later.", `<div class="answers two">
 ${answer("standby", "off", "No standby", "If the database fails, AWS makes a new one from the same data. Harbor is away until it is there.", true)}
 ${answer("standby", "on", "Keep a standby", "It costs as much as the database again.")}
 </div>`)}
-${question("Updates", "An update that makes requests fail is taken back by itself.", `<div class="answers two">
+${question("Updates", "An update that makes requests fail is taken back by itself. You can change this later.", `<div class="answers two">
 ${answer("updates", "off", "When I press Update", "Harbor shows a new release under Settings, Updates.", true)}
 ${answer("updates", "on", "By itself", "Once a week or every day, in the hour you choose.")}
 </div>
@@ -49,7 +49,7 @@ ${answer("updates", "on", "By itself", "Once a week or every day, in the hour yo
 <div class="field"><label for="day">Day</label><select id="day" name="day">${Object.entries(DAYS).map(([id, name]) => option(id, name, id === "sun")).join("")}</select></div>
 <div class="field"><label for="hour">Hour</label><select id="hour" name="hour">${Array.from({ length: 24 }, (_, h) => option(h, `${String(h).padStart(2, "0")}:00`, h === 3)).join("")}</select></div>
 <div class="field"><label for="timezone">Time zone</label><input id="timezone" name="timezone" type="text" value="UTC" readonly></div></div>`)}
-${question("Name", "", field("stage", "Install name", "Everything Harbor makes in the account starts with harbor and this name. Change it only if you install Harbor twice.", { value: "prod", max: 15 }))}
+${question("Name", "", field("stage", "Install name", "Everything Harbor makes in the account starts with harbor and this name. Write another only if you install Harbor twice. It cannot be changed later.", { value: "prod", max: 15 }))}
 </form>
 <aside aria-label="Your install">
 <h2>Cost per month</h2>

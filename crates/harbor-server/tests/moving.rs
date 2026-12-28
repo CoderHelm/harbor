@@ -229,6 +229,97 @@ async fn a_load_held_up_by_another_is_handed_back_and_never_called_done(pool: Pg
     assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&pool).await.unwrap(), "done");
 }
 
+/// Somebody holds this load before it can save its first rows, or before it can say that it is done.
+async fn held_up(pool: &PgPool, when: &str) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let sql = format!(
+        "CREATE FUNCTION public.held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1, 1); RETURN NEW; END $$;
+         CREATE TRIGGER held BEFORE UPDATE ON platform.import_batch FOR EACH ROW WHEN ({when}) EXECUTE FUNCTION public.held()"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1, 1)").execute(&mut *gate).await.unwrap();
+    gate
+}
+
+/// Waits until the load is held up, and gives the connection that holds the lock of its source.
+async fn who_holds(pool: &PgPool, source: &str) -> i32 {
+    let waits = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    for _ in 0..1_000 {
+        if number(pool, waits).await > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let holds = "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND (classid::bigint << 32 | objid::bigint) = $1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    sqlx::query_scalar(holds).bind(harbor::db::lock_key(&format!("import {source}"))).fetch_one(pool).await.unwrap()
+}
+
+/// An import that is checked and about to be loaded.
+async fn about_to_load(app: &harbor::app::App) -> (uuid::Uuid, String) {
+    let done = run_folder(app, &demo::tidewater(5, false, day()), "one", false, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    sqlx::query_as("UPDATE platform.import_batch SET state = 'loading', rows_done = 0, counts = '[]', finished_at = NULL WHERE id = $1 RETURNING id, source")
+        .bind(done.id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+const HOW: &str = "SELECT concat_ws(' ', state, failure) FROM platform.import_batch";
+
+/// The database closes quiet connections of a team, here after a second.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_that_takes_long_keeps_its_lock(pool: PgPool) {
+    let app = app(pool.clone());
+    let (id, source) = about_to_load(&app).await;
+    let gate = held_up(&pool, "NEW.rows_done > OLD.rows_done").await;
+    let quiet = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
+    let quiet = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(quiet).await.unwrap();
+    let theirs = crate::common::program(&harbor::app::App { pool: quiet.clone(), ..app }).await;
+    let others = async {
+        let first = who_holds(&pool, &source).await;
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        assert_eq!(who_holds(&pool, &source).await, first, "the lock was lost");
+        gate.commit().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(harbor::imports::load(&theirs, id, None), others);
+    assert!(done.unwrap());
+    assert_eq!(sqlx::query_scalar::<_, String>(HOW).fetch_one(&pool).await.unwrap(), "done");
+    quiet.close().await;
+}
+
+async fn a_load_that_loses_its_lock(pool: PgPool, when: &str, to_its_end: bool) {
+    let app = app(pool.clone());
+    let (id, source) = about_to_load(&app).await;
+    let gate = held_up(&pool, when).await;
+    let program = crate::common::program(&app).await;
+    let others = async {
+        let holder = who_holds(&pool, &source).await;
+        sqlx::query("SELECT pg_terminate_backend($1)").bind(holder).execute(&pool).await.unwrap();
+        gate.commit().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(harbor::imports::load(&program, id, None), others);
+    assert_eq!(done.unwrap(), to_its_end);
+    let how = async || sqlx::query_scalar::<_, String>(HOW).fetch_one(&pool).await.unwrap();
+    assert_eq!(how().await, if to_its_end { "done" } else { "loading" });
+    let saved = number(&pool, "SELECT rows_done::bigint FROM platform.import_batch").await;
+    assert!(saved > 0);
+    // Whoever takes it up again carries on from there.
+    assert!(harbor::imports::load(&program, id, None).await.unwrap());
+    assert_eq!(how().await, "done");
+    assert!(reconcile_folder(&app, &demo::tidewater(5, false, day())).await.unwrap().agrees);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_that_loses_its_lock_stops_and_is_taken_up_again(pool: PgPool) {
+    a_load_that_loses_its_lock(pool, "NEW.rows_done > OLD.rows_done", false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lock_that_is_lost_at_the_very_end_fails_no_load(pool: PgPool) {
+    a_load_that_loses_its_lock(pool, "NEW.state = 'done'", true).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_primary_takes_over_and_events_go_out_once(pool: PgPool) {
     let app = app(pool.clone());

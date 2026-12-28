@@ -33,7 +33,7 @@ const unmatched = {
 };
 
 /** What the bank got, held against what Harbor recorded. */
-export const Matching = () => <OneClub title="Payouts" every={unmatched} actions={<SharedLink />}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export const Matching = () => <OneClub title="Payouts" every={{ ...unmatched, actions: <SharedLink /> }}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const [line, setLine] = useState<Line>(), [wire, setWire] = useState<Deposit>(), [adding, setAdding] = useState(false), writes = useCan(club.id)("billing.write");

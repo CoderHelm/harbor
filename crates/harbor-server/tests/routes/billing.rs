@@ -90,6 +90,8 @@ pub fn routes() -> Vec<Route> {
         ("readBillingSettings", May("billing.read", Named), none()),
         ("readBillingByItself", May("billing.read", Named), none()),
         ("decideBillingByItself", person(BillsAndSets(Named)), json!({ "bills": true })),
+        ("lookAtBillingDays", person(BillsAndSets(Named)), json!({ "clubs": [NOBODY], "bills": false })),
+        ("decideBillingDays", person(BillsAndSets(Named)), json!({ "clubs": [NOBODY], "bills": false })),
         ("pauseBillingByItself", Bills(Named), json!({ "action": "pause" })),
         ("changeBillingSettings", person(May("settings.manage", Named)), none()),
         ("listRunsToGoOn", Bills(Named), none()),
