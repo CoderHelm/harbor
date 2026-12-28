@@ -163,9 +163,9 @@ const inAnEmergency = ["/settings/sign-in", "/settings/staff", "/settings/roles"
 export const opens = (session: Session | undefined, p: Place) => may(session, p.needs) && may(session, p.and) && (!p.only || p.only(session));
 /** The areas and pages somebody may use. */
 export const areasFor = (session?: Session) => order.map((name) => ({ name, pages: places.filter((p) => p.area === name && !p.linked && opens(session, p) && may(session, p.menu) && (!p.when || p.when(session)) && (!session?.emergency || inAnEmergency.includes(p.to))) })).filter((a) => a.pages.length > 0);
-/** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. */
-export function firstOf(session?: Session) {
-  const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to);
+/** The page Harbor opens with: how the clubs stand for whoever runs them, and for everybody else the first page of their work. `but` is a page to leave out. */
+export function firstOf(session?: Session, but?: string) {
+  const all = areasFor(session).flatMap((a) => a.pages).map((p) => p.to).filter((to) => to !== but);
   const work = ["/", "/my-day", "/desk", ...(may(session, ["schedule.write"]) ? ["/schedule"] : []), "/members"];
   return work.find((to) => all.includes(to)) ?? all[0];
 }
