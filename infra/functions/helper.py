@@ -211,8 +211,6 @@ def enough():
 MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
 
 
-
-
 def stack(event):
     """What AWS says about this stack, or nothing where it does not say."""
     try:

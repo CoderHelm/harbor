@@ -59,7 +59,7 @@ The update role cannot give itself more permission. If a release needs more, Har
 1. In AWS, sign in as an administrator. Under [IAM, Roles](https://console.aws.amazon.com/iam/home#/roles), use a role that CloudFormation may use and that has administrator rights. To make one, choose **Create role**, **AWS service**, **CloudFormation**, and the policy **AdministratorAccess**.
 2. Download `harbor.json` of the new version from the [releases](https://github.com/CoderHelm/harbor/releases).
 3. Open the stack `harbor-<name>` in [CloudFormation](https://console.aws.amazon.com/cloudformation/home) and choose **Update**, **Replace existing template**, **Upload a template file**.
-4. Leave the parameters as they are. Under **Permissions**, choose the role from step 1. With Harbor's own update role, the update can stop halfway.
+4. Leave the parameters as they are. Under **Permissions**, choose the role from step 1. With Harbor's own update role, AWS refuses the update and cannot always put everything back.
 5. Tick the box about IAM, and press **Submit**.
 
 The stack keeps the role you chose until Harbor updates itself again. Delete the role only after that: CloudFormation could not change or delete the stack without it.
@@ -81,6 +81,6 @@ Harbor keeps running the release it had, and **Updates** says what happened. Ala
 AWS could not put one part back. Harbor goes on running, but the stack takes no update until this is done:
 
 1. Open the stack in [CloudFormation](https://console.aws.amazon.com/cloudformation/home), then **Events**, and find the lines with **UPDATE_FAILED** that came after **UPDATE_ROLLBACK_IN_PROGRESS**. They name the part.
-2. If the part is **DeployRole**, choose **Stack actions**, **Continue update rollback**. Open the advanced settings, and under **Resources to skip** choose **DeployRole** and nothing else. Its rights were not changed, so nothing is lost.
+2. If the part is **DeployRole** or **Boundary**, choose **Stack actions**, **Continue update rollback**. Open the advanced settings, and under **Resources to skip** choose the one that the events name and nothing else. AWS refused to change it, so it still says what it said before and nothing is lost.
 3. For any other part, [open an issue](https://github.com/CoderHelm/harbor/issues) before you skip it.
 4. Wait until the stack says **UPDATE_ROLLBACK_COMPLETE**. Then start the change again with a role of your own, as [above](#releases-that-need-more-permission).
