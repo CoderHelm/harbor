@@ -128,6 +128,19 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("scope=region:{region}"),
             ],
         ),
+        (
+            "invoices",
+            vec![
+                String::new(),
+                "where=status:any:paid".into(),
+                "where=status:any:written_off".into(),
+                "where=status:any:open,overdue".into(),
+                "where=status:any:overdue&sort=due_on".into(),
+                "search=moss".into(),
+                format!("scope=club:{club}"),
+                format!("scope=club:{club}&where=status:any:paid"),
+            ],
+        ),
         ("plans", vec![String::new(), "sort=-members".into(), "sort=-billed".into(), "search=swim".into(), format!("scope=club:{club}")]),
         (
             "billing/clubs",

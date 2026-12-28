@@ -8,11 +8,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::{Caller, overlap};
+use crate::billing::invoice_find::{self, INVOICES};
 use crate::content::find::{self, HOURS, RECORDS};
 use crate::content::prices::{self, PRICED};
 use crate::entry_find::{self, ENTRIES};
 use crate::error::{Error, Result};
-use crate::lists::{Asked, List};
+use crate::lists::{Ask, Asked, List};
 use crate::people_find::{self, PEOPLE, UNPAID, WITHOUT_MONEY};
 use crate::schedule::instructor_find::{self, INSTRUCTORS};
 use crate::staff_find::{self, STAFF};
@@ -53,6 +54,8 @@ pub struct Kind {
     pub list: &'static List,
     /// The list for whoever may not do all that `also` asks for at these clubs. It does not know those conditions.
     pub without: Option<&'static List>,
+    /// The same rows from a list that finds them sooner, for some questions.
+    pub sooner: Option<fn(&Ask) -> &'static List>,
     pub title: &'static str,
     /// Whether its rows are about people. Such a file is asked for and fetched only by somebody who proved who they are a moment ago.
     pub personal: bool,
@@ -80,6 +83,14 @@ const WHY: Holds = Holds::Says(&[
     ("closed", "Account closed"),
     ("no_method", "No payment method"),
     ("invoice", "Pays by invoice"),
+]);
+const INVOICE: Holds = Holds::Says(&[
+    ("open", "Not due yet"),
+    ("overdue", "Overdue"),
+    ("paid", "Paid"),
+    ("written_off", "Written off"),
+    ("credited", "Taken back"),
+    ("credit_note", "Credit note"),
 ]);
 const NEEDS: Holds = Holds::Says(&[("guardian", "Guardian"), ("way_to_pay", "Payment method"), ("nobody_covered", "People"), ("no_end", "End of freeze")]);
 const NAME: Column = words("name", "Name");
@@ -134,6 +145,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &PEOPLE,
         without: Some(&WITHOUT_MONEY),
+        sooner: None,
         title: "Members",
         personal: true,
         right: "people.read",
@@ -158,6 +170,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &UNPAID,
         without: None,
+        sooner: None,
         title: "Unpaid",
         personal: true,
         right: "billing.read",
@@ -181,8 +194,32 @@ pub static KINDS: &[Kind] = &[
         rows: |db, _, asked, ids| Box::pin(async move { values(people_find::debt_rows(db, asked, ids).await?) }),
     },
     Kind {
+        list: &INVOICES,
+        without: None,
+        sooner: Some(invoice_find::list),
+        title: "Invoices",
+        personal: true,
+        right: "billing.read",
+        also: &[],
+        columns: &[
+            column("name", "Number", "number", Holds::Words),
+            column("payer", "Billed to", "payer", Holds::Words),
+            CLUB,
+            column("status", "Status", "status", INVOICE),
+            column("status", "Days late", "late_days", Holds::Number),
+            column("status", "Paid", "paid_minor", Holds::Money),
+            column("open", "Not paid", "open_minor", Holds::Money),
+            column("total", "Total", "total_minor", Holds::Money),
+            column("total", "Currency", "currency", Holds::Words),
+            words("due_on", "Due"),
+            words("issued_on", "Date"),
+        ],
+        rows: |db, _, asked, ids| Box::pin(async move { values(invoice_find::rows(db, asked, ids).await?) }),
+    },
+    Kind {
         list: &RECORDS,
         without: None,
+        sooner: None,
         title: "Records",
         personal: false,
         right: "content.read",
@@ -221,6 +258,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &PRICED,
         without: None,
+        sooner: None,
         title: "Prices",
         personal: false,
         right: "content.read",
@@ -243,6 +281,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &HOURS,
         without: None,
+        sooner: None,
         title: "Club hours",
         personal: false,
         right: "content.read",
@@ -262,6 +301,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &STAFF,
         without: None,
+        sooner: None,
         title: "Staff",
         personal: true,
         right: "staff.manage",
@@ -285,6 +325,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &INSTRUCTORS,
         without: None,
+        sooner: None,
         title: "Coaches",
         personal: true,
         right: "schedule.read",
@@ -302,6 +343,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &ENTRIES,
         without: None,
+        sooner: None,
         title: "Check-ins",
         personal: true,
         right: "desk.use",
@@ -323,6 +365,7 @@ pub static KINDS: &[Kind] = &[
     Kind {
         list: &STOCK,
         without: None,
+        sooner: None,
         title: "Stock",
         personal: false,
         right: "desk.use",
@@ -375,9 +418,10 @@ impl Kind {
         Ok(clubs)
     }
 
-    /// The list as somebody may ask it at these clubs.
-    pub fn list(&self, caller: &Caller, clubs: Option<&[Uuid]>) -> &'static List {
-        self.without.filter(|_| !self.also.iter().all(|(_, right)| covers(caller, right, clubs))).unwrap_or(self.list)
+    /// The list as somebody may ask this at these clubs.
+    pub fn list(&self, caller: &Caller, clubs: Option<&[Uuid]>, ask: &Ask) -> &'static List {
+        let without = self.without.filter(|_| !self.also.iter().all(|(_, right)| covers(caller, right, clubs)));
+        without.unwrap_or_else(|| self.sooner.map_or(self.list, |sooner| sooner(ask)))
     }
 }
 

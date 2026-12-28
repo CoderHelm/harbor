@@ -158,9 +158,9 @@ test("a key is shown once", async ({ page }) => {
   await expect(may).toHaveCount(1);
   await expect(page.getByRole("checkbox", { name: "All clubs" })).not.toBeChecked();
   await expect(page.getByRole("group", { name: "Clubs", exact: true }).getByRole("checkbox", { checked: true })).toHaveCount(1);
-  await expect(page.getByRole("checkbox", { name: /See answers about health.*Sensitive/ })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /Health and private files.*Sensitive/ })).not.toBeChecked();
   for (const words of [/Edit members/, /Move data in/, /Take a copy of everything/, /Approve and publish/, /Send events to other systems/]) await expect(page.getByRole("checkbox", { name: words })).toHaveAccessibleName(/Sensitive/);
-  for (const words of ["Start, freeze, change and end memberships", /Give back more/, /their own classes/]) await expect(page.getByRole("checkbox", { name: words })).toHaveCount(0);
+  for (const words of [/sell and freeze/i, /change and end/i, /exceptions/i, /refund over|give back more/i, /their own classes/i, /away/i]) await expect(page.getByRole("checkbox", { name: words })).toHaveCount(0);
   await expect(page.getByText("A key cannot sell or change a membership, charge a card or give money back.")).toBeVisible();
   // Only one that looks at nothing sensitive can go without a last day.
   const lasts = page.getByLabel("Expires");
@@ -172,7 +172,7 @@ test("a key is shown once", async ({ page }) => {
   await expect(never).toHaveCount(0);
   await copy.uncheck();
   await expect(lasts).toHaveValue("");
-  await page.getByRole("checkbox", { name: /Send bills, and record cash.*Sensitive/ }).check();
+  await page.getByRole("checkbox", { name: /Bills, cash and checks.*Sensitive/ }).check();
   await expect(lasts).toHaveValue("365");
   await expect(never).toHaveCount(0);
   await works(page, "new key");
