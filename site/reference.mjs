@@ -44,6 +44,7 @@ export const REFERENCE = [
     { slug: "plans", name: "Plans", object: "Plan", about: "What a club sells, with its prices.", routes: [
       ["listPlans", "List plans", "Lists every plan with its prices at each club."],
       ["findPlan", "Find a plan to choose", "Returns the few plans that match what was typed, for a field where one is chosen."],
+      ["listPlansForSale", "List plans for sale", "Lists the plans of a club with the price somebody pays who joins on that day. A plan without a price says why it cannot be sold."],
     ] },
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
@@ -61,6 +62,11 @@ export const REFERENCE = [
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. A key can preview one."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
       ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can do this."],
+    ] },
+    { slug: "prices-for-new-members", name: "Prices for new members", object: "NewMemberPrice", about: "Draft prices made from what members pay, after an import. Nobody can buy at one before it is published.", routes: [
+      ["listPricesForNewMembers", "List prices for new members", "Lists the draft prices, each with where its number comes from and what other members pay."],
+      ["publishPricesForNewMembers", "Publish prices for new members", "Publishes these drafts together, all of them or none. They count at once, and members keep the price they pay."],
+      ["readPricesForNewMembersStep", "Get the progress of prices for new members", "Returns how many plans with members have a published price, and which have none."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
@@ -649,7 +655,11 @@ export const REFERENCE = [
       ["mappingFile", "Download the mapping", "Returns the mapping as a file. Kept beside the next export, it lets a move run by itself."],
       ["checkImport", "Check an import", "Checks the files that were sent and writes no data. Read the import again until it is `ready`."],
       ["settleArrivals", "Let new memberships in", "Says that Harbor charges for new memberships, or that one is the same as another under a new number. Then the files are checked again."],
-      ["loadImport", "Load an import", "Loads what was checked. Read the import again until it is `done`."],
+      ["loadImport", "Load an import", "Loads what was checked. Read the import again until it is `done`. When `other_currency` of the import names anything, only a person can load it, with `currencies_right`."],
+      ["sayNobodyShares", "Confirm that no bill is shared", "Records in writing that everyone in this system pays the whole price of their memberships. It counts for every club that comes from it."],
+      ["sayNeverBilled", "Confirm that memberships were never billed", "Records with your name that nobody was ever billed for these memberships, although they began long ago. Only a person can. Files that wait are checked again."],
+      ["listBalancesOut", "List balances that did not come in", "Lists the balances an import could not bring, and what was decided about each."],
+      ["decideBalanceOut", "Decide about a balance", "Records what becomes of a balance that did not come in, with your name and the reason. Only a person can."],
       ["importProblems", "List import problems", "Lists what was refused or is worth knowing, 100 at a time."],
       ["importProblemsFile", "Download import problems as CSV", "Returns the same list as a spreadsheet file."],
     ] },
@@ -665,6 +675,16 @@ export const REFERENCE = [
       ["saveFeed", "Create or update a feed", "Follows a system, or changes how. Send `If-Match` once the feed exists."],
       ["listDeliveries", "List deliveries", "Lists the deliveries of a source, newest first, with what each changed."],
       ["listRunBy", "List which system runs what", "Lists who runs each kind of data at each club that is moving or has moved. A club that is not listed was always run by Harbor."],
+      ["nextDelivery", "Get the next delivery", "Returns what the next delivery of a source has to hold, for the program that brings it."],
+      ["makeDeliveryKey", "Create a delivery key", "Creates a key that can hand over files for this source and read how that went. The key before it stops working."],
+    ] },
+    { slug: "connections", name: "Connections", object: "SourceConnection", about: "The database of another system, which Harbor reads by itself.", routes: [
+      ["listConnections", "List connections", "Lists the databases Harbor reads by itself. A password is never returned."],
+      ["saveConnection", "Create or update a connection", "Saves how to reach a database and tries it at once. Nothing of what it reads is kept. Needs a fresh sign-in."],
+      ["useConnection", "Try, start or stop a connection", "Tries a connection, reads it once, reads it regularly, or stops."],
+      ["forgetConnection", "Delete a connection", "Deletes a connection and its password. What was loaded stays."],
+      ["readReaderAddress", "Get the fixed address", "Returns the address to let through a firewall, when there is one that never changes."],
+      ["fixReaderAddress", "Get or release a fixed address", "Gives the reader an address that never changes, or takes it away. It costs money for as long as it is there."],
     ] },
     { slug: "moves", name: "Moves", object: "Move", about: "One club's move from its current system to Harbor.", routes: [
       ["listMoves", "List moves", "Lists every club's move and where it stands. Clubs move on their own dates."],
@@ -691,6 +711,8 @@ export const REFERENCE = [
       ["addBillingProof", "Compare a billed month", "Compares a month the current system billed with what Harbor works out. No one is billed."],
       ["listMovePayers", "List payers", "Lists every active payer of the club, and whether Harbor can charge them after the switch."],
       ["listMoveClasses", "List who runs each class", "Lists who runs each type of class, and what comes along when Harbor takes it over."],
+      ["listPayersApart", "List billing differences", "Lists memberships on which Harbor and the last complete import do not agree who pays, or how much."],
+      ["sayHarborIsRight", "Keep Harbor's amount", "Records that Harbor is right for these memberships and the import is not, with your name and the reason. Only a person can."],
       ["whoComesAlong", "Check who moves together", "Returns who comes along when these people move, and why. Nothing changes."],
     ] },
     { slug: "run-sheet", name: "Run sheet", object: "SheetLine", about: "The day of the switch and the days after it, line by line.", routes: [
@@ -705,11 +727,13 @@ export const REFERENCE = [
     ] },
     { slug: "switches", name: "Switches", object: "Turn", about: "The switch to Harbor, and the way back.", routes: [
       ["switchToHarbor", "Switch to Harbor", "Switches a club, or rehearses it. Read the move again until this is `switched`."],
+      ["goOnWithSwitch", "Continue a switch", "Goes on with a switch or a way back that stands still. It does what was asked for before, and nothing twice."],
       ["stopSwitch", "Stop a switch", "Stops a switch that has not happened yet. Nothing has changed then."],
-      ["confirmOffBilling", "Confirm that billing has stopped", "Confirms that the previous system no longer bills any of these payers. Only then may Harbor charge them."],
+      ["sayBillingIsOff", "Confirm that billing has stopped", "Records that the previous system no longer bills any of these payers. Harbor charges nobody yet: it first compares an export made after this. Only a person can."],
+      ["confirmOffBilling", "Start charging in Harbor", "Lets Harbor charge these payers, once a later export agrees with it. Only a person can."],
       ["switchBack", "Switch back", "Gives the club back to the current system. Harbor stops changing it at once, and lists all that changed since the switch."],
       ["listPayersToTakeOff", "List payers to stop billing", "Lists everyone the previous system must stop billing."],
-      ["payersToTakeOffFile", "Download payers to stop billing as CSV", "Returns the same list as a spreadsheet, for whoever does it there."],
+      ["payersToTakeOffFile", "Download payers to stop billing as CSV", "Returns the same list as a spreadsheet, for whoever does it there. Only for a person with a fresh sign in."],
       ["listUnbilled", "List bills not made", "Lists bills that fell due around the switch and that neither system is known to have made."],
       ["sayWhoBilled", "Record who billed", "Records who billed days that have fallen due. What the previous system billed, Harbor never bills again."],
       ["listOpenParts", "List open parts of bills", "Lists parts of bills that the previous system left out. Each stays open until it is billed or waived."],
@@ -718,13 +742,13 @@ export const REFERENCE = [
       ["listIncomingChanges", "List incoming changes", "Lists changes that came from the previous system for what Harbor runs. They were not applied."],
       ["settleIncomingChange", "Settle an incoming change", "Records that you read a change and did in Harbor what was needed."],
       ["listChangesBack", "List changes since the switch", "Lists what changed in Harbor between the switch and going back."],
-      ["changesBackList", "Download the changes as CSV", "Returns one line for each changed value, to type into the current system by hand."],
-      ["changesBackFile", "Download the changed rows", "Returns the changed rows in the import format, for a system that can load it."],
+      ["changesBackList", "Download the changes as CSV", "Returns one line for each changed value, to type into the current system by hand. Only for a person with a fresh sign in."],
+      ["changesBackFile", "Download the changed rows", "Returns the changed rows in the import format, for a system that can load it. Only for a person with a fresh sign in."],
       ["settleChangeBack", "Settle a change", "Settles a change after going back. Harbor marks it as entered by itself once an export from the current system has it."],
       ["listBilledByHarbor", "List what Harbor billed", "Lists days Harbor billed, which the other system must not bill again after going back."],
-      ["billedByHarborFile", "Download what Harbor billed as CSV", "Returns the same as a spreadsheet, for whoever bills there."],
+      ["billedByHarborFile", "Download what Harbor billed as CSV", "Returns the same as a spreadsheet, for whoever bills there. Only for a person with a fresh sign in."],
       ["listSharedBills", "List shared bills", "Lists bills that several people pay together, which the current system has to know before the club goes back to it."],
-      ["sharedBillsFile", "Download shared bills as CSV", "Returns the same as a spreadsheet, for whoever types them in there."],
+      ["sharedBillsFile", "Download shared bills as CSV", "Returns the same as a spreadsheet, for whoever types them in there. Only for a person with a fresh sign in."],
     ] },
     { slug: "moving-payments", name: "Moving payments", object: "PaymentsReady", about: "Whether Harbor can take over a club's payments, and what each membership will be paid with.", routes: [
       ["readPaymentsReady", "Get payment readiness", "Returns whether Harbor can take over a club's payments, and what stands in the way."],
@@ -915,6 +939,10 @@ export const SAMPLES = {
   "SharedBill.pays": "50 percent", "SharedBills.mark": "9f2c41d07ab35e8816c4f0aa",
   "OpenPart.because": "The bill of 1 January from the previous system.",
 
+  "PlanForSale.name": "One Club", "Quote.first_minor": 6450, "NewMemberPrice.pay_else": 3, "Quote.warnings": "June Harrow has another membership at this club.", "PlanPrice.offers": "Autumn offer", "Joined.state": "active",
+  "NewMemberPrices.no_members": "Junior Tennis", "NewMemberPricesStep.page": "/prices/new-members", "NewMemberPricesStep.text": "Prices for new members: 14 of 16 published.", "NewMemberPricesStep.published": 14, "NewMemberPricesStep.total": 16, "NewMemberPricesStep.done": false,
+  "SayNeverBilled.name": "Lena Marsh", "SayNeverBilled.memberships": "MS-4471", "BalanceOut.amount_text": "20.00 CR", "BalanceOut.old_id": "2001", "BalanceOut.amount_minor": -2000, "BalanceOut.file": "balances.csv", "BalanceOut.line": 14,
+
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
   "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "PriceQuestion.was_most_minor": 12900, "PriceQuestion.was_prices": 1, "PriceQuestion.waits_with": 0, "AskedOneByOne.payers": 1, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
@@ -955,8 +983,8 @@ export const SAMPLES = {
   // Moving from another system
   source_key: "M-10482", billing_day: 1, sample: 25, "Move.size": "small", "Move.notes": "The office is closed on Friday.",
   "StepNow.key": "collect", "StepNow.who": "Whoever has the contract with your current provider", "SheetLine.starts_at": "06:30:00", "LineChoice.starts_at": "06:30", "ChangeBack.file": "people", "Incoming.file": "people", "ImportProblem.file": "people", "Refused.file": "people",
-  "ChangeBack.before": { phone: "+12125550111" }, "ChangeBack.after": { phone: "+12125550134" }, "Incoming.values": { phone: "+12125550134" }, "StepNow.title": "Collect", "Planned.key": "collect", "StepNow.todo": "Ask your current provider for the files on the list.", "StepNow.proof": "Harbor has received every kind of data you need.", "StepNow.evidence": "9 of 9 kinds of data are here.",
-  "Gate.title": "The data agrees", "Gate.evidence": "The last import is in, and it agrees with Harbor.",
+  "ChangeBack.before": { phone: "+12125550111" }, "ChangeBack.after": { phone: "+12125550134" }, "Incoming.values": { phone: "+12125550134" }, "StepNow.title": "Collect", "Planned.key": "collect", "StepNow.todo": "Ask your current provider for the files on the list.", "StepNow.proof": "Harbor has received every kind of data you need.", "StepNow.evidence": "Everything needed is here.",
+  "Gate.title": "Data comparison", "Gate.evidence": "The last import is in, and it agrees with Harbor.",
   "AskNow.key": "people", "AskNow.label": "Everyone you have a record of", "AskNow.called": "Member list", "AskNow.holds": "Member number, name and birth date.", "Asks.letter": "Hello, we are moving to another system and need these exports.",
   "Need.field": "birth_date", "Need.message": "Say how dates are written.", "Need.table": "members.csv", "Unknown.field": "state", "Unknown.value": "On hold",
   "TableKind.label": "People", "TableKind.about": "One row for each person.", "TableRecipe.name": "members.csv", "NewImportFile.name": "members.csv", "NewImportFile.size": 482000, "Sketch.name": "Move from the old system", "Example.name": "members.csv",
@@ -1005,7 +1033,7 @@ export const SAMPLES = {
   "PayoutLine.payout_ref": "demo_po_2030-01-14", "BillingOverview.left_out": [], "BillingOverview.next_month": "2030-02-01", "ClubBilling.left_out": [], "ClubBilling.missing": [], "ClubBilling.late": 0,
   "BillingOverview.look": 0, "BillingOverview.decide": 0, "BillingOverview.unmatched": 0, "BillingOverview.unanswered": 0, "BillingOverview.needs_person": 0, "BillingOverview.write_offs": 0, "ClubBilling.look": 0, "ClubBilling.decide": 0, "ClubBilling.unmatched": 0, "ClubBilling.unanswered": 0, "ClubBilling.needs_person": 0, "ClubBilling.write_offs": 0,
   "ContentChecked.ready": false, "ContentRelease.ready": false, "ContentDraft.outdated": false, "ContentDraft.retires": false, "ContentVersion.retires": false, "ContentReleaseItem.retires": false, "ContentChange.long": false, "Content.missing": [], "Content.later": [],
-  "Import.held_why": [], "Import.needs_person": [], "Counts.needs_person": [], "Import.sent_by_program": false, "Import.allowed_by": null, files_sum: "9f2c61d07be4a85310c7f4de2b96a1583e0fd7429ab6c815f03e7d24b8a9c651", "Arrival.changed": [], "Arrival.later_prices": [], "Arrival.differs": [], "Arrival.was": null, "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
+  "Import.held_why": [], "Import.other_currency": [], "Import.never_billed_count": 0, "Import.needs_person": [], "Counts.needs_person": [], "Counts.nobody_said": [], "Import.sent_by_program": false, "Import.allowed_by": null, files_sum: "9f2c61d07be4a85310c7f4de2b96a1583e0fd7429ab6c815f03e7d24b8a9c651", "Arrival.changed": [], "Arrival.later_prices": [], "Arrival.differs": [], "Arrival.was": null, "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
   "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
@@ -1035,7 +1063,13 @@ export const SAMPLES = {
   "MethodLinkMade.url": "https://harbor.tidewater.example.com/pay#example-link-secret", "PayLinkMade.url": "https://harbor.tidewater.example.com/pay#example-link-secret",
   "OldPayments.count": 1, "OldPayments.declined": 0, "OldPayments.paid_minor": 12900, "OldPayments.refunded_minor": 0, "OldPayment.refunded_minor": 0,
   "WhatFor.reason": "Their January, paid there before the switch.", "PaidDays.from": "2030-01-01", "PaidDays.to": "2030-01-31", "GivenAgreement.kind": "card",
-  "NewExceptions.accept": [{ problem: "no_method", account_id: "{account}", membership_id: "{membership}" }], "Wording.version": CARD_WORDS.version, "Wording.text": CARD_WORDS.text, "Fixed.fixed": 1, "StaffChange.name": "Lena Marsh", "ProviderChange.address": "https://harbor.tidewater.example.com",
+  "NewExceptions.accept": [{ problem: "no_method", account_id: "{account}", membership_id: "{membership}" }], "Wording.version": CARD_WORDS.version, "Wording.text": CARD_WORDS.text, "Fixed.fixed": 1,
+  "SourceConnection.host": "reports.example.com", "SourceConnection.database": "reports", "SourceConnection.user": "harbor_reader", "SourceConnection.port": 5432, "SourceConnection.doing": "quiet", "SourceConnection.certificates": false,
+  "ConnectTo.host": "reports.example.com", "ConnectTo.database": "reports", "ConnectTo.user": "harbor_reader", "ConnectTo.port": 5432, "SayNobodyShares.name": "Lena Marsh",
+  "ComparedImport.name": "Last complete export", "NewerImport.name": "Changes of 14 January", "NewerImport.why": "changes",
+  "PayersApart.key": "9f2c41d07ab35e88", "PayersApart.old_id": "A-20418", "PayersApart.says": "price", "PayersApart.harbor_minor": 12900, "HarborIsRight.keys": ["9f2c41d07ab35e88"], "HarborIsRight.reason": "The price was agreed at the desk on 3 January.",
+  "SkippedRows.what": "membership status", "SkippedRows.value": "Trial over", "SkippedRows.priced": 0, "StaffChange.name": "Lena Marsh", "ProviderChange.address": "https://harbor.tidewater.example.com",
+
 
   // The front desk: a sale of one can of tennis balls for 5.00 with 8 percent tax on top
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
@@ -1125,6 +1159,11 @@ export const ALSO_SENT = {
  * `commitPriceIncrease` the increase is no draft any more. Only for answers that are not recorded.
  */
 export const AFTER = {
+  makeDeliveryKey: { key: "example-delivery-key" },
+  readReaderAddress: { changing: false, address: "203.0.113.24" },
+  nextDelivery: { whole: false, since: "2030-01-15T05:00:00Z", seen: "2030-01-15T05:00:00Z" },
+  useConnection: { doing: "trying" },
+  goOnWithSwitch: { state: "switching", stands_still: false },
   commitPriceIncrease: { state: "scheduling" },
   answerRental: { state: "approved" },
   takeCover: { state: "taken", taken_by: "Maya Lindqvist", taken_at: "2030-01-15T14:00:00Z", candidates: [] },
@@ -1139,7 +1178,7 @@ export const AFTER = {
   loadImport: { state: "loading", rows_done: 2410 },
   startMove: {
     state: "preparing", turns: [],
-    gates: [{ key: "data", title: "The data agrees", passed: false, evidence: "Harbor and the files do not agree yet." }],
+    gates: [{ key: "data", title: "Data comparison", passed: false, evidence: "Harbor and the files do not agree yet." }],
     steps: [{ key: "collect", title: "Collect", who: "Whoever has the contract with your current provider", todo: "Ask your current provider for the files on the list.", proof: "Harbor has received every kind of data you need.", state: "doing", evidence: "Nothing has come in yet.", in_the_way: [{ step: "collect", message: "Still needed: Everyone you have a record of." }] }],
   },
   closeMove: { state: "closed" },
