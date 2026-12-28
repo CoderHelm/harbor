@@ -156,7 +156,7 @@ A key cannot answer. A yes to a price is no yes to the total of the month, which
 
 **Who hears of it.** Harbor sends an alarm to the address given at the install, once for each run: `billing_stopped` when one stopped or paused, `billing_waits` when one waits for approval or left payers out after several tries, and `billing_below` when one came to far less. [Alarms](../alarms.md#trouble-that-harbor-found) says what to do. The run also stands under **Needs attention**, and an event goes to your other software. When all went well, nobody hears anything.
 
-**What it leaves to a person.** Harbor never lets a paused run go on. A club that another system bills is never billed. The first run after a move is started by a person and begins with a small group. A month in which nobody has anything to pay, such as one the system before has billed in full, ends by itself without a question or an alarm, and the next run is still the first one. When another run stands paused at the hour, or the first run is still to be made, an alarm says so once a month.
+**What it leaves to a person.** Harbor never lets a paused run go on. A club that another system bills is never billed, also not in a rehearsal of its move. Where Harbor has taken over and nobody has let it charge yet, the run is worked out, waits and says so. The first run after a move is started by a person and begins with a small group. A month in which nobody has anything to pay, such as one the system before has billed in full, ends by itself without a question or an alarm, and the next run is still the first one. When another run stands paused at the hour, or the first run is still to be made, an alarm says so once a month.
 
 **A month without a run.** Harbor keeps from which month to which it bills a club by itself, also after somebody switched it off. When the day of a month passes and no run begins, because billing is paused or Harbor was down, the billing page names that month from then on, and `billing_waits` says it once. A run takes in the month before its own. No run goes back further than that. The page names such a month and leads to **Months not billed**, where a person bills it or decides not to, once a later month is billed.
 
@@ -427,5 +427,5 @@ Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Who
 ## Limits
 
 - The price of leaving early is not a day. When it was billed and is called off afterwards, a person gives it back.
-- The import and export files hold balances and stored ways to pay. Invoices and payments from before come in to be looked at and change no balance. The files do not hold shared bills, companies, gift cards or credit given in Harbor.
+- The import and export files hold balances and stored ways to pay. They hold companies and who shares a bill. Invoices and payments from before come in to be looked at and change no balance. The files do not hold gift cards or credit given in Harbor.
 - Tax is worked out from the club's own rates. There is no link to a tax service.

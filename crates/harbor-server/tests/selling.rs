@@ -32,7 +32,7 @@ async fn undo(c: &Club, made: &Value) -> u16 {
 async fn who_may_sell_and_freeze_may_not_change_the_terms(pool: PgPool) {
     let c = open(pool).await;
     let front = desk(&c, &["memberships.sell"]).await;
-    let sold = front.post("/v1/memberships", None, sale(BEN, json!({}))).await;
+    let sold = front.sell(sale(BEN, json!({}))).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
     let own = sale(CAM, json!({ "price_minor": 100, "price_reason": "staff_override" }));
     // Seeing what it would cost is no sale.

@@ -33,6 +33,8 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
     // Only in a club's own install, which neither of these is.
     "AWS::SecretsManager::Secret": { elsewhere: true },
+    // The fixed address for reading another system. It is asked for in a club's own install only.
+    ...Object.fromEntries(["InternetGateway", "VPCGatewayAttachment", "EIP", "NatGateway", "Route"].map((kind) => [`AWS::EC2::${kind}`, { elsewhere: true }])),
     // These are only on a server with many teams.
     "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
     "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },

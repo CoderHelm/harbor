@@ -98,6 +98,8 @@ async fn a_row_the_database_refuses_does_not_hold_back_the_rest(pool: PgPool) {
     run_folder(&app, &folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT1,P1,C1,demo,tok_1,card\n")]), "one", false, &actor())
         .await
         .unwrap();
+    // Files say how payers pay only while another system charges them.
+    common::charged_elsewhere(&pool, true).await;
     // T2 repeats a reference that is only known to the database.
     let next = folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT2,P1,C1,demo,tok_1,card\nT3,P1,C1,demo,tok_3,card\n")]);
     let done = run_folder(&app, &next, "two", false, &actor()).await.unwrap();
@@ -223,18 +225,23 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
     let app = app(pool.clone());
     let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
     let key = format!("imports/{}/0", done.id);
+    // A program died here while it stored a file.
+    let harbor::files::Files::Folder(root) = &app.files else { unreachable!() };
+    let half = root.join(format!("imports/{}/.{}", done.id, uuid::Uuid::now_v7()));
+    std::fs::write(&half, b"half").unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_some());
+    assert!(app.files.get(&key).await.unwrap().is_some() && half.exists());
+    std::fs::File::options().write(true).open(&half).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90_000)).unwrap();
     sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_none());
+    assert!(app.files.get(&key).await.unwrap().is_none() && !half.exists());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, &["imports.run", "people.read"]).await;
-    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active\n2,Ben,Reed,,Swim,02/01/2030,free,Active\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial\n";
+    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status,Paid Through\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active,02/14/2030\n2,Ben,Reed,,Swim,02/01/2030,free,Active,\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial,\n";
     let bring = async |name: &str| {
         let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
         assert_eq!(made.status, 201, "{}", made.body);

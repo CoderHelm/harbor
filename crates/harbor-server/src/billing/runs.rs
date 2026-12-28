@@ -15,7 +15,7 @@ use chrono::{DateTime, Months, NaiveDate, Utc};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use harbor_core::membership::{Cadence, Item, Line as DueLine};
-use harbor_core::tax::part;
+use harbor_core::shares::{self, Pays};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -39,6 +39,7 @@ use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::imports::{HALF_WRITTEN, half_written};
 
 const CHANGED: &str = "This changed after the preview, so it was not billed.";
 
@@ -216,6 +217,7 @@ struct Split {
     account_id: Uuid,
     share_ppm: Option<i32>,
     amount_minor: Option<i64>,
+    rest: bool,
     starts_on: NaiveDate,
     ends_on: Option<NaiveDate>,
 }
@@ -243,7 +245,7 @@ pub(super) async fn payers(db: &mut PgConnection, club: &Club, owed: &[Owed]) ->
 async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Payers> {
     let ids: Vec<Uuid> = owed.iter().map(|o| o.membership_id).collect();
     let rows: Vec<Split> = sqlx::query_as(
-        "SELECT membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
+        "SELECT membership_id, account_id, share_ppm, amount_minor, rest, starts_on, ends_on FROM billing.split WHERE membership_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(ids)
     .fetch_all(&mut *db)
@@ -273,17 +275,19 @@ async fn who_pays(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPay
 }
 
 /// Who pays how much of an amount. The parts always come to the amount.
-fn share(amount: i64, own: Uuid, splits: &[&Split]) -> Vec<(Uuid, i64)> {
-    let mut left = amount;
-    let mut out = Vec::new();
-    for s in splits {
-        let wanted = s.amount_minor.unwrap_or_else(|| part(amount, i64::from(s.share_ppm.unwrap_or(0)), 1_000_000));
-        let paid = wanted.clamp(0, left.max(0));
-        left -= paid;
-        out.push((s.account_id, paid));
-    }
-    out.push((own, left));
-    out
+fn share(amount: i64, own: Uuid, splits: &[&Split], day: NaiveDate) -> Vec<(Uuid, i64)> {
+    let parts: Vec<shares::Part<Uuid>> = splits
+        .iter()
+        .map(|s| {
+            let pays = match (s.rest, s.amount_minor) {
+                (true, _) => Pays::Rest,
+                (_, Some(n)) => Pays::Amount(n),
+                _ => Pays::Share(i64::from(s.share_ppm.unwrap_or(0))),
+            };
+            shares::Part { who: s.account_id, pays, from: Some(s.starts_on), to: s.ends_on }
+        })
+        .collect();
+    shares::share(amount, own, &parts, day)
 }
 
 /// One side of an amount that two pay together.
@@ -402,7 +406,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
             match costs.first().filter(|_| !splits.is_empty() && amount > 0) {
                 Some(first) => {
                     let more = if costs.len() == 1 { detail(o, first) } else { None };
-                    for (payer, minor) in share(amount, account, &splits) {
+                    for (payer, minor) in share(amount, account, &splits, o.from) {
                         give(payer, first.plan_id, minor, describe(o, first), joined(Some(side(minor, amount, &first.currency)), more.clone()));
                     }
                 }
@@ -710,6 +714,15 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
             .fetch_optional(&mut *tx)
             .await?;
     let Some((club, month, kind, rest_of)) = row else { return Ok(()) };
+    if half_written(&mut tx, club).await? {
+        sqlx::query("UPDATE billing.run SET state = 'failed', failure = $2, updated_at = now(), version = version + 1 WHERE id = $1")
+            .bind(id)
+            .bind(HALF_WRITTEN)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        return Ok(());
+    }
     let club = settings::to_bill(&mut tx, club).await?;
     let found = async {
         let items = Box::pin(work_out(&mut tx, &club, month, kind == "compare", NewPayers::Made)).await?;
@@ -1202,6 +1215,8 @@ impl Run<'_> {
     async fn invoice(&self, group: i32) -> Result<Option<Vec<Uuid>>> {
         let mut tx = self.app.pool.begin().await?;
         not_long(&mut tx).await?;
+        // Before anything is held, because an import holds the same rows after this.
+        let half = half_written(&mut tx, self.club.id).await?;
         // Held shared, so a pause waits for the payers being worked on and stops before the next.
         let state: String = sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1 FOR SHARE").bind(self.id).fetch_one(&mut *tx).await?;
         if state != "running" {
@@ -1216,6 +1231,12 @@ impl Run<'_> {
         .fetch_all(&mut *tx)
         .await?;
         if items.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        if half {
+            // The preview may have seen the same half, so nothing would look different from it.
+            self.aside(&mut tx, &items, "held", HALF_WRITTEN).await?;
+            tx.commit().await?;
             return Ok(Some(Vec::new()));
         }
         let mut held = HashMap::new();
@@ -1790,6 +1811,9 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     if first > this + Months::new(1) || (older && !left_out) {
         return Err(Error::invalid("month", "Choose this month, the one before or the next one."));
     }
+    if half_written(tx, club.id).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
+    }
     let actor = caller.actor();
     let new = NewMonth { month: first, compare: body.compare, needs_approval: body.needs_approval, by_itself: None };
     let id = begin(tx, &club, &new, &actor).await?;
@@ -2000,6 +2024,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
         _ => return Err(Error::invalid("action", "Choose approve, start, pause, resume or drop.")),
     };
+    if to == "running" && half_written(tx, club).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
+    }
     if done == "billing_run.started" {
         let today = settings::club(tx, club).await?.today;
         if let Some(day) = crate::messages::remind::told(tx, id, today).await? {
@@ -2074,11 +2101,12 @@ mod tests {
                 account_id: Uuid::now_v7(),
                 share_ppm: (!fixed).then_some(*n as i32),
                 amount_minor: fixed.then_some(*n),
+                rest: false,
                 starts_on: NaiveDate::MIN,
                 ends_on: None,
             };
             let splits: Vec<Split> = parts.iter().map(split).collect();
-            let shared = share(amount, Uuid::nil(), &splits.iter().collect::<Vec<_>>());
+            let shared = share(amount, Uuid::nil(), &splits.iter().collect::<Vec<_>>(), NaiveDate::MIN);
             prop_assert_eq!(shared.iter().map(|s| s.1).sum::<i64>(), amount);
             prop_assert!(shared.iter().all(|s| s.1 >= 0));
         }

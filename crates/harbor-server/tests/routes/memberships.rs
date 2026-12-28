@@ -12,6 +12,7 @@ pub fn routes() -> Vec<Route> {
     let money = &["memberships.write", "billing.read"];
     vec![
         ("previewMembership", May("memberships.read", Named), sell()),
+        ("listPlansForSale", Any(&["memberships.read", "memberships.sell", "memberships.write"]), json!(format!("club_id={NOBODY}"))),
         ("joinMembership", person(May("memberships.sell", Named)), sell()),
         ("readMembership", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.read", Its), json!({ "kind": "cancel" })),

@@ -122,7 +122,17 @@ pub const PART_NOT_OURS: &str = "Harbor may not charge somebody else who pays a 
 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+    Ok(sqlx::query_scalar(
+        "SELECT platform.may_charge(club_id, person_id) AND NOT platform.credit_waits(club_id, person_id, company_id) FROM billing.account WHERE id = $1",
+    )
+    .bind(account)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Whether a person has confirmed that Harbor bills a payer, also while a charge has to wait for something.
+pub async fn began(db: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT platform.harbor_began(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
 }
 
 /// Whether another system charged a payer beside Harbor and nobody has looked at that yet.
