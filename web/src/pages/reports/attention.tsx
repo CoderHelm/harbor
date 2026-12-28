@@ -32,7 +32,7 @@ export function Attention({ club }: { club: string }) {
     <section className="attention" aria-label="Needs attention">
       <h2>Needs attention</h2>
       <ul aria-label="Needs attention" aria-busy={loading}>
-        {loading ? [29, 20, 30].map((n) => <li key={n}><Bone width={`${n}ch`} /></li>)
+        {loading ? [18.5, 12.8, 19].map((n) => <li key={n}><Bone width={`${n}em`} /></li>)
           : waits.slice(0, all ? undefined : FIRST).map((w) => <li key={w.key}>{w.to ? <Link to={w.to}>{line(w)}</Link> : line(w)}{w.since && <small>oldest {ago(w.since)}</small>}</li>)}
         {!loading && !waits.length && !failed && <li className="quiet">Nothing right now</li>}
         {!loading && Boolean(failed) && <li><span className="problem">{waits.length ? "Some of it did not load." : "This did not load."}</span> <button type="button" className="link" onClick={() => { void reviews.refetch(); void people.refetch(); }}>Try again</button></li>}
