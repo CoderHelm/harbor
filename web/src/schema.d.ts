@@ -9141,7 +9141,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A page of the people who owe, with why. What a company owes is not in it. */
+        /** A page of the people and companies who owe, with why. */
         get: operations["pageUnpaid"];
         put?: never;
         post?: never;
@@ -9792,6 +9792,12 @@ export interface components {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
         };
+        AskedOneByOne: {
+            /** @description The three with the largest amounts. */
+            first: components["schemas"]["WaitsFor"][];
+            /** Format: int64 */
+            payers: number;
+        };
         Asks: {
             asks: components["schemas"]["AskNow"][];
             /** @description What no provider can hand over, and why. */
@@ -9838,15 +9844,19 @@ export interface components {
             size_bytes: number;
         };
         Attention: {
-            /** @description The `standing` that finds these people. */
+            /** @description What they are called. `/v1/people` knows it as a `standing`. */
             code: string;
             /**
              * Format: int64
-             * @description How many people it finds.
+             * @description How many the list finds.
              */
             count: number;
-            /** @description The `where` that finds them in `/v1/people/page`. */
+            /** @description One `where` for `/v1/people/page`, as a page of an earlier version reads it. Read `list` and `filters` instead. */
             filter: string;
+            /** @description Each `where` that finds them in that list. Without one, it is the whole list. */
+            filters: string[];
+            /** @description The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`. */
+            list: string;
         };
         AuditEntry: {
             action: string;
@@ -10201,9 +10211,14 @@ export interface components {
             sums: components["schemas"]["Sums"];
         };
         BillingRun: components["schemas"]["RunRow"] & {
+            /** @description Payers with an amount far above the usual that only they have. `confirmBillingRunItem` answers one. */
+            asked_one_by_one: components["schemas"]["AskedOneByOne"];
             /** @description Why it is not what it was last month. These come to the whole difference without tax. */
             by_change: components["schemas"]["Tally"][];
-            /** @description How it will be collected: `card`, `bank`, `invoice` or `none`. */
+            /**
+             * @description How it will be collected, after credit: `card`, `bank`, `invoice` or `none`, and `credit` for what account credit pays. A payer
+             *     can be in two of them. They come to `total_minor`.
+             */
             by_how: components["schemas"]["Tally"][];
             /** @description By the words on the lines, without tax. All corrections are together under `Corrections`. */
             by_line: components["schemas"]["Tally"][];
@@ -10219,7 +10234,7 @@ export interface components {
             odd: components["schemas"]["Tally"][];
             /**
              * Format: int64
-             * @description What the same payers owed last month, without tax.
+             * @description What the same payers owed last month, without tax. Whoever is not billed is left out of this and of all sums but `by_state` and `odd`.
              */
             previous_minor: number;
             /** @description Prices of a plan or an extra far above what it cost before. `answerBillingRunPrice` answers one for everybody who pays it. */
@@ -11018,7 +11033,7 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description Its members who have chosen no way to pay, and need one.
+             * @description Members at home there who have chosen no way to pay, and need one.
              */
             no_way_to_pay?: number | null;
             /**
@@ -11028,7 +11043,7 @@ export interface components {
             overdue_minor?: number | null;
             /**
              * Format: int64
-             * @description People who owe the club something.
+             * @description People and companies who owe the club something.
              */
             owing?: number | null;
             /** @description `planned`, `open` or `closed`. */
@@ -13897,6 +13912,11 @@ export interface components {
             session: components["schemas"]["ClassSession"];
         };
         ItemPage: {
+            /**
+             * Format: int64
+             * @description What cards and bank accounts are charged of it after credit. Empty as in the run.
+             */
+            charged_minor?: number | null;
             /** Format: int64 */
             count: number;
             items: components["schemas"]["RunItem"][];
@@ -17929,9 +17949,24 @@ export interface components {
             price_minor: number;
             /**
              * Format: int64
-             * @description What it cost before.
+             * @description How many other payers wait because of it. They share a membership with one of these members, and are billed together with them.
+             */
+            waits_with: number;
+            /**
+             * Format: int64
+             * @description What it cost before. The least of it, when these members paid different prices.
              */
             was_minor?: number | null;
+            /**
+             * Format: int64
+             * @description The most any of them paid before.
+             */
+            was_most_minor?: number | null;
+            /**
+             * Format: int64
+             * @description How many different prices they paid before.
+             */
+            was_prices: number;
             /** @description Who said that it is wrong. Its members are billed once it is corrected. */
             wrong_by?: string | null;
         };
@@ -19701,6 +19736,11 @@ export interface components {
             /** Format: uuid */
             account_id: string;
             changes: components["schemas"]["BillChange"][];
+            /**
+             * Format: int64
+             * @description What is left of `total_minor` after the credit, when `how` is a card or a bank account. 0 for everybody else.
+             */
+            charged_minor?: number | null;
             /** Format: date-time */
             confirmed_at?: string | null;
             /** @description Who said that the amount is right, when it was far above the usual one. */
@@ -19712,6 +19752,12 @@ export interface components {
             credit_minor: number;
             /** Format: uuid */
             credit_note_id?: string | null;
+            /**
+             * Format: int64
+             * @description How much of the bill is paid from account credit, or from what was paid ahead. Before the run it is what Harbor expects, and it is
+             *     worked out again when they are billed. Empty as in the run.
+             */
+            credit_used_minor?: number | null;
             currency: string;
             how: string;
             /** Format: uuid */
@@ -19739,6 +19785,16 @@ export interface components {
             tax_minor: number;
             /** Format: int64 */
             total_minor: number;
+            /**
+             * @description Who has to be answered for before this payer is billed: themselves, or somebody they share a membership with. Empty when they do
+             *     not wait.
+             */
+            waits_for: components["schemas"]["WaitsFor"][];
+            /**
+             * Format: int64
+             * @description Credit of theirs that waits for a decision, so it pays nothing here.
+             */
+            waits_minor: number;
         };
         RunLine: {
             /**
@@ -19775,11 +19831,23 @@ export interface components {
             approved_by?: string | null;
             /** @description Harbor made it, and starts it at `due_at` when nothing speaks against it. */
             by_itself: boolean;
+            /**
+             * Format: int64
+             * @description What cards and bank accounts are charged after the credit. Whoever is sent an invoice or has no way to pay is not in it, and is
+             *     counted apart in `by_how`.
+             */
+            charged_minor?: number | null;
             club: string;
             /** Format: uuid */
             club_id: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description How much of it is paid from account credit, or from what was paid ahead. Empty in a run that is only compared, and in one that
+             *     was made before this was written down.
+             */
+            credit_used_minor?: number | null;
             currency: string;
             /** @description Who decided that Harbor bills this club by itself, when Harbor started it. */
             decided_by?: string | null;
@@ -19804,6 +19872,20 @@ export interface components {
             left_over?: number | null;
             /** @description Somebody else has to approve it before it can start. */
             needs_approval: boolean;
+            /**
+             * Format: int64
+             * @description What is worked out and not billed in this run, with tax, and for how many payers. `total_minor` does not have it. Somebody set them
+             *     aside, or nothing is owed any more. Before the start it is whoever waits for an answer
+             *     about an amount far above the usual. Neither starting nor approving the run is an answer.
+             */
+            not_billed_minor: number;
+            /** Format: int64 */
+            not_billed_payers: number;
+            /**
+             * Format: int64
+             * @description Who is in the run and has nothing to pay this month. With `payers` and `not_billed_payers` they are everybody in it.
+             */
+            nothing_to_pay: number;
             /** Format: int64 */
             payers: number;
             /** Format: date */
@@ -19824,7 +19906,10 @@ export interface components {
             state: string;
             /** @description Why Harbor did not start it at its hour, a line for each reason. A person decides. */
             stopped?: string | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description What is billed, with tax.
+             */
             total_minor: number;
             /** Format: int32 */
             version: number;
@@ -21748,6 +21833,8 @@ export interface components {
             card?: string | null;
             /** Format: int64 */
             invoices: number;
+            /** @description `person`, or `company`. A company has its name, the first of the clubs it owes, the email of its contact and what is said about the debt. Its `status` is `none`. */
+            kind: string;
             /**
              * Format: int64
              * @description How long the oldest part has been due. 0 when nothing is due yet.
@@ -22035,6 +22122,15 @@ export interface components {
             waits_long: number;
             /** Format: int64 */
             write_offs: number;
+        };
+        /** @description A payer whose amount is asked about. */
+        WaitsFor: {
+            /**
+             * Format: uuid
+             * @description The payer in the run.
+             */
+            id: string;
+            payer?: string | null;
         };
         WaiveFee: {
             reason: string;
@@ -26070,7 +26166,7 @@ export interface operations {
             query?: {
                 /** @description A state, as in `by_state`. */
                 state?: string;
-                /** @description How it is collected, as in `by_how`. */
+                /** @description How it is collected, as in `by_how`. With `how`, `change` or `line` only those who are billed are found, as in the sums. */
                 how?: string;
                 /** @description A kind of change, as in `by_change`. `none` for the ones that did not change. */
                 change?: string;
@@ -26080,6 +26176,8 @@ export interface operations {
                 about?: string;
                 /** @description Words on a line, as in `by_line`. */
                 line?: string;
+                /** @description `true` for whoever waits for an answer and is not billed until somebody gives it. */
+                waits?: boolean;
                 search?: string;
                 offset?: number;
                 limit?: number;

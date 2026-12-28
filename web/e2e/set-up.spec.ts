@@ -134,7 +134,7 @@ test("the first club has a time zone, a currency and hours", async () => {
 test("a plan is written, approved by somebody else and gets a price", async () => {
   await opens("Plans and prices", "There is no plan yet.");
   await ada.getByRole("link", { name: "Write a plan" }).click();
-  await ada.getByRole("button", { name: "New plan" }).click();
+  await ada.getByRole("button", { name: "New plan" }).first().click();
   await ada.getByRole("dialog").getByLabel("Name").fill("One Club");
   await ada.getByRole("button", { name: "Start a draft" }).click();
   await expect(ada.getByRole("heading", { level: 1, name: "One Club" })).toBeVisible();

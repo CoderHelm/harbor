@@ -4,7 +4,7 @@
 mod common;
 mod town;
 
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use common::{Browser, program, with_key};
 use harbor::schedule::time;
 use serde_json::{Value, json};
@@ -452,18 +452,18 @@ async fn sums(t: &Town) -> Sums {
     .unwrap()
 }
 
-/// Counts what is due, and then everything from nothing. Answers both.
-async fn kept_and_counted(t: &Town) -> (Sums, Sums) {
-    assert_eq!(harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap(), 0);
+/// Counts what is due at a moment, and then everything from nothing. Answers both.
+async fn kept_and_counted(t: &Town, now: DateTime<Utc>) -> (Sums, Sums) {
+    assert_eq!(harbor::reports::keep(&program(&t.app).await, now).await.unwrap(), 0);
     let kept = sums(t).await;
     t.sql("DELETE FROM platform.report_day; DELETE FROM platform.report_day_split").await.unwrap();
-    harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap();
+    harbor::reports::keep(&program(&t.app).await, now).await.unwrap();
     (kept, sums(t).await)
 }
 
 /// Holds what is kept against sums made from nothing. Answers whether something is other than before.
 async fn keeps_up(t: &Town, before: &mut Sums) -> bool {
-    let (kept, counted) = kept_and_counted(t).await;
+    let (kept, counted) = kept_and_counted(t, Utc::now()).await;
     assert!(kept == counted, "a change was not seen");
     let other = kept != *before;
     *before = kept;
@@ -508,7 +508,12 @@ async fn a_kept_sum_follows_every_change(pool: PgPool) {
     ))
     .await
     .unwrap();
-    let (kept, counted) = kept_and_counted(&t).await;
+    // One older day is counted once more in every hour, and would be put right. So this is an hour whose day is before all of these.
+    let mut now = Utc::now();
+    while harbor::reports::once_more(now) > ago(60) {
+        now += Duration::hours(1);
+    }
+    let (kept, counted) = kept_and_counted(&t, now).await;
     assert_ne!(kept, counted);
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.report_day_changed").fetch_one(&t.app.pool).await.unwrap(), 0);
 }
