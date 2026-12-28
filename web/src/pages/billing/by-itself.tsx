@@ -10,11 +10,11 @@ import { rightsOf, signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared"
 type Plan = Schemas["BillingByItself"];
 type Club = Schemas["Club"];
 
-const nth = (day: number) => { const n = new Intl.PluralRules("en", { type: "ordinal" }).select(day); return `${day}${{ one: "st", two: "nd", few: "rd" }[n as string] ?? "th"}`; };
-const hourOf = (h: number) => hour(`${String(h).padStart(2, "0")}:00`);
+export const nth = (day: number) => { const n = new Intl.PluralRules("en", { type: "ordinal" }).select(day); return `${day}${{ one: "st", two: "nd", few: "rd" }[n as string] ?? "th"}`; };
+export const hourOf = (h: number) => hour(`${String(h).padStart(2, "0")}:00`);
 /** What a club chooses, with the month it would begin with. */
 export const what = (day: number, at: number, first: string) => `On the ${nth(day)} at ${hourOf(at)} Harbor bills ${month(first, true).replace(/ \d+$/, "")} and charges the cards and bank accounts on file.`;
-const needs = ["settings.manage", "billing.write", "billing.read"];
+export const needs = ["settings.manage", "billing.write", "billing.read"];
 const mayDecide = (can: (right: string) => boolean) => needs.every(can);
 
 /** The day, the hour and the limit, with the choice itself. */
