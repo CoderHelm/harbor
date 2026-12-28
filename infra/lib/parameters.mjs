@@ -54,6 +54,10 @@ export const parameters = {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "off: an admin presses Update in Harbor. on: Harbor also updates itself in the hour below.",
   },
+  ReaderAddress: {
+    Type: "String", Default: "off", AllowedValues: ["off", "on"],
+    Description: "on gives Harbor one address that never changes when it reads your current system's database, for a firewall that lets in known addresses only. About 37 dollars a month. Leave this alone: Harbor turns it on and off itself.",
+  },
   AccountInNames: {
     Type: "String", Default: "on", AllowedValues: ["on", "off"],
     Description: "off leaves your AWS account number out of the addresses people see. Choose it when you install. Never change it on a running install: that replaces the bucket of files.",
@@ -92,6 +96,7 @@ const groups = [
   ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "AccountInNames", "Firewall"]],
   ["Database", ["DatabaseMin", "DatabaseMax", "RequestsAtOnce", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone", "RolesBoundary"]],
+  ["Reading your current system", ["ReaderAddress"]],
   ["Deleting", ["KeepFilesOnDelete"]],
   ["Many teams", ["Hosting", "MailFrom", "SignUp", "Terms"]],
   ["Public demo", ["Demo"]],
@@ -110,6 +115,7 @@ export const conditions = {
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
   AccountInNames: is("AccountInNames", "on"),
   IsDemo: is("Demo", "on"),
+  HasReaderAddress: is("ReaderAddress", "on"),
   RunsByTheClock: is("Demo", "off"),
   UpdatesItself: is("RolesBoundary", ""),
   HoldsMany: is("Hosting", "many"),

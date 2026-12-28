@@ -110,6 +110,17 @@ test("what waits is counted for the club that is chosen", async ({ page }) => {
   await expect.poll(owing).toBeLessThan(all / 100);
 });
 
+test("a club that stands still between two systems comes first, with the way to its switch", async ({ page }) => {
+  const still = { move_id: "move-1", turn_id: "turn-1", club: "Tidewater North", state: "switching", rehearsal: false, since: "2026-12-23T14:00:00Z" };
+  await world(page, { role: "administrator" });
+  await page.route("**/v1/overview*", (route) => route.fulfill({ json: { ...(answer("GET", route.request().url(), null, "administrator").body as object), stands_still: [still, { ...still, turn_id: "turn-2", club: "Tidewater South", state: "returning" }] } }));
+  await page.goto("/");
+  const lines = page.getByRole("list", { name: "Needs attention" }).getByRole("listitem");
+  await expect(lines.nth(0)).toContainText("Tidewater North stands still on the way to Harbor");
+  await expect(lines.nth(0).getByRole("link")).toHaveAttribute("href", "/move/club/move-1/switch/turn-1");
+  await expect(lines.nth(1)).toContainText("Tidewater South stands still on the way back");
+});
+
 test("the balances stand beside the day, only for whoever sees the billing", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open(page);
