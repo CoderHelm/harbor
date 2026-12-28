@@ -31,7 +31,7 @@ export const unknown = (e: unknown) => e instanceof Failure && (e.status === 405
 /** Too much at once, in Harbor or in front of it. */
 const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
 
-type Reply<T> = { data?: T; error?: unknown; response: Response };
+export type Reply<T> = { data?: T; error?: unknown; response: Response };
 
 /** The answer, or a Failure. */
 export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
