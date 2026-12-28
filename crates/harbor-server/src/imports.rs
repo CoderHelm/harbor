@@ -987,8 +987,8 @@ impl Writing<'_> {
              SELECT $1, $2, k, f, t, v, $3 FROM unnest($4::text[], $5::text[], $6::uuid[], $7::int[]) x(k, f, t, v)
              ON CONFLICT (source, file, source_key) DO UPDATE SET fingerprint = excluded.fingerprint, target_id = excluded.target_id,
                target_version = excluded.target_version, batch_id = excluded.batch_id, updated_at = now(),
-               -- a card that is there again is good again
-               gone_at = CASE WHEN excluded.file <> 'old_ids' THEN import_record.gone_at END",
+               -- a card that is there again is good again, and a booking that is there again can be cancelled again
+               gone_at = CASE WHEN excluded.file NOT IN ('old_ids', 'class_bookings') THEN import_record.gone_at END",
         )
         .bind(self.source)
         .bind(self.spec.name)

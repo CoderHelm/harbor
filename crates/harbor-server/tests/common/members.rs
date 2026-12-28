@@ -137,7 +137,7 @@ impl World {
     }
 
     pub async fn staff(&self) -> Browser {
-        Browser::staff(&self.app, "ivy@example.com", &[]).await
+        Browser::staff(&self.app, "ivy@example.com", &[("Administrator", None)]).await
     }
 
     pub async fn call(&self, method: &str, path: &str, headers: &[(&str, &str)], form: Option<&[(&str, &str)]>) -> Reply {

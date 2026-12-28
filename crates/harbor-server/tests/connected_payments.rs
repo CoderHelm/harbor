@@ -5,8 +5,7 @@ mod common;
 
 use common::front::nobody_knows_yet;
 use common::payer::club;
-use common::program;
-use common::someone;
+use common::{A_NEW_KEY, program, someone, with_key};
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
 use serde_json::{Value, json};
@@ -184,8 +183,9 @@ async fn a_debit_the_bank_returned_is_owed_again_and_ended_by_a_person(pool: PgP
     c.later(3700).await;
     let open = c.request(&first).await;
     assert!(open["by_hand"].as_str().unwrap().contains("returned"), "{open}");
+    let key = with_key(&c.f.app, &["billing.read", "billing.write", "desk.use"]).await.with("idempotency-key", A_NEW_KEY);
     for done in [true, false] {
-        assert_eq!(c.settle(&c.staff, &first, done).await.status, 403, "a key says nothing about money");
+        assert_eq!(c.settle(&key, &first, done).await.status, 403, "a key says nothing about money");
     }
     sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.f.pool).await.unwrap();
     assert_eq!(c.settle(&c.person, &first, false).await.body["type"], "prove_again");

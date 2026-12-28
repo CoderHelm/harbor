@@ -124,6 +124,14 @@ async fn off(tx: &mut PgConnection, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// The copy follows what the other system shows.
+async fn copied(tx: &mut PgConnection, command: &Command, day: NaiveDate) -> Result<()> {
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await?;
+    members::ended(tx, command, day).await?;
+    sqlx::query("SELECT set_config('harbor.follows', 'off', true)").execute(tx).await?;
+    Ok(())
+}
+
 /// It has a last day there, whoever set it.
 async fn ended(tx: &mut PgConnection, id: Uuid, day: NaiveDate) -> Result<()> {
     let command = locked(tx, id).await?;
@@ -132,7 +140,7 @@ async fn ended(tx: &mut PgConnection, id: Uuid, day: NaiveDate) -> Result<()> {
     }
     // It ended there, whatever becomes of the copy. The next update brings what could not be written now.
     sqlx::query("SAVEPOINT copy").execute(&mut *tx).await?;
-    if let Err(e) = members::ended(tx, &command, day).await {
+    if let Err(e) = copied(tx, &command, day).await {
         tracing::warn!(command = %id, error = %e, "a last day there could not be written here");
         sqlx::query("ROLLBACK TO SAVEPOINT copy").execute(&mut *tx).await?;
     }
