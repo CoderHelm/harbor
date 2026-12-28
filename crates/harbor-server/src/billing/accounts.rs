@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -958,6 +958,107 @@ pub struct GiftCardUsed {
     pub left_minor: i64,
 }
 
+/// A gift card that is about to pay, found by its code. It stays held, so nothing else takes from it meanwhile.
+pub(crate) async fn card_to_use(tx: &mut PgConnection, club: Uuid, currency: &str, code: &str) -> Result<GiftCard> {
+    let card: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT g.id, g.club_id, c.name FROM billing.gift_card g JOIN platform.club c ON c.id = g.club_id WHERE g.code_hash = $1 FOR UPDATE OF g",
+    )
+    .bind(crate::auth::hash(&plain_code(code)))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (id, at, name) = card.ok_or_else(|| Error::invalid("code", "No gift card has this code."))?;
+    if at != club {
+        return Err(Error::invalid("code", format!("This gift card can only be used at {name}.")));
+    }
+    let card: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(id).fetch_one(tx).await?;
+    if !card.usable {
+        return Err(Error::conflict("This gift card has not been paid for yet."));
+    }
+    if card.left_minor == 0 {
+        return Err(Error::conflict("Nothing is left on this gift card."));
+    }
+    if card.currency != currency {
+        return Err(Error::conflict("This gift card is in another currency."));
+    }
+    Ok(card)
+}
+
+/// Holds several cards in one order, so two sales with the same cards never wait for each other.
+pub(crate) async fn hold_cards(tx: &mut PgConnection, codes: &[&str], ids: &[Uuid]) -> Result<()> {
+    let codes: Vec<String> = codes.iter().map(|c| crate::auth::hash(&plain_code(c))).collect();
+    sqlx::query("SELECT id FROM billing.gift_card WHERE code_hash = ANY($1) OR id = ANY($2) ORDER BY id FOR UPDATE").bind(codes).bind(ids).execute(tx).await?;
+    Ok(())
+}
+
+/// Refuses the same amount of a card for the same account within ten minutes: two people may have pressed at once.
+pub(crate) async fn not_just_used(tx: &mut PgConnection, card: &GiftCard, account: Uuid, amount: i64) -> Result<()> {
+    let before: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT to_char(platform.local(m.created_at, c.zone_moments, c.zone_offsets), 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
+         WHERE g.id = $1 AND m.account_id = $2 AND m.kind = 'used' AND m.amount_minor = -$3::bigint AND m.created_at > now() - interval '10 minutes' ORDER BY m.id DESC LIMIT 1",
+    )
+    .bind(card.id)
+    .bind(account)
+    .bind(amount)
+    .fetch_optional(tx)
+    .await?;
+    let Some((at, by)) = before else { return Ok(()) };
+    let used = format!("{} {}", harbor_core::money::format(amount, &card.currency), card.currency);
+    let by = by.unwrap_or_else(|| "Harbor".into());
+    Err(Error::invalid("again", format!("{used} of this gift card was used for them at {at} by {by}. Nothing was used now.")))
+}
+
+/// Writes down what goes off a card, or onto it. The card is held.
+pub(crate) async fn move_card(tx: &mut PgConnection, card: Uuid, amount: i64, kind: &str, account: Option<Uuid>, actor: &Value) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, $4, $5, $6)")
+        .bind(id)
+        .bind(card)
+        .bind(amount)
+        .bind(kind)
+        .bind(account)
+        .bind(actor)
+        .execute(tx)
+        .await?;
+    Ok(id)
+}
+
+/// Puts what a card paid against what they owe. `source` is what went off the card.
+pub(crate) async fn card_paid(tx: &mut PgConnection, club: &settings::Club, payer: &Payer, source: Uuid, amount: i64, actor: &Value) -> Result<()> {
+    let left = put(tx, payer.id, amount, "gift_card", source, None).await?;
+    let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor };
+    post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(payer.id), left - amount), ("credit", Some(payer.id), -left)]).await?;
+    debts::look(tx, club, payer.id).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CardAtDesk {
+    pub club_id: Uuid,
+    /// The code on the gift card.
+    pub code: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CardSeen {
+    /// The last four signs of its code.
+    pub ends_with: String,
+    pub left_minor: i64,
+    pub currency: String,
+}
+
+/// What is left on a gift card, before it pays at the desk. Nothing is taken from it. Only a person can do this.
+#[utoipa::path(post, path = "/v1/desk/gift-cards/look", operation_id = "lookAtGiftCard", tag = "Desk sales", request_body = CardAtDesk,
+    responses((status = 200, body = CardSeen), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn look_at_card(State(app): State<App>, caller: Caller, body: Sent<CardAtDesk>) -> Result<Json<CardSeen>> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("desk.use", body.club_id)?;
+    let mut tx = app.pool.begin().await?;
+    let club = settings::club(&mut tx, body.club_id).await?;
+    let card = card_to_use(&mut tx, club.id, &club.currency, &body.code).await?;
+    Ok(Json(CardSeen { ends_with: card.ends_with, left_minor: card.left_minor, currency: card.currency }))
+}
+
 /// Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/gift-card", operation_id = "useGiftCard", tag = "Billing", params(("id" = Uuid, Path)), request_body = UseGiftCard,
     responses((status = 200, body = GiftCardUsed), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -974,22 +1075,8 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
     caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     let open = payments::none_open(tx, &payer, &beside).await?;
-    let card: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE code_hash = $1 AND club_id = $2 FOR UPDATE")
-        .bind(crate::auth::hash(&plain_code(&body.code)))
-        .bind(club.id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let card = card.ok_or_else(|| Error::invalid("code", "No gift card at this club has that code."))?;
-    let now: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(card).fetch_one(&mut **tx).await?;
-    if !now.usable {
-        return Err(Error::conflict("This gift card has not been paid for yet."));
-    }
-    if now.left_minor == 0 {
-        return Err(Error::conflict("Nothing is left on this gift card."));
-    }
-    if now.currency != payer.currency {
-        return Err(Error::conflict("This gift card is in another currency."));
-    }
+    let now = card_to_use(tx, club.id, &payer.currency, &body.code).await?;
+    let card = now.id;
     let actor = caller.actor();
     let owes = payments::owed_now(tx, &club, &payer, &actor).await?;
     let most = if body.more_than_owed { now.left_minor } else { now.left_minor.min(owes.owed) };
@@ -1003,36 +1090,14 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
             format!("Choose an amount above zero and up to {} {}.", harbor_core::money::format(now.left_minor, &now.currency), now.currency),
         ));
     }
-    let before: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT to_char(platform.local(m.created_at, c.zone_moments, c.zone_offsets), 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
-         WHERE g.id = $1 AND m.account_id = $2 AND m.kind = 'used' AND m.amount_minor = -$3::bigint AND m.created_at > now() - interval '10 minutes' ORDER BY m.id DESC LIMIT 1",
-    )
-    .bind(card)
-    .bind(id)
-    .bind(amount)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some((at, by)) = before.filter(|_| !body.again) {
-        let used = format!("{} {}", harbor_core::money::format(amount, &payer.currency), payer.currency);
-        let by = by.unwrap_or_else(|| "Harbor".into());
-        return Err(Error::invalid("again", format!("{used} of this gift card was used for them at {at} by {by}. Nothing was used now.")));
+    if !body.again {
+        not_just_used(tx, &now, id, amount).await?;
     }
     if amount > owes.owed && !body.more_than_owed {
         return Err(owes.less(&payer));
     }
-    let source = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, 'used', $4, $5)")
-        .bind(source)
-        .bind(card)
-        .bind(-amount)
-        .bind(id)
-        .bind(&actor)
-        .execute(&mut **tx)
-        .await?;
-    let left = put(tx, id, amount, "gift_card", source, None).await?;
-    let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor: &actor };
-    post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(id), left - amount), ("credit", Some(id), -left)]).await?;
-    debts::look(tx, &club, id).await?;
+    let source = move_card(tx, card, -amount, "used", Some(id), &actor).await?;
+    card_paid(tx, &club, &payer, source, amount, &actor).await?;
     payments::go_on(tx, &payer, &beside, open, ("account", id, amount), &actor).await?;
     audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;
