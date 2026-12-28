@@ -530,6 +530,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/by-itself": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide for many clubs at once whether Harbor bills them every month by itself, and on which day. All of them change or none. Needs a
+         *     person who signed in within the last ten minutes, with the rights at every club that is named, and what the look answered as `seen`.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["decideBillingDays"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/by-itself/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See at which clubs a decision about the monthly billing would change something, when each would be billed first, and which are
+         *     left out and why. Nothing is saved.
+         */
+        post: operations["lookAtBillingDays"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/clubs": {
         parameters: {
             query?: never;
@@ -10748,6 +10789,20 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description Who bills a club, and when. */
+        BillingDay: {
+            bills: boolean;
+            /** Format: int32 */
+            day: number;
+            /** Format: int32 */
+            hour: number;
+        };
+        BillingDays: {
+            changes: components["schemas"]["ClubBillingDay"][];
+            left_out: components["schemas"]["ClubLeftOut"][];
+            /** @description Send this with the save. It stands for exactly these changes. */
+            seen: string;
+        };
         BillingOverview: components["schemas"]["Waits"] & {
             /** @description What the club decided about the run that starts by itself. */
             by_itself: components["schemas"]["BillingByItself"];
@@ -11384,6 +11439,23 @@ export interface components {
             /** Format: int64 */
             to_deposit_minor: number;
         };
+        ClubBillingDay: {
+            after: components["schemas"]["BillingDay"];
+            before?: components["schemas"]["BillingDay"] | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: date-time
+             * @description When Harbor bills the club next. Null when a person starts each month.
+             */
+            first_at?: string | null;
+            /** @description The club moved to Harbor, and a person makes its first run. */
+            first_run: boolean;
+            /** @description Billing is paused there, and stays paused. */
+            paused: boolean;
+            time_zone: string;
+        };
         ClubBillingPage: components["schemas"]["ListPlace"] & {
             all?: components["schemas"]["ClubsTogether"] | null;
             rows: components["schemas"]["ClubBillingRow"][];
@@ -11533,6 +11605,17 @@ export interface components {
             today: components["schemas"]["OpenFor"][];
             /** @description When it is open in an ordinary week, a part of it such as the pool included. */
             week: components["schemas"]["WeekHours"][];
+        };
+        ClubLeftOut: {
+            before?: components["schemas"]["BillingDay"] | null;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * @description `same` when nothing would change, `closed`, `other_system` when another system charges the members, `decided` when somebody
+             *     decided otherwise, `no_account` without a payment account that is on, or `refused` when the payment provider refuses the club.
+             */
+            why: string;
         };
         ClubName: {
             /** Format: uuid */
@@ -12687,6 +12770,25 @@ export interface components {
              */
             decision: string;
             reason: string;
+        };
+        DecideBillingDays: {
+            /** @description Clubs that are left out for one of these reasons change as well: `decided`, `no_account` or `refused`. */
+            also?: string[];
+            /** @description Whether Harbor bills these clubs every month by itself. Otherwise a person starts each month. */
+            bills: boolean;
+            clubs: string[];
+            /**
+             * Format: int32
+             * @description From 1 to 28. Needed when Harbor bills by itself.
+             */
+            day?: number | null;
+            /**
+             * Format: int32
+             * @description From 0 to 23, on the clock of each club. Needed when Harbor bills by itself.
+             */
+            hour?: number | null;
+            /** @description What the look at this change answered as `seen`. The save needs it. */
+            seen?: string | null;
         };
         /** @description Only the fields you send are changed. */
         DecideByItself: {
@@ -25580,6 +25682,135 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decideBillingDays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBillingDays"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingDays"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    lookAtBillingDays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBillingDays"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingDays"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

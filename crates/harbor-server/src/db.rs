@@ -1,5 +1,5 @@
 use std::sync::{PoisonError, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use chrono::NaiveDate;
@@ -195,6 +195,49 @@ pub fn lock_key(name: &str) -> i64 {
 pub(crate) async fn let_go(mut held_by: PgConnection, key: i64) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut held_by).await?;
     held_by.close().await
+}
+
+/// A lock that belongs to a connection of its own, for work that takes longer than one transaction.
+pub(crate) struct Held {
+    by: PgConnection,
+    key: i64,
+}
+
+impl Held {
+    /// None when somebody else still has it after `wait`. Without one it waits until it is free.
+    pub async fn take(pool: &PgPool, key: i64, wait: Option<Duration>) -> sqlx::Result<Option<Self>> {
+        let mut by = pool.acquire().await?.detach();
+        // This connection is quiet for longer than others may be. When this program is gone without a word, the database
+        // frees the lock within two minutes.
+        sqlx::raw_sql("SET idle_session_timeout = '20min'; SET tcp_keepalives_idle = 60; SET tcp_keepalives_interval = 15; SET tcp_keepalives_count = 4")
+            .execute(&mut by)
+            .await?;
+        let asked = Instant::now();
+        while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut by).await? {
+            if wait.is_some_and(|w| asked.elapsed() >= w) {
+                by.close().await?;
+                return Ok(None);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(Some(Self { by, key }))
+    }
+
+    /// Whether it is still held. Asking also keeps the connection from being closed as a quiet one.
+    pub async fn still(&mut self) -> bool {
+        let asked = sqlx::query("SELECT 1").execute(&mut self.by).await;
+        if let Err(e) = &asked {
+            tracing::warn!(error = %e, "a connection that held a lock was lost");
+        }
+        asked.is_ok()
+    }
+
+    /// Frees it. The work is done and saved by then, so a connection that is gone is no failure.
+    pub async fn let_go(self) {
+        if let Err(e) = let_go(self.by, self.key).await {
+            tracing::warn!(error = %e, "a connection that held a lock did not end well");
+        }
+    }
 }
 
 /// SQL put together from text written in this program, such as a table name from its own list.

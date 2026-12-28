@@ -92,7 +92,7 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
     stays: (said) => SHOWN[soundOf(said)],
     onShow: (said) => void play(soundOf(said)),
   });
-  useDeskKeys({ search: () => null, live: false, lengths: rule?.card_lengths, onScan: hear, onType: () => undefined, onEscape: () => go("/desk") });
+  useDeskKeys({ search: () => null, live: false, lengths: rule?.card_lengths, onScan: hear, onEscape: () => go("/desk") });
   useSamples((what) => void demoCodes(club.id, what).then((codes) => { for (const c of codes) hear(c); }, () => undefined));
   useAwake();
 

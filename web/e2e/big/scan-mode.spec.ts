@@ -103,6 +103,17 @@ test("four people within three seconds each see their own answer, in their order
   expect(await heard(page)).toEqual([...YES, ...YES, ...NO, ...YES]);
 });
 
+test("four cards without a pause are four scans, however slow the computer or the scanner is", async ({ page }) => {
+  const { asked } = await open(page, "members"), four = ["10000001", "10000002", "10000003", "10000004"], cpu = await page.context().newCDPSession(page);
+  await expect(word(page)).toBeVisible();
+  for (const [rate, delay] of [[1, 0], [4, 0], [12, 0], [1, 120]] as const) {
+    asked.length = 0;
+    await cpu.send("Emulation.setCPUThrottlingRate", { rate });
+    for (const n of four) { await page.keyboard.type(n, { delay }); await page.keyboard.press("Enter"); }
+    await expect.poll(() => asked.map((a) => a.text), { message: `${rate} times slower, ${delay} ms between two letters`, timeout: 30_000 }).toEqual(four);
+  }
+});
+
 test("the screen hears a scan at once, says when it is still asking, and is never green without an answer", async ({ page }) => {
   await open(page, "members");
   await scan(page, "10000001");

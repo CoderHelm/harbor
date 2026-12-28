@@ -58,6 +58,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "makeKey",
             "revokeKey",
             "decideBillingByItself",
+            "lookAtBillingDays",
+            "decideBillingDays",
             "changeBillingSettings",
             "setBillingPart",
             "testProviderAccount",

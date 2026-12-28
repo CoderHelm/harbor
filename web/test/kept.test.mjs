@@ -8,7 +8,7 @@ import { test } from "node:test";
  */
 const WITHOUT = [
   // Only asks, and saves nothing.
-  "POST /v1/billing/splits/preview", "POST /v1/content/{id}/check", "POST /v1/desk/gift-cards/look", "POST /v1/imports/{id}/mapping/try", "POST /v1/memberships/preview", "POST /v1/memberships/{id}/changes/preview",
+  "POST /v1/billing/splits/preview", "POST /v1/billing/by-itself/look", "POST /v1/content/{id}/check", "POST /v1/desk/gift-cards/look", "POST /v1/imports/{id}/mapping/try", "POST /v1/memberships/preview", "POST /v1/memberships/{id}/changes/preview",
   "POST /v1/method-links/read", "POST /v1/moves/{id}/people", "POST /v1/message-kinds/{kind}/preview",
   // Asks with dry_run first. The same routes save with a key.
   "POST /v1/schedule/patterns", "POST /v1/schedule/publish", "POST /v1/seasons/{id}/roll",
