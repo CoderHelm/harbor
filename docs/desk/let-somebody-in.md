@@ -25,6 +25,8 @@ You see at once whether somebody may come in, and the visit is written down.
 
 The class somebody is booked into today stands beside the reason. When the answer takes longer, the band says **Checking** until it is there.
 
+Whoever is booked into a class comes in for it from 30 minutes before it begins until it ends, whatever the hours of their plan, also with a pack and no plan. A bill that is overdue, a paper to sign or a block still stops them, and the wait list holds no place.
+
 To let somebody in although Harbor says no, press **Let in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says that a manager can let them in.
 
 Under the classes stand the **Last entries** of this person: when, through which door or at which desk, and why not when they were not let in.
