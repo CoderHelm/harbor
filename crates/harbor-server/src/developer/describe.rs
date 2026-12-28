@@ -2,17 +2,20 @@
 //! route can give, and the reference page made from it.
 
 use std::fmt::Write;
-use std::sync::LazyLock;
+use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::http::header;
-use axum::response::{IntoResponse, Response as Answer};
+use axum::response::IntoResponse;
 use serde_json::Value;
+use tokio::sync::OnceCell;
 use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, AuthorizationCode, Flow, OAuth2, Scopes, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{Content, OpenApi, Ref, RefOr, Response, tag::Tag};
 
 use super::apps::SCOPES;
 use super::page::safe;
+use crate::error::{Error, Result};
 
 const ABOUT: &str = "The API of one Harbor install. Every install is its own: send requests to your club's Harbor address.\n\n\
 A program sends a secret key in `X-Api-Key`, which opens what its permissions name. Keep it on a server and never in a page or an app.\n\n\
@@ -164,11 +167,34 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-static PAGE: LazyLock<String> = LazyLock::new(|| render(&serde_json::to_value(super::open::shown(crate::app::openapi())).unwrap_or_default()));
+/// The description as it is sent, and the page made from it.
+struct Finished {
+    file: Bytes,
+    page: Bytes,
+}
+
+/// Made when somebody first asks, away from the threads that answer: it is far too much work for one of those, and every
+/// start of the program would wait for it.
+async fn finished(spec: Arc<OpenApi>) -> Result<&'static Finished> {
+    static FINISHED: OnceCell<Finished> = OnceCell::const_new();
+    let make = || async {
+        let made = tokio::task::spawn_blocking(move || -> serde_json::Result<Finished> {
+            let spec = super::open::shown(Arc::unwrap_or_clone(spec))?;
+            Ok(Finished { file: serde_json::to_vec(&spec)?.into(), page: render(&serde_json::to_value(&spec)?).into() })
+        });
+        made.await.map_err(|e| Error::Broken(e.into()))?.map_err(|e| Error::Broken(e.into()))
+    };
+    FINISHED.get_or_try_init(make).await
+}
+
+/// The description of the API, for programs. Any website may read it.
+pub async fn file(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
+    Ok(([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CONTENT_TYPE, "application/json")], finished(spec).await?.file.clone()))
+}
 
 /// The reference as a page: no script, nothing from anywhere else.
-pub async fn reference() -> Answer {
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], PAGE.as_str()).into_response()
+pub async fn reference(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], finished(spec).await?.page.clone()))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {

@@ -21,14 +21,8 @@ async fn rows_agree(c: &Club) {
         let (state, ends, _) = c.row(&id.to_string()).await;
         assert_eq!(held["state"], json!(state));
         assert_eq!(held["outlook"]["ends_on"], json!(ends));
-        let (price,): (i64,) = sqlx::query_as(
-            "SELECT coalesce(sum(amount_minor), 0)::bigint FROM memberships.membership_price_line WHERE membership_id = $1 AND starts_on <= $2::date AND (ends_on IS NULL OR ends_on >= $2::date)",
-        )
-        .bind(id)
-        .bind(day(0))
-        .fetch_one(&c.pool)
-        .await
-        .unwrap();
+        let (price,): (i64,) =
+            sqlx::query_as("SELECT amount_minor FROM memberships.price_on($1, $2::date)").bind(id).bind(day(0)).fetch_one(&c.pool).await.unwrap();
         if ["active", "frozen"].contains(&state.as_str()) {
             assert_eq!(held["price_minor"], json!(price), "{held}");
         }
@@ -41,12 +35,12 @@ async fn joining_shows_the_price_first_and_then_sells_it(pool: PgPool) {
     let ask = json!({ "plan_id": FAMILY, "club_id": NORTH, "holder_id": ADA, "covers": [BEN, DOT], "payer_id": ADA, "starts_on": day(0), "reason": "Moved to the area" });
     let quote = c.desk.send("POST", "/v1/memberships/preview", Some(ask.clone())).await;
     assert_eq!(quote.status, 200, "{}", quote.body);
-    assert_eq!((quote.body["price_minor"].as_i64(), quote.body["list_minor"].as_i64()), (Some(12900), Some(12900)));
+    assert_eq!((quote.body["price_minor"].as_i64(), quote.body["plan_price"]["price_minor"].as_i64()), (Some(12900), Some(12900)));
     assert!(quote.body["warnings"].to_string().contains("Dot Moss is under 18 and nobody"), "{}", quote.body);
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership").await, 3, "a preview saves nothing");
     assert_eq!(c.count("SELECT count(*) FROM billing.account").await, 1, "not even an account");
 
-    let r = c.post("/v1/memberships", None, ask).await;
+    let r = c.sell(ask).await;
     assert_eq!((r.status.as_u16(), r.body["state"].as_str()), (201, Some("active")), "{}", r.body);
     let held = c.read(r.body["id"].as_str().unwrap()).await;
     assert_eq!(held["people"].as_array().unwrap().len(), 3);
@@ -211,6 +205,23 @@ async fn buying_out_costs_what_the_terms_say(pool: PgPool) {
     // 70 days at 49.00 a month is between 105 and 125, and half of that is owed.
     assert!((5_250..6_250).contains(&fee), "{seen}");
     c.refused(&id, json!({ "kind": "buy_out", "last_day": day(30), "fee_minor": 100 }), "Leaving before").await;
+    // More than what is left takes a person who may go against the terms. So does a freeze that costs more than a month.
+    for (wrong, says) in [
+        (json!({ "kind": "buy_out", "last_day": day(30), "fee_minor": 49_000 }), "at most, which is what is left until"),
+        (json!({ "kind": "freeze", "freeze_kind": "medical", "until": day(20), "fee_minor": 15_000 }), "can cost 49.00 USD at most"),
+    ] {
+        let r = c.change(&id, wrong.clone()).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some("fee_minor")), "{}", r.body);
+        assert!(r.body["detail"].as_str().unwrap().contains(says), "{}", r.body);
+    }
+    // A day that has passed takes the same person, for one that was wrong and is entered again.
+    let late = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-20), "until": day(-10) });
+    let past = c.old(SOLO, BEN, 4900, -200, None).await;
+    let r = c.change(&past, late).await;
+    assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (409, Some("terms")), "{}", r.body);
+    let early = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-70), "until": day(-10), "waive": true });
+    assert_eq!(c.change(&past, early).await.status, 422, "that is before the first of last month");
+    c.made(&past, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-20), "until": day(-10), "waive": true })).await;
     c.made(&id, ask).await;
     let (from, to) = (day(0).parse().unwrap(), day(60).parse().unwrap());
     let due = harbor::memberships::due(&mut c.pool.acquire().await.unwrap(), from, to, 1, None, 100).await.unwrap();
@@ -294,11 +305,14 @@ async fn transfers_move_who_pays_and_where(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
-    let mut c = open(pool).await;
+async fn a_change_of_who_pays_takes_somebody_who_just_signed_in(pool: PgPool) {
+    let c = open(pool).await;
     let id = c.join(FAMILY, ADA, &[], 0).await;
-    let person = std::mem::replace(&mut c.desk, with_key(&c.app, harbor::auth::PERMISSIONS).await);
-    let refused = |r: common::Reply| assert!(r.status == 403 && r.body.to_string().contains("person"), "{} {}", r.status, r.body);
+    let proved = async |how: &'static str| sqlx::query(how).execute(&c.pool).await.unwrap();
+    let (long_ago, now) =
+        ("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'", "UPDATE platform.staff_session SET proved_at = now()");
+    let refused = |r: common::Reply| assert!(r.status == 403 && r.body["type"] == "prove_again", "{} {}", r.status, r.body);
+    proved(long_ago).await;
     // Now or later, by itself or because somebody else holds it from then on.
     for change in [
         json!({ "kind": "change_payer", "payer_id": EVE }),
@@ -313,20 +327,13 @@ async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
     c.made(&id, json!({ "kind": "transfer_person", "person_id": BEN, "payer_id": ADA })).await;
 
     // Taking it back would charge the other one again.
-    let key = std::mem::replace(&mut c.desk, person);
+    proved(now).await;
     let made = c.made(&id, json!({ "kind": "change_payer", "payer_id": EVE, "on": day(20) })).await;
     let undo = format!("/v1/membership-changes/{}/undo", made["id"].as_str().unwrap());
-    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.pool).await.unwrap();
-    let r = c.post(&undo, made["version"].as_i64(), json!({})).await;
-    assert!(r.status == 403 && r.body.to_string().contains("prove_again"), "{} {}", r.status, r.body);
-    c.desk = key;
+    proved(long_ago).await;
     refused(c.post(&undo, made["version"].as_i64(), json!({})).await);
-
-    // A key sells with a payer who is not the holder only when they pay for the holder already. Ada pays for Ben.
-    let sell = |payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": BEN, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
-    refused(c.post("/v1/memberships", None, sell(EVE)).await);
-    let r = c.post("/v1/memberships", None, sell(ADA)).await;
-    assert_eq!(r.status, 201, "{}", r.body);
+    proved(now).await;
+    assert_eq!(c.post(&undo, made["version"].as_i64(), json!({})).await.status, 200);
 }
 
 #[sqlx::test]
@@ -450,8 +457,11 @@ async fn only_those_who_may_and_only_their_clubs(pool: PgPool) {
     let reader = with_key(&c.app, &["memberships.read", "people.read"]).await;
     assert_eq!(reader.get(&format!("/v1/memberships/{id}")).await.status, 200);
     let ask = json!({ "kind": "cancel", "reason": "x" });
-    assert_eq!(reader.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await.status, 403);
+    let look = format!("/v1/memberships/{id}/changes/preview");
+    assert_eq!(reader.send("POST", &look, Some(ask.clone())).await.status, 200, "whoever may read a membership may look at a change");
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change").await, 0, "and changes nothing by it");
     let other = with_key(&c.app, &["export.read"]).await;
+    assert_eq!(other.send("POST", &look, Some(ask)).await.status, 403);
     for path in [
         format!("/v1/memberships/{id}"),
         format!("/v1/people/{ADA}/memberships"),
@@ -856,7 +866,12 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     let files = |price: &str| {
         folder(&[
             ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-            ("memberships", &format!("id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,{price},USD\n")),
+            (
+                "memberships",
+                &format!(
+                    "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,{price},USD\n"
+                ),
+            ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
         ])
     };
@@ -868,7 +883,10 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     assert_eq!(c.read(&id.to_string()).await["price_minor"], json!(9900));
     let more = folder(&[
         ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-        ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,129.00,USD\n"),
+        (
+            "memberships",
+            "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,129.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\n"),
     ]);
     let done = run_folder(&a, &more, "new person", true, &actor()).await.unwrap();
@@ -980,7 +998,7 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
             c.desk.get("/v1/overview").await.body["attention"]
                 .as_array()
                 .unwrap()
-                .contains(&json!({ "code": "endless_freeze", "filter": "needs:any:no_end", "count": 2 }))
+                .contains(&json!({ "code": "endless_freeze", "list": "people", "filters": ["needs:any:no_end"], "filter": "needs:any:no_end", "count": 2 }))
         );
         c.settle(0).await;
     }

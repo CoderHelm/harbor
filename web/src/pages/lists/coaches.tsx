@@ -3,9 +3,9 @@ import type { Schemas } from "../../api";
 import { useToday } from "../../club";
 import { count, date } from "../../format";
 import { useMay } from "../../session";
-import { Button, type Col, type FilterField, LinkButton, ListPage, Panel, type View } from "../../ui";
+import { Button, type Col, type FilterField, ListPage, Panel, type View } from "../../ui";
 import { Profile } from "../schedule/coach";
-import { useOpenCovers } from "../schedule/coaches";
+import { moreCoaches, useOpenCovers } from "../schedule/coaches";
 import { shift } from "../schedule/plan";
 import { club, useColumns } from "./shared";
 
@@ -27,9 +27,10 @@ export function CoachList() {
       { key: "runs_out", name: "Runs out", width: 170, sort: "runs_out", cell: (c) => { const q = ends(c); return q && <span className={q.expires_on! < today ? "late" : q.expires_on! <= soon ? "stands" : "quiet"} title={q.name}>{date(q.expires_on!)}</span>; } },
       { key: "number", name: "Number", width: 110, off: true, cell: (c) => c.number },
     ];
+    const asks: Record<string, Partial<View>> = { runs_out: { where: ["status:any:active", `runs_out:to:${soon}`], sort: "runs_out" }, free: { where: ["status:any:active", "next_week:under:1"] }, left: { where: ["status:any:left"] } };
     const views: View[] = [
       { id: "all", name: "Everyone", where: ["status:any:active"] },
-      { id: "runs_out", name: "Runs out soon", where: ["status:any:active", `runs_out:to:${soon}`], sort: "runs_out", later: true }, { id: "free", name: "No class next week", where: ["status:any:active", "next_week:under:1"], later: true }, { id: "left", name: "No longer teach", where: ["status:any:left"], later: true },
+      ...moreCoaches.map((v) => ({ ...v, later: true, ...asks[v.id] })),
     ];
     return { all, views };
   }, [today]);
@@ -43,7 +44,7 @@ export function CoachList() {
         besides={[{ name: "Cover", to: "/coaches/cover", waits: open }, ...(writes ? [{ name: "Hours and pay", to: "/coaches/pay" }] : [])]}
         to={(c) => `/coaches/${c.id}`} empty={{ title: "Nobody teaches yet", children: "Add the people who teach and what they may teach. Then they can be put on classes.", action: add }}
         panel={(c, close) => (
-          <Panel key={c.id} title={c.name} about={c.status === "left" ? "No longer teaches" : c.number ?? undefined} to={`/coaches/${c.id}`} follows onClose={close} foot={<LinkButton to={`/coaches/${c.id}`}>Open</LinkButton>}>
+          <Panel key={c.id} title={c.name} about={c.status === "left" ? "No longer teaches" : c.number ?? undefined} to={`/coaches/${c.id}`} follows onClose={close}>
             <dl className="sheet-facts"><div><dt>Next seven days</dt><dd>{c.next_week ? `${count(c.next_week)} ${c.next_week === 1 ? "class" : "classes"}` : "None"}</dd></div><div><dt>Clubs</dt><dd>{c.clubs.map((k) => k.name).join(", ")}{c.club_count > c.clubs.length && ` and ${count(c.club_count - c.clubs.length)} more`}</dd></div></dl>
             <h3>May teach</h3>
             {c.qualifications.length ? <dl className="sheet-facts">{c.qualifications.map((q) => <div key={q.qualification_id}><dt>{q.name}</dt><dd>{!q.expires_on ? "Does not run out" : <span className={q.expires_on < today ? "problem" : undefined}>{q.expires_on < today ? "Ran out on" : "Until"} {date(q.expires_on)}</span>}</dd></div>)}</dl> : <p className="quiet">Nothing recorded</p>}

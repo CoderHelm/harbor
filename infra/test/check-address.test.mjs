@@ -24,7 +24,7 @@ test("the caller's own address is the only good answer", async () => {
 });
 
 test("a made up address, one for everybody and any other are told apart", async () => {
-  for (const [counts, word] of [[(sent) => sent[0], "Bad"], [(sent) => sent.at(-1), "Bad"], [(_, h) => h["x-harbor-address"], "Bad"], [() => "unknown", "Too strict"], [() => "203.0.113.9", "Not clear"]]) {
+  for (const [counts, word] of [[(sent) => sent[0], "Bad"], [(sent) => sent.at(-1), "Bad"], [(_, h) => h["x-harbor-address"], "Bad"], [(_, h) => (h["x-harbor-edge-ran"] ? "unknown" : OWN), "Too strict"], [() => "unknown", "Too strict"], [() => "203.0.113.9", "Not clear"]]) {
     const { code, said } = await run(counts);
     assert.equal(code, 1);
     assert.ok(said.at(-1).startsWith(word), said.at(-1));

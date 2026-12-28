@@ -20,7 +20,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 ## Back office
 
 - **The schedule.** Classes, coaches, rooms, lessons, camps and leagues, planned weeks ahead.
-- **The monthly bills.** You see who will pay what, and why it is not the same as last month, before the run starts.
+- **The monthly bills.** Harbor bills every payer on the billing day of the club. Three days before you can see who will pay what, and why it is not the same as last month.
 - **Messages.** Email and texts about bookings, payments and changes, in your own words.
 - **Who did it.** Every change says who made it, and when.
 
@@ -28,7 +28,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 
 ## Costs
 
-Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $56 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
+Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $57 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
 
 ## Requirements
 

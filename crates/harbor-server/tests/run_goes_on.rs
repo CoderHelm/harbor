@@ -110,11 +110,56 @@ async fn billed_and_not_charged(app: &App, name: &str) -> (World, Uuid) {
         let w = club(app.clone(), &format!("{name}{n}x"), &["good"]).await;
         let run = w.started().await;
         assert!(stops::run(n, runs::bill(&crate::common::program(app).await, run, None)).await.is_none(), "the run ended before anybody was only billed");
+        w.nobody_at_a_run().await;
         if states(&w, run).await == ["invoiced"] {
             return (w, run);
         }
     }
     panic!("nobody was only billed");
+}
+
+/// How many jobs wait for this run.
+async fn jobs_for(app: &App, run: Uuid) -> usize {
+    let mut found = 0;
+    for name in app.files.list("jobs").await.unwrap() {
+        let bytes = app.files.get(&name).await.unwrap().unwrap_or_default();
+        found += usize::from(String::from_utf8_lossy(&bytes).contains(&run.to_string()));
+    }
+    found
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_the_regular_work_comes_back(pool: PgPool) {
+    let app = app(pool);
+    for n in 1.. {
+        let w = club(app.clone(), &format!("h{n}x"), &["good", "good"]).await;
+        let run = w.started().await;
+        assert!(stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none(), "nobody was charged at any place");
+        w.nobody_at_a_run().await;
+        if w.provider_took().await == 0 {
+            continue;
+        }
+        let tries = "SELECT tries::bigint FROM billing.run_work JOIN billing.run r ON r.id = run_id WHERE r.club_id = $1";
+        let before = (w.provider_took().await, items(&w, run).await, w.number(tries).await);
+        let mut other = w.pool.acquire().await.unwrap();
+        sqlx::query("SELECT pg_advisory_lock($1)").bind(harbor::db::lock_key(&format!("billing run {run}"))).execute(&mut *other).await.unwrap();
+
+        let queue = App { work: Work::Queue, ..crate::common::program(&app).await };
+        queue.run(Job::Bill(run), Some(Duration::from_secs(60))).await.unwrap();
+        assert_eq!((w.provider_took().await, items(&w, run).await, w.number(tries).await), before, "it did nothing, and it counts as no try");
+        let page = seen(&w, run).await;
+        assert_eq!((page["state"].as_str(), &page["failure"], &page["finished_at"]), (Some("running"), &Value::Null, &Value::Null), "{page}");
+        runs::carry_on(&queue).await.unwrap();
+        assert_eq!(jobs_for(&queue, run).await, 0, "somebody is at it");
+
+        sqlx::query("SELECT pg_advisory_unlock_all()").execute(&mut *other).await.unwrap();
+        runs::carry_on(&queue).await.unwrap();
+        assert_eq!(jobs_for(&queue, run).await, 1, "nobody is at it any more");
+        bill(&w, run).await;
+        all_once(&w, run).await;
+        assert_eq!(seen(&w, run).await["state"], "done");
+        return;
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -253,6 +298,7 @@ async fn months_ago(w: &World, run: Uuid, payer: usize, months: u32) -> NaiveDat
         .execute(&w.pool)
         .await
         .unwrap();
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1")
         .bind(w.accounts[payer])
         .bind(then - Days::new(1))
@@ -404,6 +450,7 @@ async fn the_regular_work_goes_on_where_a_server_died(pool: PgPool) {
         let w = club(app.clone(), &format!("d{n}x"), &["good", "good", "good"]).await;
         let run = w.started().await;
         assert!(stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none(), "stop {n}");
+        w.nobody_at_a_run().await;
         // Two servers look at the same moment.
         let (a, b) = (server(&app), server(&app));
         let (a, b) = tokio::join!(async { crate::common::program(&a).await.run(Job::Follow, None).await }, async {
@@ -540,6 +587,7 @@ async fn a_run_that_stops_the_server_each_time_waits_for_a_person(pool: PgPool) 
     let run = w.started().await;
     for _ in 0..5 {
         assert!(stops::run(1, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
+        w.nobody_at_a_run().await;
     }
     assert_eq!(seen(&w, run).await["state"], "running");
     bill(&w, run).await;

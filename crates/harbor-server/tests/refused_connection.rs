@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 const REFUSED: &str = "The payment provider does not accept this club's key. Nobody was charged.";
+const SHORT: &str = "The payment provider does not accept this club's key.";
 
 /// A pretend Stripe. What it is asked for is kept by the key of the request, as the real one does.
 #[derive(Default)]
@@ -149,6 +150,13 @@ async fn held_against_them(w: &World) -> i64 {
     .await
 }
 
+/// What the list of declined payments says of each, the newest first.
+async fn listed(w: &World) -> Vec<(String, String)> {
+    let page = w.get("/v1/payments/page?where=status:any:declined").await;
+    let says = |p: &Value, what: &str| p[what].as_str().unwrap_or_default().to_string();
+    page["rows"].as_array().unwrap().iter().map(|p| (says(p, "standing"), says(p, "in_short"))).collect()
+}
+
 /// So many days go by at the club, with the regular work of each.
 async fn nights(w: &World, days: usize) {
     // A program from before this has no such table, and is judged by what it does to the payers.
@@ -232,6 +240,8 @@ async fn a_card_the_bank_turns_down_after_the_key_works_is_a_debt_like_any_other
             .await
             .unwrap();
     assert_eq!(opened, [0], "it begins on the day the bank said no");
+    let said = |standing: &str, why: &str| (standing.to_string(), why.to_string());
+    assert_eq!(listed(&w).await, [said("declined", "Not enough money"), said("missed", "Provider refused the club")]);
     assert_eq!(w.owes(0).await, PRICE);
     w.sound().await;
 }
@@ -329,15 +339,20 @@ async fn a_payer_who_is_asked_for_a_card_owes_like_any_other_from_that_day(pool:
     w.sound().await;
 }
 
+/// Eight are charged at once. The fifth answer alike pauses the run, so after the first eight at most four more are asked.
+const BEFORE_IT_PAUSES: std::ops::RangeInclusive<usize> = 5..=12;
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn several_odd_answers_alike_lie_with_the_club(pool: PgPool) {
     let (books, host) = stripe().await;
-    let w = at_stripe(&pool, &host, "a", "one", 12).await;
+    let w = at_stripe(&pool, &host, "a", "one", 40).await;
     books.lock().unwrap().says.insert(String::new(), (400, json!({ "code": "from_next_year", "message": "Something new." })));
     let run = w.started().await;
     bill(&w, run).await;
     let first = books.lock().unwrap().asked.len();
-    assert!((5..12).contains(&first), "it stopped after a few: {first}");
+    assert!(BEFORE_IT_PAUSES.contains(&first), "it stopped after a few: {first}");
+    let said = listed(&w).await;
+    assert!(!said.is_empty() && said.iter().all(|(_, why)| why == "Provider refused the club"), "{said:?}");
     nights(&w, 9).await;
     assert_eq!((run_is(&w, run).await.0.as_str(), held_against_them(&w).await), ("paused", 0));
     assert_eq!(
@@ -346,7 +361,7 @@ async fn several_odd_answers_alike_lie_with_the_club(pool: PgPool) {
     );
     books.lock().unwrap().says.clear();
     goes_on(&w, run).await;
-    assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("done", 12, 0));
+    assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("done", 40, 0));
     w.sound().await;
 }
 
@@ -503,7 +518,7 @@ async fn a_run_pauses_when_its_first_payers_all_have_a_way_to_pay_that_is_not_sw
     let run = w.started().await;
     bill(&w, run).await;
     let asked = books.lock().unwrap().asked.len();
-    assert!((5..20).contains(&asked), "it stopped after a few: {asked}");
+    assert!(BEFORE_IT_PAUSES.contains(&asked), "it stopped after a few: {asked}");
     assert_eq!((run_is(&w, run).await.0.as_str(), held_against_them(&w).await, w.text(TO_LOOK_AT).await.len()), ("paused", 0, 0));
     books.lock().unwrap().says.clear();
     goes_on(&w, run).await;
@@ -559,6 +574,33 @@ async fn a_payer_whose_charge_the_club_is_refused_for_is_asked_last(pool: PgPool
     assert_eq!((state.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("paused", 39, 0), "everybody else was charged");
     assert_eq!(books.lock().unwrap().paid_by_then.last(), Some(&39), "the one it refuses is asked for when the last of the others has paid");
     assert!(why.unwrap().contains("Nobody else was charged"));
+    assert_eq!(seen(&w, run).await["cannot_charge"], SHORT);
+    // While somebody may still turn out to be charged, nobody is told that nobody was.
+    let were: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT p.id, p.state FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1 ORDER BY p.id")
+            .bind(run)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let are = async |all: Vec<(Uuid, String)>| {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+        for (id, state) in all {
+            sqlx::query("UPDATE billing.payment SET state = $2, taken_minor = CASE WHEN $2 = 'paid' THEN amount_minor END WHERE id = $1")
+                .bind(id)
+                .bind(state)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+    };
+    for (state, says) in [("unknown", SHORT), ("pending", SHORT), ("declined", REFUSED), ("missed", REFUSED)] {
+        let first = |n: usize| if n == 0 { state } else { "missed" };
+        are(were.iter().enumerate().map(|(n, p)| (p.0, first(n).to_owned())).collect()).await;
+        assert_eq!(seen(&w, run).await["cannot_charge"], says, "{state}");
+    }
+    are(were).await;
     books.lock().unwrap().says.clear();
     goes_on(&w, run).await;
     assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len()), ("done", 40));

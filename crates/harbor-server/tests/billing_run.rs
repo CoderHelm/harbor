@@ -22,15 +22,22 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
     for n in 1.. {
         let w = club(app.clone(), &format!("k{n}x"), EVERYONE).await;
         let run = w.started().await;
-        let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
-        if finished.is_none() {
-            steps += 1;
-            // Killed once more while it picks up the pieces, and then left to finish.
-            let again = stops::run(1 + n % 7, runs::bill(&crate::common::program(&app).await, run, None)).await;
-            if again.is_none() {
-                assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
+        // Killed once more while it picks up the pieces, and then left to finish.
+        let mut said = Vec::new();
+        for after in [n, 1 + n % 7, usize::MAX] {
+            let went = stops::run(after, runs::bill(&crate::common::program(&app).await, run, None)).await;
+            said.push(went.map(|went| went.map_err(|e| format!("{e:?}"))));
+            if said.last().unwrap().is_some() {
+                break;
             }
+            w.nobody_at_a_run().await;
         }
+        let finished = said[0].is_some();
+        steps += usize::from(!finished);
+        // A try that gave up says so on the run, and the regular work would go on with it later. Here nothing is in the way of any try.
+        assert_eq!(said.last().unwrap(), &Some(Ok(true)), "stop {n}: what each try answered: {said:?}");
+        let failure = w.text("SELECT concat_ws(': ', state, failure) FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "stop {n}: a try gave up, {failure:?}: {said:?}");
         payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         // A charge that was saved just before the end leaves only now, and its answer can get lost as well.
         assert!(nobody_is_charged_beside_an_open_payment(&w).await, "stop {n}: {:?}", stands(&w).await);
@@ -63,7 +70,7 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
             0,
             "stop {n}: nothing is left open"
         );
-        if finished.is_some() {
+        if finished {
             break;
         }
     }
@@ -271,6 +278,7 @@ async fn what_changed_after_the_preview_is_held_and_not_billed(pool: PgPool) {
 async fn the_preview_explains_every_cent_of_the_change(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "", "good"]).await;
     let (first, last) = month();
+    w.let_days_go_back().await;
     // One is frozen for the first half of the month, one has a new price, and one began this month.
     let half = first + chrono::Days::new(14);
     let membership = "(SELECT id FROM memberships.membership WHERE account_id = $1)";
@@ -412,6 +420,7 @@ async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     assert!(sqlx::query(copy).execute(&w.pool).await.unwrap_err().to_string().contains("without saving the days"));
 
     // Even when the date on the membership is lost, nothing is billed again.
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $1").bind(first - chrono::Days::new(1)).execute(&w.pool).await.unwrap();
     let again = w.looked(false).await;
     assert_eq!(w.get(&format!("/v1/billing/runs/{again}")).await["total_minor"], 0);
@@ -580,6 +589,7 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     assert_eq!((r.status, r.body["first_only"].as_bool()), (StatusCode::OK, Some(true)), "{}", r.body);
     // Cut off in the first group, and picked up again.
     assert!(stops::run(4, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
+    w.nobody_at_a_run().await;
     assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!((w.provider_took().await, w.get(&path).await["state"].as_str()), (PRICE * 2, Some("paused")));
     assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
@@ -609,6 +619,7 @@ async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
             .await
             .unwrap();
         let m = membership(&w, 0).await;
+        w.let_days_go_back().await;
         sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
             .bind(m)
             .bind(joined)

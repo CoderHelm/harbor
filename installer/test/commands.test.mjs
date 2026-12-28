@@ -27,7 +27,11 @@ function account({ stack, statuses = [], changes = [], answers = [], cause = "ba
       if (name === "get-template-summary") return { Parameters: [{ ParameterKey: "AdminEmail" }] };
       if (name === "describe-stack-events") return { StackEvents: [{ LogicalResourceId: "Api", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: "cancelled" }, { LogicalResourceId: "Migration", ResourceStatus: "UPDATE_FAILED", ResourceStatusReason: cause }] };
       if (name === "describe-events") return { OperationEvents: [{ LogicalResourceId: "Files", ValidationStatusReason: "the bucket already exists" }] };
-      if (name === "describe-stack-resources") return { StackResources: [{ LogicalResourceId: "DeployRole", PhysicalResourceId: "the-role" }, { LogicalResourceId: "Boundary", PhysicalResourceId: "arn:the-limit" }] };
+      if (name === "describe-stack-resources") {
+        const PhysicalResourceId = { DeployRole: "the-role", Boundary: "arn:the-limit" }[args[args.indexOf("--logical-resource-id") + 1]];
+        if (!PhysicalResourceId) throw new Error("Resource Database does not exist for stack harbor-club");
+        return { StackResources: [{ PhysicalResourceId }] };
+      }
       if (name === "describe-db-cluster-snapshots") return { DBClusterSnapshots: [{ DBClusterSnapshotIdentifier: "older", SnapshotCreateTime: "2030-01-01" }, { DBClusterSnapshotIdentifier: "newest", SnapshotCreateTime: "2030-02-01" }] };
       if (name === "describe-alarms") return { MetricAlarms: [] };
       return {};
@@ -42,12 +46,12 @@ const running = (StackStatus = "CREATE_COMPLETE") => ({
 const cleaned = (it) => assert.equal(it.did("create-bucket").length, it.did("delete-bucket").length);
 
 test("an install asks, waits for a yes, and leaves no bucket behind", async () => {
-  const it = account({ answers: ["", "", "not an email", "ada@example.com", "", "no", "yes"] });
+  const it = account({ answers: ["", "", "not an email", "ada@example.com", "no", "yes"] });
   assert.equal(await main([], it.io), 0);
   const made = it.did("create-stack")[0];
   const given = JSON.parse(made[made.indexOf("--parameters") + 1]);
   assert.deepEqual(given.find((p) => p.ParameterKey === "AdminEmail").ParameterValue, "ada@example.com");
-  assert.deepEqual(given.find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0.5");
+  assert.equal(given.find((p) => p.ParameterKey === "DatabaseMin"), undefined, "the template keeps the database awake");
   assert.match(it.io.said.at(-1), /https:\/\/x\.example\.com/);
   cleaned(it);
 });
@@ -62,13 +66,6 @@ test("a new install leaves the account's number out of its names, when the relea
   }
 });
 
-test("the database sleeps only for somebody who says they are trying Harbor out", async () => {
-  const it = account({ answers: ["", "", "ada@example.com", "yes", "no", "yes"] });
-  await main([], it.io);
-  const made = it.did("create-stack")[0];
-  assert.equal(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "DatabaseMin").ParameterValue, "0");
-});
-
 test("an install can start from the database of an earlier one", async () => {
   const it = account();
   await main(["install", "--yes", "--email", "ada@example.com", "--restore", "newest"], it.io);
@@ -77,7 +74,7 @@ test("an install can start from the database of an earlier one", async () => {
 });
 
 test("a no makes nothing", async () => {
-  const it = account({ answers: ["", "", "ada@example.com", "", "", "no"] });
+  const it = account({ answers: ["", "", "ada@example.com", "", "no"] });
   assert.equal(await main([], it.io), 1);
   assert.equal(it.did("create-bucket").length + it.did("create-stack").length, 0);
 });

@@ -2,6 +2,7 @@
  * What a stack of Harbor asks of the roles it is deployed with. The tests hold infra/lib/deploys.mjs against
  * this list, and a deploy from GitHub holds the roles that are in AWS against it before it changes anything.
  */
+import { partOf } from "../../installer/lib/commands.mjs";
 import { may } from "./may.mjs";
 import { where } from "./where.mjs";
 
@@ -23,7 +24,7 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::ApiGatewayV2::Route": { make: [["apigateway:POST", gate(`apis/${gateway}/routes`)]] }, "AWS::ApiGatewayV2::Stage": { make: [["apigateway:POST", gate(`apis/${gateway}/stages`)], ["logs:CreateLogDelivery"]], change: [["apigateway:PATCH", gate(`apis/${gateway}/stages/$default`)]] },
     "AWS::CertificateManager::Certificate": { first: true, make: [["acm:RequestCertificate", "*", request(n)], record], change: [["acm:DescribeCertificate", at("acm", "certificate/x"), tag(n)]] },
     "AWS::CloudFront::Distribution": { first: true, make: [["cloudfront:CreateDistribution", "*", request(n)], ["cloudfront:TagResource", cf("distribution/E1"), request(n)]], change: [["cloudfront:UpdateDistribution", cf("distribution/E1"), tag(n)]] },
-    "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${account}:dashboard/${n}`]] },
+    "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]], change: [["cloudfront:UpdateFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${account}:dashboard/${n}`]] },
     "AWS::Cognito::ManagedLoginBranding": { make: [["cognito-idp:CreateManagedLoginBranding", ...pool]] }, "AWS::Cognito::UserPool": { first: true, make: [["cognito-idp:CreateUserPool", "*", request(n)]], change: [["cognito-idp:UpdateUserPool", ...pool]] },
     "AWS::Cognito::UserPoolClient": { make: [["cognito-idp:CreateUserPoolClient", ...pool]] }, "AWS::Cognito::UserPoolDomain": { make: [["cognito-idp:CreateUserPoolDomain", ...pool], ["cognito-idp:DescribeUserPoolDomain"]] }, "AWS::Cognito::UserPoolUser": { make: [["cognito-idp:AdminCreateUser", ...pool]] },
     "AWS::EC2::RouteTable": made("route-table", "RouteTable"), "AWS::EC2::SecurityGroup": made("security-group", "SecurityGroup"), "AWS::EC2::Subnet": made("subnet", "Subnet"), "AWS::EC2::VPC": made("vpc", "Vpc"), "AWS::EC2::VPCEndpoint": made("vpc-endpoint", "VpcEndpoint"),
@@ -32,6 +33,8 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
     // Only in a club's own install, which neither of these is.
     "AWS::SecretsManager::Secret": { elsewhere: true },
+    // The fixed address for reading another system. It is asked for in a club's own install only.
+    ...Object.fromEntries(["InternetGateway", "VPCGatewayAttachment", "EIP", "NatGateway", "Route"].map((kind) => [`AWS::EC2::${kind}`, { elsewhere: true }])),
     // These are only on a server with many teams.
     "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
     "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },
@@ -95,9 +98,8 @@ export async function mayDeploy(io, { role, boundary, template, host, zone, ther
     throw e;
   });
   const name = `harbor-${stage}`, wanted = JSON.parse(template);
-  const things = there ? (await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", name], { region })).StackResources : [];
   const stack = {
-    name, account, host, boundary, gateway: things.find((x) => x.LogicalResourceId === "Gateway")?.PhysicalResourceId ?? "new",
+    name, account, host, boundary, gateway: (there && (await partOf(io, name, "Gateway", region))?.PhysicalResourceId) ?? "new",
     zone: zone || there?.Parameters.find((p) => p.ParameterKey === "HostedZone")?.ParameterValue,
     // Its name is made up by RDS and only the limit has it. That the function may read one at all is what can be seen here.
     secret: parts.Statement.filter((s) => s.Effect === "Allow" && list(s.Action).includes("secretsmanager:GetSecretValue")).flatMap((s) => list(s.Resource))[0] ?? "none",

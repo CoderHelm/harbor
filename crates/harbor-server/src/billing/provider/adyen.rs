@@ -797,6 +797,7 @@ impl Provider for Adyen {
                 Some("active") => Answer::PageNow(PageNow::Open),
                 Some("paymentPending") => Answer::PageNow(PageNow::Paying),
                 Some("completed") => Answer::PageNow(PageNow::Done),
+                // Adyen's documentation does not say what becomes of a payment that was begun before.
                 Some("expired") => Answer::PageNow(PageNow::Closed),
                 _ => Answer::Unknown { why: "Adyen did not say how the page stands.".into() },
             },

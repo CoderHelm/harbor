@@ -23,7 +23,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How many coaches are named for a class.
 const BEST: usize = 3;
@@ -513,8 +513,9 @@ pub struct SettledClasses {
 /// Each class is settled whole or left as it is, and one that is refused does not hold up the others.
 #[utoipa::path(post, path = "/v1/schedule/uncovered", operation_id = "settleUncovered", tag = "Instructors", request_body = SettleMany,
     responses((status = 200, body = SettledClasses), (status = 422, body = Problem)))]
-pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SettleMany>) -> Result<Answer> {
+pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SettleMany>) -> Result<Answer> {
     caller.need_any(&["schedule.write", "schedule.away"])?;
+    let Json(body) = body?;
     if !(1..=AT_ONCE).contains(&body.classes.len()) {
         return Err(Error::invalid("classes", format!("Send 1 to {AT_ONCE} classes at a time.")));
     }

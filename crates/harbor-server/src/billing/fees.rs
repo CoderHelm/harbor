@@ -21,7 +21,8 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
+use crate::imports::{HALF_WRITTEN, half_written};
 
 pub(super) const KEY: &str = "booking:";
 
@@ -38,7 +39,7 @@ pub(super) fn booking(once_key: &str) -> Option<Uuid> {
 #[derive(Clone, Debug, FromRow)]
 pub(super) struct Fee {
     pub booking_id: Uuid,
-    person_id: Uuid,
+    pub person_id: Uuid,
     person: String,
     what: String,
     on: NaiveDate,
@@ -219,9 +220,10 @@ pub struct BookingFee {
     /// - `before_harbor`: from before Harbor began to charge this payer.
     /// - `went_back`: another system charges the payer again since.
     /// - `theirs`: another system runs and charges this payer.
+    /// - `credit_waits`: an import could not bring credit of this payer, and nobody has decided about it.
     /// - `give_back`: it was billed, and the booking has no fee any more.
     ///
-    /// Harbor never bills the three in the middle by itself. Somebody bills them once, or lets them go.
+    /// Harbor never bills those in the middle by itself. Somebody bills them once, or lets them go.
     pub reason: String,
     /// Why one that is to be given back has to wait, and what settles it: what was paid for the bill is disputed or on its way back.
     pub waits: Option<String>,
@@ -277,11 +279,13 @@ pub struct BillFee {
     pub not_charged_elsewhere: bool,
 }
 
-/// Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once.
+/// Bill a fee that Harbor does not bill by itself, because another system charged the payer at the time or does now. It is billed once. Only a person can.
 #[utoipa::path(post, path = "/v1/bookings/{id}/bill-fee", operation_id = "billBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = BillFee,
     responses((status = 201, body = Invoice), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<BillFee>) -> Result<Answer> {
+pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<BillFee>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if !body.not_charged_elsewhere {
         return Err(Error::invalid("not_charged_elsewhere", "Make sure first that the other system has not charged it."));
     }
@@ -299,6 +303,10 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let fee = fee.ok_or_else(|| Error::conflict("There is no fee on this booking, or it is on a bill already."))?;
     if fee.reason == "not_billed" {
         return Err(Error::conflict("This fee comes with the next bill by itself."));
+    }
+    // The membership that pays for this person may still be on its way.
+    if half_written(tx, fee.club_id).await? {
+        return Err(Error::conflict(HALF_WRITTEN));
     }
     let club = settings::to_bill(tx, fee.club_id).await?;
     let (line, why) = (fee.line(&club), fee.reason.clone());
@@ -328,11 +336,13 @@ pub struct WaivedFee {
     pub waits: Option<String>,
 }
 
-/// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill.
+/// Let the fee for a late cancel or a no show go. One that is on a bill is taken off with a credit note, which needs `billing.write`. While the payment for that bill is disputed or on its way back, the fee is let go and `waits` says when it can come off the bill. Only a person can.
 #[utoipa::path(post, path = "/v1/bookings/{id}/waive-fee", operation_id = "waiveBookingFee", tag = "Billing", params(("id" = Uuid, Path)), request_body = WaiveFee,
     responses((status = 200, body = WaivedFee), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WaiveFee>) -> Result<Answer> {
+pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<WaiveFee>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/waive-fee"));
     let tx = &mut change.tx;
@@ -359,7 +369,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Some((.., true)) => return Err(Error::conflict("This fee was given back already.")),
         Some((invoice, account, amount, false)) => {
             let payer = hold(tx, account).await?;
-            caller.need_at(caller.gives_back(), payer.club_id)?;
+            caller.need_at("billing.write", payer.club_id)?;
             caller.just_proved()?;
             let club = settings::club(tx, payer.club_id).await?;
             limit(&caller, &club, amount)?;

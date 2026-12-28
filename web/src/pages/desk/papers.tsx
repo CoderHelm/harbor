@@ -1,10 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, dayOf, moment } from "../../format";
 import { useEverywhere, useMay, useSession } from "../../session";
-import { Area, Button, DateField, Dialog, Facts, Failed, Field, LinkButton, Loading, Section, TextButton, Tick, toast } from "../../ui";
+import { Area, Button, DateField, Dialog, Facts, Failed, Field, Loading, Section, TextButton, Tick, toast } from "../../ui";
 import { Sure, useChange } from "./common";
 
 type Doc = Schemas["DocumentRow"];
@@ -28,7 +28,7 @@ export function Paper({ doc: d, busy, onDownload, onHealth, onClose }: { doc: Do
   const rows: [string, React.ReactNode][] = [["Date", moment(d.created_at)]];
   if (d.signed_name) rows.push(["Signed by", d.signed_name], ["Name on file", otherName(d)], ["How", cameBy(d)], ["Good until", d.good_until ? date(d.good_until) : "Does not expire"]);
   if (d.proven_by) rows.push(["Code sent to", d.proven_by]);
-  if (d.recorded_by) rows.push(["Brought in by", d.recorded_by]);
+  if (d.recorded_by) rows.push(["Brought in by", d.recorded_through === "key" ? `The API key ${d.recorded_by}` : d.recorded_by]);
   if (d.taken_back_at) rows.push(["Not valid since", `${date(dayOf(d.taken_back_at))}. ${d.taken_back_why}`]);
   if (d.file_sha256) rows.push(["Fingerprint", <code key="print" className="print">{d.file_sha256}</code>]);
   if (taking) return (
@@ -87,7 +87,7 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
   const forget = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/papers/forget", { ...path, headers: key, body: { why: String(form.get("why") ?? "").trim() } })), { fresh: ["papers"], done: seen });
   const agree = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/agree", { ...path, headers: key })), { fresh: ["papers"], done: seen });
   const stop = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/papers/forget/stop", { ...path, headers: key })), { fresh: ["papers"], done: () => toast("Deletion stopped.") });
-  const write = useChange((_: void, key) => ask(api.POST("/v1/people/{id}/export", { ...path, headers: key })), { done: (e) => setZip(e.id) });
+  const write = useChange((_: void, key) => sure(() => api.POST("/v1/people/{id}/export", { ...path, headers: key })), { done: (e) => setZip(e.id) });
   const error = end.error ?? write.error ?? stop.error;
   const mine = Boolean(asked && asked.others_may_agree && asked.asked_by_id === me);
   if (!reads && !holds && !deletes && !hold && !asked) return null;
@@ -132,8 +132,9 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
 
 function Ready({ id }: { id: string }) {
   const q = useQuery({ queryKey: ["person-export", id], gcTime: 0, refetchInterval: (s) => (s.state.data?.state === "writing" || !s.state.data ? 1_500 : false), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id } } })) });
+  const get = useMutation({ mutationFn: () => sure(() => api.GET("/v1/exports/{id}/link", { params: { path: { id } } })), onSuccess: ({ url }) => window.location.assign(url), onError: (e) => toast(e.message) });
   if (q.error || q.data?.state === "failed") return <span className="wrong">It did not work. Try again.</span>;
-  return q.data?.url ? <LinkButton small to={q.data.url} reloadDocument>Download</LinkButton> : <span className="quiet" role="status">Preparing</span>;
+  return q.data?.url ? <Button small busy={get.isPending} onClick={() => get.mutate()}>Download</Button> : <span className="quiet" role="status">Preparing</span>;
 }
 
 /** How someone signs at this club. */

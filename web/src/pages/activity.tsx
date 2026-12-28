@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../api";
-import { clock, count, date, dayOf, local, moment, today } from "../format";
+import { clock, count, date, dayOf, local, many, moment, money, today } from "../format";
 import { useAddress } from "./content/data";
 import { moneyDetail, moneyWords } from "./billing/words";
 import { detail, done } from "./settings/words";
@@ -12,6 +12,8 @@ import { scheduleWords } from "./schedule/words";
 type AuditEntry = Schemas["AuditEntry"];
 const fields: Record<string, string> = { first_name: "first name", last_name: "last name", preferred_name: "preferred name", birth_date: "birth date", category: "category", home_club: "home club" };
 const show = (field: string, v: unknown) => (v == null ? "empty" : field === "birth_date" ? date(String(v)) : String(v));
+
+const owing = (a: Record<string, number | string>) => (a.amount_minor == null ? `"${a.in_the_file}"` : `${money(Math.abs(Number(a.amount_minor)), String(a.currency))} ${Number(a.amount_minor) < 0 ? "in credit" : "owed"}`);
 
 function sentence(e: AuditEntry, own?: boolean) {
   const after = (e.after ?? {}) as Record<string, number | string>;
@@ -24,9 +26,29 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.started": return "Sent files to move in";
     case "import.same_membership": return `Said that memberships ${after.number} and ${after.other} are the same one`;
     case "import.membership_allowed": return after.other ? `Let in membership ${after.number}, a second one beside ${after.other}` : `Let in membership ${after.number}, which Harbor charges for`;
+    case "import.change_allowed": return "Said that Harbor may charge what the files changed";
+    case "import.allowed": return "Looked at files a program sent, and loaded them";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
-    case "export.started": return "Took a copy of everything";
+    case "import.balance_entered": return `Entered a balance by hand that did not come in: ${owing(after)}`;
+    case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;
+    case "import.balance_to_correct": return `Said that a balance is to be loaded again: ${owing(after)}`;
+    case "export.started": return "Made a copy of everything";
+    case "export.fetched": return "Downloaded a copy of everything";
+    case "list.exported": return `Exported ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "move.list_fetched": {
+      const files: Record<string, string> = {
+        payers: "the payers to stop in the old system", "shared bills": "the bills that several payers share", billed: "the bills from Harbor",
+        changes: "the changes to enter in the old system", "changed files": "the changed rows as files",
+      };
+      return `Downloaded ${files[String(after.file)] ?? "a list of a move"}${after.count == null ? "" : `: ${many(Number(after.count), "row")}`}`;
+    }
+    case "view.saved": return `Saved the view ${after.name}`;
+    case "view.changed": return `Changed the view ${after.name}`;
+    case "view.removed": return `Removed the view ${(e.before as { name?: string } | null)?.name ?? ""}`;
+    case "job.removed": return `Took ${(e.before as { name?: string } | null)?.name ?? "something"} off their running work`;
     case "update.asked": return `Asked for the update to ${after.version}`;
+    case "setup.left": return "Left a step of the setup for later";
+    case "setup.taken_up": return "Took up a step of the setup again";
     case "content.started": return "Began a draft of";
     case "content.draft_started": return "Began a change to";
     case "content.draft_changed": return "Went on writing";
@@ -41,6 +63,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "release.started": return "Began the release";
     case "release.changed": return "Changed the release";
     case "release.published": return "Published the release";
+    case "price.taken_from_members": return "Wrote a draft price for";
+    case "prices.published_together": return `Published ${many(Number(after.count ?? 0), "price")} for new members`;
     case "image.added": return "Added the image";
     case "image.described": return "Changed the words for an image";
     case "membership.joined": return `Sold ${after.plan ?? "a membership"} to`;

@@ -125,7 +125,7 @@ test("a plan says what it will cost, from when and who has to approve it", async
 
 test("a change waits for a second person, and goes out once it is approved", async () => {
   await page.goto("/changes");
-  await page.locator("tbody tr", { hasText: "days" }).or(page.locator("tbody tr", { hasText: "injury" })).first().getByRole("link", { name: /^Review / }).click();
+  await page.locator(".row", { hasText: "Freeze rule" }).locator(".lead a").click();
   await expect(page.locator(".changes")).toContainText("Longest freeze");
   await page.getByRole("button", { name: "Approve" }).click();
   await page.getByRole("button", { name: "Publish" }).click();
@@ -184,6 +184,43 @@ test("nobody approves what they wrote", async () => {
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
+test("a move leaves prices to look at, and members keep their own", async () => {
+  const n = Date.now() % 1e8;
+  const file = (name: string, text: string) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(text) });
+  const billed = new Date().toISOString().slice(0, 10);
+  const members = [1, 2, 3].map((m) => [`${n}-s${m},${n}-slow,${n}-c,${n}-${m},active,2024-01-0${m},${billed},49.00,USD`, `${n}-f${m},${n}-fast,${n}-c,${n}-${m},active,2024-01-0${m},${billed},79.00,USD`].join("\n")).join("\n");
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: `prices-${n}` })),
+    file("clubs.csv", `id,name,time_zone,currency,country\n${n}-c,Pier Club ${n},America/New_York,USD,US\n`),
+    file("plans.csv", `id,name,billing_cadence\n${n}-slow,Slow Lane ${n},monthly\n${n}-fast,Fast Lane ${n},monthly\n`),
+    file("people.csv", `id,first_name,last_name,home_club_id\n${[1, 2, 3].map((m) => `${n}-${m},Lane,Pier${m},${n}-c`).join("\n")}\n`),
+    file("memberships.csv", `id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n${members}\n`),
+  ]);
+  await page.getByRole("button", { name: /^Load/ }).click({ timeout: 20_000 });
+  await page.getByRole("link", { name: "Look at them" }).click({ timeout: 20_000 });
+  await expect(page.locator(".top")).toContainText("Members who came along keep the price they pay");
+
+  const row = (plan: string) => page.locator("tbody tr", { hasText: `${plan} ${n}` });
+  await expect(row("Slow Lane")).toContainText("3 of 3 members pay this.");
+  const price = page.getByLabel(`Price of Fast Lane ${n} at Pier Club ${n}`);
+  await expect(price).toHaveValue("79.00");
+  await price.fill("85");
+  await price.blur();
+  await expect(row("Fast Lane")).toContainText("3 pay $79.00 ($6.00 less)");
+  await expect(row("Fast Lane")).toContainText("somebody else has to look at it");
+
+  // What was changed waits for a second person. The rest goes out.
+  await page.getByRole("button", { name: /^Ask somebody to approve/ }).click();
+  await expect(page.getByRole("button", { name: /^Ask somebody to approve/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Publish \d+ price/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Publish" }).click();
+  await expect(row("Slow Lane")).toHaveCount(0);
+  await expect(row("Fast Lane")).toHaveCount(1);
+  await page.goto("/changes");
+  await expect(page.locator(".row", { hasText: `Fast Lane ${n}` })).toBeVisible();
+});
+
 test("a release says what is left to do, and the calendar shows its day", async () => {
   await page.goto("/changes/releases");
   await page.getByRole("link", { name: "Prices for the new year" }).click();
@@ -220,7 +257,7 @@ test("a release whose answer was lost is started once", async () => {
     return route.fulfill({ status: 504, body: "" });
   });
   await page.goto("/changes/releases");
-  await page.getByRole("button", { name: "New release" }).first().click();
+  await page.getByRole("button", { name: "Add a release" }).first().click();
   const dialog = page.getByRole("dialog"), start = dialog.getByRole("button", { name: "Start a release" });
   await dialog.getByLabel("Name").fill(name);
   await start.click();

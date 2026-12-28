@@ -10,18 +10,21 @@ export const rights: { group: string; items: [string, string][] }[] = [
   { group: "Front desk", items: [["desk.use", "Check members in"], ["access.manage", "Manage doors, entry and what is sold"]] },
   { group: "Documents and messages", items: [["documents.read", "See signed documents"], ["documents.write", "Collect signatures"], ["health.read", "See answers about health and private files"], ["messages.send", "Send messages to members"]] },
   { group: "Products", items: [["content.read", "See drafts of plans and club hours"], ["content.write", "Write plans, prices and club hours"], ["content.publish", "Approve and publish"]] },
-  { group: "Data", items: [["imports.run", "Move data in"], ["export.read", "Take a copy of everything"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
+  { group: "Data", items: [["imports.run", "Move data in"], ["imports.deliver", "Hand over files for one import source"], ["export.read", "Export lists of their clubs"], ["reports.read", "See reports about whole clubs"], ["audit.read", "See activity"]] },
   { group: "Settings", items: [["staff.manage", "Invite people and change roles"], ["settings.manage", "Change sign-in, API keys, websites and updates"], ["webhooks.manage", "Send events to other systems"]] },
 ];
-/** Off unless somebody chooses them for a key, and marked wherever they show. */
-export const sensitive = ["health.read", "accounts.read", "billing.read", "billing.write", "billing.refund", "reports.read"];
 /** Only someone who may do everything can give these to a key. */
 export const guarded = ["health.read"];
 /** What some mean for a key, which can do less with them than a person. */
 const forKeys: Record<string, string> = {
-  "billing.write": "Send bills and take payments, also from a card on file. It gives nothing back",
-  "billing.refund": "Give money back: refunds, credit and credit notes, up to the limit of the club",
+  "export.read": "Take a copy of everything",
+  "billing.write": "Send bills, and record cash, checks and wires",
+  "desk.use": "See the front desk, count the stock and make guest passes",
+  "access.manage": "See doors and entry rules",
+  "settings.manage": "See API keys and sign-in",
 };
+/** What a new key starts with: the least there is. Whoever makes it adds what the program needs. */
+export const toStart = ["schedule.read"];
 /** The same in a word or two, for a table where the area stands at the left. */
 const short: Record<string, string> = {
   "people.read": "See", "people.write": "Edit",
@@ -31,10 +34,13 @@ const short: Record<string, string> = {
   "desk.use": "Check members in", "access.manage": "Doors, entry and what is sold",
   "documents.read": "See signed documents", "documents.write": "Collect signatures", "health.read": "Health and private files", "messages.send": "Send messages",
   "content.read": "See drafts", "content.write": "Write", "content.publish": "Approve and publish",
-  "imports.run": "Move data in", "export.read": "Copy everything", "reports.read": "Reports", "audit.read": "Activity",
+  "imports.run": "Move data in", "export.read": "Export lists", "reports.read": "Reports", "audit.read": "Activity",
   "staff.manage": "Staff and roles", "settings.manage": "Sign in, keys, updates", "webhooks.manage": "Send events",
 };
-export const briefly = (permission: string) => short[permission] ?? right(permission);
+const shortForKeys: Record<string, string> = {
+  "billing.write": "Bills, cash and checks", "desk.use": "Desk, stock and guests", "access.manage": "Doors and entry rules", "settings.manage": "Keys and sign in",
+};
+export const briefly = (permission: string, key?: boolean) => (key && shortForKeys[permission]) || (short[permission] ?? right(permission));
 const words = new Map(rights.flatMap((g) => g.items));
 export const right = (permission: string) => words.get(permission) ?? permission;
 export const rightOfKey = (permission: string) => forKeys[permission] ?? right(permission);

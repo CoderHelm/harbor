@@ -32,12 +32,12 @@ async fn undo(c: &Club, made: &Value) -> u16 {
 async fn who_may_sell_and_freeze_may_not_change_the_terms(pool: PgPool) {
     let c = open(pool).await;
     let front = desk(&c, &["memberships.sell"]).await;
-    let sold = front.post("/v1/memberships", None, sale(BEN, json!({}))).await;
+    let sold = front.sell(sale(BEN, json!({}))).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
     let own = sale(CAM, json!({ "price_minor": 100, "price_reason": "staff_override" }));
-    for path in ["/v1/memberships/preview", "/v1/memberships"] {
-        assert_eq!(front.post(path, None, own.clone()).await.status, 403, "a price of their own at {path}");
-    }
+    // Seeing what it would cost is no sale.
+    assert_eq!(front.post("/v1/memberships/preview", None, own.clone()).await.status, 200);
+    assert_eq!(front.post("/v1/memberships", None, own.clone()).await.status, 403, "a price of their own");
     assert_eq!(c.post("/v1/memberships", None, own).await.status, 201);
 
     let id = c.old(FAMILY, ADA, 12900, -30, None).await;
@@ -84,9 +84,10 @@ async fn going_against_the_terms_is_for_a_person_who_may(pool: PgPool) {
     assert!(refused.body["detail"].as_str().unwrap().contains("exceptions"), "{}", refused.body);
 
     // No key is given it, and one that has it in the database is refused all the same.
-    let clubs = json!({ "name": "Robot", "permissions": ["memberships.except"] });
     let ada = Browser::staff(&c.app, "grace@example.com", &[("Administrator", None)]).await;
-    assert_eq!(ada.post("/v1/keys", clubs).await.status, 422);
+    for never in harbor::auth::NEVER_FOR_A_KEY {
+        assert_eq!(ada.post("/v1/keys", json!({ "name": "Robot", "permissions": [never] })).await.status, 422, "{never}");
+    }
     let robot = Club { app: c.app.clone(), pool: c.pool.clone(), desk: with_key(&c.app, &["memberships.read", "memberships.write"]).await };
     sqlx::query("UPDATE platform.api_key SET permissions = permissions || '{memberships.except}'").execute(&c.pool).await.unwrap();
     assert_eq!(robot.change(&id, anyway.clone()).await.status, 403);
@@ -178,7 +179,11 @@ async fn an_update_leaves_everybody_what_they_could_do(pool: PgPool) {
     }
     let offered: Vec<(String, Vec<String>)> =
         sqlx::query_as("SELECT name, offered FROM platform.role WHERE offered <> '{}' ORDER BY name").fetch_all(&pool).await.unwrap();
-    assert_eq!(offered, [("Front desk".to_string(), vec!["memberships.sell".to_string()]), ("Schedule manager".to_string(), vec!["reports.read".to_string()])]);
+    let offered: Vec<_> = offered.iter().map(|(name, more)| (name.as_str(), more.join(" "))).collect();
+    assert_eq!(
+        offered,
+        [("Club manager", "export.read".to_string()), ("Front desk", "memberships.sell".to_string()), ("Schedule manager", "reports.read".to_string())]
+    );
     let away: Vec<(String, String)> =
         sqlx::query_as("SELECT name, array_to_string(offered_away, ' ') FROM platform.role WHERE offered_away <> '{}' ORDER BY name")
             .fetch_all(&pool)
@@ -221,6 +226,8 @@ async fn a_new_organization_begins_with_a_desk_that_sells(pool: PgPool) {
     }
     let reports: BTreeSet<&str> = has.iter().filter(|(_, may)| may.contains("reports.read")).map(|(name, _)| name.as_str()).collect();
     assert_eq!(reports, BTreeSet::from(["role Club manager", "role Finance", "role Schedule manager"]));
+    let exports: Vec<&str> = has.iter().filter(|(_, may)| may.contains("export.read")).map(|(name, _)| name.as_str()).collect();
+    assert_eq!(exports, ["role Club manager"]);
     let offered: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.role WHERE offered <> '{}' OR offered_away <> '{}'").fetch_one(&pool).await.unwrap();
     assert_eq!(offered, 0);
 }

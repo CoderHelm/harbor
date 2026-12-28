@@ -42,6 +42,8 @@ export function done(e: Entry): string | undefined {
     case "group_rule.lost_clubs": return `Moved clubs, so a group in ${name} has a role at fewer of them`;
     case "staff.gained_clubs": return `Moved clubs, so ${name} has a role at more of them`;
     case "staff.lost_clubs": return `Moved clubs, so ${name} has a role at fewer of them`;
+    case "club.added": return `Added the club ${after.name}`;
+    case "club.changed": return `Changed ${after.name}`;
     case "region.added": return `Added the region ${name}`;
     case "region.changed": return `Changed the region ${name}`;
     case "region.removed": return `Deleted the region ${name}`;
@@ -51,6 +53,12 @@ export function done(e: Entry): string | undefined {
     case "role.added": return `Added the role ${name}`;
     case "role.changed": return `Changed the role ${name}`;
     case "role.removed": return `Deleted the role ${name}`;
+    case "connection.saved": return `Set the connection to the database of ${after.source}`;
+    case "connection.started": return `Started reading ${after.source}`;
+    case "connection.stopped": return `Stopped reading ${after.source}`;
+    case "connection.forgotten": return `Removed the connection to ${(e.before as Record<string, unknown> | null)?.source}`;
+    case "reader_address.on": return "Asked for one address to read from";
+    case "reader_address.off": return "Gave back the address to read from";
     case "team.made": return "Made this organization";
     case "team.closed": return "Closed this organization";
     case "team.opened": return "Opened this organization again";
@@ -71,6 +79,13 @@ export function detail(e: Entry): string[] {
   if (e.action === "staff.invited") return [roles(after.roles)];
   if (e.action === "staff.changed" && "roles" in after) return [`${roles(before.roles)}, now ${roles(after.roles)}`];
   if (e.action === "sign_in.rule_changed") return [`Emergency administrator: ${after.emergency ?? "nobody"}`];
+  if (e.action === "list.exported") {
+    const by = [...new Set(((after.where ?? []) as string[]).map((w) => w.split(":")[0]!.replace(/_id$/, "").replace(/_/g, " ")))];
+    return [
+      ...(by.length ? [`Filtered by ${by.join(", ")}`] : []), ...(after.searched ? ["Only what a search found"] : []),
+      ...(Number(after.clubs_left_out) ? [`Without ${after.clubs_left_out} clubs their role does not let them export`] : []),
+    ];
+  }
   if (/^(staff|group_rule)\.(gained|lost)_clubs$/.test(e.action)) {
     const what = (e.after ?? e.before) as unknown as { role: string; clubs: string[]; region: string };
     return [`${what.role} at ${what.clubs.join(", ")}, through ${what.region}`];
@@ -79,6 +94,10 @@ export function detail(e: Entry): string[] {
     const [was, now] = [(before.clubs ?? []) as string[], (after.clubs ?? []) as string[]];
     const [more, less] = [now.filter((c) => !was.includes(c)), was.filter((c) => !now.includes(c))];
     return [...(more.length ? [`Now in it: ${more.join(", ")}`] : []), ...(less.length ? [`No longer in it: ${less.join(", ")}`] : [])];
+  }
+  if (e.action === "club.changed") {
+    const says = (v: unknown) => (typeof v === "string" && v ? v.replaceAll("\n", ", ") : "none");
+    return [before.name !== after.name && `Name: ${says(before.name)}, now ${says(after.name)}`, before.address !== after.address && `Address: ${says(before.address)}, now ${says(after.address)}`].filter((l): l is string => Boolean(l));
   }
   if (e.action === "role.changed") {
     const [was, now] = [(before.permissions ?? []) as string[], (after.permissions ?? []) as string[]];

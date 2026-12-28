@@ -106,7 +106,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
   const query = company ? { company_id: company } : { person_id: who?.id };
   const accounts = useQuery({ queryKey: ["billing", "accounts", query], enabled: Boolean(who || company), queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query } })) });
   const [chosen, setChosen] = useState(""), account = accounts.data?.find((a) => a.id === chosen) ?? accounts.data?.[0];
-  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), (d) => { toast(d.note ?? "Put on the account."); onClose(); });
+  const save = useDo((_: void, key) => ask(api.POST("/v1/billing/deposits/{id}/match", { params: { path: { id: d.id } }, headers: key, body: { account_id: account!.id, invoice_id: null } })), () => { toast("Put on the account."); onClose(); });
   return (
     <Dialog title={`Whose is ${money(d.amount_minor, d.currency)}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!save.isPending && account) save.mutate(); }}>
@@ -116,7 +116,7 @@ function Whose({ deposit: d, onClose }: { deposit: Deposit; onClose: () => void 
         {(accounts.data?.length ?? 0) > 1 && <Choose label="Account" value={account?.id} onChange={(e) => setChosen(e.target.value)}>{accounts.data?.map((a) => <option key={a.id} value={a.id}>{a.club}</option>)}</Choose>}
         {accounts.data && (account ? <p>{account.owes_minor > 0 ? `Owes ${money(account.owes_minor, account.currency)}.` : "Owes nothing. It is kept as credit."}</p> : <p className="problem">There is no account to put it on.</p>)}
         <Wrong error={save.error} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={save.isPending} disabled={!account}>Put it on the account</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!account}>Put it on the account</Button></footer>
       </form>
     </Dialog>
   );

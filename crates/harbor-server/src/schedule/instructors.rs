@@ -19,7 +19,7 @@ use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::documents::{PICTURES, download, kind_of};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::messages::coaches::CoachNews;
 
 const MAX_PHOTO: usize = 1_000_000;
@@ -116,6 +116,11 @@ pub fn may_be_away(caller: &Caller, who: &Instructor, what: &str) -> Result<()> 
     seen(who, &mine).map_err(|_| Error::not_found(what))
 }
 
+/// A key may write a reason down and never reads one, since what is about health takes a permission of its own.
+fn reads_why(caller: &Caller, who: &Instructor) -> bool {
+    !caller.is_key() && may_be_away(caller, who, "instructor").is_ok()
+}
+
 fn only_at(sessions: Vec<Session>, clubs: &Option<Vec<Uuid>>) -> Vec<Session> {
     sessions.into_iter().filter(|s| clubs.as_ref().is_none_or(|c| c.contains(&s.club_id))).collect()
 }
@@ -185,7 +190,7 @@ pub struct Away {
     pub id: Uuid,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
-    /// Shown to the instructor and to those who may change the schedule. Empty for everybody else.
+    /// Shown to the instructor and to those who may change the schedule. Empty for everybody else, and for a key.
     pub reason: Option<String>,
 }
 
@@ -232,7 +237,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let mut db = app.pool.acquire().await?;
     let instructor = one(&mut db, id).await?;
     seen(&instructor, &clubs)?;
-    let away = away_of(&mut db, id, may_be_away(&caller, &instructor, "instructor").is_ok()).await?;
+    let away = away_of(&mut db, id, reads_why(&caller, &instructor)).await?;
     let rates = if may_change(&caller, &instructor, "instructor").is_ok() {
         let sql = "SELECT r.id, r.activity_id, a.name AS activity, r.basis, r.amount_minor, r.currency::text AS currency, r.starts_on FROM bookings.pay_rate r
            LEFT JOIN bookings.activity a ON a.id = r.activity_id WHERE r.instructor_id = $1 ORDER BY r.starts_on DESC, a.name NULLS FIRST";
@@ -267,19 +272,20 @@ pub struct InstructorForm {
 /// Add an instructor.
 #[utoipa::path(post, path = "/v1/instructors", operation_id = "addInstructor", tag = "Instructors", request_body = InstructorForm,
     responses((status = 201, body = Instructor), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<InstructorForm>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     save(app, caller, None, headers, body).await
 }
 
 /// Change an instructor's profile. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/instructors/{id}", operation_id = "changeInstructor", tag = "Instructors", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = InstructorForm,
     responses((status = 200, body = Instructor), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<InstructorForm>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     save(app, caller, Some(id), headers, body).await
 }
 
-async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: InstructorForm) -> Result<Answer> {
+async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     if body.club_ids.is_empty() {
         return Err(Error::invalid("club_ids", "Choose at least one club."));
@@ -423,8 +429,9 @@ async fn note(tx: &mut PgConnection, actor: &By, id: Uuid, action: &str, about: 
 /// Record a qualification someone holds. A newer one of the same kind takes the place of the old one.
 #[utoipa::path(post, path = "/v1/instructors/{id}/qualifications", operation_id = "addInstructorQualification", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewHolds,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHolds>) -> Result<Answer> {
+pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewHolds>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let level = body.level.unwrap_or(1);
     within("level", level, 1, 9)?;
     if body.issued_on.zip(body.expires_on).is_some_and(|(a, b)| b < a) {
@@ -486,8 +493,9 @@ pub struct AllHours {
 /// Set the hours people may book an instructor's time. This replaces the hours they had.
 #[utoipa::path(put, path = "/v1/instructors/{id}/hours", operation_id = "setInstructorHours", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AllHours,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AllHours>) -> Result<Answer> {
+pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AllHours>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/instructors/{id}/hours"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
@@ -568,8 +576,9 @@ pub struct MarkedAway {
 /// Mark an instructor as away. Their sessions stay as they are and count as uncovered until someone else takes them.
 #[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
     responses((status = 200, body = MarkedAway), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAway>) -> Result<Answer> {
+pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewAway>) -> Result<Answer> {
     caller.need_any(&["schedule.write", "schedule.away"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/away"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_instructors(tx, &[id]).await?;
@@ -643,8 +652,9 @@ pub struct NewRate {
 /// Set what an instructor is paid from a day on. Sessions not taught yet take it over. Taught ones keep the rate they had.
 #[utoipa::path(post, path = "/v1/instructors/{id}/rates", operation_id = "addPayRate", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewRate,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRate>) -> Result<Answer> {
+pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewRate>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     if !["session", "hour"].contains(&body.basis.as_str()) {
         return Err(Error::invalid("basis", "Pay by session or by hour."));
     }
@@ -859,7 +869,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let mut covers = super::cover::open_for(&mut db, who).await?;
     covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
     let away = match &instructor {
-        Some(i) => away_of(&mut db, who, may_be_away(&caller, i, "instructor").is_ok()).await?,
+        Some(i) => away_of(&mut db, who, reads_why(&caller, i)).await?,
         None => Vec::new(),
     };
     let news = if Some(who) == own { crate::messages::coaches::news(&mut db, caller.id()).await? } else { Vec::new() };

@@ -148,7 +148,10 @@ async fn who_plans_the_schedule_sees_no_money(pool: PgPool) {
     assert_eq!((&owing["count"], &owing["people"][0]["owes_minor"]), (&json!(1), &json!(w.owes(1).await)), "{owing}");
     let today = finance.get("/v1/overview").await.body;
     assert_eq!(today["clubs"][0]["monthly_minor"], json!(25_800), "{today}");
-    assert!(today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "filter": "owes:empty:no", "count": 1 })), "{today}");
+    assert!(
+        today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "list": "unpaid", "filters": [], "filter": "owes:empty:no", "count": 1 })),
+        "{today}"
+    );
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -413,7 +416,9 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
                 for words in kept_back(whole).into_iter().filter(|w| w.len() > 5) {
                     assert!(!answer.contains(words), "{name} reads what is kept back, case {case}");
                 }
-                assert!(!answer.contains("10.4") && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
+                // With what stands before it, because a time of day can end in 10.4 seconds.
+                let code = [" 10.4", "\"10.4"].iter().any(|c| answer.contains(c));
+                assert!(!code && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
                 for k in ["amount_minor", "created_at", "label", "state", "how", "taken_minor"] {
                     assert_eq!(seen[k], whole[k], "{name}: {k} case {case}");
                 }

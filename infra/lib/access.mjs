@@ -45,14 +45,15 @@ export function access() {
     allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
     allow("events:PutEvents", arn("events", `event-bus/${NAME}`)),
     allow("rds-db:connect", [arn("rds-db", "dbuser:*/harbor_app"), arn("rds-db", "dbuser:*/harbor_owner")]),
-    allow("rds-data:ExecuteStatement", arn("rds", `cluster:${NAME}`)),
+    allow(["rds-data:ExecuteStatement", "rds:DescribeDBClusters"], arn("rds", `cluster:${NAME}`)),
+    allow("sns:ListSubscriptionsByTopic", arn("sns", `${NAME}-alerts`)),
     // The database's own password, which RDS makes and keeps. Only the helper's role is also given it.
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", "secret:rds!cluster-*")),
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
     allow("lambda:GetAccountSettings", "*"),
     allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
-    allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], [arn("ssm", `parameter/${NAME}/directory`), arn("ssm", `parameter/${NAME}/directory/*`)]),
+    allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], ["directory", "directory/*", "connections", "connections/*"].map((p) => arn("ssm", `parameter/${NAME}/${p}`))),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
     allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
     allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
@@ -89,6 +90,8 @@ export function access() {
     allow(["cognito-idp:DescribeUserPoolDomain"], "*"),
     allow(["cloudfront:*"], iam("distribution/*").replace(":iam:", ":cloudfront:"), { Condition: tagged }),
     allow(["cloudfront:*"], iam(`function/${NAME}-*`).replace(":iam:", ":cloudfront:")),
+    // AWS lets nobody narrow this one. It makes a new function and touches no other.
+    allow("cloudfront:CreateFunction", "*"),
     // The certificate and records for the host name, and no other name in that zone.
     allow(["acm:RequestCertificate", "acm:AddTagsToCertificate"], arn("acm", "*"), { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
     allow(["acm:DescribeCertificate", "acm:DeleteCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate"], arn("acm", "certificate/*"), { Condition: tagged }),
@@ -96,6 +99,9 @@ export function access() {
     allow(["route53:GetHostedZone", "route53:ListResourceRecordSets"], ZONE),
     allow("route53:GetChange", "arn:${AWS::Partition}:route53:::change/*"),
     allow(["ec2:*"], "*", { Condition: tagged }),
+    // A new thing has no tag yet, so making one is limited by the tag it is asked for with.
+    allow(["ec2:CreateVpc", "ec2:CreateSubnet", "ec2:CreateRouteTable", "ec2:CreateInternetGateway", "ec2:CreateSecurityGroup", "ec2:CreateNatGateway", "ec2:CreateVpcEndpoint", "ec2:AllocateAddress"], "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
+    allow("ec2:CreateTags", "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) }, Null: { "ec2:CreateAction": "false" } } }),
     allow(["ec2:Describe*"], "*"),
     allow(["wafv2:*"], [arn("wafv2", `global/webacl/${NAME}/*`), arn("wafv2", "global/managedruleset/*/*")]),
     allow(["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:DeleteRole", "iam:DeleteRolePolicy"], iam(`role/${NAME}-*`)),

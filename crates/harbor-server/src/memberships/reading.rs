@@ -12,7 +12,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::changes::{can_undo, earliest_end, holder};
+use super::changes::{can_undo, earliest_end, holder, on_no_bill};
 use super::effect::{Outlook, outlook};
 use super::store::{self, Record};
 use super::terms;
@@ -65,6 +65,8 @@ pub struct HeldPrice {
     pub for_a_while: bool,
     pub note: Option<String>,
     pub approved_by: Option<String>,
+    /// The published versions it was taken from, the plan's own price first.
+    pub versions: Vec<Uuid>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -181,7 +183,7 @@ pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<
             })
             .map(|c| c.id)
             .collect();
-        out.extend(entries(&r, &names)?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
+        out.extend(entries(&r, &names, &HashSet::new())?.into_iter().filter(|e| hidden.contains(&e.id)).map(|mut e| {
             let mut again = e.state == "scheduled" || !matches!(e.kind.as_str(), "cool_off" | "freeze" | "end_addon" | "end_share");
             if e.kind == "buy_out" {
                 let done = billed.contains(&format!("once:{}", e.id));
@@ -194,7 +196,7 @@ pub async fn beyond_the_rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<
     Ok(out)
 }
 
-fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
+fn entries(r: &Record, names: &Names, on_no_bill: &HashSet<Uuid>) -> Result<Vec<MembershipEntry>> {
     let built = r.built()?;
     let plan = |on: NaiveDate| built.life.term_on(on).plan.clone();
     let by = |v: &Value| v["name"].as_str().unwrap_or("Harbor").to_string();
@@ -220,7 +222,7 @@ fn entries(r: &Record, names: &Names) -> Result<Vec<MembershipEntry>> {
                 state: if c.state == "scheduled" && idle.is_some() { "passed_over".into() } else { c.state.clone() },
                 why_not: idle.filter(|_| c.state != "undone"),
                 undone_by: c.undone_by.as_ref().map(by),
-                can_undo: can_undo(r, c),
+                can_undo: can_undo(r, c, on_no_bill),
                 waived: c.waived,
                 plan: Some(plan(c.effective_on)),
             }
@@ -332,13 +334,15 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
         let approvers: Vec<Uuid> = life.prices.iter().chain(&life.extras).filter_map(|p| p.approved_by).collect();
         let approvers: std::collections::HashMap<Uuid, String> =
             sqlx::query_as("SELECT id, name FROM platform.staff_user WHERE id = ANY($1)").bind(approvers).fetch_all(&mut *db).await?.into_iter().collect();
-        let mut ahead: Vec<MembershipEntry> =
-            entries(r, &names)?.into_iter().filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today).collect();
+        let mut ahead: Vec<MembershipEntry> = entries(r, &names, &on_no_bill(db, &[r.row.id]).await?)?
+            .into_iter()
+            .filter(|e| matches!(e.state.as_str(), "scheduled" | "passed_over") && e.on >= r.today)
+            .collect();
         ahead.extend(by_itself(r, &ahead)?);
         ahead.sort_by_key(|e| e.on);
         let state = life.state_on(r.today);
         let ended = state == harbor_core::membership::State::Ended;
-        let allows = terms::of(db, term.plan_id, term.club_id, r.today).await?;
+        let allows = terms::of(db, term.plan_id, term.club_id).await?;
         let bought = match (r.row.how.as_deref(), r.row.began_at) {
             (Some("joined"), Some(at)) => store::today_in(&r.row.time_zone, at),
             _ => r.row.starts_on,
@@ -354,6 +358,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
             for_a_while,
             note: p.note.clone(),
             approved_by: p.approved_by.and_then(|a| approvers.get(&a).cloned()),
+            versions: p.versions.clone(),
         };
         out.push(HeldMembership {
             id: r.row.id,
@@ -477,8 +482,9 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let records = of_person(&mut db, id, clubs).await?;
     let names = Names::load(&mut db, &records).await?;
     let (mut ahead, mut past) = (Vec::new(), Vec::new());
+    let open = on_no_bill(&mut db, &records.iter().map(|r| r.row.id).collect::<Vec<_>>()).await?;
     for r in &records {
-        let all = entries(r, &names)?;
+        let all = entries(r, &names, &open)?;
         let (later, before): (Vec<_>, Vec<_>) = all.into_iter().partition(|e| e.on >= r.today && matches!(e.state.as_str(), "scheduled" | "passed_over"));
         ahead.extend(by_itself(r, &later)?);
         ahead.extend(later);
@@ -487,7 +493,7 @@ pub async fn timeline(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let given_back = store::given_back(&mut db, &records).await?;
     let names = Names::load(&mut db, &given_back).await?;
     for r in &given_back {
-        past.extend(entries(r, &names)?.into_iter().filter(|e| e.kind != "start").map(|mut e| {
+        past.extend(entries(r, &names, &HashSet::new())?.into_iter().filter(|e| e.kind != "start").map(|mut e| {
             if matches!(e.state.as_str(), "scheduled" | "passed_over") {
                 e.state = "passed_over".into();
                 e.why_not = e.why_not.or(Some("It was given back to the other system before.".into()));
@@ -605,9 +611,10 @@ pub(super) async fn told(db: &mut PgConnection, wanted: &[(Uuid, Uuid)]) -> Resu
     let records = store::load(db, &ids, Utc::now()).await?;
     let names = Names::load(db, &records).await?;
     let mut by_id = std::collections::HashMap::new();
+    let open = on_no_bill(db, &ids).await?;
     for r in &records {
         let life = r.built()?.life;
-        for entry in entries(r, &names)? {
+        for entry in entries(r, &names, &open)? {
             let person_id = holder(r, &life.trimmed());
             by_id.insert(entry.id, Upcoming { entry, person_id, person: person_id.map(|p| names.of(p).into()), club: names.of(r.row.club_id).into() });
         }

@@ -7,7 +7,7 @@ import { date, dayIn, local, moment, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
-import { type Can, how, Sure, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { Beside, type Besides, type Can, comesBeside, how, Sure, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 const kinds: Record<string, string> = {
@@ -133,7 +133,7 @@ const finishedWords: Record<string, string> = {
 /** Why a fee is listed. */
 export const feeWords: Record<string, string> = {
   not_billed: "Not billed", before_harbor: "From before Harbor charged here", went_back: "The payer went back to the other system before it was billed",
-  theirs: "Another system charges this payer", give_back: "Not owed any more, still on the bill",
+  theirs: "Another system charges this payer", credit_waits: "An import could not bring a credit of this payer", give_back: "Not owed any more, still on the bill",
 };
 
 /** Whether somebody may do anything about a fee, which depends on whether it was billed. */
@@ -282,14 +282,24 @@ function Credit({ account: a, onClose }: { account: Account; onClose: () => void
 }
 
 function GiftCard({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const [code, setCode] = useState("");
-  const use = useDo((_: void, key) => ask(api.POST("/v1/billing/accounts/{id}/gift-card", { params: { path: { id: a.id } }, headers: key, body: { code, amount_minor: null } })), () => { toast("Gift card used."); onClose(); });
+  const owed = a.still_owed_minor;
+  const [code, setCode] = useState(""), [chosen, setChosen] = useState(owed > 0 ? "owed" : "");
+  const [besides, setBesides] = useState<Besides>();
+  const whole = chosen === "whole", sum = (minor: number) => money(minor, a.currency);
+  const use = useDo((more: Besides, key) => sure(() => api.POST("/v1/billing/accounts/{id}/gift-card", { params: { path: { id: a.id } }, headers: key, body: { code, amount_minor: null, more_than_owed: whole, ...more } })), (done) => { toast(`${sum(done.used_minor)} used. ${done.left_minor > 0 ? `${sum(done.left_minor)} is still` : "Nothing is left"} on the card.`); onClose(); });
+  if (comesBeside(use.error) || besides) return <Beside error={use.error} busy={use.isPending} button="Use it all the same" onClose={onClose} onGo={(what) => { setBesides(what); use.mutate(what); }} />;
+  const ready = Boolean(code.trim()) && (whole || (chosen === "owed" && owed > 0));
   return (
     <Dialog title="Use a gift card" onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!use.isPending) use.mutate(); }}>
-        <Field label="Code on the card" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" spellCheck={false} error={wrong(use.error, "code")} hint="The whole card is put on the account." />
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!use.isPending && ready) use.mutate({}); }}>
+        <Field label="Code on the card" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" spellCheck={false} error={wrong(use.error, "code")} />
+        <fieldset className="choices">
+          <legend>How much to use</legend>
+          {owed > 0 && <label className="tick"><input type="radio" name="much" checked={chosen === "owed"} onChange={() => setChosen("owed")} /><span>What is owed now, {sum(owed)}<small>The rest stays on the card.</small></span></label>}
+          <label className="tick"><input type="radio" name="much" checked={whole} onChange={() => setChosen("whole")} /><span>The whole card<small>{owed > 0 ? "What is more than they owe becomes credit." : "Nothing is owed now, so all of it becomes credit."}</small></span></label>
+        </fieldset>
         <Wrong error={use.error} fields={["code"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={use.isPending} disabled={!code.trim()}>Use it</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={use.isPending} disabled={!ready}>Use it</Button></footer>
       </form>
     </Dialog>
   );

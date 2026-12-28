@@ -10,8 +10,9 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
-use crate::moving_payments::nobody::{self, NobodyCharges};
-use crate::people_find::{self, looked_after};
+use crate::moves::again::{self, StandsStill};
+use crate::moving_payments::nobody::{self, NobodyCharges, billed_by, billed_monthly};
+use crate::people_find::{self, Attention, looked_after};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -30,7 +31,7 @@ pub struct ClubStanding {
     pub name: String,
     pub active: i64,
     pub frozen: i64,
-    /// What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Empty for whoever does not see the billing of the club.
+    /// What active memberships are billed each month in the currency of the club. A yearly price counts for a twelfth. Only of the members Harbor bills, and null where it bills none, or for whoever does not see the billing of the club.
     pub monthly_minor: Option<i64>,
     pub currency: String,
 }
@@ -43,16 +44,6 @@ pub struct Month {
 }
 
 #[derive(Serialize, ToSchema)]
-pub struct Attention {
-    /// The `standing` that finds these people.
-    pub code: String,
-    /// The `where` that finds them in `/v1/people/page`.
-    pub filter: String,
-    /// How many people it finds.
-    pub count: i64,
-}
-
-#[derive(Serialize, ToSchema)]
 pub struct Overview {
     pub totals: Totals,
     pub clubs: Vec<ClubStanding>,
@@ -61,6 +52,8 @@ pub struct Overview {
     pub attention: Vec<Attention>,
     /// Clubs whose members nobody charges, as far as Harbor knows. Empty when all is well, and for whoever does not see their billing.
     pub nobody_charges: Vec<NobodyCharges>,
+    /// Switches to Harbor, or back, that do not come to their end by themselves. Empty when all is well.
+    pub stands_still: Vec<StandsStill>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -98,12 +91,12 @@ async fn totals(pool: &PgPool, mine: &Clubs) -> Result<Totals> {
 /// What they are billed is counted for each plan already.
 async fn standings(pool: &PgPool, mine: &Clubs, bills: &Clubs) -> Result<Vec<ClubStanding>> {
     Ok(sqlx::query_as(
-        "SELECT c.id, c.name, coalesce(m.active, 0) AS active, coalesce(m.frozen, 0) AS frozen,
-           CASE WHEN $2::uuid[] IS NULL OR c.id = ANY($2) THEN coalesce(b.month_minor, 0) END AS monthly_minor, c.currency::text AS currency
-         FROM platform.club c
+        concat!("SELECT c.id, c.name, coalesce(m.active, 0) AS active, coalesce(m.frozen, 0) AS frozen,
+           CASE WHEN h.billed_by IN ('harbor', 'some_members') AND ($2::uuid[] IS NULL OR c.id = ANY($2)) THEN coalesce(b.month_minor, 0) END AS monthly_minor, c.currency::text AS currency
+         FROM platform.club c JOIN ", billed_by!(), " h ON h.club_id = c.id
          LEFT JOIN (SELECT club_id, count(*) FILTER (WHERE state = 'active') AS active, count(*) FILTER (WHERE state = 'frozen') AS frozen FROM memberships.membership GROUP BY club_id) m ON m.club_id = c.id
-         LEFT JOIN (SELECT club_id, currency, sum(month_minor)::bigint AS month_minor FROM catalog.plan_counts(platform.today(NULL)) GROUP BY club_id, currency) b ON b.club_id = c.id AND b.currency = c.currency
-         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY active DESC, c.name",
+         LEFT JOIN ", billed_monthly!("platform.today(NULL)"), " b ON b.club_id = c.id AND b.currency = c.currency
+         WHERE c.state <> 'closed' AND ($1::uuid[] IS NULL OR c.id = ANY($1)) ORDER BY active DESC, c.name"),
     )
     .bind(mine)
     .bind(bills)
@@ -130,15 +123,15 @@ async fn months(pool: &PgPool, mine: &Clubs) -> Result<Vec<Month>> {
 pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
     let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
-    let (totals, clubs, months, counts, nobody_charges) = tokio::try_join!(
+    let (totals, clubs, months, attention, nobody_charges, stands_still) = tokio::try_join!(
         totals(&app.pool, &mine),
         standings(&app.pool, &mine, &bills),
         months(&app.pool, &mine),
         async { people_find::attention(&mut *app.pool.acquire().await?, &caller, q.club_id).await },
         async { nobody::found(&mut *app.pool.acquire().await?, bills.as_deref()).await },
+        async { again::standing(&mut *app.pool.acquire().await?, mine.as_deref()).await },
     )?;
-    let attention = counts.into_iter().filter(|c| c.2 > 0).map(|(code, filter, count)| Attention { code: code.into(), filter: filter.into(), count }).collect();
-    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges }))
+    Ok(Json(Overview { totals, clubs, months, attention, nobody_charges, stands_still }))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

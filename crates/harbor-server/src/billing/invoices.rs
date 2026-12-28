@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// Who pays, at which club.
 #[derive(FromRow, Clone)]
@@ -176,13 +176,62 @@ pub struct Made {
     pub open: i64,
 }
 
-/// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
+/// What pays the next bill of a payer before anything is charged. A run and its preview both go by this, so a preview
+/// promises what will be charged.
+#[derive(Clone, Copy, Default)]
+pub struct Usable {
+    /// Paid ahead and not put against any invoice yet, such as credit brought over from an old system.
+    ahead: i64,
+    credit: i64,
+    /// What they owe already. Credit that a correction gives pays the bill it comes with, and then this.
+    owes: i64,
+    /// Credit that waits for a decision. It pays nothing.
+    pub waits: i64,
+}
+
+impl Usable {
+    /// Takes out what pays a bill: first what was paid ahead, then credit.
+    pub fn take(&mut self, total: i64) -> (i64, i64) {
+        let ahead = self.ahead.min(total).max(0);
+        let credit = self.credit.min(total - ahead).max(0);
+        self.ahead -= ahead;
+        self.credit -= credit;
+        (ahead, credit)
+    }
+    pub fn all(&self) -> i64 {
+        self.ahead + self.credit
+    }
+    /// What a run bills with `back` going back as credit, and how much of the bill is paid that way.
+    pub fn bill(&mut self, total: i64, back: i64) -> i64 {
+        self.credit += back;
+        let (ahead, credit) = self.take(total);
+        if back > 0 {
+            let old = self.owes.min(self.credit).max(0);
+            self.owes -= old;
+            self.credit -= old;
+        }
+        ahead + credit
+    }
+}
+
+/// The same for many payers. Whoever has nothing is not in it.
+pub async fn usable(db: &mut PgConnection, accounts: &[Uuid]) -> Result<HashMap<Uuid, Usable>> {
+    let sql = format!(
+        "SELECT * FROM (SELECT a.id, greatest(o.open - l.owes, 0)::bigint AS ahead, {} AS credit, greatest(l.owes, 0)::bigint AS owes, least({}, greatest(l.credit, 0))::bigint AS waits FROM unnest($1::uuid[]) a(id)
+         CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor) FILTER (WHERE ledger_code = 'receivable'), 0) AS owes, coalesce(-sum(amount_minor) FILTER (WHERE ledger_code = 'credit'), 0) AS credit
+           FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code IN ('receivable', 'credit')) l
+         CROSS JOIN LATERAL (SELECT coalesce(sum(open_minor), 0) AS open FROM billing.invoice_standing WHERE account_id = a.id) o) x
+         WHERE ahead > 0 OR credit <> 0 OR owes > 0 OR waits > 0",
+        ledger::free_credit_of("a.id"),
+        ledger::left_over("a.id")
+    );
+    let rows: Vec<(Uuid, i64, i64, i64, i64)> = sqlx::query_as(crate::db::fixed(sql)).bind(accounts).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(account, ahead, credit, owes, waits)| (account, Usable { ahead, credit, owes, waits })).collect())
+}
+
+/// What one payer has paid ahead.
 pub async fn paid_ahead(db: &mut PgConnection, account: Uuid) -> Result<i64> {
-    let open: i64 = sqlx::query_scalar("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1")
-        .bind(account)
-        .fetch_one(&mut *db)
-        .await?;
-    Ok((open - ledger::owes(db, account).await?).max(0))
+    Ok(usable(db, &[account]).await?.remove(&account).unwrap_or_default().ahead)
 }
 
 /// Issues an invoice, posts it, and uses up what the payer had paid ahead. The payer must be held.
@@ -193,7 +242,7 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     if total <= 0 || priced.net < 0 || priced.tax < 0 {
         return Err(Error::invalid("lines", "An invoice has to come to more than zero."));
     }
-    let ahead = paid_ahead(tx, payer.id).await?;
+    let (ahead, credit) = usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total);
     let id = Uuid::now_v7();
     let terms = payer.terms_days.unwrap_or(club.settings.terms_days).max(0) as u64;
     let due_on = new.due_on.unwrap_or(if payer.collect == "invoice" { club.today + Days::new(terms) } else { club.today });
@@ -211,20 +260,18 @@ pub async fn issue(tx: &mut PgConnection, club: &Club, payer: &Payer, new: New<'
     lines.extend(income.iter().map(|(code, net)| (*code, None, -net)));
     let posted = |kind, source, memo| Post { club: club.id, kind, source, on: club.today, currency: &payer.currency, memo, actor: new.actor };
     post(tx, posted("invoice", id, "Invoice"), &lines).await?;
-    let mut left = total;
     if ahead > 0 {
-        left -= settle(tx, id, ahead.min(left), "balance", None).await?;
+        settle(tx, id, ahead, "balance", None).await?;
     }
-    let credit = ledger::free_credit(tx, payer.id).await?.min(left);
     if credit > 0 {
         let source = Uuid::now_v7();
-        left -= settle(tx, id, credit, "credit", Some(source)).await?;
+        settle(tx, id, credit, "credit", Some(source)).await?;
         post(tx, posted("credit_used", source, "Account credit used"), &[("credit", Some(payer.id), credit), ("receivable", Some(payer.id), -credit)]).await?;
     }
     audit(tx, new.actor, "invoice.issued", ("invoice", id), payer.person_id, None, Some(json!({ "total_minor": total, "currency": payer.currency }))).await?;
     event(tx, new.actor, "invoice.issued", ("invoice", id), 1, json!({ "account_id": payer.id })).await?;
     stops::here().await;
-    Ok(Made { id, total, open: left })
+    Ok(Made { id, total, open: total - ahead - credit })
 }
 
 fn by_code(lines: &[Line], nets: impl Iterator<Item = i64>) -> Vec<(&str, i64)> {
@@ -348,13 +395,22 @@ pub async fn settle(tx: &mut PgConnection, invoice: Uuid, amount: i64, kind: &st
     Ok(amount)
 }
 
+/// The account credit that can be spent on something else, since what is owed comes first. To spend it, hold the payer.
+pub async fn credit_to_spend(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    Ok((ledger::free_credit(db, account).await? - ledger::owes(db, account).await?.max(0)).max(0))
+}
+
 /// Uses account credit for what is owed, before anything is charged. The payer must be held.
 pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
+    use_credit_as(tx, club, payer, Uuid::now_v7(), actor).await
+}
+
+/// The same under the name `source`, which leads to what it paid.
+pub async fn use_credit_as(tx: &mut PgConnection, club: &Club, payer: &Payer, source: Uuid, actor: &Value) -> Result<i64> {
     let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
     if amount <= 0 {
         return Ok(0);
     }
-    let source = Uuid::now_v7();
     put(tx, payer.id, amount, "credit", source, None).await?;
     let p = Post { club: club.id, kind: "credit_used", source, on: club.today, currency: &payer.currency, memo: "Account credit used", actor };
     post(tx, p, &[("credit", Some(payer.id), amount), ("receivable", Some(payer.id), -amount)]).await?;
@@ -758,7 +814,7 @@ pub async fn give_back(tx: &mut PgConnection, club: &Club, payer: &Payer, lines:
 pub struct InvoiceFind {
     pub club_id: Option<Uuid>,
     pub account_id: Option<Uuid>,
-    /// `open`, `overdue`, `paid` or `credit_notes`.
+    /// `open`, `overdue`, `paid`, `written_off` or `credit_notes`.
     pub state: Option<String>,
     /// A number or part of a payer's name.
     pub search: Option<String>,
@@ -781,8 +837,11 @@ pub struct InvoiceRow {
     pub total_minor: i64,
     /// What is still to be paid.
     pub open_minor: i64,
+    /// What was paid on it, also with credit or a gift card, and has not gone back. What was written off is not part of it.
+    pub paid_minor: i64,
     pub currency: String,
-    /// `paid`, `open`, `overdue`, `credited` or `credit_note`.
+    /// `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
+    /// on it and at least a part of it was written off.
     pub state: String,
 }
 
@@ -803,8 +862,9 @@ pub struct Sum {
 
 const ROWS: &str = "
   SELECT i.id, i.kind, i.prefix || lpad(i.number::text, 5, '0') AS number, i.number AS raw, i.club_id, c.name AS club, i.account_id, a.person_id, i.bill_to ->> 'name' AS payer,
-    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, i.currency::text AS currency,
-    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited' WHEN s.open_minor = 0 THEN 'paid'
+    i.issued_on, i.due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
+    CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
+      WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
       WHEN billing.late(i.id, platform.local(now(), c.zone_moments, c.zone_offsets)::date) > 0 THEN 'overdue' ELSE 'open' END AS state
   FROM billing.invoice i JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id LEFT JOIN billing.invoice_standing s ON s.id = i.id
   WHERE ($1::uuid[] IS NULL OR i.club_id = ANY($1)) AND ($2::uuid IS NULL OR i.club_id = $2) AND ($3::uuid IS NULL OR i.account_id = $3)";
@@ -822,7 +882,7 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Invoic
         None | Some("") => None,
         Some("credit_notes") => Some(vec!["credit_note"]),
         Some("open") => Some(vec!["open", "overdue"]),
-        Some(s @ ("overdue" | "paid")) => Some(vec![s]),
+        Some(s @ ("overdue" | "paid" | "written_off")) => Some(vec![s]),
         Some(_) => return Err(Error::invalid("state", "That is not something invoices can be filtered by.")),
     };
     let search = q.search.as_deref().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).map(|s| crate::people::like(&s));
@@ -1042,10 +1102,19 @@ pub struct NewLine {
     pub tax_category: Option<String>,
 }
 
-/// Bill somebody for something that is not a membership.
-#[utoipa::path(post, path = "/v1/invoices", operation_id = "createInvoice", tag = "Billing", request_body = NewInvoice, responses((status = 201, body = Invoice), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewInvoice>) -> Result<Answer> {
+/// Harbor charges such an account by itself, so a bill made by a key would take money that no person asked for.
+pub fn may_bill(caller: &Caller, payer: &Payer) -> Result<()> {
+    if caller.is_key() && payer.collect != "invoice" {
+        return Err(Error::forbidden("This account is charged automatically. A person has to make this bill."));
+    }
+    Ok(())
+}
+
+/// Bill somebody for something that is not a membership. A key can bill only an account that Harbor does not charge by itself.
+#[utoipa::path(post, path = "/v1/invoices", operation_id = "createInvoice", tag = "Billing", request_body = NewInvoice, responses((status = 201, body = Invoice), (status = 403, body = Problem), (status = 422, body = Problem)))]
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewInvoice>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if body.lines.is_empty() || body.lines.len() > 100 {
         return Err(Error::invalid("lines", "Add between 1 and 100 lines."));
     }
@@ -1053,6 +1122,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
+    may_bill(&caller, &payer)?;
     let club = settings::to_bill(tx, payer.club_id).await?;
     if body.due_on.is_some_and(|d| d < club.today) {
         return Err(Error::invalid("due_on", "This day has passed."));
@@ -1107,19 +1177,21 @@ pub fn reason(text: &str) -> Result<&str> {
     Ok(text)
 }
 
-/// Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended.
+/// Take an amount off an invoice with a credit note. What was already paid for it becomes account credit. What was written off was never paid, so the write off gets smaller first. Money that is disputed or on its way back does not become credit, and the answer is 409 until that has ended. Only a person can.
 #[utoipa::path(post, path = "/v1/invoices/{id}/credit", operation_id = "creditInvoice", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewCredit,
     responses((status = 201, body = Invoice), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCredit>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCredit>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/credit"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =
         sqlx::query_scalar("SELECT account_id FROM billing.invoice WHERE id = $1 AND kind = 'invoice'").bind(id).fetch_optional(&mut **tx).await?;
     let payer = hold(tx, account.ok_or_else(|| Error::not_found("invoice"))?).await?;
-    caller.need_of(caller.gives_back(), payer.club_id, "invoice")?;
+    caller.need_of("billing.write", payer.club_id, "invoice")?;
     let club = settings::club(tx, payer.club_id).await?;
     let left: i64 = sqlx::query_scalar("SELECT total_minor - credited_minor FROM billing.invoice_standing WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
     if left == 0 {
@@ -1134,13 +1206,10 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     change.finish(&app, answer).await
 }
 
-/// Giving money back or letting it go needs billing.refund above the club's limit, and a person.
+/// Giving money back or letting it go needs billing.refund above the club's limit.
 pub fn limit(caller: &Caller, club: &Club, amount: i64) -> Result<()> {
-    if amount > club.settings.refund_limit_minor && (caller.person().is_err() || caller.need_at("billing.refund", club.id).is_err()) {
+    if amount > club.settings.refund_limit_minor && caller.need_at("billing.refund", club.id).is_err() {
         let most = harbor_core::money::format(club.settings.refund_limit_minor, &club.currency);
-        if caller.person().is_err() {
-            return Err(Error::forbidden(format!("A key can give back up to {most} {} here. A person has to give back more.", club.currency)));
-        }
         return Err(Error::forbidden(format!("You can give back up to {most} {} here. Ask someone who may approve more.", club.currency)));
     }
     Ok(())
@@ -1157,17 +1226,13 @@ pub struct NewInstallment {
     pub amount_minor: i64,
 }
 
-/// Let what is left on an invoice be paid in parts. Each part is charged on its day.
+/// Let what is left on an invoice be paid in parts. Each part is charged on its day. Only a person can.
 #[utoipa::path(post, path = "/v1/invoices/{id}/installments", operation_id = "payInInstallments", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewInstallments,
     responses((status = 201, body = Invoice), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn installments(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<NewInstallments>,
-) -> Result<Answer> {
+pub async fn installments(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewInstallments>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/invoices/{id}/installments"));
     let tx = &mut change.tx;
     let account: Option<Uuid> =

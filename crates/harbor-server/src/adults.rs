@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -32,11 +32,13 @@ pub struct AdultSaid {
     pub adult_said: Option<bool>,
 }
 
-/// Say whether somebody without a birth date is an adult. A birth date written down later counts for more.
+/// Say whether somebody without a birth date is an adult. A birth date written down later counts for more. Only a person can do this.
 #[utoipa::path(put, path = "/v1/people/{id}/adult", operation_id = "sayAdult", tag = "People", params(("id" = Uuid, Path)), request_body = AdultAsk,
     responses((status = 200, body = AdultSaid), (status = 404, body = Problem), (status = 409, description = "There is a birth date", body = Problem), (status = 422, body = Problem)))]
-pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AdultAsk>) -> Result<Answer> {
+pub async fn say(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AdultAsk>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    caller.person()?;
+    let Json(body) = body?;
     let how = body.how.trim();
     if how.is_empty() {
         return Err(Error::invalid("how", "Write how you know."));

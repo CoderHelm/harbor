@@ -24,7 +24,7 @@ use crate::billing::provider::{About, Notice, Outcome, RefundOutcome, Seen};
 use crate::billing::{accounts, failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 pub fn file(name: &str, csv: csv::Writer<Vec<u8>>) -> Result<Response> {
     let bytes = csv.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
@@ -198,7 +198,7 @@ pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: 
         .bind(state)
         .execute(&mut *tx)
         .await?;
-    if payments::may_charge(tx, payer).await? {
+    if payments::began(tx, payer).await? {
         let payment = adopt(tx, old).await?;
         let (payer, pay) = payments::held(tx, payment).await?;
         payments::dispute_said(tx, &payer, &pay, back).await?;
@@ -341,7 +341,7 @@ pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     caller.need_of("billing.write", club, "payment")?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/old-payments/{id}/take-on"));
     let tx = &mut change.tx;
-    if !payments::may_charge(tx, account).await? {
+    if !payments::began(tx, account).await? {
         return Err(Error::conflict("The old system still charges this payer. Give the money back there, so that both know of it."));
     }
     let payment_id = adopt(tx, id).await?;
@@ -499,9 +499,10 @@ async fn may_be_from(app: &App, caller: &Caller, payment: Uuid, body: &WhatFor) 
 /// belongs to the one you name, and Harbor goes on charging the others.
 #[utoipa::path(post, path = "/v1/old-payments/{id}/what-for", operation_id = "sayWhatOldPaymentWasFor", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = WhatFor,
     responses((status = 200, body = [PaidDays]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WhatFor>) -> Result<Answer> {
+pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<WhatFor>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let (all, meant) = may_be_from(&app, &caller, id, &body).await?;
     let Whose { club_id: club, account_id: account, person_id: person } = meant;

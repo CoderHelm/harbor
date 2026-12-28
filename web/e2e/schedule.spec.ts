@@ -11,7 +11,11 @@ const get = async <T>(page: Page, path: string) => (await (await page.request.ge
 const harbour = async (page: Page) => (await get<{ id: string; name: string }[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 /** The Monday of a week from now on, so that every day of it is still to come. */
-const mondayIn = (weeks: number) => { const now = new Date(); return shift(now.toISOString().slice(0, 10), 1 - (now.getUTCDay() || 7) + 7 * weeks); };
+const mondayIn = (weeks: number) => {
+  // The day at the club, which on an evening is the day before the one in UTC.
+  const today = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
+  return shift(today, 1 - (new Date(`${today}T00:00:00Z`).getUTCDay() || 7) + 7 * weeks);
+};
 const weekOf = async (page: Page, from: string) => get<Week>(page, `/v1/schedule?club_id=${await harbour(page)}&from=${from}&to=${shift(from, 6)}`);
 
 const minute = (s: Session) => Date.parse(`${s.starts_local}:00Z`) / 60_000;
@@ -117,7 +121,7 @@ test("the keys do what the pointer does, and say it", async ({ page }) => {
 test("a class is added, stays planned, is published, takes a booking, and is cancelled with a reason", async ({ page }) => {
   const day = shift(mondayIn(3), 6);
   await page.goto(`/schedule?view=list&day=${day}&q=Mat Pilates`);
-  await page.getByRole("button", { name: "New class" }).click();
+  await page.getByRole("button", { name: "Add a class" }).click();
   const form = page.getByRole("dialog", { name: "Add a class" });
   await form.getByLabel("Class", { exact: true }).click();
   await page.keyboard.type("Mat Pilates");

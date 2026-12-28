@@ -1,9 +1,12 @@
 //! Finding members among a million, and those of them who owe: the lists and the picker.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Query, State};
 use chrono::NaiveDate;
 use serde::Serialize;
+use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -12,6 +15,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::db::fixed;
 use crate::error::{Problem, Result};
+use crate::list_kinds::covers;
 use crate::lists::{self, Adds, Ask, Asked, Choice, ChoiceList, Field, Holds, List, ListMarks, ListPlace, Seek};
 
 const STATUSES: &[&str] = &["active", "leaving", "frozen", "starts", "ended", "none"];
@@ -107,7 +111,7 @@ const NEEDS: Field = Field::new("needs", Holds::OneOf(&["guardian", "way_to_pay"
     .empty(concat!("NOT ", no_guardian!("{today}"), " AND NOT r.lacks_way AND NOT r.pays_for_nobody AND NOT ", no_end!()))
     .some(concat!("r.lacks_way OR r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
 
-const PEOPLE: List = List {
+pub(crate) static PEOPLE: List = List {
     name: "people",
     from: "people.listed r {sample}",
     mine: MINE,
@@ -157,18 +161,59 @@ const NEEDS_BUT_A_WAY: Field = Field::new("needs", Holds::OneOf(&["guardian", "n
     .some(concat!("r.pays_for_nobody OR ", no_guardian!("{today}"), " OR ", no_end!()));
 
 /// For whoever may not read the bills of all the clubs they ask for.
-const WITHOUT_MONEY: List = List { fields: &[NAME, NUMBER, STATUS, PLAN, CLUB, COMPANY, JOINED, AGE, NEEDS_BUT_A_WAY], ..PEOPLE };
+pub(crate) static WITHOUT_MONEY: List = List { fields: &[NAME, NUMBER, STATUS, PLAN, CLUB, COMPANY, JOINED, AGE, NEEDS_BUT_A_WAY], ..PEOPLE };
 
-/// One row for each person who owes, with all they owe at the clubs that are looked at.
-const UNPAID: List = List {
+/// Somebody who is at home at one of the clubs, or a company that owes one of them.
+const FROM_THERE: &str = "r.home_club_id = ANY({}) OR (r.kind = 'company' AND EXISTS (SELECT 1 FROM billing.owing w WHERE w.company_id = r.id AND w.open_minor > 0 AND w.club_id = ANY({})))";
+
+/// Why each account is not paid. For people it is kept, for companies it is worked out when somebody asks, as there are few.
+macro_rules! why_unpaid {
+    ("person_id") => {
+        "billing.unpaid"
+    };
+    ("company_id") => {
+        "(SELECT account_id, late_since, why, tries, told_on FROM billing.to_unpaid WHERE person_id IS NULL)"
+    };
+}
+
+/// What each payer owes at the clubs that are looked at, one row each. For whoever owes in several currencies it is the one most clubs use:
+/// its place among them stands before the amount, so that the largest number is the one, and nothing has to be sorted.
+macro_rules! owed {
+    ($payer:tt) => {
+        concat!(
+            "(SELECT payer, max(owes) % 1000000000000000 AS owes, coalesce(({currencies}::text[])[max(owes) / 1000000000000000], min(currency::text)) AS currency, greatest(0, {today} - min(late_since))::bigint AS late_days, min(why) AS why, coalesce(sum(tries), 0)::bigint AS tries,
+               max(told_on) AS told_on, min(club) AS club FROM (
+             SELECT w.",
+            $payer,
+            " AS payer, w.currency, coalesce(array_position({currencies}::text[], w.currency::text), 0) * 1000000000000000 + sum(w.open_minor)::bigint AS owes, min(u.late_since) AS late_since, sum(u.tries) AS tries, max(u.told_on) AS told_on, min(lower(c.name)) AS club,
+               min(billing.why_unpaid(u.why, w.method_until, {today})) AS why
+             FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN ",
+            why_unpaid!($payer),
+            " u ON u.account_id = w.account_id
+             WHERE w.open_minor > 0 AND w.",
+            $payer,
+            " IS NOT NULL AND ({currency}::text IS NULL OR w.currency = {currency}) AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))
+             GROUP BY 1, w.currency) x GROUP BY payer) d"
+        )
+    };
+}
+
+/// One row for each person and each company that owes, with all they owe at the clubs that are looked at.
+/// A company stands under its name, and has nothing of what only a person has.
+pub(crate) static UNPAID: List = List {
     name: "unpaid",
-    from: "people.listed r JOIN (SELECT person_id, (array_agg(owes ORDER BY place DESC NULLS LAST))[1]::bigint AS owes, (array_agg(currency ORDER BY place DESC NULLS LAST))[1] AS currency, greatest(0, {today} - min(late_since))::bigint AS late_days, min(why) AS why, coalesce(sum(tries), 0)::bigint AS tries,
-          max(told_on) AS told_on, min(club) AS club FROM (
-        SELECT w.person_id, w.currency, array_position({currencies}::text[], w.currency::text) AS place, sum(w.open_minor) AS owes, min(u.late_since) AS late_since, sum(u.tries) AS tries, max(u.told_on) AS told_on, min(lower(c.name)) AS club,
-          min(billing.why_unpaid(u.why, w.method_until, {today})) AS why
-        FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN billing.unpaid u ON u.account_id = w.account_id
-        WHERE w.open_minor > 0 AND w.person_id IS NOT NULL AND ({currency}::text IS NULL OR w.currency = {currency}) AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))
-        GROUP BY w.person_id, w.currency) x GROUP BY person_id) d ON d.person_id = r.id",
+    from: concat!(
+        "(SELECT 'person'::text AS kind, d.payer AS id, l.last_name, l.first_name, l.words, l.number, l.home_club_id, l.state, l.ends_on, l.plan_ids, l.company_ids, l.way_to_pay, l.lacks_way, l.pays_for_nobody, l.signed_until, l.joined_on, l.born_on,
+            d.owes, d.currency, d.late_days, d.why, d.tries, d.told_on, d.club
+          FROM ",
+        owed!("person_id"),
+        " LEFT JOIN people.listed l ON l.id = d.payer
+          UNION ALL SELECT 'company'::text, d.payer, lower(f.name), ''::text, lower(concat_ws(' ', f.name, f.contact_name, f.contact_email)), ''::text, NULL::uuid, 'company'::text, NULL::date, ARRAY[]::uuid[], ARRAY[d.payer], NULL::text, false, false, 'infinity'::date, '-infinity'::date, 'infinity'::date,
+            d.owes, d.currency, d.late_days, d.why, d.tries, d.told_on, d.club
+          FROM ",
+        owed!("company_id"),
+        " LEFT JOIN people.company f ON f.id = d.payer) r"
+    ),
     // The clubs are asked where the money is owed.
     mine: "true",
     at: "true",
@@ -176,19 +221,20 @@ const UNPAID: List = List {
     search: SEARCH,
     short: SHORT,
     fields: &[
+        Field::new("kind", Holds::OneOf(&["person", "company"])).is("r.kind = ANY({})"),
         NAME,
         NUMBER,
         STATUS,
         PLAN,
-        CLUB,
-        REGION,
+        Field::new("club_id", Holds::Id).is(FROM_THERE),
+        Field::new("region_id", Holds::Region).is(FROM_THERE),
         COMPANY,
-        Field::new("owes", Holds::Money).is("d.owes").empty("false").of("d.currency").sort(&["d.owes"]),
-        Field::new("late_days", Holds::Number).is("coalesce(d.late_days, 0)").sort(&["coalesce(d.late_days, 0)"]),
-        Field::new("why", Holds::OneOf(WHY)).is("d.why = ANY({})").empty("d.why IS NULL").sort(&["coalesce(d.why, '')"]),
-        Field::new("tries", Holds::Number).is("d.tries").sort(&["d.tries"]),
-        Field::new("told_on", Holds::Day).is("d.told_on").empty("d.told_on IS NULL").sort(&["coalesce(d.told_on, '-infinity')"]),
-        Field::new("club", Holds::Text).sort(&["d.club"]),
+        Field::new("owes", Holds::Money).is("r.owes").empty("false").of("r.currency").sort(&["r.owes"]),
+        Field::new("late_days", Holds::Number).is("coalesce(r.late_days, 0)").sort(&["coalesce(r.late_days, 0)"]),
+        Field::new("why", Holds::OneOf(WHY)).is("r.why = ANY({})").empty("r.why IS NULL").sort(&["coalesce(r.why, '')"]),
+        Field::new("tries", Holds::Number).is("r.tries").sort(&["r.tries"]),
+        Field::new("told_on", Holds::Day).is("r.told_on").empty("r.told_on IS NULL").sort(&["coalesce(r.told_on, '-infinity')"]),
+        Field::new("club", Holds::Text).sort(&["r.club"]),
         JOINED,
         AGE,
         WAY,
@@ -199,7 +245,7 @@ const UNPAID: List = List {
         name: "owes_minor",
         when: |_| true,
         sql: "SELECT currency::text, sum(open_minor)::bigint FROM billing.owing WHERE open_minor > 0 AND ({currency}::text IS NULL OR currency = {currency})
-           AND ({at}::uuid[] IS NULL OR club_id = ANY({at})) AND person_id IN (SELECT r.id{from}) GROUP BY currency",
+           AND ({at}::uuid[] IS NULL OR club_id = ANY({at})) AND coalesce(person_id, company_id) IN (SELECT r.id{from}) GROUP BY currency",
     }],
 };
 
@@ -231,6 +277,8 @@ pub struct MemberRow {
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct UnpaidRow {
+    /// `person`, or `company`. A company has its name, the first of the clubs it owes, the email of its contact and what is said about the debt. Its `status` is `none`.
+    pub kind: String,
     #[serde(flatten)]
     #[sqlx(flatten)]
     pub person: MemberRow,
@@ -289,6 +337,55 @@ fn rows(ways: bool, more: &str, from: &str) -> String {
     )
 }
 
+/// The companies among the rows of a page of who owes, asked with the same five values as [`rows`].
+const COMPANIES_UNPAID: &str =
+    "SELECT 'company' AS kind, f.id, f.name, NULL::text AS number, 'none' AS status, NULL::text AS plan, d.club, NULL::text AS phone, f.contact_email AS email, d.owes AS owes_minor, d.currency,
+       NULL::date AS joined, NULL::int AS age, NULL::text AS needs, NULL::text AS company, coalesce(greatest(0, $4 - d.late_since), 0)::bigint AS late_days, d.why, d.tries, d.told_on, d.card, d.invoices
+     FROM people.company f CROSS JOIN LATERAL (
+       SELECT (array_agg(o.owes ORDER BY o.place DESC NULLS LAST))[1] AS owes, (array_agg(o.currency ORDER BY o.place DESC NULLS LAST))[1] AS currency, min(o.club) AS club, min(o.late_since) AS late_since, min(o.why) AS why,
+         sum(o.tries)::bigint AS tries, max(o.told_on) AS told_on, (array_agg(o.card) FILTER (WHERE o.card IS NOT NULL))[1] AS card, sum(o.invoices)::bigint AS invoices
+       FROM (SELECT w.currency::text AS currency, array_position($5::text[], w.currency::text) AS place, sum(w.open_minor)::bigint AS owes, min(c.name) AS club, min(u.late_since) AS late_since,
+             min(billing.why_unpaid(u.why, w.method_until, $4)) AS why, coalesce(sum(u.tries), 0) AS tries, max(u.told_on) AS told_on, min(y.label) AS card, coalesce(sum(u.invoices), 0) AS invoices
+           FROM billing.owing w JOIN platform.club c ON c.id = w.club_id LEFT JOIN billing.to_unpaid u ON u.account_id = w.account_id LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
+           WHERE w.company_id = f.id AND w.open_minor > 0 AND ($2::uuid[] IS NULL OR w.club_id = ANY($2)) AND ($3::text IS NULL OR w.currency = $3) GROUP BY w.currency) o
+       HAVING count(*) > 0) d
+     WHERE f.id = ANY($1)";
+
+async fn read<T: for<'r> FromRow<'r, PgRow> + Send + Unpin>(
+    db: &mut PgConnection,
+    sql: String,
+    asked: &Asked,
+    bills: Option<Vec<Uuid>>,
+    ids: &[Uuid],
+) -> Result<Vec<T>> {
+    Ok(sqlx::query_as(fixed(sql)).bind(ids).bind(bills).bind(asked.currency()).bind(asked.today()).bind(asked.currencies()).fetch_all(db).await?)
+}
+
+/// These rows of the list of members, in this order, with as much about money as the caller may know.
+pub(crate) async fn member_rows(db: &mut PgConnection, caller: &Caller, asked: &Asked, ids: &[Uuid]) -> Result<Vec<MemberRow>> {
+    let bills = covers(caller, "billing.read", asked.clubs().map(Vec::as_slice));
+    let read_at = overlap(asked.clubs().cloned(), caller.clubs_or_none("billing.read"));
+    read(db, rows(bills, "", ""), asked, read_at, ids).await
+}
+
+/// These rows of the list of who owes, in this order: people and companies.
+pub(crate) async fn debt_rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<UnpaidRow>> {
+    let sql = rows(
+        true,
+        ", 'person' AS kind, coalesce(greatest(0, $4 - d.late_since), 0)::bigint AS late_days, d.why, d.tries, d.told_on, d.card, d.invoices",
+        " CROSS JOIN LATERAL (SELECT min(u.late_since) AS late_since, coalesce(sum(u.tries), 0)::bigint AS tries, max(u.told_on) AS told_on, coalesce(sum(u.invoices), 0)::bigint AS invoices,
+            min(billing.why_unpaid(u.why, w.method_until, $4)) AS why,
+            (array_agg(y.label ORDER BY w.open_minor DESC, w.account_id) FILTER (WHERE y.label IS NOT NULL))[1] AS card
+          FROM billing.owing w LEFT JOIN billing.unpaid u ON u.account_id = w.account_id LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
+          WHERE w.person_id = r.id AND w.open_minor > 0 AND ($2::uuid[] IS NULL OR w.club_id = ANY($2)) AND ($3::text IS NULL OR w.currency = $3)) d",
+    );
+    let mut debts: Vec<UnpaidRow> = read(db, sql, asked, asked.clubs().cloned(), ids).await?;
+    debts.extend(read::<UnpaidRow>(db, COMPANIES_UNPAID.into(), asked, asked.clubs().cloned(), ids).await?);
+    let place_of: HashMap<Uuid, usize> = ids.iter().enumerate().map(|(n, id)| (*id, n)).collect();
+    debts.sort_by_key(|r| place_of.get(&r.person.id).copied());
+    Ok(debts)
+}
+
 /// Works out who could not be when they were changed.
 pub async fn later(app: &App) -> Result<()> {
     let mut tx = app.pool.begin().await?;
@@ -317,9 +414,9 @@ fn about_money(ask: &Ask) -> bool {
         })
 }
 
-/// Reads a question about the members, and says whether the caller may read the bills of all these clubs. A question about
+/// Reads a question about the members. A question about
 /// money is only answered for the clubs whose bills they may read.
-async fn members(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, bool)> {
+async fn members(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
     let mine = caller.clubs("people.read")?;
     let club = ask.scope.as_deref().and_then(|s| s.strip_prefix("club:")?.parse::<Uuid>().ok());
     let mut db = app.pool.acquire().await?;
@@ -327,7 +424,7 @@ async fn members(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, bool)>
         if let Some(club) = club {
             caller.need_at("billing.read", club)?;
         }
-        return Ok((PEOPLE.read(&mut db, ask, overlap(mine, caller.clubs("billing.read")?)).await?, true));
+        return PEOPLE.read(&mut db, ask, overlap(mine, caller.clubs("billing.read")?)).await;
     }
     let all = match (caller.clubs_or_none("billing.read"), club, &mine) {
         (None, _, _) => true,
@@ -335,94 +432,92 @@ async fn members(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, bool)>
         (Some(bills), None, Some(mine)) => mine.iter().all(|c| bills.contains(c)),
         (Some(_), None, None) => false,
     };
-    Ok((if all { PEOPLE.read(&mut db, ask, mine).await? } else { WITHOUT_MONEY.read(&mut db, ask, mine).await? }, all))
+    if all { PEOPLE.read(&mut db, ask, mine).await } else { WITHOUT_MONEY.read(&mut db, ask, mine).await }
 }
 
 /// A page of the members. What they owe and whether they have a way to pay, and finding them by it, takes `billing.read`.
 #[utoipa::path(get, path = "/v1/people/page", operation_id = "pagePeople", tag = "People", params(Ask),
     responses((status = 200, body = MemberPage), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<MemberPage>> {
-    let (asked, bills) = members(&app, &caller, &ask).await?;
+    let asked = members(&app, &caller, &ask).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let read = overlap(asked.clubs().cloned(), caller.clubs_or_none("billing.read"));
-    let rows = sqlx::query_as(fixed(rows(bills, "", "")))
-        .bind(ids)
-        .bind(read)
-        .bind(asked.currency())
-        .bind(asked.today())
-        .bind(asked.currencies())
-        .fetch_all(&app.pool)
-        .await?;
-    Ok(Json(MemberPage { rows, place }))
+    Ok(Json(MemberPage { rows: member_rows(&mut *app.pool.acquire().await?, &caller, &asked, &ids).await?, place }))
 }
 
-/// What needs somebody: what it is called, and what finds these people in the list of members. Money comes first.
-const ATTENTION: &[(&str, &str)] = &[
-    ("owes", "owes:empty:no"),
-    ("no_payment_method", "needs:any:way_to_pay"),
-    ("nobody_covered", "needs:any:nobody_covered"),
-    ("no_guardian", "needs:any:guardian"),
-    ("endless_freeze", "needs:any:no_end"),
-    ("ending_soon", "status:any:leaving"),
+/// What needs somebody: what it is called, and what finds them in the list of members or, for who owes, in the list of who owes. Money comes first.
+const ATTENTION: &[(&str, &List, &str)] = &[
+    ("owes", &UNPAID, ""),
+    ("no_payment_method", &PEOPLE, "needs:any:way_to_pay"),
+    ("nobody_covered", &PEOPLE, "needs:any:nobody_covered"),
+    ("no_guardian", &PEOPLE, "needs:any:guardian"),
+    ("endless_freeze", &PEOPLE, "needs:any:no_end"),
+    ("ending_soon", &PEOPLE, "status:any:leaving"),
 ];
 
-/// How many people the list finds for each of them, at `club` or at all the caller looks after. It is the question of the list itself, so a number and what is behind it are one count.
-pub async fn attention(db: &mut PgConnection, caller: &Caller, club: Option<Uuid>) -> Result<Vec<(&'static str, &'static str, i64)>> {
-    let Ok(mine) = caller.clubs("people.read") else { return Ok(Vec::new()) };
+#[derive(Serialize, ToSchema)]
+pub struct Attention {
+    /// What they are called. `/v1/people` knows it as a `standing`.
+    pub code: String,
+    /// The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`.
+    pub list: String,
+    /// Each `where` that finds them in that list. Without one, it is the whole list.
+    pub filters: Vec<String>,
+    /// One `where` for `/v1/people/page`, as a page of an earlier version reads it. Read `list` and `filters` instead.
+    pub filter: String,
+    /// How many the list finds.
+    pub count: i64,
+}
+
+/// How many the list finds for each of them, at `club` or at all the caller looks after. It is the question of the list itself, so a number and what is behind it are one count.
+/// Who has no way to pay is counted at the club where they are at home, as in the list of clubs.
+pub async fn attention(db: &mut PgConnection, caller: &Caller, club: Option<Uuid>) -> Result<Vec<Attention>> {
     let mut q = QueryBuilder::new("");
     let mut asked = Vec::new();
-    for (code, filter) in ATTENTION {
-        let ask = Ask { scope: club.map(|c| format!("club:{c}")), filters: vec![filter.to_string()], ..Ask::default() };
+    for (code, list, filter) in ATTENTION {
+        let mut filters: Vec<String> = Some(*filter).filter(|f| !f.is_empty()).map(String::from).into_iter().collect();
+        if let ("no_payment_method", Some(club)) = (*code, club) {
+            filters.push(format!("club_id:any:{club}"));
+        }
+        let ask = Ask { scope: club.map(|c| format!("club:{c}")), filters: filters.clone(), ..Ask::default() };
         // Whoever does not see the billing gets no number about money.
-        let mine = match caller.clubs("billing.read") {
-            _ if !about_money(&ask) => mine.clone(),
-            Ok(bills) => overlap(mine.clone(), bills),
-            Err(_) => continue,
+        let mine = match (list.name, caller.clubs("people.read"), caller.clubs("billing.read")) {
+            ("unpaid", _, Ok(bills)) => bills,
+            ("people", Ok(people), Ok(bills)) if about_money(&ask) => overlap(people, bills),
+            ("people", Ok(people), _) if !about_money(&ask) => people,
+            _ => continue,
         };
         if club.is_none_or(|c| mine.as_ref().is_none_or(|m| m.contains(&c))) {
             q.push(if asked.is_empty() { "SELECT ARRAY[(" } else { "), (" });
-            PEOPLE.read(&mut *db, &ask, mine).await?.counts(&mut q);
-            asked.push((*code, *filter));
+            list.read(&mut *db, &ask, mine).await?.counts(&mut q);
+            let filter = if list.name == "unpaid" { "owes:empty:no" } else { *filter };
+            asked.push(Attention { code: code.to_string(), list: list.name.into(), filters, filter: filter.into(), count: 0 });
         }
     }
     if asked.is_empty() {
-        return Ok(Vec::new());
+        return Ok(asked);
     }
     let counts: Vec<i64> = q.push(")]").build_query_scalar().persistent(false).fetch_one(db).await?;
-    Ok(asked.into_iter().zip(counts).map(|((code, filter), n)| (code, filter, n)).collect())
+    for (a, n) in asked.iter_mut().zip(counts) {
+        a.count = n;
+    }
+    asked.retain(|a| a.count > 0);
+    Ok(asked)
 }
 
 /// Places spread over the list of members, for moving through it quickly.
 #[utoipa::path(get, path = "/v1/people/marks", operation_id = "markPeople", tag = "People", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListMarks>> {
-    Ok(Json(members(&app, &caller, &ask).await?.0.marks(&app.pool).await?))
+    Ok(Json(members(&app, &caller, &ask).await?.marks(&app.pool).await?))
 }
 
-/// A page of the people who owe, with why. What a company owes is not in it.
+/// A page of the people and companies who owe, with why.
 #[utoipa::path(get, path = "/v1/unpaid/page", operation_id = "pageUnpaid", tag = "Billing", params(Ask),
     responses((status = 200, body = UnpaidPage), (status = 422, body = Problem)))]
 pub async fn unpaid(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<UnpaidPage>> {
     let asked = UNPAID.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let sql = rows(
-        true,
-        ", coalesce(greatest(0, $4 - d.late_since), 0)::bigint AS late_days, d.why, d.tries, d.told_on, d.card, d.invoices",
-        " CROSS JOIN LATERAL (SELECT min(u.late_since) AS late_since, coalesce(sum(u.tries), 0)::bigint AS tries, max(u.told_on) AS told_on, coalesce(sum(u.invoices), 0)::bigint AS invoices,
-            min(billing.why_unpaid(u.why, w.method_until, $4)) AS why,
-            (array_agg(y.label ORDER BY w.open_minor DESC, w.account_id) FILTER (WHERE y.label IS NOT NULL))[1] AS card
-          FROM billing.owing w LEFT JOIN billing.unpaid u ON u.account_id = w.account_id LEFT JOIN billing.payment_method y ON y.account_id = w.account_id AND y.is_default
-          WHERE w.person_id = r.id AND w.open_minor > 0 AND ($2::uuid[] IS NULL OR w.club_id = ANY($2)) AND ($3::text IS NULL OR w.currency = $3)) d",
-    );
-    let rows = sqlx::query_as(fixed(sql))
-        .bind(ids)
-        .bind(asked.clubs())
-        .bind(asked.currency())
-        .bind(asked.today())
-        .bind(asked.currencies())
-        .fetch_all(&app.pool)
-        .await?;
-    Ok(Json(UnpaidPage { rows, place }))
+    Ok(Json(UnpaidPage { rows: debt_rows(&mut *app.pool.acquire().await?, &asked, &ids).await?, place }))
 }
 
 /// Places spread over the list of who owes, for moving through it quickly.

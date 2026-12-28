@@ -1,12 +1,15 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import api, { ask, onceFor, type Schemas } from "../../api";
 import { date, many, money, month, phone } from "../../format";
+import { useOpen } from "../../kept";
 import { useMay } from "../../session";
 import { useCan } from "../billing/shared";
 import { Button, Dialog, Facts, Failed, Field, Icon, Menu, PersonField, type Someone, TextButton, Tick, toast } from "../../ui";
 import { Say } from "../adult";
 import { inWords } from "../schedule/data";
 import { clockOf } from "../schedule/plan";
+import { useAddFile } from "./add-file";
+import type { What } from "./change";
 import { NextClasses } from "./classes";
 import { LastEntries } from "./last-entries";
 import { clockThere, Face, type Here, useChange } from "./common";
@@ -20,8 +23,8 @@ export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | nu
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
-export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest";
-type Its = { answer: Answer; club: Club; /** The desk this is done at. */ atDesk: Here; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
+export type Panel = "freeze" | "unfreeze" | "join" | "photo" | "guest" | "return" | What;
+type Its = { answer: Answer; club: Club; /** The desk this is done at. */ atDesk: Here; /** A card that was scanned and is nobody's yet. */ stray?: string; onAssigned: () => void; /** Reads the person again who stands here, after something was done for them. */ onAgain: () => void; onRead: (id: string) => void; onOpen: (panel: Panel) => void; /** Something is in the basket, so Enter goes nowhere. */ selling?: boolean; onNext: () => void; onDone: (answer: Answer) => void; onClear: () => void; /** Another desk that has them. */ elsewhere?: string; onTakeOver: () => void };
 
 const letIn: Record<string, string[]> = {
   owes: ["Will pay today", "Their bank is looking into it", "Agreed with a manager"], unsigned: ["A parent is on the way", "Signs after the class"],
@@ -34,7 +37,7 @@ const turnedAway = ["Left without coming in", "Will come back another day", "Did
 /** The person at the desk: may they come in, why, and the one button that settles it. */
 export function PersonNow(its: Its) {
   const { answer } = its;
-  return answer.guest ? <GuestNow guest={answer.guest} {...its} /> : answer.card ? <MemberNow key={answer.card.person_id} card={answer.card} {...its} /> : null;
+  return answer.guest ? <GuestNow key={answer.guest.id} guest={answer.guest} {...its} /> : answer.card ? <MemberNow key={answer.card.person_id} card={answer.card} {...its} /> : null;
 }
 
 /** A button with the key that presses it. */
@@ -49,14 +52,14 @@ function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zo
   return [isQuestion(reason) ? "Check first" : "No entry", longWhy(card), "no"];
 }
 
-function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
+function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAgain: reread, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
   const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend">();
-  const settle = useSettle(card, club, atDesk, onRead);
-  const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write");
-  const reread = () => onRead(id);
+  const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write"), changes = can("memberships.write") && !isOver(reason);
+  const files = useMay("documents.write"), file = useAddFile(id);
+  const settle = useSettle(card, club, atDesk, reread);
   const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: onceFor(e.id, 1) })); onDone({ ...answer, entry: undefined, again: false }); };
   const write = useChange(async (body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
     done: (made) => {
@@ -130,10 +133,12 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOp
         {sells && !(refused && isOver(reason)) && joins}
         <Key k="G" onClick={() => onOpen("guest")}>Guest</Key>
         <Menu words="More" items={[
-          { name: "Open the member page", to: `/members/${id}` }, { name: "Take a photo", do: () => onOpen("photo") },
+          { name: "Open the member page", to: `/members/${id}` }, { name: "Take a photo", do: () => onOpen("photo") }, { name: "Return items", do: () => onOpen("return") }, ...(files ? [{ name: "Add a file", do: file.pick }] : []),
+          ...(changes ? [{ name: "Change plan", line: true, do: () => onOpen("plan") }, { name: "Add free days", do: () => onOpen("free") }, { name: "End the membership", do: () => onOpen("end") }] : []),
           ...(refused && !entry?.let_in ? [{ name: "Turn away", line: true, do: () => setAsking("out") }] : []),
         ]} />
       </footer>
+      {file.field}
       {(asking === "in" || asking === "out") && (
         <Reasons
           title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} choices={asking === "in" ? letIn[reason] ?? ["Agreed with a manager", "Only today"] : turnedAway}
@@ -154,11 +159,13 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onOp
 }
 
 /** Signing and paying at the desk. */
-function useSettle(card: Card, club: Club, atDesk: Here, onRead: (id: string) => void) {
-  const [paying, setPaying] = useState<string>(), [sent, setSent] = useState<string>();
+function useSettle(card: Card, club: Club, atDesk: Here, onPaid: () => void) {
+  const open = useOpen(), [paying, setPaying] = useState<string>(), [sent, setSent] = useState<string>();
   const writes = useMay("documents.write");
   const link = useChange((body: { at_desk: boolean; send: boolean }, key) => ask(api.POST("/v1/people/{id}/sign-links", { params: { path: { id: card.person_id } }, headers: key, body: { ...body, address: window.location.origin, club_id: club.id } })), {
-    done: (made, asked) => { if (asked.at_desk && made.url) window.location.assign(made.url); else if (made.sent) setSent(made.signer); },
+    done: (made, asked) => {
+      if (asked.at_desk && made.url) { if (open()) window.location.assign(made.url); else toast(`Nothing was signed for ${card.first_name} ${card.last_name}.`); } else if (made.sent) setSent(made.signer);
+    },
   });
   const unknown = Boolean(link.wrong("adult")), payer = card.payers.find((p) => p.person_id === paying);
   const here = () => link.go({ at_desk: true, send: false }), send = () => link.go({ at_desk: false, send: true });
@@ -168,16 +175,17 @@ function useSettle(card: Card, club: Club, atDesk: Here, onRead: (id: string) =>
     told: link.error && !unknown ? <Failed error={link.error} /> : sent && <p role="status">Sent to {sent}.</p>,
     dialogs: <>
       {unknown && <Say person={{ id: card.person_id, first_name: card.first_name, adult: false }} onClose={link.clear} />}
-      {payer && <DeskPayment club={club} atDesk={atDesk} payer={payer} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onRead(card.person_id); }} />}
+      {payer && <DeskPayment club={club} atDesk={atDesk} payer={payer} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onPaid(); }} />}
     </>,
   };
 }
 
 function GuestNow({ guest: g, answer, club, atDesk, selling, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
+  const open = useOpen();
   const title = useRef<HTMLHeadingElement>(null);
   const inside = answer.entry?.let_in, over = g.cancelled_at ?? (g.used_at && !answer.entry);
   const enter = useChange(async (_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), guest_pass_id: g.id, let_in: true } })), { done: (entry) => { onDone({ ...answer, entry }); toast(`${g.name} is checked in.`); } });
-  const cancel = useChange((_: null, key) => ask(api.POST("/v1/desk/guests/{id}/cancel", { params: { path: { id: g.id } }, headers: key })), { fresh: ["guests"], done: onClear });
+  const cancel = useChange((_: null, key) => ask(api.POST("/v1/desk/guests/{id}/cancel", { params: { path: { id: g.id } }, headers: key })), { fresh: ["guests"], done: () => { if (open()) onClear(); } });
   useEffect(() => { title.current?.focus(); }, [g.id]);
   return (
     <article className="desk-person" aria-label={g.name}>
@@ -194,12 +202,12 @@ function GuestNow({ guest: g, answer, club, atDesk, selling, onNext, onDone, onC
 }
 
 export function GuestDialog({ club, host: first, onClose, onDone }: { club: Club; host: Someone | null; onClose: () => void; onDone: (guest: Schemas["Guest"]) => void }) {
-  const [host, setHost] = useState(first);
+  const open = useOpen(), [host, setHost] = useState(first);
   const [extra, setExtra] = useState(false);
   const make = useChange((form: FormData, key) => {
     const get = (n: string) => String(form.get(n) ?? "").trim() || undefined;
     return ask(api.POST("/v1/desk/guests", { headers: key, body: { club_id: club.id, host_person_id: host?.id, name: get("name") ?? "", contact: get("contact"), extra_reason: get("extra_reason") } }));
-  }, { fresh: ["guests"], done: onDone });
+  }, { fresh: ["guests"], done: (g) => { if (open()) onDone(g); else toast(`${g.name} is added as a guest.`); } });
   const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); make.go(new FormData(e.currentTarget)); };
   const placed = ["name", "extra_reason"].some(make.wrong);
   return (

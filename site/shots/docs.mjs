@@ -106,6 +106,7 @@ const work = async (p) => {
  */
 const SHOTS = {
   today: { at: "/", every: true, high: 620, phone: 620 },
+  attendance: { at: "/reports/attendance", high: 720, phone: 720 },
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },
   members: { at: "/members", high: 620, phone: 620 },
   member: { at: `/members/${family.id}`, high: 760, phone: 700 },
@@ -129,7 +130,7 @@ const SHOTS = {
   week: { at: `/schedule?view=week&day=${day(0)}`, wide: 1180, high: 700, phone: 700 },
   class: { at: opened, show: (p) => p.locator(".panel"), small: 860 },
   book: { at: opened, go: async (p) => { await button(p, "Book someone").click(); await pick(p, "Person", free[0]); }, show: box },
-  cover: { at: "/coaches/cover", wide: 1000, high: 420, phone: 480 },
+  cover: { at: "/coaches/cover", go: (p) => p.locator(".row .lead a").first().click(), wide: 1180, high: 620, phone: 640 },
   publish: { at: `/schedule?day=${day(0)}`, go: async (p) => { if (p.viewportSize().width < 800) await button(p, "Filters").click(); await button(p, /^Publish/).click(); }, show: box },
   weekly: { at: "/weekly", high: 560, phone: 600 },
   closures: { at: "/closures", high: 420, phone: 480 },
@@ -139,7 +140,7 @@ const SHOTS = {
   invite: { at: "/settings/staff/invite", every: true, go: async (p) => { await p.getByLabel("Name", { exact: true }).fill("Iris Vale"); await p.getByLabel("Work email").fill("iris.vale@tidewater.example.com"); }, high: 560, phone: 720 },
   role: { at: "/settings/roles", every: true, go: (p) => p.getByRole("link", { name: "Front desk" }).click(), high: 640, phone: 650 },
   "sign-in": { at: "/settings/sign-in", every: true, high: 580, phone: 640 },
-  key: { at: "/settings/keys/new", every: true, go: (p) => p.getByLabel("What it is for").fill("Website"), high: 610, phone: 600 },
+  key: { at: "/settings/keys/new", every: true, go: (p) => p.getByLabel("Name", { exact: true }).fill("Website"), high: 610, phone: 600 },
   activity: { at: "/activity", go: work, high: 560, phone: 560 },
   match: { at: "/move", go: async (p) => { await p.locator("input[type=file]").first().setInputFiles({ name: "members.csv", mimeType: "text/csv", buffer: Buffer.from(EXPORT) }); await p.getByRole("button", { name: "Check every row" }).waitFor({ timeout: 30_000 }); }, high: 820, phone: 740 },
   proof: { at: `/move/${(await loaded()).id}`, high: 760, phone: 760 },
@@ -147,8 +148,8 @@ const SHOTS = {
   "my-day": { at: "/my-day", role: "Coach", menu: true, high: 420, phone: 420 },
 };
 
-/** Where the page itself begins, under the bars that every page has. */
-const below = (p) => p.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().top + scrollY));
+/** Where the page itself begins, under the bars that every page has. On a phone the panel of a row is the page. */
+const below = (p) => p.evaluate(() => Math.round(((innerWidth < 821 && document.querySelector(".panel")) || document.querySelector("main")).getBoundingClientRect().top + scrollY));
 
 /** How far a list that scrolls by itself goes into its next row. */
 const half = (p) => p.evaluate(() => {

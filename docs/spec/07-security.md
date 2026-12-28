@@ -11,9 +11,10 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Who someone is** comes from the issuer and its id for them. An email alone never opens an account, also when the provider says it is verified.
 - **Directory only.** A club can take staff in with its directory alone, or let a role count only that way. It is checked on every request, so a session from before the rule ends with it. One named administrator can still come in with a password, for an hour, to a closed list of routes that repair the sign in. A test asks every other route and expects a refusal. The database refuses to lose the last directory or that administrator while the rule is on.
 - **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
+- **The password of another system's database** is sealed the same way, for the reader function only, and is bound to the server, user and certificates it was typed for. Saving or removing it takes a person who has just signed in. The reader only makes encrypted connections with a checked certificate, and on AWS only to public addresses.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
-- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. A key can never decide who comes in.
+- **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something or see something sensitive works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
 
 A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
 
@@ -22,6 +23,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Every route checks permission on the server. The screens hide what a person cannot do, and the server refuses it.
 - Payment provider keys are in AWS Secrets Manager. One function reads them, and it cannot reach the database.
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
+- The password for another system's database is asked for by the command or read from its environment. It is never an argument, never in a message and never sent to Harbor. A connection without encryption, or with a certificate that cannot be checked, is refused, and nothing turns that off.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
 - **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
@@ -39,6 +41,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.
+- **The camera** may be used by Harbor's own pages only, and only after somebody has pressed for it. A photo is sent when it is saved. When a code is scanned, its text is sent and no picture leaves the browser.
 
 ## Signed papers
 

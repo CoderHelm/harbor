@@ -2,6 +2,7 @@
 //!
 //! `HARBOR_LARGE` is the address of a database filled with `harbor demo --large`, or of an empty one, which is filled first:
 //! `cargo test --test large -- --ignored --nocapture`
+//! `HARBOR_LARGE_ONLY=payments` asks only what has that word in it.
 #![allow(clippy::unwrap_used)]
 
 mod common;
@@ -127,6 +128,19 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("scope=region:{region}"),
             ],
         ),
+        (
+            "invoices",
+            vec![
+                String::new(),
+                "where=status:any:paid".into(),
+                "where=status:any:written_off".into(),
+                "where=status:any:open,overdue".into(),
+                "where=status:any:overdue&sort=due_on".into(),
+                "search=moss".into(),
+                format!("scope=club:{club}"),
+                format!("scope=club:{club}&where=status:any:paid"),
+            ],
+        ),
         ("plans", vec![String::new(), "sort=-members".into(), "sort=-billed".into(), "search=swim".into(), format!("scope=club:{club}")]),
         (
             "billing/clubs",
@@ -134,6 +148,7 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 "limit=25".into(),
                 "limit=25&sort=-to_match,name".into(),
                 "limit=25&sort=-missing,name".into(),
+                "limit=25&where=not_billed:empty:no&sort=-not_billed,name".into(),
                 "limit=25&search=har".into(),
                 "limit=25&where=waits:empty:no".into(),
                 format!("scope=club:{club}"),
@@ -147,6 +162,19 @@ async fn questions(pool: &PgPool) -> Vec<String> {
             }
         }
     }
+    for (list, filter) in
+        [("people", "status:any:frozen"), ("people", "needs:any:nobody_covered"), ("unpaid", "late_days:over:60"), ("staff", "status:any:active")]
+    {
+        for body in [
+            serde_json::json!({ "list": list, "dry_run": true }),
+            serde_json::json!({ "list": list, "where": [filter], "dry_run": true }),
+            serde_json::json!({ "list": list, "scope": format!("club:{club}"), "dry_run": true }),
+        ] {
+            all.push(format!("/v1/list-exports {body}"));
+        }
+        all.push(format!("/v1/views?list={list}"));
+    }
+    all.push("/v1/jobs".into());
     for ask in [
         "staff?".into(),
         "staff?search=mo".into(),
@@ -175,7 +203,58 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         all.push(format!("/v1/people?standing={standing}"));
         all.push(format!("/v1/people?standing={standing}&club_id={club}"));
     }
+    all.extend(payments(pool).await);
+    let only = std::env::var("HARBOR_LARGE_ONLY").unwrap_or_default();
+    all.retain(|ask| ask.contains(&only));
     all
+}
+
+/// The payments of all clubs, of the club with the most, of one with a few, and of one that has had none for the longest time.
+async fn payments(pool: &PgPool) -> Vec<String> {
+    let clubs = paying_clubs(pool).await;
+    let long_ago = chrono::Utc::now().date_naive() - chrono::Duration::days(730);
+    let mut asks: Vec<String> = [
+        "",
+        "sort=on",
+        "where=status:any:paid",
+        "where=status:any:refunded",
+        "where=status:any:taken_back",
+        "where=status:any:declined",
+        "where=status:any:open",
+        "where=status:any:look",
+        "where=how:any:check",
+        "where=status:any:paid&where=how:any:check",
+        "where=status:any:declined&where=how:any:bank",
+        "where=amount:over:32000&where=currency:any:USD",
+        "search=moss",
+        "search=ada%20moss",
+        "search=129.99",
+        "search=4242",
+        "search=moss%20129.99",
+        "where=status:any:paid&search=moss",
+    ]
+    .map(String::from)
+    .to_vec();
+    asks.extend(["paid", "declined", "look"].map(|s| format!("where=status:any:{s}&where=on:to:{long_ago}")));
+    asks.push(format!("where=on:from:{long_ago}"));
+    let mut all: Vec<String> = asks.iter().flat_map(|ask| [format!("/v1/payments/page?{ask}"), format!("/v1/payments/marks?{ask}")]).collect();
+    for club in clubs {
+        all.push(format!("/v1/payments/page?scope=club:{club}"));
+        all.push(format!("/v1/payments/page?scope=club:{club}&where=status:any:paid"));
+        all.push(format!("/v1/payments?club_id={club}"));
+        all.push(format!("/v1/payments?club_id={club}&state=look"));
+    }
+    all.extend(["/v1/payments?", "/v1/payments?state=look"].map(String::from));
+    all
+}
+
+async fn paying_clubs(pool: &PgPool) -> [Uuid; 3] {
+    let clubs: Vec<(Uuid, i64)> = sqlx::query_as("SELECT club_id, count(*) FROM billing.payment GROUP BY 1 ORDER BY 2").fetch_all(pool).await.unwrap();
+    let old = sqlx::query_scalar("SELECT c.id FROM platform.club c CROSS JOIN LATERAL (SELECT max(created_at) AS last FROM billing.payment WHERE club_id = c.id) p ORDER BY p.last LIMIT 1")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    [clubs[clubs.len() - 1].0, clubs[0].0, old]
 }
 
 /// The large organization, which is filled first where there is none.
@@ -205,6 +284,26 @@ async fn large() -> PgPool {
     pool
 }
 
+/// All members in one file, within the time that longer work has. What it takes in memory is seen from outside, with `/usr/bin/time`.
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn a_file_of_every_member_is_written_in_time() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let who = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let asked = who.post("/v1/list-exports", serde_json::json!({ "list": "people", "sort": "-owes" })).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let id: Uuid = asked.body["job_id"].as_str().unwrap().parse().unwrap();
+    let from = Instant::now();
+    app.run(harbor::app::Job::Long(id), None).await.unwrap();
+    let took = from.elapsed().as_secs();
+    let job = who.get(&format!("/v1/jobs/{id}")).await.body;
+    println!("{took} seconds: {job}");
+    let there: i64 = sqlx::query_scalar("SELECT count(*) FROM people.person WHERE merged_into IS NULL").fetch_one(&pool).await.unwrap();
+    assert_eq!((&job["state"], job["done"].as_i64()), (&serde_json::json!("done"), Some(there)));
+    assert!(took < 600, "{took} seconds");
+}
+
 #[tokio::test]
 #[ignore = "needs a large organization"]
 async fn every_list_answers_in_time() {
@@ -213,7 +312,7 @@ async fn every_list_answers_in_time() {
     let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
     let club: Uuid =
         sqlx::query_scalar("SELECT club_id FROM bookings.instructor_club WHERE live GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(&pool).await.unwrap();
-    let one = Browser::staff(&app, "large.one@example.com", &[("Club manager", Some(vec![club]))]).await;
+    let one = Browser::staff(&app, "large.one.club@example.com", &[("Administrator", Some(vec![club]))]).await;
     let country = Browser::staff(&app, "large.country@example.com", &[]).await;
     sqlx::query(
         "INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT u.id, r.id, g.id FROM platform.staff_user u, platform.role r, platform.region g
@@ -222,14 +321,41 @@ async fn every_list_answers_in_time() {
     .execute(&pool)
     .await
     .unwrap();
+    let [large, small, old] = paying_clubs(&pool).await;
+    let mut people =
+        vec![(everywhere, "everywhere", questions(&pool).await), (one, "one club", questions(&pool).await), (country, "a country", questions(&pool).await)];
+    for (clubs, name) in [(vec![large], "large club"), (vec![small], "small club"), (vec![old], "old club"), (vec![small, old], "two clubs")] {
+        let who = Browser::staff(&app, &format!("{}@example.com", name.replace(' ', ".")), &[("Club manager", Some(clubs.clone()))]).await;
+        let mut asks = payments(&pool).await;
+        // Another club than their own is refused.
+        asks.retain(|ask| !["scope=club:", "club_id="].iter().any(|at| ask.contains(at)) || clubs.iter().any(|club| ask.contains(&club.to_string())));
+        people.push((who, name, asks));
+    }
     let mut slow = Vec::new();
-    for (who, name) in [(&everywhere, "everywhere"), (&one, "one club"), (&country, "a country")] {
-        for ask in questions(&pool).await {
+    for (who, name, mut asks) in people {
+        if name == "one club" {
+            asks.retain(|ask| !ask.contains("/payments"));
+        }
+        // The last page is asked for from the last mark, as when somebody pulls the bar all the way down.
+        if asks.iter().any(|ask| ask == "/v1/payments/page?") {
+            let marks = who.get("/v1/payments/marks?").await.body;
+            if let Some(last) = marks["marks"].as_array().unwrap().last().and_then(|m| m["after"].as_str()) {
+                asks.push(format!("/v1/payments/page?after={last}"));
+            }
+        }
+        // Setting Harbor up is for administrators only.
+        if name == "everywhere" {
+            asks.push("/v1/setup".into());
+        }
+        for ask in asks {
             // The first time also reads from the disk and prepares the question.
             let mut took = Vec::new();
             for _ in 0..=TIMES {
                 let from = Instant::now();
-                let r = who.get(&ask).await;
+                let r = match ask.split_once(' ') {
+                    Some((path, body)) => who.post(path, serde_json::from_str(body).unwrap()).await,
+                    None => who.get(&ask).await,
+                };
                 assert_eq!(r.status, 200, "{ask}: {}", r.body);
                 took.push(from.elapsed().as_millis());
             }

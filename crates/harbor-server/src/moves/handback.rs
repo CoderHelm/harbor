@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use harbor_core::check::{Checked, Folder, Row};
 use harbor_core::format::{self, FILES, Kind};
 use harbor_core::money;
+use harbor_core::shares::billed::NEVER;
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
@@ -238,7 +239,7 @@ pub async fn owed_from_outside(db: &mut PgConnection, turn: Uuid) -> Result<Vec<
            JOIN billing.invoice_standing i ON i.club_id = v.club_id AND i.created_at >= t.switched_at AND i.open_minor > 0 JOIN billing.account a ON a.id = i.account_id
            LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
            WHERE t.id = $1 AND (t.what = 'club' AND a.person_id IS NULL OR t.what = 'people' AND (a.person_id = ANY(g.people)) IS NOT TRUE
-             AND NOT platform.may_charge(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
+             AND NOT platform.harbor_began(i.club_id, a.person_id) AND a.id IN (SELECT account_id FROM platform.pays_for(i.club_id, g.people)))) x
          WHERE x.minor > 0 ORDER BY x.id",
     )
     .bind(turn)
@@ -461,6 +462,11 @@ impl Open {
     /// Harbor's value of a column, with ids as the current system writes them.
     fn ours(&self, l: &Live, name: &str, kind: Kind) -> Option<String> {
         let text = plain(l.after.get(name), kind)?;
+        if matches!(kind, Kind::DateOrNever) && text == NEVER {
+            // As a checked file has it: billed up to the day before it began.
+            let starts: NaiveDate = l.after.get("starts_on")?.as_str()?.parse().ok()?;
+            return Some(starts.pred_opt()?.to_string());
+        }
         if matches!(kind, Kind::Ref(_)) { Some(text.parse().ok().and_then(|id: Uuid| self.keys.get(&id).cloned()).unwrap_or(text)) } else { Some(text) }
     }
 

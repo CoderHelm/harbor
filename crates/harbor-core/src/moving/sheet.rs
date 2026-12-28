@@ -72,7 +72,10 @@ pub const SHEET: &[Line] = &[
     line("reconcile", 0, (6, 15), 15, Reconcile, "See that Harbor and the files agree", "Every row is accounted for and the money is the same on both sides."),
     line("switch", 0, (6, 30), 5, Switch, "Switch the club", "One press. If it is stopped in the middle, nothing has changed and it can be pressed again."),
     line("desk_member", 0, (6, 35), 5, ByHand, "Look up three members at the desk", "One alone, one family, one who is frozen."),
-    only(false, line("desk_entry", 0, (6, 40), 5, ByHand, "Let one member in", "With the card they already have, on whatever opens your doors.")),
+    only(
+        false,
+        line("desk_entry", 0, (6, 40), 5, ByHand, "Let one member in", "With the card they already have, at the front desk in Harbor and at your doors."),
+    ),
     line("desk_change", 0, (6, 45), 5, ByHand, "Change one phone number", "And find the change on the member's page."),
     line("desk_money", 0, (6, 50), 10, ByHand, "Compare what three members owe", "The same as in your current system this morning."),
     only(

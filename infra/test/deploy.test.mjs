@@ -25,7 +25,11 @@ function account({ stack, answers = [], release = { version: "v0.2.0", template:
         case "describe-stacks": if (!now) throw new Error("Stack with id harbor-demo does not exist"); return { Stacks: [now] };
         case "create-stack": now = { StackStatus: "CREATE_COMPLETE", Parameters: [], Outputs: [] }; return {};
         case "update-stack": now = { ...now, StackStatus: "UPDATE_COMPLETE" }; return {};
-        case "describe-stack-resources": return { StackResources: ++looks >= bucketAfter ? [{ LogicalResourceId: "ReleaseBucket", PhysicalResourceId: "the-bucket", ResourceStatus: "CREATE_COMPLETE" }] : [] };
+        // As AWS does it: a stack this size is listed only up to its 100th part, and the bucket comes after that.
+        case "describe-stack-resources":
+          if (!args.includes("--logical-resource-id")) return { StackResources: Array.from({ length: 100 }, (_, i) => ({ LogicalResourceId: `Part${i}`, ResourceStatus: "CREATE_COMPLETE" })) };
+          if (args.at(args.indexOf("--logical-resource-id") + 1) !== "ReleaseBucket") return { StackResources: [] };
+          return { StackResources: ++looks >= bucketAfter ? [{ LogicalResourceId: "ReleaseBucket", PhysicalResourceId: "the-bucket", ResourceStatus: "CREATE_COMPLETE" }] : [] };
         default: return {};
       }
     },
@@ -58,13 +62,20 @@ test("only a new demo leaves the account's number out of its names", async () =>
   const made = account({ release });
   await deploy(o, made.io);
   assert.equal(given(made.did("create-stack")[0]).AccountInNames, "off");
-  const there = account({ release, stack: demo("v0.1.9") });
+  const there = account({ release, stack: demo("v0.1.9"), bucketAfter: 1 });
   await deploy(o, there.io);
   assert.equal(given(there.did("update-stack")[0]).AccountInNames, undefined);
   // A release from before there was a choice would refuse the answer.
   const older = account();
   await deploy(o, older.io);
   assert.equal(given(older.did("create-stack")[0]).AccountInNames, undefined);
+});
+
+test("an update without a place for the program changes nothing", async () => {
+  const it = account({ stack: demo("v0.1.9"), bucketAfter: Infinity });
+  await assert.rejects(deploy(o, it.io), /no bucket for the program. Nothing was changed/);
+  assert.equal(it.did("update-stack").length, 0);
+  assert.equal(it.did("create-bucket").length, it.did("delete-bucket").length);
 });
 
 test("an update has the program in place first, and keeps the other answers", async () => {

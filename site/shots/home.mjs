@@ -3,6 +3,7 @@
  *
  *   node shots/home.mjs [name ...]
  *
+ * Set HARBOR_DEMO to the address of a demo of your own to take them there, which shows what is not on the public one yet.
  * Set HARBOR_STATE to a file, and the next time the same copy is used again as long as it lives.
  * Without names it takes them all. Pictures go to photos/app, for a wide screen and for a phone. Each is taken at the width
  * the page shows it at, and twice as fine, so that the words in it are as sharp as the words beside it.
@@ -45,7 +46,7 @@ if (!(await begun().count())) {
 await open(page, "/move");
 const moves = await begun().getAttribute("href"), storageState = await as("Administrator");
 
-const active = await people(harbour), run = (await (async () => { await page.evaluate((id) => localStorage.setItem("harbor-club", id), harbour); await open(page, "/billing"); return page.getByRole("link", { name: "Open it" }).getAttribute("href"); })());
+const active = await people(harbour);
 let family;
 for (const p of active.filter((x) => x.plan === "Family")) if (!family) { const f = await get(`/v1/people/${p.id}/family`); if (f.homes[0]?.primary_person_id === p.id && !p.owes_minor) family = p; }
 
@@ -75,19 +76,31 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
+/** Somebody who owes money and is not let in for it stands at the desk. Whoever has a photo is taken first. */
+const turnedAway = async (p) => {
+  const owe = (await get(`/v1/people?standing=owes&club_id=${harbour}&limit=100`)).people;
+  const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${harbour}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
+  const who = cards.find((c) => c.photo) ?? cards[0];
+  await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
+  await p.locator(".desk [role=option]").first().waitFor();
+  await p.keyboard.press("Enter");
+  await p.locator(".desk-person").waitFor();
+};
+
 /**
  * The page to open, what to do there, and what to show: the screen from its top to a height, or the part `show` gives.
  * `every` shows all clubs and not one, and `folded` folds the menu. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
+  desk: { at: "/desk", go: turnedAway, wide: 1344, high: 860, phone: 860 },
   week: { at: `/schedule?view=week&day=${monday}`, wide: 1344, high: 860, phone: 860 },
   members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
   freeze: { at: `/members/${family.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").fill("Working abroad"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
-  run: { at: run, show: (p) => downTo(main(p).getByText("This month", { exact: true }).first().locator("xpath=.."), 860), wide: 860, tall: 1400, phone: 700 },
+  run: { at: "/billing", show: (p) => downTo(main(p).getByRole("table", { name: "Needs attention" }).or(main(p).getByRole("list", { name: "Needs attention" })).first(), 860), wide: 860, tall: 1400, phone: 700 },
   day: { at: `/schedule?view=day&day=${monday}&class=${smallest.id}`, folded: true, wide: 1344, high: 860 },
   "day-list": { at: `/schedule?view=day&day=${monday}`, phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
+  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1700, phone: 610 },
 };
 
 const webp = await encoder(browser, 0.86);

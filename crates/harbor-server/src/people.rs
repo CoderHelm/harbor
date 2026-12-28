@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::lists;
 use crate::people_find;
 
@@ -461,8 +461,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let prices = caller.clubs_or_none("memberships.read");
     let terms: Vec<MembershipTerms> = sqlx::query_as(
         "SELECT m.id, pl.name AS plan, pl.billing_cadence, c.name AS club, m.state, m.starts_on, m.ends_on, m.commitment_ends_on, m.billed_through,
-           CASE WHEN $3::uuid[] IS NULL OR m.club_id = ANY($3) THEN coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= greatest(m.starts_on, platform.today(m.club_id))
-             AND (l.ends_on IS NULL OR l.ends_on >= greatest(m.starts_on, platform.today(m.club_id)))), 0)::bigint END AS amount_minor,
+           CASE WHEN $3::uuid[] IS NULL OR m.club_id = ANY($3) THEN coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) END AS amount_minor,
            a.currency::text AS currency, payer.id AS payer_id, payer.first_name || ' ' || payer.last_name AS payer_name
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id
          JOIN billing.account a ON a.id = m.account_id JOIN people.person payer ON payer.id = a.person_id
@@ -616,8 +615,9 @@ async fn club_exists(db: &mut PgConnection, club: Option<Uuid>) -> Result<()> {
 /// Add a person.
 #[utoipa::path(post, path = "/v1/people", operation_id = "addPerson", tag = "People", request_body = NewPerson,
     responses((status = 201, body = Profile), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewPerson>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewPerson>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     match body.home_club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None if mine.is_some() => return Err(Error::invalid("home_club_id", "Choose their home club.")),
@@ -683,8 +683,9 @@ pub struct PersonChange {
 /// Change a person. Needs `If-Match` with the version you read.
 #[utoipa::path(patch, path = "/v1/people/{id}", operation_id = "changePerson", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PersonChange,
     responses((status = 200, body = Profile), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<PersonChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<PersonChange>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let route = format!("PATCH /v1/people/{id} {expected}");
     let mut change = match change::begin(&app, &caller, &headers, &body, &route).await? {
@@ -773,8 +774,9 @@ pub struct NewNote {
 /// Write a note about a person.
 #[utoipa::path(post, path = "/v1/people/{id}/notes", operation_id = "addNote", tag = "People", params(("id" = Uuid, Path)), request_body = NewNote,
     responses((status = 201, body = Note), (status = 422, body = Problem)))]
-pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewNote>) -> Result<Answer> {
+pub async fn add_note(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewNote>) -> Result<Answer> {
     let mine = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let text = body.body.trim();
     if text.is_empty() {
         return Err(Error::invalid("body", "Write something first."));

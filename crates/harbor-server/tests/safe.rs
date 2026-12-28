@@ -5,7 +5,7 @@
 mod common;
 
 use common::desk::{Place, agrees, email, id, member, person, place};
-use common::{Client, Reply};
+use common::{Browser, Client, Reply};
 use harbor::app::Job;
 use harbor::seal;
 use serde_json::{Value, json};
@@ -229,7 +229,7 @@ async fn papers_from_the_system_before_count_and_the_rest_are_asked_for(pool: Pg
     let doc = &now["documents"][0];
     assert_eq!(
         (&now["needed"], &doc["signed_through"], &doc["recorded_by"], &doc["file_sha256"]),
-        (&json!([]), &json!("before"), &json!("test"), &Value::Null)
+        (&json!([]), &json!("before"), &json!("Jo Ek"), &Value::Null)
     );
     assert!(doc["created_at"].as_str().unwrap().starts_with("2024-03-05"));
     assert_eq!(doc["signed_in"], "Old Desk", "it says where it was signed");
@@ -248,6 +248,40 @@ async fn papers_from_the_system_before_count_and_the_rest_are_asked_for(pool: Pg
     assert!(sqlx::query("UPDATE documents.document SET signed_through = 'desk', signed_in = NULL").execute(db).await.is_err());
     assert_eq!(p.staff.get(&format!("/v1/documents/{}/file", id(doc))).await.status, 404, "there is no file to show");
     assert_eq!(papers(&p, p.leo).await["needed"][0]["why"], "never", "who is missing one is still asked");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_paper_a_key_brings_in_says_so_and_never_stands_in_for_one_signed_here(pool: PgPool) {
+    let p = place(pool).await;
+    member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    let t = waiver(&p, json!([])).await;
+    let mover = common::with_key(&p.app, &["documents.write"]).await;
+    let brings = async |who: Uuid, day: &str| {
+        let paper = json!({ "person_id": who, "template_id": t, "signed_on": day, "signed_name": "Ada Moss", "by_guardian": who == p.leo });
+        mover.send("POST", "/v1/documents/signed-before", Some(json!({ "club_id": p.club, "signed_in": "Old Desk", "papers": [paper] }))).await.body
+    };
+    let today: chrono::NaiveDate = sqlx::query_scalar("SELECT platform.today($1)").bind(p.club).fetch_one(&p.app.pool).await.unwrap();
+    let tomorrow = today.succ_opt().unwrap().to_string();
+    let later = brings(p.leo, &tomorrow).await;
+    assert_eq!((&later["written"], later["problems"].as_array().unwrap().len()), (&json!(0), 1), "{later}");
+    assert_eq!(brings(p.leo, &today.to_string()).await["written"], 1);
+    let doc = papers(&p, p.leo).await["documents"][0].clone();
+    assert_eq!(
+        (&doc["signed_through"], &doc["signed_in"], &doc["recorded_through"], &doc["recorded_by"], &doc["witnessed_by"], &doc["signer"]),
+        (&json!("before"), &json!("Old Desk"), &json!("key"), &json!("test"), &Value::Null, &Value::Null)
+    );
+
+    // Ada signs here. No key adds one beside it, not for a day before and not once staff have stopped it from counting.
+    assert_eq!(signs(&opened(&p, p.ada).await, p.ada, "Ada Moss", json!({})).await.status, 200);
+    let signed = papers(&p, p.ada).await["documents"][0].clone();
+    for day in ["2024-03-05", &today.to_string()] {
+        let no = brings(p.ada, day).await;
+        assert_eq!((&no["written"], &no["problems"][0]["detail"]), (&json!(0), &json!("They signed this in Harbor. A key cannot write another one down.")));
+    }
+    assert_eq!(p.post(&format!("/v1/documents/{}/take-back", id(&signed)), json!({ "why": "Signed by somebody else" })).await.status, 204);
+    assert_eq!(brings(p.ada, "2024-03-05").await["written"], 0);
+    let now = papers(&p, p.ada).await;
+    assert_eq!((now["documents"].as_array().unwrap().len(), &now["documents"][0]["id"], &now["needed"][0]["why"]), (1, &signed["id"], &json!("taken_back")));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -277,8 +311,9 @@ async fn papers_are_kept_as_long_as_they_must_be_and_no_longer(pool: PgPool) {
     let r = ben.send("POST", &forget, Some(json!({ "why": "Asked by email" }))).await;
     assert_eq!((r.status.as_u16(), &r.body["goes"], r.body["stays"].as_array().unwrap().len()), (202, &json!(0), 2));
     // It takes a second person who is signed in, and whoever asked is told so before they try.
+    let program = common::with_key(&p.app, &["documents.write", "settings.manage"]).await;
     assert_eq!(papers(&p, p.ada).await["forget"]["others_may_agree"], true);
-    assert_eq!((ben.send("POST", &agree, None).await.status.as_u16(), p.post(&agree, json!({})).await.status.as_u16()), (409, 409));
+    assert_eq!((ben.send("POST", &agree, None).await.status.as_u16(), program.send("POST", &agree, None).await.status.as_u16()), (409, 403));
     p.app.run(Job::Keep, None).await.unwrap();
     assert_eq!(count().await, 2);
     assert!(sqlx::query("DELETE FROM documents.document").execute(db).await.is_err());
@@ -371,6 +406,15 @@ async fn an_open_dispute_keeps_the_papers_of_everybody_it_is_about(pool: PgPool)
 async fn the_only_member_of_staff_can_agree_alone_and_a_wish_can_be_taken_back(pool: PgPool) {
     let p = place(pool).await;
     let ben = staff(&p, "Ben").await;
+    // Nobody else may decide about papers.
+    sqlx::query("DELETE FROM platform.role_grant g USING platform.staff_user u WHERE u.id = g.staff_user_id AND u.email = 'administrator@example.com'")
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE platform.role SET permissions = array_remove(permissions, 'settings.manage') WHERE name LIKE 'person-%'")
+        .execute(&p.app.pool)
+        .await
+        .unwrap();
     let forget = format!("/v1/people/{}/papers/forget", p.ada);
     let ask = || ben.send("POST", &forget, Some(json!({ "why": "Asked at the desk" })));
     assert_eq!((ask().await.status.as_u16(), ask().await.status.as_u16()), (202, 409));
@@ -418,7 +462,7 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
 async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
     let p = place(pool).await;
     let owner = common::with_key(&p.app, &["webhooks.manage"]).await;
-    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/4f9a7?key=9c1e", "events": [] });
+    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/north-shelf?key=south-shelf", "events": [] });
     let made = owner.send("POST", "/v1/webhooks", Some(hook.clone())).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let path = format!("/v1/webhooks/{}", id(&made.body["endpoint"]));
@@ -430,7 +474,7 @@ async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
     assert_eq!(lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["webhook.added", "webhook.switched_off"]);
     assert!(lines.iter().all(|l| l.1["url"] == "https://books.example.com"), "{lines:?}");
     let all = p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await;
-    assert!(!all.contains("4f9a7") && !all.contains("9c1e") && !all.contains("hbs_"));
+    assert!(!all.contains("north-shelf") && !all.contains("south-shelf") && !all.contains("hbs_"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -494,13 +538,38 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     let export = format!("/v1/people/{}/export", p.ada);
     assert_eq!((p.staff.get(&file).await.status.as_u16(), p.post(&export, json!({})).await.status.as_u16()), (403, 403));
 
-    sqlx::query("UPDATE platform.api_key SET permissions = permissions || ARRAY['health.read', 'export.read']").execute(db).await.unwrap();
+    sqlx::query("UPDATE platform.role SET permissions = permissions || ARRAY['health.read', 'export.read'] WHERE name LIKE 'person-%'")
+        .execute(db)
+        .await
+        .unwrap();
     assert_eq!(p.staff.get(&file).await.status, 200);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
-    let r = p.post(&export, json!({})).await;
+    // What is about one person is only for a person, also when a key holds both permissions.
+    let key = common::with_key(&p.app, &["health.read", "export.read"]).await;
+    assert_eq!(key.send("POST", &export, Some(json!({}))).await.status, 403);
+    let boss = Browser::staff(&p.app, "boss@example.com", &[("Administrator", None)]).await;
+    let proved = async |minutes: i32| {
+        sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(db).await.unwrap();
+    };
+    proved(11).await;
+    let r = boss.post(&export, json!({})).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")));
+    proved(0).await;
+    let r = boss.post(&export, json!({})).await;
     assert_eq!(r.status, 202, "{}", r.body);
-    p.app.run(Job::Export(id(&r.body)), None).await.unwrap();
+    let copy = id(&r.body);
+    p.app.run(Job::Export(copy), None).await.unwrap();
+    for what in ["file", "link"] {
+        let path = format!("/v1/exports/{copy}/{what}");
+        assert_eq!(key.get(&path).await.status, 403, "{what} with a key");
+        proved(11).await;
+        assert_eq!(boss.get(&path).await.body["type"], "prove_again", "{what}");
+        proved(0).await;
+        assert_eq!(boss.get(&path).await.status, 200, "{what}");
+    }
+    let fetched = "SELECT count(*) FROM platform.audit_log WHERE action = 'export.fetched' AND actor ->> 'name' = 'boss' AND person_id IS NOT NULL";
+    assert_eq!(p.one::<i64>(fetched).await, 1);
     let key: String = p.one("SELECT object_key FROM platform.export").await;
     let bytes = p.app.files.get(&key).await.unwrap().unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -577,5 +646,14 @@ async fn a_guardian_signs_from_the_first_day_at_the_club_to_the_last(pool: PgPoo
             let r = ask(&p, p.leo).await;
             assert_eq!(r.status.as_u16(), if may { 201 } else { 409 }, "{zone} from {from} to {to}: {}", r.body);
         }
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_harbors_own_pages_may_use_the_camera(pool: PgPool) {
+    let app = common::app(pool);
+    for path in ["/", "/desk", "/v1/health", "/v1/session"] {
+        let r = Client::new(&app).get(path).await;
+        assert_eq!(r.headers["permissions-policy"], "camera=(self), geolocation=(), microphone=(), usb=()", "{path}");
     }
 }

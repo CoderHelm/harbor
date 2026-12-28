@@ -20,11 +20,11 @@ Harbor offers the class to coaches who are qualified and free. They see it under
 ## Assign a coach
 
 1. Open **Calendar**, **Coaches**, **Cover**. Every class that needs a coach is there, with who is free and qualified.
-2. Press **Choose coach**, choose the coach and press **Give them the class**.
+2. Press the class, choose the coach and press **Give them the class**.
 
-![Two classes that need cover, with who is free and qualified, and the buttons Not needed and Choose coach](../images/cover-wide-light.webp)
+![The classes that need cover, with who is free and qualified, and one of them open with the choice of its coach](../images/cover-wide-light.webp)
 
-If the coach can teach after all, press **Not needed**.
+If the coach can teach after all, press the class and **Not needed**.
 
 ## When no coach is available
 

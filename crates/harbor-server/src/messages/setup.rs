@@ -21,7 +21,7 @@ use crate::access::{AtClub, Club};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller, Someone};
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::outside::{check_url, signed_by};
 use crate::people;
 
@@ -67,11 +67,13 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Message
     Ok(Json(sqlx::query_as(SETUP).fetch_one(&app.pool).await?))
 }
 
-/// Change where the buttons in messages lead. Send back the version you read.
+/// Change where the buttons in messages lead. Send back the version you read. Only a person can do this.
 #[utoipa::path(put, path = "/v1/message-setup", operation_id = "changeMessageSetup", tag = "Messages", request_body = MessageSetup,
     responses((status = 200, body = MessageSetup), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<MessageSetup>) -> Result<Answer> {
+pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<MessageSetup>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    caller.proved_person()?;
+    let Json(mut body) = body?;
     language("language", &body.language)?;
     body.address = body.address.map(|a| a.trim().trim_end_matches('/').to_string()).filter(|a| !a.is_empty());
     if let Some(a) = &body.address
@@ -122,7 +124,9 @@ pub async fn read_rule(State(app): State<App>, caller: Caller, Query(q): Query<A
 /// to send does so from now on: what happened before sets nothing off.
 #[utoipa::path(put, path = "/v1/message-rules", operation_id = "changeMessageRule", tag = "Messages", request_body = ClubRule,
     responses((status = 200, body = ClubRule), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<ClubRule>) -> Result<Answer> {
+pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ClubRule>) -> Result<Answer> {
+    caller.need_any(&["messages.send"])?;
+    let Json(body) = body?;
     caller.need_at("messages.send", body.club_id)?;
     if !(1..=50).contains(&body.most_a_day) {
         return Err(Error::invalid("most_a_day", "Choose between 1 and 50."));
@@ -211,9 +215,10 @@ pub async fn save_person_language(
     caller: Caller,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<PersonLanguage>,
+    body: Sent<PersonLanguage>,
 ) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     if let Some(l) = &body.language {
         language("language", l)?;
     }
@@ -244,8 +249,9 @@ pub async fn own_language(State(app): State<App>, Someone(caller): Someone) -> R
 /// Choose the language Harbor writes to you in. A message without a text in it comes in that of the club.
 #[utoipa::path(put, path = "/v1/session/language", operation_id = "changeOwnLanguage", tag = "Session", request_body = PersonLanguage,
     responses((status = 200, body = PersonLanguage), (status = 422, body = Problem)))]
-pub async fn save_own_language(State(app): State<App>, Someone(caller): Someone, headers: HeaderMap, Json(body): Json<PersonLanguage>) -> Result<Answer> {
+pub async fn save_own_language(State(app): State<App>, Someone(caller): Someone, headers: HeaderMap, body: Sent<PersonLanguage>) -> Result<Answer> {
     let staff = caller.person()?;
+    let Json(body) = body?;
     if let Some(l) = &body.language {
         language("language", l)?;
     }
@@ -317,8 +323,9 @@ pub struct LiftStop {
 /// Write to an address again. Whoever texted STOP can only take that back themselves.
 #[utoipa::path(post, path = "/v1/message-stops/{id}/lift", operation_id = "liftAddressStop", tag = "Messages", params(("id" = Uuid, Path)), request_body = LiftStop,
     responses((status = 204), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<LiftStop>) -> Result<Answer> {
+pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<LiftStop>) -> Result<Answer> {
     let clubs = caller.clubs("messages.send")?;
+    let Json(body) = body?;
     if body.how.trim().is_empty() {
         return Err(Error::invalid("how", "Say how you know."));
     }
@@ -545,11 +552,13 @@ pub struct SenderAsk {
     pub key_name: Option<String>,
 }
 
-/// Look the records up again. The answer is there some seconds later.
+/// Look the records up again. The answer is there some seconds later. Only a person can do this.
 #[utoipa::path(post, path = "/v1/message-adapters/{id}/check", operation_id = "checkSender", tag = "Messages", params(("id" = Uuid, Path)), request_body = SenderAsk,
     responses((status = 202, body = SenderCheck), (status = 409, body = Problem)))]
-pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<SenderAsk>) -> Result<(StatusCode, Json<SenderCheck>)> {
+pub async fn check(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<SenderAsk>) -> Result<(StatusCode, Json<SenderCheck>)> {
     caller.need("settings.manage")?;
+    caller.person()?;
+    let Json(body) = body?;
     let mut db = app.pool.acquire().await?;
     if let Some(key) = body.key_name.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         if key.len() > 63 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {

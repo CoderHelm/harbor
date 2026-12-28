@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{Months, NaiveDate, Utc};
-use harbor_core::membership::{Built, Cover, Life, Price, Share, Term, What};
+use harbor_core::membership::{Built, Cover, Life, Price, Published, Share, Term, What};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -14,14 +14,15 @@ use uuid::Uuid;
 
 use super::changes::{SELL, SetPrice, WRITE, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
-use super::{Known, store, terms};
+use super::terms::{self, PlanPrice};
+use super::{Known, store};
 use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewMembership {
@@ -40,6 +41,10 @@ pub struct NewMembership {
     #[serde(flatten)]
     pub price: Option<SetPrice>,
     pub agreement_id: Option<Uuid>,
+    /// The code of an offer.
+    pub code: Option<String>,
+    /// The `plan_price` its preview gave. Needed to save, unless the price is set by hand.
+    pub shown: Option<PlanPrice>,
     /// Why they join, or how they found the club. Needed to save.
     #[serde(default)]
     pub reason: String,
@@ -54,8 +59,8 @@ pub struct Quote {
     pub currency: String,
     /// The whole price of a period.
     pub price_minor: i64,
-    /// The plan's own price, to see a price set by hand against.
-    pub list_minor: Option<i64>,
+    /// The plan's published price, also to see a price set by hand against. Send it back as `shown` to save.
+    pub plan_price: PlanPrice,
     /// What the payer pays for the first period, which may be only the rest of a month.
     pub first_minor: i64,
     pub first_until: Option<NaiveDate>,
@@ -78,11 +83,11 @@ struct Ready {
     quote: Quote,
 }
 
-async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) -> Result<Ready> {
-    named(db, caller, SELL, "holder_id", ask.holder_id).await?;
-    named(db, caller, SELL, "payer_id", ask.payer_id).await?;
+async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMembership) -> Result<Ready> {
+    named(db, caller, may, "holder_id", ask.holder_id).await?;
+    named(db, caller, may, "payer_id", ask.payer_id).await?;
     for p in &ask.covers {
-        named(db, caller, SELL, "covers", *p).await?;
+        named(db, caller, may, "covers", *p).await?;
     }
     let today = store::club_today(db, ask.club_id).await?;
     let starts_on = ask.starts_on.unwrap_or(today);
@@ -92,7 +97,8 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
     if starts_on > today + Months::new(24) {
         return Err(Error::invalid("starts_on", "Choose a day within the next two years."));
     }
-    let terms = terms::of(db, ask.plan_id, ask.club_id, starts_on).await?;
+    let terms = terms::of(db, ask.plan_id, ask.club_id).await?;
+    let list = terms::price(db, ask.plan_id, ask.club_id, Some(ask.holder_id), starts_on, ask.code.as_deref()).await?;
     let mut everyone = vec![ask.holder_id];
     everyone.extend(ask.covers.iter().filter(|p| **p != ask.holder_id));
     everyone.sort();
@@ -135,17 +141,20 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         .bind(account_id)
         .fetch_one(&mut *db)
         .await?;
-    let (amount_minor, why, note, approved_by) = match &ask.price {
-        Some(p) if Some(p.price_minor) != terms.price_minor || p.price_reason != "list_price" => {
-            caller.need_at(WRITE, ask.club_id)?;
+    let (price, extras) = match &ask.price {
+        Some(p) if p.price_minor != list.price_minor || p.price_reason != "list_price" => {
             by_hand(db, p).await?;
-            (p.price_minor, p.price_reason.clone(), Some(ask.reason.trim().to_string()), p.approved_by)
+            let note = Some(ask.reason.trim().to_string());
+            let reason = p.price_reason.clone();
+            (Price { from: starts_on, to: None, amount_minor: p.price_minor, reason, note, approved_by: p.approved_by, versions: vec![] }, vec![])
         }
         _ => {
-            let list = terms.price_minor.ok_or_else(|| Error::invalid("price_minor", "Nobody has set a price for this plan yet. Enter one."))?;
-            (list, "list_price".into(), None, None)
+            let Published { versions, at_first } = list.published();
+            let reason = list.reason().into();
+            (Price { from: starts_on, to: None, amount_minor: list.price_minor, reason, note: list.note(), approved_by: None, versions }, at_first)
         }
     };
+    let amount_minor = price.amount_minor;
     if amount_minor > 0 && !pays {
         warnings.push("No way to pay is chosen for the payer at this club.".into());
     }
@@ -178,8 +187,8 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
             account_id,
             currency: terms.currency.clone(),
         }],
-        prices: vec![Price { from: starts_on, to: None, amount_minor, reason: why, note, approved_by }],
-        extras: vec![],
+        prices: vec![price],
+        extras,
         freezes: vec![],
         people: everyone
             .iter()
@@ -198,7 +207,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
         starts_on,
         currency: terms.currency.clone(),
         price_minor: amount_minor,
-        list_minor: terms.price_minor,
+        plan_price: list,
         first_minor: first.as_ref().map_or(0, |f| f.total()),
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
@@ -215,17 +224,12 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, ask: &NewMembership) ->
 /// See what a membership would cost and mean. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/preview", operation_id = "previewMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 200, body = Quote), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<NewMembership>) -> Result<Json<Quote>> {
-    caller.need_at(SELL, body.club_id)?;
+pub async fn preview(State(app): State<App>, caller: Caller, body: Sent<NewMembership>) -> Result<Json<Quote>> {
+    caller.need_any(&["memberships.read"])?;
+    let Json(body) = body?;
+    caller.need_at("memberships.read", body.club_id)?;
     let mut tx = app.pool.begin().await?;
-    Ok(Json(prepare(&mut tx, &caller, &body).await?.quote))
-}
-
-async fn pays_for(db: &mut PgConnection, payer: Uuid, holder: Uuid) -> Result<bool> {
-    let sql = "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN memberships.membership_person mp ON mp.membership_id = m.id
-               WHERE a.person_id = $1 AND mp.person_id = $2 AND m.state <> 'ended' AND (m.ends_on IS NULL OR m.ends_on >= platform.today(m.club_id))
-                 AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))";
-    Ok(sqlx::query_scalar(sql).bind(payer).bind(holder).fetch_one(db).await?)
+    Ok(Json(prepare(&mut tx, &caller, "memberships.read", &body).await?.quote))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -236,10 +240,13 @@ pub struct Joined {
     pub starts_on: NaiveDate,
 }
 
-/// Sell a membership. A price other than the plan's own needs `memberships.write` as well. A key can name somebody else as the payer only when they pay for a membership of the holder already.
+/// Sell a membership. A price other than the plan's own needs `memberships.write` as well. Only a person can.
 #[utoipa::path(post, path = "/v1/memberships", operation_id = "joinMembership", tag = "Memberships", request_body = NewMembership,
     responses((status = 201, body = Joined), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewMembership>) -> Result<Answer> {
+pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewMembership>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&[SELL])?;
+    let Json(mut body) = body?;
     caller.need_at(SELL, body.club_id)?;
     body.reason = reason(&body.reason)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/memberships").await? {
@@ -247,9 +254,12 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
         Begin::Repeat(answer) => return Ok(answer),
     };
     let tx = &mut change.tx;
-    let ready = prepare(tx, &caller, &body).await?;
-    if caller.person().is_err() && body.payer_id != body.holder_id && !pays_for(tx, body.payer_id, body.holder_id).await? {
-        return Err(Error::forbidden("They do not pay for this person yet, so a person has to decide it. A key cannot."));
+    let ready = prepare(tx, &caller, SELL, &body).await?;
+    if body.price.as_ref().is_some_and(|p| p.price_minor != ready.quote.plan_price.price_minor || p.price_reason != "list_price") {
+        caller.need_at(WRITE, body.club_id)?;
+    }
+    if body.price.is_none() {
+        ready.quote.plan_price.was_shown(body.shown.as_ref())?;
     }
     let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
     let state = life.state_on(ready.today).text();
@@ -274,7 +284,10 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     let built = Built { life, idle: vec![] };
     let version = store::write(tx, id, &built.life, None, ready.today).await?;
     let q = &ready.quote;
-    let after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
+    let mut after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
+    if built.life.prices.iter().any(|p| !p.versions.is_empty()) {
+        after["price_versions"] = json!(q.plan_price.versions);
+    }
     audit(tx, &actor, "membership.joined", ("membership", id), Some(body.holder_id), None, Some(after)).await?;
     let data = json!({ "account_id": ready.account_id, "plan_id": body.plan_id, "club_id": body.club_id, "starts_on": q.starts_on, "state": state });
     event(tx, &actor, "membership.joined", ("membership", id), version, data).await?;

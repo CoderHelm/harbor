@@ -7,10 +7,12 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::by_itself::{self, BillingByItself};
 use super::failures::{self, COLLECTS_UNTIL, ReturnRate, TO_ANSWER, WAITS_LONG};
 use super::matching::{KEPT, LATE};
 use super::runs::{RunFind, RunRow};
@@ -43,6 +45,8 @@ pub struct Waits {
     pub waits_long: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,
+    /// Billing runs that Harbor did not start or that paused by themselves, until a person decides.
+    pub stopped: i64,
 }
 
 /// What the books say of the money. They are read for it, so it is only there for whoever asks with `sums=true`.
@@ -62,6 +66,8 @@ pub struct BillingOverview {
     pub has_provider: bool,
     /// Set when nobody charges the members of this club, as far as Harbor knows.
     pub nobody_charges: Option<NobodyCharges>,
+    /// What the club decided about the run that starts by itself.
+    pub by_itself: BillingByItself,
     /// Set when bank debits come back too often, or nearly.
     pub returns: Option<ReturnRate>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
@@ -87,7 +93,7 @@ pub struct ClubBilling {
     pub to_deposit: i64,
     pub to_deposit_minor: i64,
     pub last_payout_on: Option<NaiveDate>,
-    /// What the club has not set up yet: `provider` or `address`.
+    /// What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself.
     pub missing: Vec<String>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     #[sqlx(skip)]
@@ -98,13 +104,14 @@ pub struct ClubBilling {
 }
 
 /// What waits at each club, a row for each. `{clubs}` is the ids of those that are asked for, or null for all of them, and
-/// `{found}` how many payers an older run left out, by club, from [`older`].
+/// `{found}` who was not billed at each, from [`found`].
 /// Everything here comes from a short list, so that it takes no longer when a club has years behind it.
 fn waiting() -> String {
     let late = payments::late();
     format!(
         "SELECT c.id AS club_id, coalesce(o.n, 0) AS needs_person, coalesce(w.n, 0) AS write_offs, a.n + coalesce(r.n, 0) AS unanswered, l.n + coalesce(k.n, 0) AS look,
-           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb ->> c.id::text)::bigint, 0) AS left_over
+           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, coalesce(q.n, 0) AS stopped, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb -> c.id::text ->> 'older')::bigint, 0) AS left_over,
+           coalesce(({{found}}::jsonb -> c.id::text ->> 'months')::bigint, 0) AS not_billed
          FROM platform.club c CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today) day
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.state = 'open' AND a.needs_person GROUP BY d.club_id) o ON o.club_id = c.id
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.write_off w JOIN billing.debt_case d ON d.id = w.case_id WHERE w.state = 'asked' GROUP BY d.club_id) w ON w.club_id = c.id
@@ -118,6 +125,7 @@ fn waiting() -> String {
          LEFT JOIN (SELECT p.club_id, count(DISTINCT f.account_id) AS n FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE {WAITS_LONG} GROUP BY p.club_id) g ON g.club_id = c.id
          LEFT JOIN (SELECT v.club_id, count(*) AS n FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
            WHERE l.problem IS NOT NULL AND l.settled_by IS NULL GROUP BY v.club_id) x ON x.club_id = c.id
+         LEFT JOIN (SELECT club_id, count(*) AS n FROM billing.run WHERE by_itself AND (told_at IS NOT NULL OR refused) AND state IN ('ready', 'paused') GROUP BY club_id) q ON q.club_id = c.id
          CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.deposit WHERE club_id = c.id AND state = 'waiting') e
          CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.provider_account v JOIN billing.payout_usual u ON u.provider_account_id = v.id
            JOIN billing.not_banked n ON n.by_card AND n.provider_account_id = v.id AND n.taken_on < day.today - u.days JOIN billing.payment p ON p.id = n.payment_id
@@ -129,15 +137,17 @@ fn waiting() -> String {
     )
 }
 
-/// How many payers only an older run left out, for each club that has some.
-fn older(open: &HashMap<Uuid, StillOpen>) -> serde_json::Value {
-    open.iter().filter(|(_, o)| o.older > 0).map(|(club, o)| (club.to_string(), o.older.into())).collect::<serde_json::Map<_, _>>().into()
+/// How many payers only an older run left out, and how many months nobody was billed for, for each club that has some.
+fn found(open: &HashMap<Uuid, StillOpen>) -> serde_json::Value {
+    let of = |o: &StillOpen| json!({ "older": o.older, "months": o.runs.iter().map(|l| l.payers).sum::<i64>() });
+    open.iter().map(|(club, o)| (club.to_string(), of(o))).collect::<serde_json::Map<_, _>>().into()
 }
 
-/// What the club has not set up yet.
+/// What the club has not set up yet. Whether Harbor bills by itself is asked only where Harbor charges.
 const MISSING: &str = "array_remove(ARRAY[
   CASE WHEN NOT EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = r.id AND state = 'on') THEN 'provider' END,
-  CASE WHEN NOT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = r.id AND address IS NOT NULL) THEN 'address' END], NULL)";
+  CASE WHEN NOT EXISTS (SELECT 1 FROM billing.club_settings WHERE club_id = r.id AND address IS NOT NULL) THEN 'address' END,
+  CASE WHEN NOT EXISTS (SELECT 1 FROM billing.by_itself WHERE club_id = r.id) AND NOT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = r.id AND area = 'payments' AND runner = 'there') THEN 'by_itself' END], NULL)";
 const LAST_PAYOUT: &str =
     "(SELECT max(o.arrived_on) FROM billing.payout o JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = r.id)";
 
@@ -161,7 +171,7 @@ pub struct ClubBillingRow {
     pub id: Uuid,
     pub name: String,
     pub currency: String,
-    /// Everything that waits for somebody: the next seven numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
+    /// Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days.
     pub waits: i64,
     /// Debts whose steps have come to one that needs a person.
     pub needs_person: i64,
@@ -174,6 +184,8 @@ pub struct ClubBillingRow {
     pub decide: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,
+    /// Billing runs that Harbor did not start or that paused by themselves, until a person decides.
+    pub stopped: i64,
     /// Card and bank payments that no payout has named, though the provider usually needs less time.
     pub late: i64,
     /// Of the payments that wait for a decision, the ones the bank takes an answer for during less than three more days.
@@ -184,7 +196,7 @@ pub struct ClubBillingRow {
     pub to_deposit: i64,
     pub to_deposit_minor: i64,
     pub last_payout_on: Option<NaiveDate>,
-    /// What the club has not set up yet: `provider` or `address`.
+    /// What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself.
     pub missing: Vec<String>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     #[sqlx(skip)]
@@ -213,7 +225,7 @@ pub struct ClubBillingPage {
     pub place: ListPlace,
 }
 
-const WAITS: &str = "(w.needs_person + w.write_offs + w.unanswered + w.look + w.decide + w.unmatched + w.late + w.left_over)";
+const WAITS: &str = "(w.needs_person + w.write_offs + w.unanswered + w.look + w.decide + w.unmatched + w.stopped + w.late + w.left_over)";
 
 static CLUBS: LazyLock<List> = LazyLock::new(|| {
     let kept = |sql: String| -> &'static str { sql.leak() };
@@ -221,13 +233,14 @@ static CLUBS: LazyLock<List> = LazyLock::new(|| {
     let fields = vec![
         Field::new("name", Holds::Text).sort(&["lower(r.name)"]),
         Field::new("waits", Holds::Number).is(WAITS).empty(kept(format!("{WAITS} = 0"))).sort(sort(WAITS.into())),
+        Field::new("not_billed", Holds::Number).is("w.not_billed").empty("w.not_billed = 0").sort(&["w.not_billed"]),
         Field::new("to_match", Holds::Number).is("w.unmatched + w.late").empty("w.unmatched + w.late = 0").sort(&["(w.unmatched + w.late)"]),
         Field::new("to_deposit", Holds::Number).is("w.to_deposit").empty("w.to_deposit = 0").sort(&["w.to_deposit"]),
         Field::new("last_payout", Holds::Day)
             .is(LAST_PAYOUT)
             .empty(kept(format!("{LAST_PAYOUT} IS NULL")))
             .sort(sort(format!("coalesce({LAST_PAYOUT}, '-infinity')"))),
-        Field::new("missing", Holds::OneOf(&["provider", "address"]))
+        Field::new("missing", Holds::OneOf(&["provider", "address", "by_itself"]))
             .is(kept(format!("{MISSING} && {{}}")))
             .empty(kept(format!("{MISSING} = '{{}}'::text[]")))
             .sort(sort(format!("cardinality({MISSING})::bigint"))),
@@ -250,7 +263,7 @@ async fn asked(app: &App, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<(Asked, 
     let mut db = app.pool.acquire().await?;
     let asked = CLUBS.read(&mut db, ask, mine).await?;
     let open = tries::still_open(&mut db, asked.clubs().map(Vec::as_slice)).await?;
-    Ok((asked.with(older(&open)), open))
+    Ok((asked.with(found(&open)), open))
 }
 
 /// The billing of many clubs, a page at a time. Those where something waits for somebody come first.
@@ -262,12 +275,12 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let (ids, place) = asked.page(&app.pool).await?;
     // All of them at once, since the first page also says what they come to together.
     let sql = format!(
-        "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.answer_soon, w.waits_long, w.unmatched, w.late, w.to_deposit, w.to_deposit_minor,
+        "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.answer_soon, w.waits_long, w.unmatched, w.stopped, w.late, w.to_deposit, w.to_deposit_minor,
            {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
          FROM platform.club r JOIN ({}) w ON w.club_id = r.id",
         waiting().replace("{clubs}", "$1").replace("{found}", "$2")
     );
-    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).bind(older(&open)).fetch_all(&app.pool).await?;
+    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).bind(found(&open)).fetch_all(&app.pool).await?;
     let all = place.total.is_some().then(|| ClubsTogether {
         clubs: every.len() as i64,
         to_match: every.iter().map(|c| c.unmatched + c.late).sum(),
@@ -358,6 +371,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<Glance
         .bind(club.id)
         .fetch_one(&mut *db)
         .await?;
+    let by_itself = by_itself::about(&mut db, club.id).await?;
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
     let left_out = tries::left_out(&mut db, club.id).await?;
@@ -365,5 +379,5 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<Glance
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, returns, left_out, waits, sums, runs }))
+    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, by_itself, returns, left_out, waits, sums, runs }))
 }

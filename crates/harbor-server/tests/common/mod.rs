@@ -10,12 +10,13 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use harbor::address::Address;
+use harbor::address::{Address, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Work, behind, router};
 use harbor::asking::Asking;
 use harbor::developer::{open, parts};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
@@ -27,6 +28,7 @@ use tower::ServiceExt;
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
+    let reader = Outside::new(Keep::Folder(dir.join("secrets/connections")), dir.join("reading/work"), true);
     App {
         pool,
         files: Files::Folder(dir),
@@ -34,12 +36,22 @@ pub fn app(pool: PgPool) -> App {
         secure_cookie: false,
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         address: None,
         asking: Asking::default(),
         place: None,
         team: None,
     }
+}
+
+/// The files of a folder, by name. A file that is still being written has a name with a point before it, as in `files.rs`.
+pub fn whole(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(all) = std::fs::read_dir(folder) else { return vec![] };
+    let mut all: Vec<_> = all.map(|f| f.unwrap()).filter(|f| !f.file_name().to_string_lossy().starts_with('.')).map(|f| f.path()).collect();
+    all.sort();
+    all
 }
 
 /// Five minutes go by for every question that may still be on its way to a provider.
@@ -50,8 +62,8 @@ pub fn marks_are_old(files: &Files) {
 pub fn marks_are(files: &Files, seconds: u64) {
     let Files::Folder(root) = files else { return };
     let Ok(all) = std::fs::read_dir(root.join("payments/asking")) else { return };
-    for mark in all.flat_map(|of| std::fs::read_dir(of.unwrap().path()).unwrap()) {
-        let file = std::fs::File::options().write(true).open(mark.unwrap().path()).unwrap();
+    for mark in all.flat_map(|of| whole(&of.unwrap().path())) {
+        let file = std::fs::File::options().write(true).open(mark).unwrap();
         file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
     }
 }
@@ -129,6 +141,54 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     f
 }
 
+/// Puts the payments of every club in the hands of another system, or gives them back to Harbor.
+pub async fn charged_elsewhere(pool: &PgPool, elsewhere: bool) {
+    let sql = if elsewhere {
+        "INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM platform.run_by WHERE area = 'payments'"
+    };
+    sqlx::query(sql).execute(pool).await.unwrap();
+}
+
+/// An id that nothing has.
+pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// A route from the description.
+pub struct Described {
+    pub method: String,
+    /// With a value of its own kind in the place of each part, so that the route can be asked.
+    pub path: String,
+    pub name: String,
+    /// The description says that it needs nobody signed in.
+    pub open: bool,
+}
+
+/// Every route there is.
+pub fn described() -> Vec<Described> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            let mut filled = path.clone();
+            for part in about["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "path") {
+                let value = match (part["schema"]["type"].as_str(), part["schema"]["format"].as_str()) {
+                    (Some("string"), None | Some("uuid")) => NOBODY,
+                    (Some("string"), Some("date")) if part["name"] == "month" => "2030-01-01",
+                    (Some("string"), Some("date")) => "2030-01-07",
+                    (Some("integer"), _) => "320",
+                    _ => panic!("say here what stands for {part} in {path}"),
+                };
+                filled = filled.replace(&format!("{{{}}}", part["name"].as_str().unwrap()), value);
+            }
+            assert!(!filled.contains('{'), "{method} {path} does not describe every part of its path");
+            let (name, open) = (about["operationId"].as_str().unwrap().to_string(), about["security"] == json!([]));
+            all.push(Described { method: method.to_uppercase(), path: filled, name, open });
+        }
+    }
+    all
+}
+
 /// Every address of members and of other websites, with every method and the question a browser asks first.
 pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
@@ -179,8 +239,10 @@ impl Client {
             None => r.body(Body::empty()),
         };
         let mut r = r.unwrap();
-        if r.headers().contains_key("x-forwarded-for") {
-            let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
+        if r.headers().contains_key(EDGE_SAW) {
+            let key = uuid::Uuid::now_v7().to_string();
+            r.headers_mut().insert(EDGE_RAN, key.parse().unwrap());
+            let from = Address::from_the_edge(r.headers(), &key);
             r.extensions_mut().insert(from);
         }
         let app = program(&self.app).await;
@@ -196,11 +258,36 @@ impl Client {
     }
 }
 
-/// A caller with a key that can do these things, as far as a key can be given them.
+/// A key with these permissions, also those that no new key is given. One from before that rule still has them.
+pub async fn a_key(pool: &sqlx::PgPool, permissions: &[&str]) -> String {
+    let all: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();
+    let may: Vec<String> = all.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(&p.as_str())).cloned().collect();
+    let key = harbor::auth::create_key(pool, "test", &may).await.unwrap();
+    if may.len() < all.len() {
+        let changed =
+            sqlx::query("UPDATE platform.api_key SET permissions = $1 WHERE key_hash = $2").bind(all).bind(harbor::auth::hash(&key)).execute(pool).await;
+        assert_eq!(changed.unwrap().rows_affected(), 1);
+    }
+    key
+}
+
+/// A caller with a key that can do these things.
 pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
-    let permissions: Vec<String> = permissions.iter().filter(|p| !harbor::auth::NEVER_FOR_A_KEY.contains(p)).map(|p| p.to_string()).collect();
-    let key = harbor::auth::create_key(&app.pool, "test", &permissions).await.unwrap();
-    Client::new(app).with("x-api-key", &key)
+    Client::new(app).with("x-api-key", &a_key(&app.pool, permissions).await)
+}
+
+/// Somebody who signed in a moment ago and may do these things.
+pub async fn someone(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
+    let name = format!("p{}", uuid::Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
+    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
+    Client::new(app)
+        .with("cookie", &format!("harbor={}", browser.token()))
+        .with("x-harbor-request", "1")
+        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
+        .with("idempotency-key", A_NEW_KEY)
 }
 
 /// A person who just signed in and may do these things at every club. Each call is somebody else.

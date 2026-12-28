@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod agreements;
 pub mod ahead;
+pub mod by_itself;
 pub mod check;
 pub mod compare;
 pub mod corrections;
@@ -16,16 +17,20 @@ pub mod invoice_find;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
+pub mod missed;
 pub mod news;
+mod on_record;
 pub mod overview;
 pub mod owed;
 pub mod pay_links;
+pub mod payment_find;
 pub mod payments;
 pub mod provider;
 pub mod refusals;
 pub mod runs;
 pub mod settings;
 pub mod shares;
+pub mod slips;
 pub mod stops;
 pub mod terminals;
 mod tries;
@@ -80,6 +85,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     left.extend(part(app, "payment notices that wait", None, || payments::left_waiting(app)).await);
     left.extend(part(app, "news that never came", None, || news::look(app)).await);
     left.extend(part(app, "news about a payment that could not be read", None, || payments::left_unread(app)).await);
+    left.extend(part(app, "billing that starts by itself", None, || by_itself::look(app)).await);
     let sql = "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id";
     let clubs: Vec<Uuid> = match sqlx::query_scalar(sql).fetch_all(&app.pool).await {
         Ok(clubs) => clubs,

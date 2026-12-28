@@ -25,6 +25,7 @@ use crate::error::{Error, OldPlan, Result};
 /// Routes that move money or change what somebody owes. They refuse to run without an `Idempotency-Key`, because a program that
 /// repeats one after a timeout would otherwise do it twice.
 pub const NEEDS_KEY: &[(&str, &str)] = &[
+    ("POST", "/v1/imports/{id}/balances/{balance}"),
     ("PATCH", "/v1/billing/accounts/{id}"),
     ("POST", "/v1/billing/accounts/{id}/credit"),
     ("POST", "/v1/billing/accounts/{id}/gift-card"),
@@ -37,14 +38,20 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/billing/gift-cards"),
     ("POST", "/v1/billing/payout-lines/{id}/settle"),
     ("POST", "/v1/billing/runs/{id}"),
+    ("POST", "/v1/billing/runs/{id}/items/{item}/confirm"),
+    ("POST", "/v1/billing/runs/{id}/prices"),
     ("POST", "/v1/billing/splits"),
     ("POST", "/v1/billing/splits/{id}"),
     ("POST", "/v1/billing/splits/{id}/end"),
+    ("POST", "/v1/billing/unbilled/{membership_id}/{month}/bill"),
+    ("POST", "/v1/billing/unbilled/{membership_id}/{month}/let-go"),
     ("POST", "/v1/billing/write-offs/{id}"),
     ("POST", "/v1/bookings/{id}/bill-fee"),
     ("POST", "/v1/bookings/{id}/waive-fee"),
     ("PATCH", "/v1/clubs/{id}/billing"),
     ("POST", "/v1/clubs/{id}/billing"),
+    ("PUT", "/v1/clubs/{id}/billing/by-itself"),
+    ("POST", "/v1/clubs/{id}/billing/by-itself"),
     ("POST", "/v1/clubs/{id}/billing/works-again"),
     ("PUT", "/v1/companies/{id}/billing"),
     ("PATCH", "/v1/company-agreements/{id}"),
@@ -53,6 +60,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/desk/drawers/{id}/count"),
     ("POST", "/v1/desk/payments"),
     ("POST", "/v1/desk/sales"),
+    ("POST", "/v1/desk/sales/ended"),
     ("POST", "/v1/desk/sales/{id}/returns"),
     ("POST", "/v1/invoices"),
     ("POST", "/v1/invoices/{id}/credit"),
@@ -67,6 +75,8 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/moves/{id}/turns"),
     ("POST", "/v1/moves/{id}/turns/{turn}/back"),
     ("POST", "/v1/moves/{id}/turns/{turn}/confirm"),
+    ("POST", "/v1/moves/{id}/turns/{turn}/go-on"),
+    ("POST", "/v1/moves/{id}/turns/{turn}/off"),
     ("POST", "/v1/old-payments/{id}/take-on"),
     ("POST", "/v1/old-payments/{id}/what-for"),
     ("POST", "/v1/switch-exceptions/{id}/settle"),
@@ -226,6 +236,7 @@ pub enum Begin {
 /// Begins a change. With an `Idempotency-Key`, a repeat of the same request gets
 /// the first answer without its secrets, and waits for it if it is still being made.
 pub async fn begin(app: &App, caller: &Caller, headers: &HeaderMap, request: &impl Serialize, route: &str) -> Result<Begin> {
+    caller.may_change()?;
     begin_for(app, caller.id().to_string(), headers, request, route).await
 }
 
@@ -264,6 +275,32 @@ pub async fn begin_for(app: &App, who: String, headers: &HeaderMap, request: &im
     Ok(Begin::Repeat(Answer { status, version, body, kept: Value::Null }))
 }
 
+/// Stands for a request that somebody asked about before it came.
+const TOO_LATE: &str = "too late";
+
+/// What the request with this key was answered, waiting for it if it is still being made. When there was none, the key is
+/// used up, so the request does nothing should it still arrive.
+pub async fn ended(app: &App, caller: &Caller, headers: &HeaderMap) -> Result<Option<Value>> {
+    let key = sent_key(headers).ok_or_else(Error::needs_key)?;
+    let mut tx = app.pool.begin().await.map_err(Error::no_connection)?;
+    sqlx::query(
+        "INSERT INTO platform.request_key (caller, key, request_hash, status_code, response, expires_at) VALUES ($1, $2, $3, 409, 'null', $4) ON CONFLICT (caller, key) DO NOTHING",
+    )
+    .bind(caller.id().to_string())
+    .bind(key)
+    .bind(TOO_LATE)
+    .bind(Utc::now() + Duration::hours(24))
+    .execute(&mut *tx)
+    .await?;
+    let answer: Value = sqlx::query_scalar("SELECT response FROM platform.request_key WHERE caller = $1 AND key = $2")
+        .bind(caller.id().to_string())
+        .bind(key)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(answer).filter(|a| !a.is_null()))
+}
+
 /// Begins a change, or answers with what the same request got before.
 macro_rules! begin_change {
     ($app:expr, $caller:expr, $headers:expr, $body:expr, $route:expr) => {
@@ -276,11 +313,11 @@ macro_rules! begin_change {
 pub(crate) use begin_change;
 
 impl Change {
-    /// Stops the charges that are wrong because of this change, before it is saved. Gives back whether one of them is
-    /// being asked for at this moment. Nothing more may be posted after it.
-    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<bool> {
+    /// Stops the charges that are wrong because of this change, before it is saved. While one of them is being asked for
+    /// nothing is saved. Nothing more may be posted after it.
+    pub async fn stop_what_is_wrong(&mut self, app: &App) -> Result<()> {
         self.looked = true;
-        crate::billing::payments::stop_what_is_wrong(app, &mut self.tx, None).await
+        crate::billing::payments::stop_or_refuse(app, &mut self.tx, None).await
     }
 
     /// Saves everything, with the answer for a repeat. Dropping a change instead undoes it.

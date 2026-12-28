@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Navigate, useLocation } from "react-router";
 import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { useClub } from "../../club";
@@ -7,7 +7,7 @@ import { ago, local, many, money } from "../../format";
 import { useKept } from "../../kept";
 import { useClubAsked } from "../../scope";
 import { useSession } from "../../session";
-import { Button, type Col, Dialog, Empty, Failed, ListPage, Problem, type View } from "../../ui";
+import { Area, Button, type Col, Dialog, Empty, Failed, ListPage, Problem, type View } from "../../ui";
 import { right } from "../settings/rights";
 import "../billing.css";
 
@@ -30,9 +30,9 @@ export const lately = (at?: string | null) => Boolean(at) && Date.now() - Date.p
 /** Accounts are read again while a payment that was just asked for has no answer. */
 export const followed = (all: (Schemas["BillingAccount"] | undefined)[]) => (all.some((a) => a?.debt?.in_flight && lately(a.debt.last_at)) ? 3000 : false);
 
-/** What one person has to pay, at each club. */
-export const useAccounts = (person: string) => useQuery({
-  queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })),
+/** What one person or one company has to pay, at each club. */
+export const useAccounts = (id: string, company = false) => useQuery({
+  queryKey: ["billing", "accounts", company ? { company: id } : { person: id }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: company ? { company_id: id } : { person_id: id } } })),
   refetchInterval: (it) => followed(it.state.data ?? []),
 });
 
@@ -84,11 +84,43 @@ export function Sure({ title, children, button, busy, error, blue, onYes, onClos
   );
 }
 
+/** What whoever takes other money says about a payment that can still come. */
+export type Besides = { even_if_open?: boolean; open_reason?: string };
+const beside: Record<string, { title: string; twice: string }> = {
+  no_final_answer: { title: "An earlier payment has no answer yet", twice: "If it was paid after all, they have paid twice and it has to be given back." },
+  page_open: { title: "A payment on a page can still come", twice: "If it comes as well, they have paid twice and it has to be given back." },
+  with_bank: { title: "The bank already has this", twice: "If the bank pays the debit as well, they pay twice and it has to be given back." },
+};
+/** Whether other money was refused because of a payment that can still come. */
+export const comesBeside = (error: unknown) => error instanceof Failure && Boolean(error.kind && beside[error.kind]);
+
+/** Says what taking other money can mean while a payment can still come, and lets somebody go on. */
+export function Beside({ error, button, busy, onGo, onClose }: { error: unknown; button: string; busy: boolean; onGo: (what: Besides) => void; onClose: () => void }) {
+  const [first] = useState(error), [reason, setReason] = useState("");
+  const kind = error instanceof Failure && error.kind && beside[error.kind] ? error : first as Failure;
+  const about = beside[kind.kind!]!, asks = kind.kind !== "no_final_answer";
+  return (
+    <Dialog title={about.title} onClose={onClose}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!busy && (!asks || reason.trim())) onGo(asks ? { even_if_open: true, open_reason: reason.trim() } : { even_if_open: true }); }}>
+        <p role="alert">{local(kind.message)}</p>
+        <p>{about.twice}</p>
+        {asks && <Area label="Why you take it all the same" rows={2} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} error={wrong(error, "open_reason")} />}
+        {!comesBeside(error) && <Wrong error={error} fields={["open_reason"]} />}
+        <footer><Button data-first onClick={onClose}>Close</Button><Button type="submit" busy={busy} disabled={asks && !reason.trim()}>{button}</Button></footer>
+      </form>
+    </Dialog>
+  );
+}
+
 /** A change with its sign, so that a list of them reads as a sum. */
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
 
-export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
-export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Refused", missed: "Never charged" };
+export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay", credit: "Account credit" };
+/** Whom a run leaves out, and what they would have been billed. */
+export const leftOut = (r: { not_billed_minor: number; not_billed_payers: number; currency: string }) => `${many(r.not_billed_payers, "payer")}, ${money(r.not_billed_minor, r.currency)}`;
+/** Whether cards and bank accounts are charged something else than what is billed. */
+export const less = (x: { charged_minor?: number | null; total_minor: number }) => x.charged_minor !== null && x.charged_minor !== undefined && x.charged_minor !== x.total_minor;
+export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Declined", missed: "Never charged", refunded: "Refunded", partly_refunded: "Partly refunded", disputed: "Disputed", taken_back: "Taken back", not_collected: "Not collected yet" };
 /** When a provider last sent word, and what is wrong when it did not. */
 export function lastNotice(p: Schemas["ProviderAccount"]) {
   if (p.provider === "demo") return null;
@@ -109,3 +141,7 @@ export const looked = (p: Schemas["ProviderAccount"]) => (p.looked_at || p.look_
 );
 
 export const NothingHere = () => <Empty title="Nothing matches">Try other words, or look at all of them.</Empty>;
+
+/** A price far above what it was, in the same words wherever somebody is asked about it. */
+export const priceWords = (p: Schemas["RaisedPrice"], currency: string) =>
+  `${p.kind === "corrected" ? `Billed later for days before, ${p.name}` : p.name} ${p.was_minor ? `from ${money(p.was_minor, currency)} to` : "costs"} ${money(p.price_minor, currency)}`;

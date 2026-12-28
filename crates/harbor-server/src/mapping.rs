@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{Import, fetch};
 
 /// What was seen in the files, and whether an earlier answer fits them.
@@ -150,8 +150,9 @@ fn sound(recipe: &Recipe, tables: &[Sketch]) -> Result<()> {
 
 /// Try answers without saving them. Shows people as they will be in Harbor.
 #[utoipa::path(post, path = "/v1/imports/{id}/mapping/try", operation_id = "tryMapping", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Recipe, responses((status = 200, body = Review), (status = 422, body = Problem)))]
-pub async fn attempt(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(recipe): Json<Recipe>) -> Result<Json<Review>> {
+pub async fn attempt(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, recipe: Sent<Recipe>) -> Result<Json<Review>> {
     caller.need("imports.run")?;
+    let Json(recipe) = recipe?;
     let (seen, _, made_at) = stored(&app, id).await?;
     sound(&recipe, &seen.tables)?;
     Ok(Json(look(&seen.tables, &recipe, made_at)))
@@ -159,15 +160,16 @@ pub async fn attempt(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
 
 /// Save what the files are and check every row. Read the import again until it is `ready`.
 #[utoipa::path(put, path = "/v1/imports/{id}/mapping", operation_id = "saveMapping", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Recipe, responses((status = 202, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(recipe): Json<Recipe>) -> Result<(StatusCode, Json<Import>)> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, recipe: Sent<Recipe>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
+    let Json(recipe) = recipe?;
     let (seen, _, made_at) = stored(&app, id).await?;
     sound(&recipe, &seen.tables)?;
     if let Some(need) = look(&seen.tables, &recipe, made_at).needs.into_iter().find(|n| n.must) {
         return Err(Error::invalid("mapping", need.message));
     }
     let saved = sqlx::query(
-        "UPDATE platform.import_batch SET state = 'checking', recipe = $2, failure = NULL, updated_at = now()
+        "UPDATE platform.import_batch SET state = 'checking', recipe = $2, failure = NULL, taken_up = 0, updated_at = now()
          WHERE id = $1 AND (state IN ('mapping', 'ready') OR state = 'failed' AND rows_done = 0)",
     )
     .bind(id)
