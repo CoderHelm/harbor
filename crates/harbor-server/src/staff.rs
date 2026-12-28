@@ -262,6 +262,19 @@ pub async fn may_hand_out(db: &mut PgConnection, caller: &Caller, role: Uuid, cl
 }
 
 /// Nobody changes someone who may do more than they may themselves.
+/// Whether somebody is there whom this caller may change. Nobody else is told that they exist.
+pub async fn looked_after(db: &mut PgConnection, caller: &Caller, id: Uuid, change: bool) -> Result<()> {
+    let clubs = caller.clubs("staff.manage")?;
+    let s = one(&mut *db, id, change).await?;
+    if change {
+        may_change(db, caller, &s).await
+    } else if within(&clubs, &s) {
+        Ok(())
+    } else {
+        Err(Error::not_found("staff member"))
+    }
+}
+
 async fn may_change(db: &mut PgConnection, caller: &Caller, s: &StaffMember) -> Result<()> {
     if !within(&caller.clubs("staff.manage")?, s) {
         return Err(Error::not_found("staff member"));

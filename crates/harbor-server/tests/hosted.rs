@@ -850,7 +850,7 @@ async fn adyen_is_never_reached_from_a_copy(pool: PgPool) {
 }
 
 /// Tables that say who comes in and what they may do.
-const DOORS: [&str; 11] = [
+const DOORS: [&str; 12] = [
     "role",
     "role_grant",
     "group_rule",
@@ -859,6 +859,7 @@ const DOORS: [&str; 11] = [
     "sign_in_link",
     "sign_in_attempt",
     "staff_identity",
+    "staff_passkey",
     "api_key",
     // When somebody was last here is the one thing that changes.
     "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",
@@ -887,7 +888,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
     let before = doors(&of_a).await;
     assert_eq!(doors(&of_b).await, before);
     let first = |at: usize| before[at][0]["id"].as_str().unwrap().to_string();
-    let (role, key, staff) = (first(0), first(8), first(9));
+    let (role, key, staff) = (first(0), first(9), first(10));
 
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut routes = Vec::new();
@@ -921,7 +922,7 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         } else {
             &staff
         };
-        let path = path.replace("{id}", its).replace("{rule}", NOBODY);
+        let path = path.replace("{id}", its).replace("{rule}", NOBODY).replace("{passkey}", NOBODY);
         a.extra = vec![("if-match".into(), "\"1\"".into()), ("idempotency-key".into(), (*name).into())];
         let reply = a.send(method, &path, body.clone()).await;
         if method == "GET" {

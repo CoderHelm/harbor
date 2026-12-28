@@ -2,14 +2,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask } from "../../api";
 import { Button, Facts, Failed, List, Loading, Page, Section, TextButton, toast } from "../../ui";
 import { Email } from "./email";
+import { OwnPasskeys } from "./passkeys";
 import { openTrip, useArrival } from "./door";
 import { useClubs, useOptions, when } from "./parts";
+import { useSession } from "../../session";
 import { clubNames } from "./rights";
 
 /** One's own account. */
 export function Profile() {
   const client = useQueryClient();
-  const [options, clubs] = [useOptions(), useClubs()];
+  const [options, clubs, session] = [useOptions(), useClubs(), useSession()];
   const me = useQuery({ queryKey: ["profile"], queryFn: () => ask(api.GET("/v1/session/profile")), refetchOnMount: "always" });
   const settle = () => client.invalidateQueries({ queryKey: ["profile"] });
   useArrival(settle);
@@ -31,6 +33,7 @@ export function Profile() {
             </p>
           )}
         </Section>
+        <OwnPasskeys rows={p.passkeys ?? []} session={session.data} />
         <Section title="Where you are signed in">
           <List label="Where you are signed in" first="Device" rows={p.sessions} id={(s) => s.id} name={(s) => s.device} sub={(s) => `Last used: ${when(s.last_seen_at)}${s.locked ? ", locked now" : ""}`}
             columns={[{ name: "Signed in", cell: (s) => <span className="quiet">Signed in: {when(s.started_at)}</span> }, { name: "Sign out", quiet: true, right: true, phone: true, cell: (s) => s.here ? <span className="quiet">This one</span> : <TextButton disabled={end.isPending} aria-label={`Sign out ${s.device}`} onClick={() => end.mutate(s.id)}>Sign out</TextButton> }]} />
