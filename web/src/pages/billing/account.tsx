@@ -282,16 +282,24 @@ function Credit({ account: a, onClose }: { account: Account; onClose: () => void
 }
 
 function GiftCard({ account: a, onClose }: { account: Account; onClose: () => void }) {
-  const [code, setCode] = useState("");
+  const owed = a.still_owed_minor;
+  const [code, setCode] = useState(""), [chosen, setChosen] = useState(owed > 0 ? "owed" : "");
   const [besides, setBesides] = useState<Besides>();
-  const use = useDo((more: Besides, key) => sure(() => api.POST("/v1/billing/accounts/{id}/gift-card", { params: { path: { id: a.id } }, headers: key, body: { code, amount_minor: null, ...more } })), () => { toast("Gift card used."); onClose(); });
+  const whole = chosen === "whole", sum = (minor: number) => money(minor, a.currency);
+  const use = useDo((more: Besides, key) => sure(() => api.POST("/v1/billing/accounts/{id}/gift-card", { params: { path: { id: a.id } }, headers: key, body: { code, amount_minor: null, more_than_owed: whole, ...more } })), (done) => { toast(`${sum(done.used_minor)} used. ${done.left_minor > 0 ? `${sum(done.left_minor)} is still` : "Nothing is left"} on the card.`); onClose(); });
   if (comesBeside(use.error) || besides) return <Beside error={use.error} busy={use.isPending} button="Use it all the same" onClose={onClose} onGo={(what) => { setBesides(what); use.mutate(what); }} />;
+  const ready = Boolean(code.trim()) && (whole || (chosen === "owed" && owed > 0));
   return (
     <Dialog title="Use a gift card" onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!use.isPending) use.mutate({}); }}>
-        <Field label="Code on the card" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" spellCheck={false} error={wrong(use.error, "code")} hint="The whole card is put on the account." />
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!use.isPending && ready) use.mutate({}); }}>
+        <Field label="Code on the card" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" spellCheck={false} error={wrong(use.error, "code")} />
+        <fieldset className="choices">
+          <legend>How much to use</legend>
+          {owed > 0 && <label className="tick"><input type="radio" name="much" checked={chosen === "owed"} onChange={() => setChosen("owed")} /><span>What is owed now, {sum(owed)}<small>The rest stays on the card.</small></span></label>}
+          <label className="tick"><input type="radio" name="much" checked={whole} onChange={() => setChosen("whole")} /><span>The whole card<small>{owed > 0 ? "What is more than they owe becomes credit." : "Nothing is owed now, so all of it becomes credit."}</small></span></label>
+        </fieldset>
         <Wrong error={use.error} fields={["code"]} />
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={use.isPending} disabled={!code.trim()}>Use it</Button></footer>
+        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={use.isPending} disabled={!ready}>Use it</Button></footer>
       </form>
     </Dialog>
   );

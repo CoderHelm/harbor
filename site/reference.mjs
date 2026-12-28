@@ -285,7 +285,7 @@ export const REFERENCE = [
       ["pretendToPay", "Finish a payment in the demo", "Finishes the page of the demo provider. It sends the same signed notice a real provider would."],
       ["makePayLink", "Create a payment link", "Creates a link with which a payer pays what is due. It replaces the link made before, and works for 30 days."],
       ["markPaymentLookedAt", "Mark a payment as reviewed", "Clears the mark on a payment that a person has looked at. Refused with `paid_twice` while money that came twice, or was never asked for, is still on the account. Only a person can do this."],
-      ["keepPaymentAsCredit", "Keep a double payment as credit", "Keeps what came twice, or was never asked for, as account credit, with a reason. It pays the next bills from then on. Only a person who signed in can do this."],
+      ["keepPaymentAsCredit", "Keep a double payment as credit", "Keeps what came twice, or was never asked for, as account credit, with a reason. It pays what is owed first, and then the next bills. Only a person who signed in can do this."],
     ] },
     { slug: "failed-payments", name: "Failed payments", object: "Failure", about: "Payments that did not work or came back, and what a person decides about them.", routes: [
       ["listPaymentFailures", "List failed payments", "Lists the latest 500 payments that did not work or came back, and what follows from each, the soonest deadline first."],
@@ -307,7 +307,7 @@ export const REFERENCE = [
     ] },
     { slug: "gift-cards", name: "Gift cards", object: "GiftCard", about: "Cards with an amount on them that pay for things at a club.", routes: [
       ["sellGiftCard", "Create a gift card", "Sells or gives a gift card. Its code is shown once. Only a person can give one as a present, bill one to an account that Harbor charges by itself, or sell one to an account with credit."],
-      ["useGiftCard", "Pay with a gift card", "Pays with a gift card."],
+      ["useGiftCard", "Pay with a gift card", "Pays what somebody owes with a gift card. The rest stays on the card. Only a person can."],
     ] },
     { slug: "debts", name: "Debts", object: "DebtNow", about: "What is due and not paid, and the steps taken to collect it.", routes: [
       ["findDebts", "List debts", "Lists every account with something that is not paid, and why nothing is done about it yet when Harbor does not collect it."],
@@ -1131,7 +1131,7 @@ export const AFTER = {
   addGame: { kind: "game", name: "Harbour League", staff: [] },
   setScore: { kind: "game", name: "Harbour League", staff: [], home_score: 3, away_score: 1 },
   changeBillingRun: { state: "running" },
-  useGiftCard: { credit_minor: 5000 },
+  useGiftCard: { owes_minor: 0, credit_minor: 0, still_owed_minor: 0, used_minor: 12900, left_minor: 2100 },
   settlePayoutLine: { unmatched_minor: 0 },
   publishRelease: { found: [], ready: true, published_at: "2030-01-15T14:00:00Z", items: [{ id: "01a2a01b-365b-7524-9e54-4ee67f35a849", kind: "plan", title: "One Club", summary: ["Monthly, 129.00 USD"], changes: [], retires: false, to_fix: 0 }] },
   checkImport: { state: "checking", rows_done: 2410 },

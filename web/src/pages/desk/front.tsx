@@ -8,7 +8,8 @@ import { areasFor } from "../../areas";
 import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
 import { applyTheme, theme } from "../../theme";
-import { Button, Dialog, Failed, Icon, Loading, Menu, toast } from "../../ui";
+import { Button, Dialog, Failed, Icon, IconButton, Loading, Menu, toast } from "../../ui";
+import { hasCamera, ScanWithCamera } from "./camera";
 import { ChangeNow } from "./change";
 import { NextClasses } from "./classes";
 import { clockThere, pointsOf, useOneClub, usePoints } from "./common";
@@ -99,6 +100,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const [panel, setPanel] = useState<Panel | "drawer">();
   const [basket, setBasket] = useState<Taken[]>([]);
   const [selling, setSelling] = useState(false);
+  const [looking, setLooking] = useState(false);
   /** What was asked for while a sale is open. It waits until somebody says that the sale may go. */
   const [leaving, setLeaving] = useState<{ then: () => void }>();
   const sale = useRef(false);
@@ -271,6 +273,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
             onChange={(e) => { setText(e.target.value); setError(undefined); }} onKeyDown={press}
           />
           <kbd aria-hidden="true">Esc</kbd>
+          {hasCamera() && <IconButton icon="camera" label="Scan with the camera" size={20} onClick={() => setLooking(true)} />}
         </div>
         {adds && <Button data-key="N" onClick={() => safely(() => { show(); setAdding(true); })}>New member</Button>}
         <div className="desk-where">
@@ -298,6 +301,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
         </div>
         <Sell club={club} atDesk={atDesk} card={card ?? undefined} lines={basket} onChange={(lines) => { if (!person || ours()) setBasket(lines); }} onClose={() => setSelling(false)} onDrawer={() => setPanel("drawer")} onSold={reread} onShow={() => setSelling(true)} key={person ?? "nobody"} />
       </div>
+      {looking && <ScanWithCamera onClose={() => setLooking(false)} onRead={(code) => { flushSync(() => setLooking(false)); send(code); }} />}
       {panel === "guest" && <GuestDialog club={club} host={card ? { id: card.person_id, name: `${card.first_name} ${card.last_name}` } : null} onClose={close} onDone={(g) => { close(); refresh(); guest(g); }} />}
       {leaving && (
         <Dialog title="Leave this sale?" onClose={() => setLeaving(undefined)}>

@@ -1046,6 +1046,8 @@ pub(crate) fn dress(routes: Router, may_call: &[String]) -> Router {
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, policy))
         .layer(fixed(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(fixed(header::REFERRER_POLICY, "same-origin"))
+        // The desk takes photos and reads codes. No page of somebody else that stands in one of ours may.
+        .layer(fixed(header::HeaderName::from_static("permissions-policy"), "camera=(self), geolocation=(), microphone=(), usb=()"))
         .layer(fixed(header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"))
         .layer(fixed(header::HeaderName::from_static("cross-origin-opener-policy"), "same-origin"))
         .layer(axum::middleware::from_fn(move |request: Request, next: Next| says_version(version.clone(), request, next)))

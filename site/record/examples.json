@@ -594,6 +594,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 2,
    "way_to_pay": "chosen"
@@ -709,6 +710,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 1,
    "way_to_pay": "chosen"
@@ -1433,6 +1435,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 2,
    "way_to_pay": "chosen"
@@ -2577,6 +2580,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 1,
    "way_to_pay": "none_stored"
@@ -3027,19 +3031,17 @@
   "path": "/v1/billing/accounts/{account}",
   "status": 200,
   "answer": {
-   "id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
-   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-   "club": "Tidewater Harbour",
-   "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
-   "company_id": null,
-   "payer": "June Harrow",
-   "currency": "USD",
-   "collect": "charge",
-   "terms_days": null,
-   "po_number": null,
    "blocked_since": null,
-   "owes_minor": 0,
+   "booking_fees": [],
+   "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
+   "collect": "charge",
+   "company_id": null,
    "credit_minor": 0,
+   "currency": "USD",
+   "debt": null,
+   "entries": [],
+   "id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
    "methods": [
     {
      "id": "01a2a01f-e95d-71ee-a5cf-3b869e9b521e",
@@ -3051,13 +3053,16 @@
      "provider": "demo"
     }
    ],
-   "way_to_pay": "chosen",
-   "splits": [],
-   "booking_fees": [],
-   "debt": null,
-   "entries": [],
+   "owes_minor": 0,
+   "payer": "June Harrow",
+   "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
+   "po_number": null,
    "provider": "demo",
-   "version": 1
+   "splits": [],
+   "still_owed_minor": 0,
+   "terms_days": null,
+   "version": 1,
+   "way_to_pay": "chosen"
   }
  },
  "readAuditLog": {

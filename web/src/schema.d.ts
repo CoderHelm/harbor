@@ -469,7 +469,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pay with a gift card. Only a person can.
+         * Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["useGiftCard"];
@@ -6674,9 +6674,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
-         *     bills from then on, and the payment is no longer
-         *     among those to look at. Only a person who signed in can do this.
+         * Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe
+         *     first, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.
          */
         post: operations["keepPaymentAsCredit"];
         delete?: never;
@@ -10238,6 +10237,11 @@ export interface components {
             /** @description The provider that new ways to pay are stored with. Empty when none is switched on, or without `billing.read` at the club. */
             provider?: string | null;
             splits: components["schemas"]["SplitRow"][];
+            /**
+             * Format: int64
+             * @description What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself.
+             */
+            still_owed_minor: number;
             /** Format: int32 */
             terms_days?: number | null;
             /** Format: int32 */
@@ -13288,6 +13292,18 @@ export interface components {
             left_minor: number;
             /** @description False until the bill for it is paid. */
             usable: boolean;
+        };
+        GiftCardUsed: components["schemas"]["BillingAccount"] & {
+            /**
+             * Format: int64
+             * @description What is still on the gift card.
+             */
+            left_minor: number;
+            /**
+             * Format: int64
+             * @description How much of the gift card was used.
+             */
+            used_minor: number;
         };
         GiveCredit: {
             /** Format: int64 */
@@ -22127,12 +22143,14 @@ export interface components {
             again?: boolean;
             /**
              * Format: int64
-             * @description All that is on it when empty. What is more than they owe becomes account credit.
+             * @description What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card.
              */
             amount_minor?: number | null;
             code: string;
             /** @description Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment. */
             even_if_open?: boolean;
+            /** @description Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing. */
+            more_than_owed?: boolean;
             /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
             open_reason?: string | null;
         };
@@ -24243,7 +24261,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BillingAccount"];
+                    "application/json": components["schemas"]["GiftCardUsed"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
