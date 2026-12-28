@@ -24,7 +24,7 @@ CREATE TABLE billing.told (
   charged_from date NOT NULL CHECK (charged_from >= told_on),
   created_at   timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX told_month ON billing.told (club_id, month, account_id);
+CREATE INDEX told_of_month ON billing.told (club_id, month, account_id);
 CREATE INDEX told_account ON billing.told (account_id);
 CREATE INDEX told_tells ON billing.told (charged_from) WHERE tells;
 
