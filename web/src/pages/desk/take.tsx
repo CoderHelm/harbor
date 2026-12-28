@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { Schemas } from "../../api";
 import { money } from "../../format";
@@ -17,10 +18,11 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
   const [some, setSome] = useState<{ amount: number | null }>();
   const [missing, setMissing] = useState(false), [stopping, setStopping] = useState(false);
   const used = (id: string) => parts.reduce((sum, { pay }) => sum + (pay.method === "credit" && pay.payer_id === id ? pay.amount_minor : 0), 0);
-  const its = useWay(club.id, payers.map((p) => ({ ...p, credit_minor: p.credit_minor - used(p.person_id) })), parts.length > 0 || Boolean(some));
+  const its = useWay(club.id, payers.map((p) => ({ ...p, credit_minor: p.credit_minor - used(p.person_id) })), { onAccount: parts.length > 0 || Boolean(some) });
   const { method, way, payer } = its, left = total - parts.reduce((sum, p) => sum + p.pay.amount_minor, 0);
-  // Credit pays as far as it goes, and the rest is paid another way.
-  const most = method?.code === "credit" ? Math.min(left, payer?.credit_minor ?? 0) : left, due = some ? some.amount ?? 0 : most;
+  // Credit and gift cards pay as far as they go, and the rest is paid another way.
+  const onCard = (its.card?.left_minor ?? 0) - parts.reduce((sum, { pay }) => sum + (its.gift && pay.code === its.code ? pay.amount_minor : 0), 0), unread = its.gift && !its.card;
+  const most = method?.code === "credit" ? Math.min(left, payer?.credit_minor ?? 0) : its.gift ? Math.max(0, Math.min(left, onCard)) : left, due = some ? some.amount ?? 0 : most;
   const given = method?.code === "cash" ? way.given : null, short = given !== null && given < due, held = parts.length > 0;
   const sum = (minor: number) => money(minor, club.currency);
   const wrong = (field: string) => (field === "reference" && missing ? "Write this down first." : held ? undefined : sell.wrong(field));
@@ -31,19 +33,22 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
     window.addEventListener("beforeunload", stay);
     return () => window.removeEventListener("beforeunload", stay);
   }, [held, sell.busy]);
+  // A refused sale may mean that a card has less on it by now.
+  const client = useQueryClient();
+  useEffect(() => { if (sell.error) client.invalidateQueries({ queryKey: ["gift-card"] }); }, [sell.error, client]);
   const next = (amount: number) => {
     const pay = its.payment(amount)?.[0];
     if (!pay || !method) return;
-    if (method.asks && !pay.reference) { setMissing(true); return; }
+    if (method.asks && !way.reference.trim()) { setMissing(true); return; }
     const change = given === null ? 0 : Math.max(0, given - amount);
     setMissing(false);
     if (amount === left) { onTake([...parts.map((p) => p.pay), pay], parts.reduce((all, p) => all + p.change, change)); return; }
-    setParts([...parts, { pay, name: [method.name, pay.reference, payer?.name].filter(Boolean).join(", "), change }]);
+    setParts([...parts, { pay, name: [method.name, its.card?.ends_with ?? pay.reference, payer?.name].filter(Boolean).join(", "), change }]);
     setSome(undefined);
     its.setWay({ method: its.ways.find((w) => w !== method)?.code ?? method.code, reference: "", payer: "", given: null });
   };
   if (stopping) {
-    const back = parts.filter((p) => !p.pay.payer_id);
+    const back = parts.filter((p) => !p.pay.payer_id && !p.pay.code);
     return (
       <Dialog key="stop" title="Stop this payment?" onClose={() => setStopping(false)}>
         <p>Nothing has been sold or written down.</p>
@@ -62,14 +67,14 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
             <p role="status"><span>Left to pay</span><strong>{sum(left)}</strong></p>
           </section>
         )}
-        <WayFields its={its} club={club} due={due} wrong={wrong} />
-        {some && <MoneyField label="How much this way" currency={club.currency} value={some.amount} onChange={(amount) => setSome({ amount })} error={due <= most ? undefined : most < left ? `Only ${sum(most)} of credit is left.` : `Only ${sum(left)} is left to pay.`} />}
+        <WayFields its={its} club={club} due={due} onCard={onCard} wrong={wrong} />
+        {some && <MoneyField label="How much this way" currency={club.currency} value={some.amount} onChange={(amount) => setSome({ amount })} error={due <= most ? undefined : most < left ? its.gift ? `Only ${sum(most)} is left on this card.` : `Only ${sum(most)} of credit is left.` : `Only ${sum(left)} is left to pay.`} />}
         {short && given > 0 && !some ? <TextButton onClick={() => next(given)}>Pay the rest another way</TextButton>
           : some ? <TextButton onClick={() => setSome(undefined)}>All of it this way</TextButton>
-          : its.ways.length > 0 && <TextButton onClick={() => setSome({ amount: null })}>Pay only a part this way</TextButton>}
-        {sell.error && (held || !sell.wrong("reference")) && <Failed error={sell.error} />}
+          : its.ways.length > 0 && !unread && <TextButton onClick={() => setSome({ amount: null })}>Pay only a part this way</TextButton>}
+        {sell.error && (held || (!sell.wrong("reference") && !sell.wrong("code"))) && <Failed error={sell.error} />}
         {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
-        <footer><Button onClick={close}>Cancel</Button><Button kind="main" disabled={!method || due <= 0 || due > most || short} busy={sell.busy} onClick={() => next(due)}>{due < left ? "Add" : "Take"} {sum(due)}</Button></footer>
+        <footer><Button onClick={close}>Cancel</Button><Button kind={due < left && !unread ? "main" : "blue"} disabled={!method || due <= 0 || due > most || short} busy={sell.busy} onClick={() => next(due)}>{due < left && !unread ? "Add" : "Take"} {sum(unread ? left : due)}</Button></footer>
       </form>
     </Dialog>
   );

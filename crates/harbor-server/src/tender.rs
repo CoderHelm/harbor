@@ -13,12 +13,14 @@ pub struct Tender<'a> {
     pub method: &'a str,
     pub amount_minor: i64,
     pub currency: &'a str,
-    /// The check, the wire or the gift card, as the clerk typed it.
+    /// The check or the wire, as the clerk typed it.
     pub reference: Option<&'a str>,
     /// Who pays, for on account and credit.
     pub account: Option<Uuid>,
     /// The open drawer, for cash.
     pub drawer: Option<Uuid>,
+    /// What went off a gift card for this, or back onto it.
+    pub card_move: Option<Uuid>,
     /// On a return: the very check or wire they gave is handed back, since it had not gone to the bank.
     pub untouched: bool,
 }
@@ -32,7 +34,7 @@ pub struct Posting {
 
 /// Whether a desk can take money this way. Any other way is neither listed nor switched on.
 pub fn known(method: &str) -> bool {
-    matches!(method, "cash" | "check" | "wire" | "on_account" | "credit")
+    matches!(method, "cash" | "check" | "wire" | "on_account" | "credit" | "gift_card")
 }
 
 /// Takes the money. An error undoes the whole sale, so a method that moves money outside the
@@ -61,6 +63,8 @@ fn posting(t: &Tender<'_>) -> Result<Posting> {
         "on_account" => Ok(Posting { ledger_code: "receivable", account: t.account }),
         "credit" if t.account.is_none() => missing("payer_id", "Choose whose credit to use."),
         "credit" => Ok(Posting { ledger_code: "credit", account: t.account }),
+        "gift_card" if t.card_move.is_none() => missing("code", "Write the code of the gift card."),
+        "gift_card" => Ok(Posting { ledger_code: "gift_cards", account: None }),
         _ => missing("method", "That is not a way to pay."),
     }
 }
@@ -80,10 +84,12 @@ mod tests {
             reference: None,
             account: None,
             drawer: None,
+            card_move: None,
             untouched: false,
         };
         assert!(posting(&t).is_err());
         assert_eq!(posting(&Tender { drawer: Some(Uuid::nil()), ..t }).unwrap().ledger_code, "undeposited");
+        assert_eq!(posting(&Tender { method: "gift_card", card_move: Some(Uuid::nil()), ..t }).unwrap().ledger_code, "gift_cards");
         for method in ["check", "wire", "on_account", "card_terminal", "gift_card", "credit", "shells"] {
             let t = Tender {
                 sale: Uuid::nil(),
@@ -94,6 +100,7 @@ mod tests {
                 reference: None,
                 account: None,
                 drawer: None,
+                card_move: None,
                 untouched: false,
             };
             assert!(posting(&t).is_err(), "{method}");

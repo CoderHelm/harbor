@@ -16090,6 +16090,85 @@
         ]
       }
     },
+    "/v1/desk/gift-cards/look": {
+      "post": {
+        "tags": [
+          "Desk sales"
+        ],
+        "summary": "What is left on a gift card, before it pays at the desk. Nothing is taken from it. Only a person can do this.",
+        "operationId": "lookAtGiftCard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardAtDesk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardSeen"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/guests": {
       "get": {
         "tags": [
@@ -56710,6 +56789,23 @@
           }
         }
       },
+      "CardAtDesk": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "code"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string",
+            "description": "The code on the gift card."
+          }
+        }
+      },
       "CardProof": {
         "type": "object",
         "required": [
@@ -56762,6 +56858,27 @@
             "description": "`running`, `stopped` or `done`."
           },
           "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "CardSeen": {
+        "type": "object",
+        "required": [
+          "ends_with",
+          "left_minor",
+          "currency"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "ends_with": {
+            "type": "string",
+            "description": "The last four signs of its code."
+          },
+          "left_minor": {
             "type": "integer",
             "format": "int64"
           }
@@ -77949,6 +78066,21 @@
             "type": "integer",
             "format": "int64"
           },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code on the gift card that pays. Only its last four signs are kept."
+          },
+          "gift_card_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "On a return, the gift card this goes back to. It is one that paid for the sale."
+          },
           "method": {
             "type": "string"
           },
@@ -85448,6 +85580,14 @@
             "type": "integer",
             "format": "int64"
           },
+          "gift_card_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The gift card that paid."
+          },
           "left_minor": {
             "type": "integer",
             "format": "int64",
@@ -85477,7 +85617,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The number of the check, the bank's reference, or the last four signs of the gift card."
           }
         }
       },

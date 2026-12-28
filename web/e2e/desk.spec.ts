@@ -1236,6 +1236,68 @@ test("a return whose answer is lost gives the money back once", async () => {
   await page.unroute(RETURNS);
 });
 
+test("a gift card pays what is on it, and gets that back when the things come back", async () => {
+  const send = (path: string, data: object, method = "POST") => page.request.fetch(path, { method, headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data });
+  const methods = (await get<{ code: string; switched_on: boolean }[]>(`/v1/desk/pay-methods?club_id=${club}`)).filter((m) => m.switched_on).map((m) => m.code);
+  expect((await send("/v1/desk/pay-methods", { club_id: club, methods: [...new Set([...methods, "gift_card", "check"])] }, "PUT")).status()).toBe(200);
+  const opened = await send("/v1/billing/accounts", { club_id: club, person_id: member.person_id });
+  const made = await send("/v1/billing/gift-cards", { account_id: ((await opened.json()) as { id: string }).id, amount_minor: 1000, how: "check", reference: "1190" });
+  expect(made.status(), await made.text()).toBe(201);
+  const { code, ends_with: end } = (await made.json()) as { code: string; ends_with: string };
+  const look = async () => { const r = await send("/v1/desk/gift-cards/look", { club_id: club, code }); return r.ok() ? ((await r.json()) as { left_minor: number }).left_minor : ((await r.json()) as { detail: string }).detail; };
+  expect(await look()).toBe(1000);
+
+  // Ten dollars of the goggles are on the card, and a check pays the rest.
+  const goggles = async () => {
+    await openDesk();
+    await page.getByRole("searchbox", { name: "Find an item" }).fill("Swim goggles");
+    await page.getByRole("button", { name: /^Swim goggles/ }).click();
+    await basketOn(page).getByRole("button", { name: "Take $26.13" }).click();
+    await paying.getByRole("radio", { name: "Gift card" }).check();
+    await paying.getByLabel("Code on the card").fill(code.toLowerCase());
+  };
+  const paying = page.getByRole("dialog"), sold = await newSales();
+  await goggles();
+  await expect(paying.getByText(`The card ending in ${end} has $10.00.`)).toBeVisible();
+  await paying.getByRole("button", { name: "Add $10.00" }).click();
+  await expect(paying.getByRole("region", { name: "Paid so far" })).toContainText(`Gift card, ${end}`);
+  await paying.getByRole("radio", { name: "Check" }).check();
+  await paying.getByRole("textbox").last().fill("1191");
+  await axe();
+  await pictures("desk-gift-card-real");
+  await paying.getByRole("button", { name: "Take $16.13" }).click();
+  await expect(page.getByText("Sold for $26.13")).toBeVisible();
+  expect(await sold()).toBe(1);
+  const [{ id }] = await get<[{ id: string }]>(`/v1/desk/sales?club_id=${club}&limit=1`);
+  const receipt = await (await page.request.get(`/v1/desk/sales/${id}`)).text();
+  expect((JSON.parse(receipt) as { payments: { method: string; amount_minor: number; reference: string }[] }).payments.map((p) => [p.method, p.amount_minor, p.reference])).toEqual([["gift_card", 1000, end], ["check", 1613, "1191"]]);
+  expect(receipt.toUpperCase(), "the code is not on the receipt").not.toContain(code.toUpperCase());
+
+  // The card is empty, and says so before anything is sold.
+  expect(await look()).toBe("Nothing is left on this gift card.");
+  await goggles();
+  await expect(paying.getByText("Nothing is left on this gift card.")).toBeVisible();
+  await expect(paying.getByRole("button", { name: "Take $26.13" })).toBeDisabled();
+  await paying.getByRole("button", { name: "Cancel" }).click();
+  expect(await sold()).toBe(1);
+
+  // Each part goes back where it came from.
+  await page.goto(`/sales?open=${id}`);
+  await expect(page.getByText(`Gift card ${end}, $10.00`, { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Check \d+, \$16\.13$/)).toBeVisible();
+  await pictures("sale-gift-card");
+  await page.getByRole("button", { name: "Return items" }).click();
+  await paying.getByLabel("How many of Swim goggles").selectOption("1");
+  await paying.getByLabel("Reason").fill("Too small");
+  await expect(paying.getByText(`Card ending in ${end}`)).toBeVisible();
+  await axe();
+  await pictures("sale-return-gift-card");
+  await paying.getByRole("button", { name: "Give back $26.13" }).click();
+  await expect(page.getByText("$26.13 given back").first()).toBeVisible();
+  expect(await look()).toBe(1000);
+  expect((await send("/v1/desk/pay-methods", { club_id: club, methods }, "PUT")).status()).toBe(200);
+});
+
 test("whoever signs in next hears that a sale has no answer, and nothing more", async () => {
   await page.route(SALES, (route) => (route.request().method() === "POST" ? route.abort("connectionreset") : route.continue()));
   const sold = await newSales(), asked = changes();
