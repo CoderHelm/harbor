@@ -43,7 +43,7 @@ The client secret goes to an encrypted place that only one function can read. It
 1. In the Entra admin center open **App registrations** and choose **New registration**. Choose accounts in this organizational directory only. Under **Redirect URI** choose **Web** and paste the return address.
 2. Copy the **Application (client) ID** and the **Directory (tenant) ID**. The issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`.
 3. Under **Certificates & secrets** make a client secret, and copy its **Value**, not its ID. Write down when it runs out.
-4. Under **Token configuration** choose **Add optional claim**, **ID**, and add `email` and `xms_edov`. The second tells Harbor that the domain of the email is verified. Without it nobody is let in. If it is not in the list, add it in the **Manifest** under `optionalClaims`, `idToken`.
+4. Under **Token configuration** choose **Add optional claim**, **ID**, and add `email` and `xms_edov`. The second tells Harbor that the domain of the email is verified. Without it nobody is let in. Add `auth_time` in the same place, which says when somebody last signed in. With it, whoever came in on a sign in that Microsoft remembered is asked once more before a serious action. If one of them is not in the list, add it in the **Manifest** under `optionalClaims`, `idToken`, as `{ "name": "auth_time" }`.
 5. To insist on a second step, add `amr` there as well, and switch on **Require two step** in Harbor.
 6. To give roles by group, choose **Add groups claim**, **Groups assigned to the application**, and assign the groups to the app under **Enterprise applications**. Microsoft sends the **Object ID** of a group and not its name. Someone in too many groups to send is refused with a message that says so.
 
@@ -152,7 +152,7 @@ A role is a list of things someone can do. It is given for every club or for the
 
 Everyone can see where they are signed in under their own name, and end it there.
 
-**One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
+**One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it, also when somebody just came in: a sign in that the provider remembered lets them in, and before a serious action they are asked once more. A plain OpenID Connect provider is asked to say it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
 
 ## API keys
 
@@ -168,6 +168,7 @@ A key stands for a program, so it cannot sell or change a membership, charge a c
 | The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider. |
 | Someone with this email already signs in another way | They sign in that way, and add this one under their own name. |
 | Your role counts only when you sign in with the company directory | Sign out, and choose the directory on the sign-in page. |
+| Too many people are signing in from this address at once | From one address 300 people can sign in each minute, and 1,500 in 15 minutes. Wait as long as the page says. Opening a locked screen is not counted there, and the password page has a count of its own. |
 | After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again. |
 
-Every sign in, every refusal with its reason, and every change to staff, roles, providers and keys is under **Activity**.
+Every sign in, every refusal of a person with its reason, and every change to staff, roles, providers and keys is under **Activity**. Refusals where the provider named nobody are there once an hour for each kind and address.

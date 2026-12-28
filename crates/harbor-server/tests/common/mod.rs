@@ -326,6 +326,11 @@ impl Browser {
         Self { client: Client::new(app), cookies: Default::default() }
     }
 
+    /// A browser at this address.
+    pub fn at(app: &App, address: &str) -> Self {
+        Self { client: Client::new(app).with(EDGE_SAW, address), cookies: Default::default() }
+    }
+
     /// Signed in with a one time link, with these roles at these clubs.
     pub async fn staff(app: &App, email: &str, roles: &[(&str, Option<Vec<uuid::Uuid>>)]) -> Self {
         let it = Self::new(app);
@@ -345,6 +350,7 @@ impl Browser {
     pub async fn send(&self, method: &str, path: &str, version: Option<i64>, body: Option<Value>) -> Reply {
         let cookies = self.cookies.lock().unwrap().iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
         let mut c = Client::new(&self.client.app).with("x-harbor-request", "1").with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605");
+        c.headers.extend(self.client.headers.iter().cloned());
         if !cookies.is_empty() {
             c = c.with("cookie", &cookies);
         }

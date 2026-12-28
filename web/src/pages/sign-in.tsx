@@ -18,9 +18,10 @@ async function leave(purpose: Purpose, way?: string) {
   window.location.assign(trip.url);
 }
 
-/** The directory may take a few seconds to answer. Asking the same again waits on. */
+/** The directory may take a few seconds to answer. The first to ask waits a little, and after that the page asks again each second. */
 async function comeBack(state: string, code: string | null, error: string | null) {
-  for (let tries = 0; tries < 12; tries++) {
+  for (let tries = 0; tries < 45; tries++) {
+    if (tries) await new Promise((r) => setTimeout(r, 1000));
     const answer = await ask(api.POST("/v1/session/return", { body: { state, code, error } }));
     if (answer.done) return answer;
   }
