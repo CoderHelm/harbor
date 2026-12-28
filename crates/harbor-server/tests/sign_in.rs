@@ -122,6 +122,22 @@ async fn a_client_secret_is_never_stored_or_shown(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_directory_leads_back_to_the_address_the_install_has_now(pool: PgPool) {
+    let (mut app, _, p, id) = ready(pool).await;
+    app.address = Some("https://club.example.com".into());
+    p.person(json!({ "sub": "u-ada", "email": "ada@tidewater.example.com", "name": "Ada" }));
+    let ada = Browser::new(&app);
+    let begun = ada.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
+    let url = begun.body["url"].as_str().unwrap().to_string();
+    assert!(url.contains("redirect_uri=https%3A%2F%2Fclub.example.com%2Fsign-in"), "{url}");
+    let (state, code) = p.visit(&url);
+    assert_eq!(ada.post("/v1/session/return", json!({ "state": state, "code": code })).await.status, 200);
+    // And that is the address the page says to give the directory.
+    let known = Browser::staff(&app, "ada@example.com", &[]).await.get("/v1/sign-in/providers").await;
+    assert_eq!(known.body[0]["return_address"], "https://club.example.com/sign-in");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_sign_in_ends_in_the_browser_it_began_in_and_only_once(pool: PgPool) {
     let (app, _, p, id) = ready(pool).await;
     let (victim, thief) = (Browser::new(&app), Browser::new(&app));
