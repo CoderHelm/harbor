@@ -1,0 +1,124 @@
+//! A booking and the door give the same answer: nobody has a place in a class they are not let in for.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+mod town;
+
+use chrono::{DateTime, Duration, Utc};
+use harbor::access::may_enter;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use town::{Town, at, id};
+use uuid::Uuid;
+
+/// The plan is good from ten to four on every day, at its own club.
+async fn from_ten_to_four(t: &Town) {
+    let sql = "INSERT INTO access.plan_access (id, plan_id, days, opens, closes) VALUES (gen_random_uuid(), $1, '{1,2,3,4,5,6,7}', 600, 960)";
+    sqlx::query(sql).bind(t.plan).execute(&t.app.pool).await.unwrap();
+}
+
+async fn ten_classes(t: &Town, person: Uuid) {
+    let sql = "INSERT INTO bookings.pack (id, person_id, entitlement, name, sessions) VALUES (gen_random_uuid(), $1, 'classes', 'Ten classes', 10)";
+    sqlx::query(sql).bind(person).execute(&t.app.pool).await.unwrap();
+}
+
+fn begins(class: &Value) -> DateTime<Utc> {
+    class["starts_at"].as_str().unwrap().parse().unwrap()
+}
+
+/// What a door of a club says some minutes after a class begins, or before it.
+async fn door(t: &Town, club: Uuid, person: Uuid, class: &Value, minutes: i64) -> String {
+    let mut db = t.app.pool.acquire().await.unwrap();
+    let said = may_enter(&mut db, person, club, begins(class) + Duration::minutes(minutes)).await.unwrap();
+    assert_eq!(said.allowed, ["ok", "booked"].contains(&said.reason.as_str()), "{}", said.words);
+    said.reason
+}
+
+fn wants(class: &Value, person: Uuid) -> Value {
+    json!({ "session_id": class["id"], "person_id": person })
+}
+
+fn anyway(class: &Value, person: Uuid) -> Value {
+    json!({ "session_id": class["id"], "person_id": person, "reason": "Agreed with a manager" })
+}
+
+async fn as_staff(t: &Town, key: &str, path: &str, body: Value) -> common::Reply {
+    common::with_person(&t.app, &["bookings.write"]).await.with("idempotency-key", key).send("POST", path, Some(body)).await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_plan_covers_only_a_class_it_opens_the_club_for(pool: PgPool) {
+    let t = Town::new(pool).await;
+    from_ten_to_four(&t).await;
+    let p = t.members(1).await[0];
+    let (early, noon) = (t.add(&at(3, "07:15"), json!({})).await, t.add(&at(3, "12:00"), json!({})).await);
+    assert_eq!(t.refused("/v1/bookings", wants(&early, p), 422).await, "One Club is good from 10:00 to 16:00 that day.");
+    let check = t.get(&format!("/v1/bookings/check?session_id={}&person_id={p}", id(&early))).await;
+    assert_eq!((check["refusals"][0]["code"].clone(), check["refusals"][0]["staff_may"].clone()), (json!("plan_closed"), json!(true)), "{check}");
+    t.made("/v1/bookings", wants(&noon, p)).await;
+
+    // Staff may say why not. A key may not, and nobody is booked by it.
+    assert!(t.refused("/v1/bookings", anyway(&early, p), 403).await.contains("A key cannot"));
+    let made = as_staff(&t, "early", "/v1/bookings", anyway(&early, p)).await;
+    assert_eq!((made.status.as_u16(), made.body["covered_by"].clone()), (201, json!("staff")), "{}", made.body);
+
+    // The door of another club stays closed to a plan that is good at one, and so do its classes.
+    let away = json!({ "activity_id": t.class, "club_id": t.other, "starts_local": at(3, "12:00"), "publish": true });
+    let away = t.made("/v1/schedule/sessions", away).await;
+    let q = t.people(1, "1990-01-01", true).await[0];
+    assert_eq!(t.refused("/v1/bookings", wants(&away, q), 422).await, "One Club does not open this club.");
+    // With a pack beside the plan, the pack pays.
+    ten_classes(&t, q).await;
+    assert_eq!(t.made("/v1/bookings", wants(&away, q)).await["covered_by"], "pack");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_has_a_place_comes_in_for_it(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let (p, packed, late) = (t.members(1).await[0], t.people(1, "1990-01-01", false).await[0], t.people(1, "1990-01-01", false).await[0]);
+    let class = t.add(&at(3, "07:15"), json!({})).await;
+    // Booked while the plan still had these hours: a place somebody has is not taken away.
+    t.made("/v1/bookings", wants(&class, p)).await;
+    from_ten_to_four(&t).await;
+    for who in [packed, late] {
+        ten_classes(&t, who).await;
+        assert_eq!(door(&t, t.club, who, &class, -8).await, "no_membership");
+    }
+    let place = t.made("/v1/bookings", wants(&class, packed)).await;
+    let line = json!({ "session_id": class["id"], "person_id": late, "or_wait": true });
+    assert_eq!(t.made("/v1/bookings", line).await["state"], "waiting");
+    assert_eq!(door(&t, t.club, late, &class, -8).await, "no_membership", "the wait list holds no place");
+    for (who, otherwise) in [(p, "outside_hours"), (packed, "no_membership")] {
+        for (minutes, says) in [(-31, otherwise), (-30, "booked"), (0, "booked"), (59, "booked"), (60, otherwise)] {
+            assert_eq!(door(&t, t.club, who, &class, minutes).await, says, "{minutes} minutes");
+        }
+    }
+    assert_eq!(door(&t, t.other, p, &class, -8).await, "other_club");
+    assert_eq!(t.number("SELECT sum(used)::bigint FROM bookings.pack").await, 1, "coming in uses nothing");
+
+    // What stops somebody at the door stops them with a place too.
+    let block = "INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), $1, '{enter}', 'House rules', current_date, '{}')";
+    sqlx::query(block).bind(p).execute(&t.app.pool).await.unwrap();
+    assert_eq!(door(&t, t.club, p, &class, -8).await, "blocked");
+    // A place that was given back opens nothing, and whoever moved up has it.
+    t.made(&format!("/v1/bookings/{}/cancel", id(&place)), json!({})).await;
+    assert_eq!((door(&t, t.club, packed, &class, -8).await, door(&t, t.club, late, &class, -8).await), ("no_membership".into(), "booked".into()));
+    t.made(&format!("/v1/schedule/sessions/{}/cancel", id(&class)), json!({ "reason": "Flood" })).await;
+    assert_eq!(door(&t, t.club, late, &class, -8).await, "no_membership", "the class was cancelled");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_place_ends_with_the_membership_that_paid_for_it(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let p = t.members(1).await[0];
+    let class = t.add(&at(3, "07:15"), json!({})).await;
+    t.made("/v1/bookings", wants(&class, p)).await;
+    from_ten_to_four(&t).await;
+    assert_eq!(door(&t, t.club, p, &class, -8).await, "booked");
+    let frozen =
+        "INSERT INTO memberships.membership_freeze (id, membership_id, starts_on) SELECT gen_random_uuid(), id, '2020-02-01' FROM memberships.membership";
+    t.sql(frozen).await.unwrap();
+    assert_eq!(door(&t, t.club, p, &class, -8).await, "frozen");
+    t.sql("UPDATE memberships.membership_freeze SET ends_on = '2020-03-01'; UPDATE memberships.membership SET ends_on = '2020-04-01'").await.unwrap();
+    assert_eq!(door(&t, t.club, p, &class, -8).await, "ended");
+}
