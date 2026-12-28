@@ -30,7 +30,7 @@ const TIMES: i64 = 5;
 /// From so many members of a plan on, what the one in the middle paid says what it cost.
 const ENOUGH: usize = 4;
 
-/// The marks of a payer whom a run that starts by itself sets aside.
+/// The marks of a payer whom a run sets aside when it starts.
 pub(super) const SLIPS: &str = "'{large,raised}'";
 pub(super) const NOTE: &str = "This is far more than usual. This payer is not charged until a person confirms the amount.";
 /// For whoever shares a membership with somebody set aside. Their own amount is not what is asked about.
@@ -610,11 +610,17 @@ pub struct PriceQuestion {
     pub about_id: Uuid,
     pub name: String,
     pub price_minor: i64,
-    /// What it cost before.
+    /// What it cost before. The least of it, when these members paid different prices.
     pub was_minor: Option<i64>,
+    /// The most any of them paid before.
+    pub was_most_minor: Option<i64>,
+    /// How many different prices they paid before.
+    pub was_prices: i64,
     pub first_day: Option<NaiveDate>,
     /// How many memberships of this run have it.
     pub members: i64,
+    /// How many other payers wait because of it. They share a membership with one of these members, and are billed together with them.
+    pub waits_with: i64,
     pub changed_by: Option<String>,
     pub changed_at: Option<DateTime<Utc>>,
     /// Who said that it is wrong. Its members are billed once it is corrected.
@@ -622,15 +628,19 @@ pub struct PriceQuestion {
 }
 
 pub(super) async fn questions(db: &mut PgConnection, run: Uuid) -> Result<Vec<PriceQuestion>> {
-    let sql = "SELECT x ->> 'kind' AS kind, (x ->> 'about_id')::uuid AS about_id, min(x ->> 'name') AS name, (x ->> 'price_minor')::bigint AS price_minor,
-          coalesce(mode() WITHIN GROUP (ORDER BY (x ->> 'was_minor')::bigint), min((x ->> 'usual_minor')::bigint)) AS was_minor, min((x ->> 'from')::date) AS first_day,
+    let sql = "SELECT q.*, (SELECT count(*) FROM billing.run_item o WHERE o.run_id = $1 AND o.group_no > 0 AND o.group_no = ANY(q.groups) AND o.state IN ('new', 'held') AND o.total_minor > 0
+          AND NOT EXISTS (SELECT 1 FROM memberships.membership m WHERE m.id = ANY(q.asked) AND m.account_id = o.account_id)
+          -- Whoever has a question of their own is named with that one.
+          AND NOT (o.confirmed_at IS NULL AND ('large' = ANY(o.odd) OR EXISTS (SELECT 1 FROM jsonb_array_elements(o.raised) y WHERE (y ->> 'about_id')::uuid <> q.about_id OR (y ->> 'price_minor')::bigint <> q.price_minor)))) AS waits_with FROM (SELECT x ->> 'kind' AS kind, (x ->> 'about_id')::uuid AS about_id, min(x ->> 'name') AS name, (x ->> 'price_minor')::bigint AS price_minor,
+          coalesce(min((x ->> 'was_minor')::bigint), min((x ->> 'usual_minor')::bigint)) AS was_minor, coalesce(max((x ->> 'was_minor')::bigint), min((x ->> 'usual_minor')::bigint)) AS was_most_minor,
+          count(DISTINCT x ->> 'was_minor') AS was_prices, array_agg(DISTINCT i.group_no) AS groups, array_agg(DISTINCT (x ->> 'membership_id')::uuid) AS asked, min((x ->> 'from')::date) AS first_day,
           count(DISTINCT x ->> 'membership_id') AS members, min(x ->> 'changed_by') AS changed_by, min((x ->> 'changed_at')::timestamptz) AS changed_at, min(k.confirmed_by ->> 'name') AS wrong_by
         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id CROSS JOIN LATERAL jsonb_array_elements(i.raised) x
         LEFT JOIN billing.confirmed k ON k.club_id = r.club_id AND k.about = (x ->> 'about_id')::uuid AND k.amount_minor = (x ->> 'price_minor')::bigint AND NOT k.is_right
         WHERE i.run_id = $1 AND i.confirmed_at IS NULL AND i.state IN ('new', 'held') AND (x ->> 'for_all')::boolean
           -- Whoever a later run of the month billed is not asked about any more.
           AND NOT EXISTS (SELECT 1 FROM billing.run_item l JOIN billing.run lr ON lr.id = l.run_id WHERE l.account_id = i.account_id AND l.id > i.id AND lr.club_id = r.club_id AND lr.kind = 'bill'
-            AND lr.period_start = r.period_start AND l.state NOT IN ('new', 'held', 'gone')) GROUP BY 1, 2, 4 ORDER BY members DESC, name, price_minor";
+            AND lr.period_start = r.period_start AND l.state NOT IN ('new', 'held', 'gone')) GROUP BY 1, 2, 4) q ORDER BY members DESC, name, price_minor";
     Ok(sqlx::query_as(sql).bind(run).fetch_all(db).await?)
 }
 
@@ -722,7 +732,7 @@ async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> R
            AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)",
     )
     .bind(run)
-    .bind([NOTE, WRONG, WRONG_FEE, AFTER, NEXT].as_slice())
+    .bind([NOTE, SHARES, WRONG, WRONG_FEE, AFTER, NEXT].as_slice())
     .bind(note)
     .execute(&mut *tx)
     .await?

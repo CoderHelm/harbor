@@ -42,6 +42,14 @@ pub fn app(pool: PgPool) -> App {
     }
 }
 
+/// The files of a folder, by name. A file that is still being written has a name with a point before it, as in `files.rs`.
+pub fn whole(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(all) = std::fs::read_dir(folder) else { return vec![] };
+    let mut all: Vec<_> = all.map(|f| f.unwrap()).filter(|f| !f.file_name().to_string_lossy().starts_with('.')).map(|f| f.path()).collect();
+    all.sort();
+    all
+}
+
 /// Five minutes go by for every question that may still be on its way to a provider.
 pub fn marks_are_old(files: &Files) {
     marks_are(files, 301);
@@ -50,8 +58,8 @@ pub fn marks_are_old(files: &Files) {
 pub fn marks_are(files: &Files, seconds: u64) {
     let Files::Folder(root) = files else { return };
     let Ok(all) = std::fs::read_dir(root.join("payments/asking")) else { return };
-    for mark in all.flat_map(|of| std::fs::read_dir(of.unwrap().path()).unwrap()) {
-        let file = std::fs::File::options().write(true).open(mark.unwrap().path()).unwrap();
+    for mark in all.flat_map(|of| whole(&of.unwrap().path())) {
+        let file = std::fs::File::options().write(true).open(mark).unwrap();
         file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
     }
 }
@@ -127,6 +135,44 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
         f.insert(format!("{name}.csv"), text.as_bytes().to_vec());
     }
     f
+}
+
+/// An id that nothing has.
+pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// A route from the description.
+pub struct Described {
+    pub method: String,
+    /// With a value of its own kind in the place of each part, so that the route can be asked.
+    pub path: String,
+    pub name: String,
+    /// The description says that it needs nobody signed in.
+    pub open: bool,
+}
+
+/// Every route there is.
+pub fn described() -> Vec<Described> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            let mut filled = path.clone();
+            for part in about["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "path") {
+                let value = match (part["schema"]["type"].as_str(), part["schema"]["format"].as_str()) {
+                    (Some("string"), None | Some("uuid")) => NOBODY,
+                    (Some("string"), Some("date")) if part["name"] == "month" => "2030-01-01",
+                    (Some("string"), Some("date")) => "2030-01-07",
+                    (Some("integer"), _) => "320",
+                    _ => panic!("say here what stands for {part} in {path}"),
+                };
+                filled = filled.replace(&format!("{{{}}}", part["name"].as_str().unwrap()), value);
+            }
+            assert!(!filled.contains('{'), "{method} {path} does not describe every part of its path");
+            let (name, open) = (about["operationId"].as_str().unwrap().to_string(), about["security"] == json!([]));
+            all.push(Described { method: method.to_uppercase(), path: filled, name, open });
+        }
+    }
+    all
 }
 
 /// Every address of members and of other websites, with every method and the question a browser asks first.

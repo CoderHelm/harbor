@@ -30,9 +30,9 @@ export const lately = (at?: string | null) => Boolean(at) && Date.now() - Date.p
 /** Accounts are read again while a payment that was just asked for has no answer. */
 export const followed = (all: (Schemas["BillingAccount"] | undefined)[]) => (all.some((a) => a?.debt?.in_flight && lately(a.debt.last_at)) ? 3000 : false);
 
-/** What one person has to pay, at each club. */
-export const useAccounts = (person: string) => useQuery({
-  queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })),
+/** What one person or one company has to pay, at each club. */
+export const useAccounts = (id: string, company = false) => useQuery({
+  queryKey: ["billing", "accounts", company ? { company: id } : { person: id }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: company ? { company_id: id } : { person_id: id } } })),
   refetchInterval: (it) => followed(it.state.data ?? []),
 });
 
@@ -115,7 +115,11 @@ export function Beside({ error, button, busy, onGo, onClose }: { error: unknown;
 /** A change with its sign, so that a list of them reads as a sum. */
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
 
-export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
+export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay", credit: "Account credit" };
+/** Whom a run leaves out, and what they would have been billed. */
+export const leftOut = (r: { not_billed_minor: number; not_billed_payers: number; currency: string }) => `${many(r.not_billed_payers, "payer")}, ${money(r.not_billed_minor, r.currency)}`;
+/** Whether cards and bank accounts are charged something else than what is billed. */
+export const less = (x: { charged_minor?: number | null; total_minor: number }) => x.charged_minor !== null && x.charged_minor !== undefined && x.charged_minor !== x.total_minor;
 export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Declined", missed: "Never charged", refunded: "Refunded", partly_refunded: "Partly refunded", disputed: "Disputed", taken_back: "Taken back", not_collected: "Not collected yet" };
 /** When a provider last sent word, and what is wrong when it did not. */
 export function lastNotice(p: Schemas["ProviderAccount"]) {
