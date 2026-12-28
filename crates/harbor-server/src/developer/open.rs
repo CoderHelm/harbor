@@ -1,9 +1,12 @@
 //! What members and other websites come to. No server of Harbor answers there: each says that it has no such address.
 
+use std::collections::BTreeSet;
+
 use axum::extract::Request;
 use axum::http::Uri;
 use axum::middleware::Next;
 use axum::response::Response;
+use serde_json::Value;
 use utoipa::openapi::OpenApi;
 
 const CLOSED: &[&str] = &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/elements", "/.well-known/oauth-authorization-server"];
@@ -21,10 +24,34 @@ pub async fn stand(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-/// The description a server gives out names only what it answers.
-pub fn shown(mut spec: OpenApi) -> OpenApi {
+/// The description a server gives out names only what it answers: no heading, no way to sign in and no kind of record that
+/// only the closed routes have.
+pub fn shown(mut spec: OpenApi) -> serde_json::Result<OpenApi> {
     spec.paths.paths.retain(|path, _| !is_closed(path));
     // Only what is closed has words of its own there.
     spec.tags = None;
-    spec
+    let Some(all) = spec.components.as_mut() else { return Ok(spec) };
+    let (routes, schemas) = (serde_json::to_value(&spec.paths)?, serde_json::to_value(&all.schemas)?);
+    let (mut used, mut look) = (BTreeSet::new(), vec![&routes]);
+    let mut ways = BTreeSet::new();
+    while let Some(value) = look.pop() {
+        match value {
+            Value::Object(fields) => {
+                look.extend(fields.values());
+                if let Some(name) = fields.get("$ref").and_then(Value::as_str).and_then(|r| r.strip_prefix("#/components/schemas/"))
+                    && used.insert(name.to_string())
+                {
+                    look.extend(schemas.get(name));
+                }
+                for way in fields.get("security").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object) {
+                    ways.extend(way.keys().cloned());
+                }
+            }
+            Value::Array(values) => look.extend(values),
+            _ => {}
+        }
+    }
+    all.schemas.retain(|name, _| used.contains(name));
+    all.security_schemes.retain(|name, _| ways.contains(name));
+    Ok(spec)
 }
