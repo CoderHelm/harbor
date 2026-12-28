@@ -547,7 +547,14 @@ async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
         .ok_or_else(|| Error::not_found("tie"))
 }
 
-/// Either of the two is enough: the tie is on both of their pages.
+/// Whether a change adds a right or makes them last longer. That takes knowing both people, as giving them for the first
+/// time does.
+fn gives_more(before: &TieMade, rights: &[String], ends_on: Option<NaiveDate>) -> bool {
+    let later = before.ends_on.is_some_and(|was| ends_on.is_none_or(|now| now > was));
+    later || rights.iter().any(|r| !before.rights.contains(r))
+}
+
+/// Either of the two is enough to see the tie, to take rights away and to end it: it is on both of their pages.
 async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
     let (is,): (bool,) = sqlx::query_as("SELECT people.at_clubs($1, $3) OR people.at_clubs($2, $3)")
         .bind(t.from_person_id)
@@ -667,6 +674,16 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     our_tie(tx, &before, &clubs).await?;
     if before.version != expected {
         return Err(Error::stale());
+    }
+    if gives_more(&before, &given, body.ends_on) {
+        for person in [before.from_person_id, before.to_person_id] {
+            people::known_at(tx, person, &clubs).await.map_err(|e| match e {
+                Error::Told(_) => Error::forbidden(
+                    "One of the two belongs to another club, so somebody who works there too has to give more rights or a later day. You can take rights away, or end them.",
+                ),
+                broken => broken,
+            })?;
+        }
     }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
