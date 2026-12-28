@@ -26,7 +26,7 @@ const known: Record<string, { name: string; to?: Go; parts?: Record<string, Go>;
   data: { name: "Your data", to: ["/move", "Bring your data"] },
   payments: { name: "Payment provider", to: ["/billing-setup/provider", "Open payment provider"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   test_payment: { name: "A test payment", to: ["/members/join", "Sell a membership"], parts: { payments: ["/payments", "Open Payments"] } },
-  billing: { name: "Monthly billing", to: ["/billing-setup", "Choose the billing day"], parts: { club: ["/settings/clubs/new", "Add a club"], runs: ["/billing", "Open Billing runs"] } },
+  billing: { name: "Monthly billing", to: ["/billing-setup", "Choose the billing day"], parts: { club: ["/settings/clubs/new", "Add a club"], runs: ["/billing", "Open Billing runs"], clubs: ["/billing-setup/days", "Choose the billing day"] } },
   doors: { name: "Desks and doors", to: ["/access/doors", "Add a desk or a door"], parts: { club: ["/settings/clubs/new", "Add a club"], machines: ["/access/machines", "Open Machines"] } },
   pay_ways: { name: "Ways to pay", to: ["/sales?show=ways", "Choose ways to pay"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   papers: { name: "Waivers and contracts", to: ["/documents/texts", "Write a text"], parts: { texts: ["/documents/texts", "Open Texts"], rules: ["/documents/rules", "Choose who signs"] } },

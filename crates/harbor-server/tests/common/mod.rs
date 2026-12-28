@@ -56,6 +56,18 @@ pub fn whole(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
     all
 }
 
+/// Writes a list to a file as this person, and reads it.
+pub async fn list_file(app: &App, who: &Browser, ask: serde_json::Value) -> Vec<Vec<String>> {
+    let started = who.post("/v1/list-exports", ask).await;
+    assert_eq!(started.status, 202, "{}", started.body);
+    let id: uuid::Uuid = started.body["job_id"].as_str().unwrap().parse().unwrap();
+    program(app).await.run(harbor::app::Job::Long(id), None).await.unwrap();
+    let r = who.get(&format!("/v1/jobs/{id}/file")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mut file = csv::ReaderBuilder::new().has_headers(false).from_reader(&r.bytes[3..]);
+    file.records().map(|r| r.unwrap().iter().map(String::from).collect()).collect()
+}
+
 /// Five minutes go by for every question that may still be on its way to a provider.
 pub fn marks_are_old(files: &Files) {
     marks_are(files, 301);

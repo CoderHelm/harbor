@@ -105,6 +105,8 @@ pub fn routes() -> Vec<Route> {
         ("removeView", person(AnyRole), none()),
         ("listBulkActions", AnyRole, none()),
         ("exportList", person(May("export.read", Its)), json!({ "list": "people", "dry_run": true })),
+        ("doToMany", person(AnyRole), json!({ "select": { "ids": [] } })),
+        ("listJobProblems", person(AnyRole), none()),
         ("listJobs", person(AnyRole), none()),
         ("readJob", person(AnyRole), none()),
         ("readJobFile", person(AnyRole), none()),
