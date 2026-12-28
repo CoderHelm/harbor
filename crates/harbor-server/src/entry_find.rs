@@ -19,6 +19,7 @@ use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
 const ANSWERS: &[&str] = &["in", "anyway", "refused", "not_read", "undone"];
 const REASONS: &[&str] = &[
     "ok",
+    "booked",
     "owes",
     "unsigned",
     "frozen",
