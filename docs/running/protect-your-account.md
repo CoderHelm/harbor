@@ -18,7 +18,7 @@ You do not have to switch any of this on.
 | Database | Encrypted, with no public address. [Backed up all the time](../backups.md), for 35 days. AWS refuses to delete it by itself |
 | Files | Private and encrypted, over HTTPS only. Signed papers cannot be changed or deleted before their day |
 | Functions | Each has its own role for its own job, and one limit holds for all of them |
-| Firewall, in `us-east-1` | A limit for each address, addresses AWS knows as bad, and known attacks |
+| Firewall | A limit for each address, addresses AWS knows as bad, and known attacks |
 | Logs | Kept for 90 days, without names, emails or phone numbers |
 | Alarms | An email when [something needs a person](../alarms.md) |
 | Updates | Only a release that Harbor's own workflow signed, and never one that would replace your data |

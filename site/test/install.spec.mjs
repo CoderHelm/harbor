@@ -45,7 +45,7 @@ test("a wrong answer says what to do, and pressing the button leads to it", asyn
   await page.getByLabel("AWS region").selectOption("eu-west-1");
   await page.getByText("A domain in Route 53").click();
   await expect(page.getByText("Harbor can make the certificate only in us-east-1.")).toBeVisible();
-  await expect(page.getByText("installed without the firewall")).toBeVisible();
+  await expect(page.getByText("cannot make a certificate for your domain by itself")).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 });
 

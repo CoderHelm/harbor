@@ -24,7 +24,7 @@ export function install({ asset, code }) {
 <div class="setup">
 <form id="questions" data-releases="${ADDRESS}" novalidate>
 ${question("Region", "Where the database and the files are. Choose one near your clubs. It cannot be changed later.", `<div class="field"><label for="region">AWS region</label><select id="region" name="region">${REGIONS.map(([id, name]) => option(id, `${name} (${id})`, id === "us-east-1")).join("")}</select></div>
-<p class="note" id="firewall" hidden>Outside us-east-1, Harbor is installed without the firewall, and it cannot make a certificate for your domain by itself.</p>`)}
+<p class="note" id="elsewhere" hidden>Outside us-east-1, Harbor cannot make a certificate for your domain by itself.</p>`)}
 ${question("Address", "What your staff type to open Harbor. You can change it later.", `<div class="answers">
 ${answer("address", "aws", "An address from AWS", "Free and ready at once. It looks like d1234abcd.cloudfront.net.", true)}
 ${answer("address", "zone", "A domain in Route 53", "Its zone is in the same AWS account. Harbor makes the certificate and the records.")}
@@ -55,7 +55,7 @@ ${question("Name", "", field("stage", "Install name", "Everything Harbor makes i
 <h2>Cost per month</h2>
 <dl id="parts"><div><dt>Database</dt><dd>$43.80</dd></div><div><dt>Firewall</dt><dd>$11.00</dd></div><div><dt>Secrets</dt><dd>$0.80</dd></div><div><dt>Alarms</dt><dd>$4.10</dd></div></dl>
 <p class="total"><span>Fixed parts</span><span id="total">$59.70</span></p>
-<p class="small">You pay AWS. Storage and use come on top. These are the prices of us-east-1, read in December 2026, before tax. <a href="/docs/costs/">How this is worked out</a></p>
+<p class="small">You pay AWS. Storage and use come on top. These are the prices of the region you chose, read in December 2026, before tax. <a href="/docs/costs/">How this is worked out</a></p>
 <div class="launch"><a class="button main" id="launch" target="_blank" rel="noopener noreferrer" hidden>Launch stack</a><button class="button main" id="launch-off" type="button">Launch stack</button>
 <p class="small" id="state" role="status">This button needs JavaScript. You can install from a terminal instead.</p></div>
 </aside></div>

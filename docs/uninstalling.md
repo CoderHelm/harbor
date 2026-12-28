@@ -23,6 +23,7 @@ The database is protected: nobody can delete it by itself in the RDS console. De
 - **The files are kept too**, unless `KeepFilesOnDelete` is `false`.
 - **Signed papers are always kept**, in a bucket of their own. AWS refuses to empty it before the time each paper has to be kept is over, unless an administrator lifts the lock on purpose.
 - Deleting in the console also leaves the update role and its limit, in IAM under the path `/harbor-update/`: a role cannot delete itself. They cost nothing, and `uninstall` removes them.
+- Outside `us-east-1`, the firewall can be left when AWS does not let go of it in time. It is named `harbor-<name>` in the [AWS WAF console](https://us-east-1.console.aws.amazon.com/wafv2/homev2/web-acls?region=global), under **Global (CloudFront)**, and AWS charges for it until you delete it. `uninstall` says so when it finds it.
 
 AWS charges a little for keeping the snapshot and the files, so delete both by hand when you are sure.
 

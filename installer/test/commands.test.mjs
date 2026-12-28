@@ -155,6 +155,19 @@ test("deleting is typed out, also with --yes", async () => {
   assert.deepEqual(sure.did("delete-policy")[0].slice(2), ["--policy-arn", "arn:the-limit"]);
 });
 
+test("a firewall that AWS did not let go of is named after an uninstall in another region", async () => {
+  const uninstalled = async (region, walls) => {
+    const it = account({ stack: running(), answers: ["harbor-prod"], statuses: ["CREATE_COMPLETE", "DELETE_COMPLETE"] }), real = it.io.aws, said = [], asked = [];
+    it.io.say = (line) => said.push(line);
+    it.io.aws = async (args, o) => (args[0] === "wafv2" ? (asked.push(o.region), { WebACLs: walls.map((Name) => ({ Name })) }) : real(args, o));
+    assert.equal(await main(["uninstall", "--yes", "--region", region], it.io), 0);
+    return [asked, said.some((line) => line.includes("The firewall harbor-prod is left over"))];
+  };
+  assert.deepEqual(await uninstalled("eu-west-1", ["harbor-other", "harbor-prod"]), [["us-east-1"], true]);
+  assert.deepEqual(await uninstalled("eu-west-1", ["harbor-prod2"]), [["us-east-1"], false]);
+  assert.deepEqual(await uninstalled("us-east-1", ["harbor-prod"]), [[], false]);
+});
+
 test("options that make no sense are refused", () => {
   for (const args of [["--name", "Bad-Name"], ["--region", "moon"], ["--nmae", "x"], ["--name"], ["status", "extra"]]) assert.throws(() => options(args));
   assert.equal(options(["update", "--name=blue"]).name, "blue");

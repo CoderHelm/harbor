@@ -30,19 +30,19 @@ export const makesPools = () => [
 ];
 
 const own = (service, kind) => arn(service, `${kind}${NAME}*`);
+const WALL = [atEdge("wafv2", `global/webacl/${NAME}/*`), atEdge("wafv2", "global/managedruleset/*/*")];
 const ZONE = "arn:${AWS::Partition}:route53:::hostedzone/${HostedZone}";
+
+/** For the helper, which makes the firewall where CloudFormation cannot. AWS lets nobody narrow the list. */
+export const awayWall = () => [
+  allow(["wafv2:CreateWebACL", "wafv2:UpdateWebACL", "wafv2:DeleteWebACL", "wafv2:TagResource"], WALL),
+  allow("wafv2:ListWebACLs", "*"),
+];
 
 export function access() {
   const boundaryArn = ref("Boundary");
   const deployRole = iam("role/harbor-update/${Stage}/*");
-  const wall = [atEdge("wafv2", `global/webacl/${NAME}/*`), atEdge("wafv2", "global/managedruleset/*/*")], wallLog = atEdge("logs", `log-group:aws-waf-logs-${NAME}*`);
-  const firewall = [
-    allow(["wafv2:*WebACL", "wafv2:TagResource", "wafv2:*LoggingConfiguration"], wall),
-    allow("wafv2:ListWebACLs", "*"),
-    // For the firewall, which sets up its log in the name of whoever asked. AWS lets nobody narrow these to one log. The condition
-    // refuses a direct call. It does not say which service calls, so one that acts for a function, such as CloudFormation, passes too.
-    allow(["logs:*LogDelivery", "logs:PutResourcePolicy", "logs:Describe*"], "*", { Condition: { Bool: { "aws:ViaAWSService": "true" } } }),
-  ];
+  const wallLog = atEdge("logs", `log-group:aws-waf-logs-${NAME}*`);
   const boundary = policy(
     allow(["logs:CreateLogStream", "logs:PutLogEvents"], arn("logs", `log-group:/aws/lambda/${NAME}-*:*`)),
     allow(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], "*"),
@@ -60,7 +60,7 @@ export function access() {
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
     allow("lambda:GetAccountSettings", "*"),
-    allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], [arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`), when("AwayFromEdge", sub(wallLog))]),
+    allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
     allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], ["directory", "directory/*", "connections", "connections/*"].map((p) => arn("ssm", `parameter/${NAME}/${p}`))),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
@@ -74,8 +74,7 @@ export function access() {
     ifMany(allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))),
     ifMany(allow("s3:BypassGovernanceRetention", s3("kept", "/kept/*"), isKeeper)),
     ...makesPools().map(ifMany),
-    // In another region CloudFormation cannot make the firewall, so a function has to. Until one is given this too, none can.
-    ...firewall.map((s) => when("AwayFromEdge", s)),
+    ...awayWall().map((s) => when("AwayFromEdge", s)),
   );
 
   const deploy = policy(
@@ -115,7 +114,7 @@ export function access() {
     allow(["ec2:CreateVpc", "ec2:CreateSubnet", "ec2:CreateRouteTable", "ec2:CreateInternetGateway", "ec2:CreateSecurityGroup", "ec2:CreateNatGateway", "ec2:CreateVpcEndpoint", "ec2:AllocateAddress"], "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) } } }),
     allow("ec2:CreateTags", "*", { Condition: { StringEquals: { "aws:RequestTag/harbor:install": sub(NAME) }, Null: { "ec2:CreateAction": "false" } } }),
     allow(["ec2:Describe*"], "*"),
-    allow(["wafv2:*"], wall),
+    allow(["wafv2:*"], WALL),
     allow(["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:DeleteRole", "iam:DeleteRolePolicy"], iam(`role/${NAME}-*`)),
     // A role can be made or changed only while it carries the boundary.
     allow(["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"], iam(`role/${NAME}-*`), { Condition: { StringEquals: { "iam:PermissionsBoundary": boundaryArn } } }),

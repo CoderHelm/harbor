@@ -282,6 +282,11 @@ async function uninstall(io, o) {
   } catch (error) {
     io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
   }
+  // The firewall of an install in another region is made by a function, and AWS may not let go of it in time.
+  if (at.region !== "us-east-1") {
+    const walls = await io.aws(["wafv2", "list-web-acls", "--scope", "CLOUDFRONT"], { region: "us-east-1" }).catch(() => ({}));
+    if (walls.WebACLs?.some((w) => w.Name === at.name)) io.say(`  The firewall ${at.name} is left over, and AWS charges for it. Delete it in the AWS WAF console, under Global (CloudFront).`);
+  }
   const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", database ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
   const last = (kept.DBClusterSnapshots ?? []).toSorted((a, b) => String(a.SnapshotCreateTime).localeCompare(String(b.SnapshotCreateTime))).at(-1)?.DBClusterSnapshotIdentifier;
   io.say(last ? `Deleted. Your database is kept as ${last}.\nTo start again from it: npx -y github:CoderHelm/harbor install --name ${at.stage} --region ${at.region} --restore ${last}`
