@@ -10507,7 +10507,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "The payers of a club with the reference each will have at the new provider, for whoever sends the cards.",
+        "summary": "The payers of a club with the reference each will have at the new provider, for whoever sends the cards.\nOnly for a person who signed in within the last ten minutes.",
         "operationId": "downloadCardsToMove",
         "parameters": [
           {
@@ -10893,7 +10893,7 @@
         "tags": [
           "Moving payments"
         ],
-        "summary": "The same list as a file, to work through in the old system or at the provider.",
+        "summary": "The same list as a file, to work through in the old system or at the provider.\nOnly for a person who signed in within the last ten minutes.",
         "operationId": "downloadProvedMethods",
         "parameters": [
           {
@@ -38164,7 +38164,7 @@
         "tags": [
           "Instructors"
         ],
-        "summary": "The same as a file for payroll, one line for each session taught.",
+        "summary": "The same as a file for payroll, one line for each session taught.\nOnly for a person who signed in within the last ten minutes.",
         "operationId": "readPayrollFile",
         "parameters": [
           {
