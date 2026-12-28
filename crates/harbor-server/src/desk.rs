@@ -311,7 +311,7 @@ pub struct ScanAnswer {
     pub just_in: Option<JustIn>,
 }
 
-#[derive(Serialize, FromRow, ToSchema)]
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
 pub struct JustIn {
     /// The desk or the door. Empty when the entry names none.
     pub point: Option<String>,
