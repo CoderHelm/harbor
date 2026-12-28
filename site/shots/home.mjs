@@ -76,11 +76,11 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
-/** Somebody who owes money and is not let in for it stands at the desk, in the club that asks about it from the first day. Whoever has a photo is taken first. */
+/** Somebody who owes money and is not let in for it stands at the desk, in the club that asks about it from the first day. Whoever has a photo is taken first, then whoever has the least to say, so that all of it fits. */
 const turnedAway = async (p) => {
   const owe = (await get(`/v1/people?standing=owes&club_id=${foundry}&limit=100`)).people;
   const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${foundry}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
-  const who = cards.find((c) => c.photo) ?? cards[0];
+  const who = cards.find((c) => c.photo) ?? cards.toSorted((a, b) => a.household.length + a.classes.length - b.household.length - b.classes.length)[0];
   await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
   await p.locator(".desk [role=option]").first().waitFor();
   await p.keyboard.press("Enter");
