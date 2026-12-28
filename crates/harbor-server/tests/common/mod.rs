@@ -42,6 +42,14 @@ pub fn app(pool: PgPool) -> App {
     }
 }
 
+/// The files of a folder, by name. A file that is still being written has a name with a point before it, as in `files.rs`.
+pub fn whole(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(all) = std::fs::read_dir(folder) else { return vec![] };
+    let mut all: Vec<_> = all.map(|f| f.unwrap()).filter(|f| !f.file_name().to_string_lossy().starts_with('.')).map(|f| f.path()).collect();
+    all.sort();
+    all
+}
+
 /// Five minutes go by for every question that may still be on its way to a provider.
 pub fn marks_are_old(files: &Files) {
     marks_are(files, 301);
@@ -50,8 +58,8 @@ pub fn marks_are_old(files: &Files) {
 pub fn marks_are(files: &Files, seconds: u64) {
     let Files::Folder(root) = files else { return };
     let Ok(all) = std::fs::read_dir(root.join("payments/asking")) else { return };
-    for mark in all.flat_map(|of| std::fs::read_dir(of.unwrap().path()).unwrap()) {
-        let file = std::fs::File::options().write(true).open(mark.unwrap().path()).unwrap();
+    for mark in all.flat_map(|of| whole(&of.unwrap().path())) {
+        let file = std::fs::File::options().write(true).open(mark).unwrap();
         file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
     }
 }
