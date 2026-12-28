@@ -247,11 +247,16 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
     let app = app(pool.clone());
     let done = run_folder(&app, &folder(&[]), "one", false, &actor()).await.unwrap();
     let key = format!("imports/{}/0", done.id);
+    // A program died here while it stored a file.
+    let harbor::files::Files::Folder(root) = &app.files else { unreachable!() };
+    let half = root.join(format!("imports/{}/.{}", done.id, uuid::Uuid::now_v7()));
+    std::fs::write(&half, b"half").unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_some());
+    assert!(app.files.get(&key).await.unwrap().is_some() && half.exists());
+    std::fs::File::options().write(true).open(&half).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(90_000)).unwrap();
     sqlx::query("UPDATE platform.import_batch SET updated_at = now() - interval '8 days'").execute(&pool).await.unwrap();
     crate::common::program(&app).await.run(Job::Tidy, None).await.unwrap();
-    assert!(app.files.get(&key).await.unwrap().is_none());
+    assert!(app.files.get(&key).await.unwrap().is_none() && !half.exists());
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
