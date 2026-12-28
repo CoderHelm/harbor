@@ -178,7 +178,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
     caller.need("export.read")?;
     let r = sqlx::query(
-        "SELECT e.*, p.person_id, t.reason FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id
+        "SELECT e.state, e.rows_total, e.size_bytes, e.file_removed_at, e.created_at, coalesce(p.asked_at, e.created_at) AS asked_at, p.person_id, t.reason FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id
            LEFT JOIN platform.job_try t ON t.kind = 'export' AND t.job_id = e.id WHERE e.id = $1",
     )
     .bind(id)
@@ -197,7 +197,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         url: ready.then(|| format!("/v1/exports/{id}/file")),
         reason: r.get("reason"),
         created_at: r.get("created_at"),
-        asked_at: r.get::<Option<_>, _>("asked_at").unwrap_or_else(|| r.get("created_at")),
+        asked_at: r.get("asked_at"),
     }))
 }
 
