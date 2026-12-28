@@ -2623,6 +2623,8 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             }
             return Ok(());
         }
+        // The same news again, after it has been counted.
+        Some(d) if d.state == "won" && said == "ended" && known.is_some() => return Ok(()),
         Some(d) if d.state == "won" && said == "ended" => {
             let ran_out = "The time to answer the dispute ran out after the money had come back. Nothing was changed. See at the provider how it ended.";
             return note(tx, pay.id, Some(ran_out)).await;
