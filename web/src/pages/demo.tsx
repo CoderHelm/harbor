@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
 import { fetch } from "../release";
@@ -39,6 +39,17 @@ const call = async (path: string, body?: object) => {
 };
 const read = async (path: string, body?: object) => ask(call(path, body).then(({ response, data }) => ({ response, data, error: data })));
 
+/** A change of role ends with the page loaded again, and what is pressed before that would be lost. So no page stands there meanwhile. */
+let turning = false;
+const told = new Set<() => void>();
+const turn = (to: boolean) => { turning = to; for (const tell of told) tell(); };
+const hear = (tell: () => void) => { told.add(tell); return () => { told.delete(tell); }; };
+/** Whether somebody else is about to be signed in than `name`, by the menu of roles or by the address. */
+export function useTurning(name: string) {
+  const { pathname, search } = useLocation(), now = useSyncExternalStore(hear, () => turning), asked = roleOf(pathname + search);
+  return DEMO && (now || (asked !== undefined && asked.who !== name));
+}
+
 /** Where somebody goes on in another role: the same page when they may see it, or the first of the role. */
 async function landing(address: string, role: Role, was?: Role) {
   const url = new URL(address, location.origin);
@@ -68,13 +79,21 @@ export function DemoBar({ name }: { name: string }) {
   }, [ends, client, go]);
   const become = useCallback(async (next: Role) => {
     setProblem(undefined);
+    turn(true);
     try {
       await read("/v1/demo/staff", { as: next.as });
       keepSession();
       // Loaded again, so that nothing the last role saw stays.
       window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {
-      if (!(e instanceof Failure && e.kind === "signed_out")) return setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      turn(false);
+      if (!(e instanceof Failure && e.kind === "signed_out")) {
+        // Whoever is signed in goes on, at an address that asks for nobody else.
+        const stays = new URL(location.href);
+        stays.searchParams.delete("as");
+        go(stays.pathname + stays.search, { replace: true });
+        return setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      }
       // The copy is gone. The first page says so, and offers whom they wanted to be.
       const wanted = new URL(location.href);
       wanted.searchParams.set("as", next.as);

@@ -258,12 +258,16 @@ test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {
     const { attention } = await get<{ attention: { code: string; count: number }[] }>(page, "/v1/overview");
-    const people = attention.find((a) => a.code === "owes")!.count;
-    const owed = await get<{ people: number }>(page, "/v1/billing/debts");
+    const payers = attention.find((a) => a.code === "owes")!.count;
+    const owed = await get<{ people: number; companies: number }>(page, "/v1/billing/debts");
     const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
-    expect([owed.people, members.count]).toEqual([people, people]);
+    const clubs = await get<{ debts: number }[]>(page, "/v1/billing/clubs");
+    expect(owed.companies).toBeGreaterThan(0);
+    expect([owed.people + owed.companies, members.count + owed.companies]).toEqual([payers, payers]);
+    // Somebody who owes two clubs counts at both.
+    expect(clubs.reduce((n, c) => n + c.debts, 0)).toBeGreaterThanOrEqual(payers);
     await page.goto("/owed");
-    await expect(page.getByRole("main").getByText(`${people} people`, { exact: true })).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("main").getByText(`${payers} payers`, { exact: true })).toBeVisible({ timeout: 3000 });
   }).toPass();
 });
 
@@ -303,6 +307,46 @@ test("with all clubs chosen the pages of one club open with a line about each", 
     await expect(clubs).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(`Shown: ${club}. Change`);
   }
+});
+
+test("a gift card pays what is owed, and the rest stays on it unless the whole card is chosen", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  const { owes_minor: owes } = await get<{ owes_minor: number }>(page, `/v1/billing/accounts/${debt.account_id}`);
+  const sold = await page.request.post("/v1/billing/gift-cards", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { account_id: debt.account_id, amount_minor: owes + 2000, how: "cash" } });
+  expect(sold.status()).toBe(201);
+  const { code } = (await sold.json()) as { code: string };
+  const use = async () => {
+    await page.goto(`/members/${debt.person_id}/payments`);
+    await page.getByRole("button", { name: "More about this balance" }).first().click();
+    await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+    await page.getByRole("dialog").getByLabel("Code on the card").fill(code);
+  };
+  await use();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio", { name: /^What is owed now/ })).toBeChecked();
+  await sound(page, "billing a gift card");
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/20\.00 is still on the card/)).toBeVisible();
+
+  // Nothing is owed any more, so only the whole card is offered, and somebody has to choose it.
+  await use();
+  await expect(dialog.getByRole("radio")).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Use it" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /^The whole card/ }).check();
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/Nothing is left on the card/)).toBeVisible();
+});
+
+test("a gift card is offered for all that is owed when the credit of a payer waits for a person", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  await page.route(/\/v1\/billing\/accounts\?/, async (route) => {
+    const accounts = (await (await route.fetch()).json()) as { id: string }[];
+    await route.fulfill({ json: accounts.map((a) => (a.id === debt.account_id ? { ...a, owes_minor: 5000, credit_minor: 12900, still_owed_minor: 5000 } : a)) });
+  });
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "More about this balance" }).first().click();
+  await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+  await expect(page.getByRole("dialog").getByRole("radio", { name: /^What is owed now, \$50\.00/ })).toBeChecked();
 });
 
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {

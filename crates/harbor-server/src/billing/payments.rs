@@ -406,6 +406,21 @@ pub(super) fn unless_asked(went: Result<()>) -> Result<()> {
 /// The kind of refusal that is over as soon as the provider has answered.
 pub(super) const BEING_ASKED: &str = "being_asked";
 
+const CHARGED_NOW: &str =
+    "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money.";
+
+/// Says it to somebody who takes no money.
+fn nothing_was_changed(no: Error) -> Error {
+    match no {
+        Error::Told(p) if p.detail == CHARGED_NOW => Error::because(
+            p.status,
+            &p.kind,
+            "The card or bank account is being charged for this bill right now, so nothing was changed. Try again in a minute.",
+        ),
+        no => no,
+    }
+}
+
 fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
     let why = if !asked.answers.is_empty() {
         "The provider has just answered about a payment for this, and Harbor is writing that down. Nothing was changed. Look again in a minute, and before you take other money. If it still says this in an hour, tell whoever looks after Harbor."
@@ -414,7 +429,7 @@ fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
     } else if at_reader {
         "The card reader is waiting for this payment. Cancel it there first. Nothing was written down."
     } else {
-        "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money."
+        CHARGED_NOW
     };
     Some(Error::because(409, BEING_ASKED, why))
 }
@@ -3427,14 +3442,29 @@ pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Pay
 }
 
 async fn owed_after_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, amount: i64, meant: bool, actor: &Value) -> Result<()> {
+    let now = owed_now(tx, club, payer, actor).await?;
+    if amount <= now.owed || meant { Ok(()) } else { Err(now.less(payer)) }
+}
+
+/// What a payer still owes once their credit is used up, and how much of it that took.
+pub(super) struct OwedNow {
+    pub owed: i64,
+    used: i64,
+}
+
+pub(super) async fn owed_now(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<OwedNow> {
     let used = invoices::use_credit(tx, club, payer, actor).await?;
-    let owed = ledger::owes(tx, payer.id).await?.max(0);
-    if amount <= owed || meant {
-        return Ok(());
+    Ok(OwedNow { owed: ledger::owes(tx, payer.id).await?.max(0), used })
+}
+
+impl OwedNow {
+    /// Says that this is the most to take.
+    pub fn less(&self, payer: &Payer) -> Error {
+        let Self { owed, used } = *self;
+        let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
+        let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
+        Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed)))
     }
-    let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
-    let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
-    Err(Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed))))
 }
 
 /// Two people who press at once are this far apart at most.
@@ -4098,9 +4128,8 @@ pub struct KeepCredit {
     pub reason: String,
 }
 
-/// Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
-/// bills from then on, and the payment is no longer
-/// among those to look at. Only a person who signed in can do this.
+/// Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe
+/// first, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.
 #[utoipa::path(post, path = "/v1/payments/{id}/keep-credit", operation_id = "keepPaymentAsCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = KeepCredit,
     responses((status = 200, body = Payment), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<KeepCredit>) -> Result<Json<Payment>> {
@@ -4125,9 +4154,30 @@ pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<
         .await?;
     let about = json!({ "reason": reason, "club_id": pay.club_id, "amount_minor": minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.kept_as_credit", ("payment", id), payer.person_id, None, Some(about)).await?;
+    let club = settings::club(&mut tx, pay.club_id).await?;
+    pay_with_kept(&mut tx, &club, &payer, id, &caller.actor()).await?;
+    debts::look(&mut tx, &club, payer.id).await?;
     let payment = one(&mut tx, id).await?;
+    stop_or_refuse(&app, &mut tx, Some(payer.id)).await.map_err(nothing_was_changed)?;
     tx.commit().await?;
+    app.publish().await;
     Ok(Json(payment))
+}
+
+/// Uses their credit for what they owe, now that the money of a payment is part of it, and says what each part of it paid.
+async fn pay_with_kept(tx: &mut PgConnection, club: &Club, payer: &Payer, payment: Uuid, actor: &Value) -> Result<()> {
+    let source = Uuid::now_v7();
+    let used = invoices::use_credit_as(tx, club, payer, source, actor).await?;
+    let bills: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT invoice_id, amount_minor FROM billing.settlement WHERE source_id = $1 ORDER BY id").bind(source).fetch_all(&mut *tx).await?;
+    // What came over from an old system has no bill.
+    let rest = used - bills.iter().map(|b| b.1).sum::<i64>();
+    let paid = bills.into_iter().map(|(bill, minor)| ("invoice", bill, minor)).chain((rest > 0).then_some(("account", payer.id, rest)));
+    for (what, id, minor) in paid {
+        let about = json!({ "club_id": club.id, "amount_minor": minor, "currency": payer.currency, "with_id": payment });
+        audit(tx, actor, "credit.used", (what, id), payer.person_id, None, Some(about)).await?;
+    }
+    Ok(())
 }
 
 /// Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:

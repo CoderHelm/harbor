@@ -12,7 +12,7 @@ use crate::auth::{Caller, overlap};
 use crate::error::{Error, Result};
 use crate::moves::again::{self, StandsStill};
 use crate::moving_payments::nobody::{self, NobodyCharges, billed_by, billed_monthly};
-use crate::people_find::{self, looked_after};
+use crate::people_find::{self, Attention, looked_after};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Totals {
@@ -41,16 +41,6 @@ pub struct Month {
     pub month: NaiveDate,
     pub started: i64,
     pub ended: i64,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct Attention {
-    /// The `standing` that finds these people.
-    pub code: String,
-    /// The `where` that finds them in `/v1/people/page`.
-    pub filter: String,
-    /// How many people it finds.
-    pub count: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -133,7 +123,7 @@ async fn months(pool: &PgPool, mine: &Clubs) -> Result<Vec<Month>> {
 pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<Stand>) -> Result<Json<Overview>> {
     let mine = caller.clubs("people.read")?;
     let bills = overlap(mine.clone(), caller.clubs_or_none("billing.read"));
-    let (totals, clubs, months, counts, nobody_charges, stands_still) = tokio::try_join!(
+    let (totals, clubs, months, attention, nobody_charges, stands_still) = tokio::try_join!(
         totals(&app.pool, &mine),
         standings(&app.pool, &mine, &bills),
         months(&app.pool, &mine),
@@ -141,7 +131,6 @@ pub async fn overview(State(app): State<App>, caller: Caller, Query(q): Query<St
         async { nobody::found(&mut *app.pool.acquire().await?, bills.as_deref()).await },
         async { again::standing(&mut *app.pool.acquire().await?, mine.as_deref()).await },
     )?;
-    let attention = counts.into_iter().filter(|c| c.2 > 0).map(|(code, filter, count)| Attention { code: code.into(), filter: filter.into(), count }).collect();
     Ok(Json(Overview { totals, clubs, months, attention, nobody_charges, stands_still }))
 }
 
