@@ -9,7 +9,7 @@ One press installs the newest release in your account. If requests start to fail
 
 Before you press it for the first time, [make a snapshot of the database](backups.md).
 
-Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
+Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update checks that Harbor's release workflow signed the release, prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
 Harbor keeps running while it updates. Now and then a release changes the settings of the database, which then restarts. The page says so above the button, and how many seconds nobody gets an answer.
 

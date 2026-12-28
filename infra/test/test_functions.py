@@ -4,6 +4,8 @@ import hashlib
 import importlib.util
 import io
 import json
+import tempfile
+import subprocess
 import os
 import pathlib
 import ssl
@@ -319,7 +321,9 @@ class Updater(unittest.TestCase):
         self.cfn.get_template_summary.return_value = {"Parameters": [{"ParameterKey": "AdminEmail"}, {"ParameterKey": "NewOne"}]}
         self.cfn.describe_change_set.return_value = {"Status": "CREATE_COMPLETE", "Changes": []}
         self.latest = {"version": "v1.1.0", "sha256": hashlib.sha256(self.template).hexdigest()}
-        fetch = mock.patch.object(self.it, "fetch", side_effect=lambda url, _: json.dumps(self.latest).encode() if url.endswith("latest.json") else self.template)
+        self.real = self.it.AUTHORITY
+        self.signed()
+        fetch = mock.patch.object(self.it, "fetch", side_effect=self.fetched)
         fetch.start()
         self.addCleanup(fetch.stop)
         self.line = mock.MagicMock()
@@ -334,6 +338,32 @@ class Updater(unittest.TestCase):
         moment = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
         rds.describe_db_clusters.return_value = {"DBClusters": [{"EarliestRestorableTime": moment, "LatestRestorableTime": moment, "BackupRetentionPeriod": 35}]}
         self.aws.update(sns=sns, rds=rds)
+
+    RELEASES, GITHUB = "https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/", "https://token.actions.githubusercontent.com"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.dir.cleanup)
+        cls.bundles = {}
+
+    def signed(self, by=RELEASES + "v1.1.0", told=GITHUB, sums=None):
+        """Has the list of files signed by this workflow, with an authority made for these tests."""
+        self.sums = sums or f"{hashlib.sha256(self.template).hexdigest()}  harbor.json\n{'0' * 64}  harbor.zip\n".encode()
+        dir, key = pathlib.Path(self.dir.name), (by, told, self.sums)
+        if key not in self.bundles:
+            (dir / "sums").write_bytes(self.sums)
+            subprocess.run([pathlib.Path(__file__).parent / "sign.sh", dir, "sums", by, told], check=True, capture_output=True)
+            self.bundles[key] = (dir / "sums.sigstore.json").read_bytes()
+        self.bundle = self.bundles[key]
+        public = subprocess.run(["openssl", "pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der"], check=True, capture_output=True).stdout
+        self.it.AUTHORITY = public[-97:]
+
+    def fetched(self, url, _limit):
+        name = url.rsplit("/", 1)[1]
+        if name == "SHA256SUMS.sigstore.json" and self.bundle is None:
+            raise self.it.urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        return {"latest.json": json.dumps(self.latest).encode(), "harbor.json": self.template, "SHA256SUMS": self.sums, "SHA256SUMS.sigstore.json": self.bundle}[name]
 
     def installed(self):
         return json.loads(self.aws["s3"].files[("files", "updates/install.json")])
@@ -452,6 +482,53 @@ class Updater(unittest.TestCase):
         self.assertEqual(status["state"], "problem")
         self.assertIn("not the one that was announced", status["detail"])
         self.cfn.create_change_set.assert_not_called()
+
+    def test_a_release_its_workflow_did_not_sign_is_refused(self):
+        def refused(why):
+            status = self.ask("v1.1.0")
+            self.assertEqual(status["state"], "problem")
+            self.assertIn(why, status["detail"])
+            self.cfn.create_change_set.assert_not_called()
+            self.assertNotIn(("release", "v1.1.0/harbor.json"), self.aws["s3"].files)
+        wrong = "The signature of v1.1.0 is not the one"
+        for by in (self.RELEASES + "v1.0.9", self.RELEASES.replace("release.yml", "ci.yml") + "v1.1.0", self.RELEASES.replace("tags", "heads") + "v1.1.0", self.RELEASES.replace("CoderHelm", "someone") + "v1.1.0"):
+            with self.subTest(by=by):
+                self.signed(by=by)
+                refused(wrong)
+        self.signed(told="https://example.com")
+        refused(wrong)
+        self.signed()
+        own, self.it.AUTHORITY = self.it.AUTHORITY, self.real
+        refused(wrong)
+        self.it.AUTHORITY = own
+        good, self.sums = self.sums, self.sums.replace(b"harbor.zip", b"another.zip")
+        refused(wrong)
+        self.sums = good
+        for bundle in (b"", b"{}", b"null", b'{"verificationMaterial":{"certificate":{"rawBytes":"MAA="}},"messageSignature":{"signature":""}}'):
+            self.bundle = bundle
+            refused(wrong)
+        self.bundle = None
+        refused("v1.1.0 is not signed")
+        # Signed, and another template than the one in the list.
+        self.signed(sums=b"0" * 64 + b"  harbor.json\n")
+        refused("not the one that was signed")
+        self.signed()
+        self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+
+    def test_a_signature_is_checked_as_openssl_makes_it(self):
+        dir = pathlib.Path(self.dir.name)
+        for name, curve, hashed in (("prime256v1", self.it.P256, "sha256"), ("secp384r1", self.it.P384, "sha384")):
+            run = lambda *args, **more: subprocess.run(["openssl", *args], check=True, capture_output=True, **more).stdout
+            run("ecparam", "-name", name, "-genkey", "-noout", "-out", dir / "a.key")
+            key = run("pkey", "-in", dir / "a.key", "-pubout", "-outform", "der")[-(1 + 2 * curve.size):]
+            for n in range(12):
+                said = b"word %d" % n
+                seal, digest = run("dgst", f"-{hashed}", "-sign", dir / "a.key", input=said), hashlib.new(hashed, said).digest()
+                self.assertTrue(curve.signed(key, digest, seal))
+                self.assertFalse(curve.signed(key, hashlib.new(hashed, said + b".").digest(), seal))
+            zero = bytes.fromhex("3006020100020100")
+            self.assertFalse(curve.signed(key, digest, zero))
+            self.assertFalse(curve.signed(key[:-1] + bytes([key[-1] ^ 1]), digest, seal))
 
     def test_an_update_that_would_replace_the_database_is_refused(self):
         self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Database", "ResourceType": "AWS::RDS::DBCluster", "Action": "Modify", "Replacement": "True"}}]

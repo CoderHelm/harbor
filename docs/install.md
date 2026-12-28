@@ -64,7 +64,7 @@ You need Node.js 20 or newer and the AWS CLI, version 2.
 npx -y github:CoderHelm/harbor
 ```
 
-It asks a few questions, shows what it is about to do and waits for a yes. To check the signature of the release first, use this instead. It needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) or the [GitHub CLI](https://cli.github.com/):
+It asks a few questions, shows what it is about to do and waits for a yes. It installs only a release that Harbor's own workflow signed. To have the installer itself checked too before it runs, use this instead. It needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) or the [GitHub CLI](https://cli.github.com/):
 
 ```sh
 curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.sh | sh
