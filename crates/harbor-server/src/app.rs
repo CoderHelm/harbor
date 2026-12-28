@@ -24,7 +24,8 @@ use crate::error::{Error, Result};
 use crate::files::Files;
 use crate::hosted::Place;
 use crate::hosted::teams::{Team, help};
-use crate::moves::{self, after, feeds, look, owner, proof, shares, sheet, steps, turn};
+use crate::moves::{self, after, again, balances, connections, feeds, look, owner, payers, proof, shares, sheet, steps, turn};
+use crate::reader::outside::{self, Outside};
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
@@ -46,6 +47,10 @@ pub struct App {
     pub sign_in: Arc<Install>,
     /// Speaks to the directories staff sign in with. None where a function outside the network does.
     pub directory: Option<Arc<Directory>>,
+    /// Reads the databases of other systems. None where a function outside the network does.
+    pub reader: Option<Arc<Outside>>,
+    /// The one address the reader calls from, while the install has one.
+    pub reads_from: Option<String>,
     /// Other addresses the back office may call: the upload bucket.
     pub may_call: Arc<Vec<String>>,
     /// Where people open this Harbor, when it was told. Links are built from it.
@@ -156,6 +161,24 @@ impl App {
         tokio::spawn(async move {
             if let Err(e) = directory.act(&files, id, question).await {
                 tracing::error!(error = %format!("{e:#}"), "the directory's answer was lost");
+            }
+        });
+        Ok(())
+    }
+
+    /// Asks the reader something. The answer is found under this id.
+    pub async fn read(&self, id: Uuid, question: outside::Question) -> Result<()> {
+        if self.place.is_some() {
+            return Err(Error::conflict("The demo reads no other system."));
+        }
+        let Some(reader) = self.reader.clone() else { return Ok(outside::send(&self.files, id, &question).await?) };
+        if self.work == Work::Caller {
+            return Ok(reader.act(&self.files, id, question, None).await?);
+        }
+        let files = self.files.clone();
+        tokio::spawn(async move {
+            if let Err(e) = reader.act(&files, id, question, None).await {
+                tracing::error!(error = %format!("{e:#}"), "the reader's answer was lost");
             }
         });
         Ok(())
@@ -317,7 +340,7 @@ impl App {
         done
     }
 
-    /// Billing runs nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
+    /// Billing runs and switches nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, and card readers.
     async fn follow(&self) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
@@ -327,6 +350,9 @@ impl App {
         }
         if let Err(e) = Box::pin(billing::pay_links::follow(self)).await {
             tracing::error!(error = %e, "could not follow the pages payers have open");
+        }
+        if let Err(e) = Box::pin(again::take_up(self, false)).await {
+            tracing::error!(error = %e, "switches that stood still could not be begun again");
         }
         if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
             tracing::error!(error = %e, "could not look again at who needs somebody");
@@ -543,9 +569,7 @@ fn membership_routes() -> OpenApiRouter<App> {
         .routes(routes!(memberships::reading::choices))
         .routes(routes!(memberships::reading::endless))
         .routes(routes!(memberships::reading::one))
-        .routes(routes!(memberships::freezing::ways))
-        .routes(routes!(memberships::exceptions::list))
-        .routes(routes!(memberships::exceptions::answer))
+        .routes(routes!(memberships::terms::for_sale))
         .routes(routes!(memberships::join::join))
         .routes(routes!(memberships::join::preview))
         .routes(routes!(memberships::changes::make))
@@ -565,6 +589,10 @@ fn import_routes() -> OpenApiRouter<App> {
         .routes(routes!(imports::read))
         .routes(routes!(imports::start_check))
         .routes(routes!(imports::start_load))
+        .routes(routes!(imports::nobody_shares))
+        .routes(routes!(imports::never_billed))
+        .routes(routes!(balances::list))
+        .routes(routes!(balances::decide))
         .routes(routes!(imports::twice::settle))
         .routes(routes!(mapping::read, mapping::save))
         .routes(routes!(mapping::attempt))
@@ -579,6 +607,11 @@ fn moving_routes() -> OpenApiRouter<App> {
         .routes(routes!(feeds::list))
         .routes(routes!(feeds::save))
         .routes(routes!(feeds::deliveries))
+        .routes(routes!(feeds::next))
+        .routes(routes!(feeds::new_key))
+        .routes(routes!(connections::list))
+        .routes(routes!(connections::save, connections::act, connections::remove))
+        .routes(routes!(connections::address, connections::fix_address))
         .routes(routes!(moves::list, moves::create))
         .routes(routes!(moves::read, moves::update))
         .routes(routes!(moves::drop_move))
@@ -606,11 +639,14 @@ fn turn_routes() -> OpenApiRouter<App> {
         .routes(routes!(turn::start))
         .routes(routes!(turn::stop))
         .routes(routes!(turn::back))
+        .routes(routes!(again::go_on))
         .routes(routes!(turn::payers))
         .routes(routes!(turn::payers_file))
+        .routes(routes!(turn::off))
         .routes(routes!(turn::confirm))
         .routes(routes!(turn::unbilled_now, turn::who_billed))
         .routes(routes!(shares::list))
+        .routes(routes!(payers::list, payers::harbor_is_right))
         .routes(routes!(shares::file))
         .routes(routes!(shares::parts))
         .routes(routes!(shares::bill))
@@ -651,8 +687,6 @@ fn content_routes() -> OpenApiRouter<App> {
         .routes(routes!(content::page_prices))
         .routes(routes!(content::mark_prices))
         .routes(routes!(content::product_prices))
-        .routes(routes!(content::page_rules))
-        .routes(routes!(content::mark_rules))
         .routes(routes!(content::page_hours))
         .routes(routes!(content::mark_hours))
         .routes(routes!(content::read_item))
@@ -666,12 +700,13 @@ fn content_routes() -> OpenApiRouter<App> {
         .routes(routes!(content::restore))
         .routes(routes!(content::history))
         .routes(routes!(content::reviews))
-        .routes(routes!(content::differences))
-        .routes(routes!(content::see_difference))
         .routes(routes!(content::calendar))
         .routes(routes!(content::releases, content::add_release))
         .routes(routes!(content::read_release, content::change_release))
         .routes(routes!(content::publish_release))
+        .routes(routes!(content::new_member_prices))
+        .routes(routes!(content::read_new_member_prices_step))
+        .routes(routes!(content::publish_new_member_prices))
         .routes(routes!(content::images, content::add_image))
         .routes(routes!(content::change_image))
         .routes(routes!(content::finish_image))
