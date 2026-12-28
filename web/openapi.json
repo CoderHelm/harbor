@@ -28,26 +28,6 @@
               }
             }
           },
-          "401": {
-            "description": "Nobody is signed in, or the key or token is not known",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Signed in, but not allowed to do this",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
           "404": {
             "description": "There is none, or none that you may see",
             "content": {
@@ -59,14 +39,7 @@
             }
           }
         },
-        "security": [
-          {
-            "staff": []
-          },
-          {
-            "secret_key": []
-          }
-        ]
+        "security": []
       }
     },
     "/v1/access/machines": {
@@ -17722,6 +17695,16 @@
             "name": "club_id",
             "in": "query",
             "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "description": "The desk that asks. Some systems say who may come in only for a desk or door they know.",
+            "required": false,
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -61516,6 +61499,7 @@
           "areas",
           "doors",
           "places",
+          "needs_ids",
           "unknown",
           "checking",
           "visits_not_sent",
@@ -61582,6 +61566,10 @@
             "type": "string",
             "format": "uuid",
             "description": "The move this belongs to. Its `turns` switch the club and go back."
+          },
+          "needs_ids": {
+            "type": "boolean",
+            "description": "The current system says who may come in only for a desk or door it knows. Without an id a desk lets nobody in by itself,\nso no club can send entry there while one of its desks has none."
           },
           "places": {
             "type": "array",
@@ -68964,12 +68952,12 @@
           },
           "gates_without_id": {
             "type": "boolean",
-            "description": "Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system."
+            "description": "Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system. It is chosen as\n`copy` is."
           },
           "without_answer": {
             "type": "string",
-            "description": "Who decides when the other system does not answer: `copy` or `desk`.",
-            "example": "copy"
+            "description": "Who decides when the other system does not answer: `desk`, where nobody is let in without somebody looking, or `copy`, the\ndata in Harbor. By that data somebody can come in whose membership was frozen or ended there since, so only an\nadministrator who signed in a moment ago can choose it. Each such entry is in the audit log as `entry.without_answer`.",
+            "example": "desk"
           }
         }
       },
@@ -84191,7 +84179,8 @@
         "type": "object",
         "required": [
           "point_id",
-          "name"
+          "name",
+          "kind"
         ],
         "properties": {
           "id_there": {
@@ -84200,6 +84189,10 @@
               "null"
             ],
             "description": "The id it has in the current system. Null when nobody has given it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`desk` or `door`."
           },
           "name": {
             "type": "string"
@@ -90498,7 +90491,8 @@
         "type": "object",
         "required": [
           "kind",
-          "again"
+          "again",
+          "may_give"
         ],
         "properties": {
           "again": {
@@ -90560,6 +90554,10 @@
           "kind": {
             "type": "string",
             "description": "`person`, `guest`, `item` or `unknown`."
+          },
+          "may_give": {
+            "type": "boolean",
+            "description": "For `unknown`: the code was read whole and is nobody's, here or in the current system, so it can be given to somebody."
           },
           "said": {
             "oneOf": [

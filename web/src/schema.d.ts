@@ -12074,8 +12074,12 @@ export interface components {
              * @description The move this belongs to. Its `turns` switch the club and go back.
              */
             move_id: string;
-            /** @description The desks and doors of the club, and which ones they are there. */
+            /**
+             * @description The current system says who may come in only for a desk or door it knows. Without an id a desk lets nobody in by itself,
+             *     so no club can send entry there while one of its desks has none.
+             */
             needs_ids: boolean;
+            /** @description The desks and doors of the club, and which ones they are there. */
             places: components["schemas"]["PlaceThere"][];
             /** Format: date-time */
             switched_at?: string | null;
@@ -14684,11 +14688,16 @@ export interface components {
              * @example 10
              */
             fresh_minutes: number;
-            /** @description Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system. */
+            /**
+             * @description Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system. It is chosen as
+             *     `copy` is.
+             */
             gates_without_id?: boolean;
             /**
-             * @description Who decides when the other system does not answer: `copy` or `desk`.
-             * @example copy
+             * @description Who decides when the other system does not answer: `desk`, where nobody is let in without somebody looking, or `copy`, the
+             *     data in Harbor. By that data somebody can come in whose membership was frozen or ended there since, so only an
+             *     administrator who signed in a moment ago can choose it. Each such entry is in the audit log as `entry.without_answer`.
+             * @example desk
              */
             without_answer: string;
         };
@@ -24871,24 +24880,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AboutSignIn"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description There is none, or none that you may see */
