@@ -29,9 +29,10 @@ use crate::reader::outside::{self, Outside};
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, connected, connectors, content, events, export, family,
-    imports, keys, list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready,
-    regions, reports, schedule, setup, staff, staff_find, updates, views, watch, web,
+    access, adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, connected, connectors, content, desk, documents,
+    entry_find, events, export, family, floor, imports, keeping, keys, list_export, long_jobs, machines, mapping, memberships, merge, messages,
+    moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports, routing, sale_find, sales, schedule, seal, setup,
+    signing, staff, staff_find, stock, stock_find, texts, updates, views, watch, web, webhooks,
 };
 
 #[derive(Clone)]
