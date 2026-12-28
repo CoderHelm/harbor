@@ -924,19 +924,20 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
             work.truncate(others);
         }
         let mut todo = work.into_iter();
-        let mut doing: FuturesUnordered<_> = todo.by_ref().take(AT_ONCE).map(|(_, group, invoiced)| run.one(group, invoiced)).collect();
+        let mut doing: FuturesUnordered<_> = todo.by_ref().take(AT_ONCE).map(|(_, group, invoiced)| run.one_noted(group, invoiced)).collect();
         let mut end = None;
         while let Some(went) = doing.next().await {
+            // Nothing here waits for the database: while it did, nobody would go on with the others, and they hold the connections.
             match went {
                 Went::On(misses) if misses.is_empty() => cut_off = 0,
                 Went::On(misses) => {
-                    for m in misses {
+                    for (m, noted) in misses {
                         cut_off = if tries::is_cut_off(&m.why) { cut_off + 1 } else { 0 };
                         match m.item {
                             Some(item) => bills.push(item),
                             None => groups.push(m.group),
                         }
-                        if let Some(this) = Box::pin(run.missed(&m)).await {
+                        if let Some(this) = noted {
                             let often = this.often || missed.is_some_and(|b| b.often);
                             missed = Some(tries::Missed { often, ..this });
                         }
@@ -951,7 +952,7 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
             }
             // After an end nobody new is begun, and the ones being charged are heard out.
             if let (None, Some((_, group, invoiced))) = (&end, todo.next()) {
-                doing.push(run.one(group, invoiced));
+                doing.push(run.one_noted(group, invoiced));
             }
         }
         match (end, missed) {
@@ -1121,8 +1122,8 @@ pub async fn carry_on(app: &App) -> Result<()> {
 }
 
 enum Went {
-    /// With whatever went wrong.
-    On(Vec<Miss>),
+    /// With whatever went wrong, and what the run says about it.
+    On(Vec<(Miss, Option<tries::Missed>)>),
     Paused,
     Late,
 }
@@ -1178,9 +1179,24 @@ fn compared<'a>(lines: impl Iterator<Item = (Key, &'a RunLine)>) -> HashMap<Uuid
 }
 
 impl Run<'_> {
-    async fn one(&self, group: i32, invoiced: Option<Uuid>) -> Went {
+    /// One payer or group, with what went wrong written down.
+    async fn one_noted(&self, group: i32, invoiced: Option<Uuid>) -> Went {
+        let misses = match self.one(group, invoiced).await {
+            Ok(misses) => misses,
+            Err(end) => return end,
+        };
+        let mut noted = Vec::new();
+        for m in misses {
+            let missed = Box::pin(self.missed(&m)).await;
+            noted.push((m, missed));
+        }
+        Went::On(noted)
+    }
+
+    /// What went wrong at one payer or group. Otherwise the end that the run came to.
+    async fn one(&self, group: i32, invoiced: Option<Uuid>) -> std::result::Result<Vec<Miss>, Went> {
         if self.deadline.is_some_and(|d| Instant::now() > d) {
-            return Went::Late;
+            return Err(Went::Late);
         }
         let miss = |item, why| Miss { group, item, why };
         let items = match invoiced {
@@ -1189,15 +1205,15 @@ impl Run<'_> {
                     sqlx::query_scalar("SELECT state FROM billing.run WHERE id = $1").bind(self.id).fetch_one(&self.app.pool).await;
                 match state {
                     Ok(state) if state == "running" => vec![item],
-                    Ok(_) => return Went::Paused,
-                    Err(e) => return Went::On(vec![miss(Some(item), e.into())]),
+                    Ok(_) => return Err(Went::Paused),
+                    Err(e) => return Ok(vec![miss(Some(item), e.into())]),
                 }
             }
             // Boxed, as is each step below, since together they are more than a thread's stack should hold.
             None => match Box::pin(self.invoice(group)).await {
                 Ok(Some(items)) => items,
-                Ok(None) => return Went::Paused,
-                Err(e) => return Went::On(vec![miss(None, e)]),
+                Ok(None) => return Err(Went::Paused),
+                Err(e) => return Ok(vec![miss(None, e)]),
             },
         };
         let mut misses = Vec::new();
@@ -1206,7 +1222,7 @@ impl Run<'_> {
                 misses.push(miss(Some(item), e));
             }
         }
-        Went::On(misses)
+        Ok(misses)
     }
 
     /// Writes down at the payer what went wrong. A payer it goes wrong with again after somebody looked
