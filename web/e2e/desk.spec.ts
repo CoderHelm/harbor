@@ -1154,6 +1154,37 @@ test("asking about a sale on account charges nobody", async () => {
   expect(back.status()).toBe(201);
 });
 
+test("a return whose answer is lost gives the money back once", async () => {
+  const made = await newSales(), RETURNS = "**/v1/desk/sales/*/returns", keys: string[] = [];
+  const goggles = (await get<{ id: string; name: string; price_minor: number }[]>(`/v1/stock?club_id=${club}`)).find((i) => i.name === "Swim goggles")!;
+  const sold = await page.request.post("/v1/desk/sales", { headers: { "x-harbor-request": "1", "idempotency-key": `two goggles ${Date.now()}` }, data: { club_id: club, lines: [{ item_id: goggles.id, quantity: 2, unit_minor: goggles.price_minor }], payments: [{ method: "check", amount_minor: 5226, reference: "1183" }] } });
+  expect(sold.status()).toBe(201);
+  const { id } = (await sold.json()) as { id: string };
+  await page.route(RETURNS, async (route) => {
+    keys.push(route.request().headers()["idempotency-key"]!);
+    if (keys.length === 1) { await route.fetch(); return route.abort("connectionreset"); }
+    return keys.length < 4 ? route.abort("connectionrefused") : route.continue();
+  });
+  await page.goto(`/sales?open=${id}`);
+  await page.getByRole("button", { name: "Return items" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How many of Swim goggles").selectOption("1");
+  await dialog.getByLabel("Reason").fill("Too small");
+  await dialog.getByRole("button", { name: "Give back $26.13" }).click();
+  const unknown = page.getByRole("status").filter({ hasText: /^Harbor has not said yet whether the return of \$26\.13/ });
+  await expect(unknown.getByText("Do not give the money back a second time.")).toBeVisible();
+  await axe();
+  await pictures("sale-return-unanswered");
+  // The next page goes on asking.
+  await page.goto("/sales");
+  await expect(page.getByRole("status").getByText("$26.13 given back")).toBeVisible({ timeout: 30_000 });
+  expect(new Set(keys).size).toBe(1);
+  expect(await made(), "the sale and one return").toBe(2);
+  const { lines } = await get<{ lines: { returned: number }[] }>(`/v1/desk/sales/${id}`);
+  expect(lines[0]!.returned).toBe(1);
+  await page.unroute(RETURNS);
+});
+
 test("a gift card pays what is on it, and gets that back when the things come back", async () => {
   const send = (path: string, data: object, method = "POST") => page.request.fetch(path, { method, headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data });
   const methods = (await get<{ code: string; switched_on: boolean }[]>(`/v1/desk/pay-methods?club_id=${club}`)).filter((m) => m.switched_on).map((m) => m.code);
@@ -1201,6 +1232,9 @@ test("a gift card pays what is on it, and gets that back when the things come ba
 
   // Each part goes back where it came from.
   await page.goto(`/sales?open=${id}`);
+  await expect(page.getByText(`Gift card ${end}, $10.00`, { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Check \d+, \$16\.13$/)).toBeVisible();
+  await pictures("sale-gift-card");
   await page.getByRole("button", { name: "Return items" }).click();
   await paying.getByLabel("How many of Swim goggles").selectOption("1");
   await paying.getByLabel("Reason").fill("Too small");
@@ -1211,37 +1245,6 @@ test("a gift card pays what is on it, and gets that back when the things come ba
   await expect(page.getByText("$26.13 given back").first()).toBeVisible();
   expect(await look()).toBe(1000);
   expect((await send("/v1/desk/pay-methods", { club_id: club, methods }, "PUT")).status()).toBe(200);
-});
-
-test("a return whose answer is lost gives the money back once", async () => {
-  const made = await newSales(), RETURNS = "**/v1/desk/sales/*/returns", keys: string[] = [];
-  const goggles = (await get<{ id: string; name: string; price_minor: number }[]>(`/v1/stock?club_id=${club}`)).find((i) => i.name === "Swim goggles")!;
-  const sold = await page.request.post("/v1/desk/sales", { headers: { "x-harbor-request": "1", "idempotency-key": `two goggles ${Date.now()}` }, data: { club_id: club, lines: [{ item_id: goggles.id, quantity: 2, unit_minor: goggles.price_minor }], payments: [{ method: "check", amount_minor: 5226, reference: "1183" }] } });
-  expect(sold.status()).toBe(201);
-  const { id } = (await sold.json()) as { id: string };
-  await page.route(RETURNS, async (route) => {
-    keys.push(route.request().headers()["idempotency-key"]!);
-    if (keys.length === 1) { await route.fetch(); return route.abort("connectionreset"); }
-    return keys.length < 4 ? route.abort("connectionrefused") : route.continue();
-  });
-  await page.goto(`/sales?open=${id}`);
-  await page.getByRole("button", { name: "Return items" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("How many of Swim goggles").selectOption("1");
-  await dialog.getByLabel("Reason").fill("Too small");
-  await dialog.getByRole("button", { name: "Give back $26.13" }).click();
-  const unknown = page.getByRole("status").filter({ hasText: /^Harbor has not said yet whether the return of \$26\.13/ });
-  await expect(unknown.getByText("Do not give the money back a second time.")).toBeVisible();
-  await axe();
-  await pictures("sale-return-unanswered");
-  // The next page goes on asking.
-  await page.goto("/sales");
-  await expect(page.getByRole("status").getByText("$26.13 given back")).toBeVisible({ timeout: 30_000 });
-  expect(new Set(keys).size).toBe(1);
-  expect(await made(), "the sale and one return").toBe(2);
-  const { lines } = await get<{ lines: { returned: number }[] }>(`/v1/desk/sales/${id}`);
-  expect(lines[0]!.returned).toBe(1);
-  await page.unroute(RETURNS);
 });
 
 test("whoever signs in next hears that a sale has no answer, and nothing more", async () => {

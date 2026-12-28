@@ -231,6 +231,44 @@ test("two things in the basket are taken in cash or put on the account", async (
   expect(await problems(page)).toEqual([]);
 });
 
+test("the bar of the desk is one line on a phone, whatever the club is called and in longer words", async ({ page }) => {
+  await desk(page, 3);
+  const bar = page.locator(".desk-bar"), title = bar.getByRole("heading");
+  const oneLine = async (note: string) => {
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      const seen = await bar.evaluate((e) => {
+        const all = [...e.querySelectorAll<HTMLElement>("h1, .button, .icon-button, .desk-works")].filter((x) => !x.closest(".desk-search") && x.offsetParent), boxes = all.map((x) => x.getBoundingClientRect()), h1 = e.querySelector("h1")!;
+        return { middles: Math.max(...boxes.map((b) => b.top + b.height / 2)) - Math.min(...boxes.map((b) => b.top + b.height / 2)), tall: h1.getBoundingClientRect().height, cut: h1.scrollWidth - h1.clientWidth, over: document.documentElement.scrollWidth - innerWidth };
+      });
+      expect(seen.middles, `${note} at ${width}: everything stands in one line`).toBeLessThanOrEqual(1);
+      expect(seen.tall, `${note} at ${width}: the title is one line`).toBeLessThanOrEqual(24);
+      expect([seen.cut, seen.over], `${note} at ${width}: nothing is cut or stands out`).toEqual([0, 0]);
+      await page.screenshot({ path: `shots/desk-bar-${note}-${width}.png` });
+    }
+  };
+  await oneLine("english");
+  await expect(bar.getByRole("button", { name: "New member" })).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+  // A browser that translates the page puts longer words there.
+  await bar.evaluate((e) => {
+    const words: Record<string, string> = { "Front desk": "Recepción", "New member": "Nuevo miembro", Sell: "Vender", More: "Más" }, texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) { const t = texts.currentNode as Text; if (words[t.data]) t.data = words[t.data]!; }
+  });
+  await expect(title).toHaveText("Recepción");
+  await oneLine("spanish");
+  // A club with two desks and a long name. The desk is chosen under More.
+  await page.route("**/v1/access/points?*", (r) => r.fulfill({ json: ["Front desk", "Swimming pool entrance, lower level"].map((name, n) => ({ id: `point-${n + 1}`, club_id: club.id, name, kind: "desk", state: "ok" })) }));
+  await page.route("**/v1/clubs", (route) => route.fulfill({ json: (answer("GET", route.request().url(), null, "front-desk").body as { name: string }[]).map((c) => ({ ...c, name: `${c.name} at the Old Harbor Warehouse` })) }));
+  await page.reload();
+  await oneLine("two-desks");
+  await bar.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitemradio", { name: "Swimming pool entrance, lower level" }).click();
+  await bar.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Swimming pool entrance, lower level" })).toBeChecked();
+  await page.screenshot({ path: "shots/desk-bar-more-360.png" });
+});
+
 test("credit pays as far as it goes, and the rest is paid another way", async ({ page }) => {
   await desk(page, 3, ["ended"], 600);
   let sent: { payments: { method: string; amount_minor: number; payer_id?: string }[] } | undefined;
