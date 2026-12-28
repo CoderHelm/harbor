@@ -39,6 +39,8 @@ const READ = {
   "AWS::WAFv2::WebACL": (p) => ["wafv2:GetWebACL", at("wafv2", `global/webacl/${p.Name}/made-up`)],
 };
 
+const byCloudFormation = { "aws:CalledVia": ["cloudformation.amazonaws.com"] };
+
 /** What another part of the stack asks AWS about: Fn::GetAtt, or the same inside Fn::Sub. A Ref is known without asking. */
 function asked(template) {
   const found = new Map();
@@ -68,7 +70,7 @@ function unread(template) {
       const own = say(where(part.Properties.Tags ?? part.Properties.UserPoolTags ?? [], ...yes));
       const tags = Object.fromEntries((Array.isArray(own) ? own.map((g) => [g.Key, g.Value]) : Object.entries(own)).map(([k, v]) => [`aws:ResourceTag/${k}`, v]));
       const policy = say(where(template.Resources.DeployRole.Properties.Policies, ...yes))[0].PolicyDocument;
-      if (!may(policy, action, on, tags)) wrong.push(`${by[0]} asks about ${id}: ${action} on ${on}`);
+      if (!may(policy, action, on, { ...tags, ...byCloudFormation })) wrong.push(`${by[0]} asks about ${id}: ${action} on ${on}`);
     }
   }
   return [...new Set(wrong)];
@@ -83,4 +85,45 @@ test("one that lies under a path the role cannot read is found", () => {
   const other = structuredClone(t);
   other.Resources.UpdaterRole.Properties.Path = { "Fn::Sub": "/elsewhere/${Stage}/" };
   assert.deepEqual(unread(other), ["Updater asks about UpdaterRole: iam:GetRole on arn:aws:iam::123456789012:role/elsewhere/prod/harbor-prod-updater"]);
+});
+
+test("the update role works only through CloudFormation, and on this stack", () => {
+  known["AWS::StackId"] = "arn:aws:cloudformation:us-east-1:123456789012:stack/harbor-prod/1";
+  const policy = say(where(t.Resources.DeployRole.Properties.Policies, "UpdatesItself", "HoldsOne"))[0].PolicyDocument;
+  const cluster = at("rds", "cluster:harbor-prod");
+  for (const via of [["cloudformation.amazonaws.com"], ["cloudformation.amazonaws.com", "lambda.amazonaws.com"]]) assert.ok(may(policy, "rds:ModifyDBCluster", cluster, { "aws:CalledVia": via }), via.join());
+  // Called by itself there is no such key, and another service is not CloudFormation.
+  for (const has of [{}, { "aws:CalledVia": ["athena.amazonaws.com"] }]) assert.equal(may(policy, "rds:ModifyDBCluster", cluster, has), false, JSON.stringify(has));
+  for (const action of ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"]) {
+    assert.ok(may(policy, action, known["AWS::StackId"]), action);
+    assert.equal(may(policy, action, "arn:aws:cloudformation:us-east-1:123456789012:stack/another/1"), false, action);
+  }
+  for (const action of ["cloudformation:UpdateStack", "cloudformation:DeleteStack", "cloudformation:SetStackPolicy"]) assert.equal(may(policy, action, known["AWS::StackId"], byCloudFormation), false, action);
+  // It still changes neither itself nor the limit, whoever asks.
+  assert.equal(may(policy, "iam:PutRolePolicy", at("iam", "role/harbor-update/prod/harbor-prod-DeployRole-X", ""), byCloudFormation), false);
+  delete known["AWS::StackId"];
+});
+
+test("only the updater of this install can take the update role", () => {
+  const [trust, ...more] = say(t.Resources.DeployRole.Properties.AssumeRolePolicyDocument.Statement);
+  assert.deepEqual([more.length, trust.Action, trust.Principal], [0, "sts:AssumeRole", { AWS: "arn:aws:iam::123456789012:root" }]);
+  assert.deepEqual(trust.Condition, { ArnEquals: { "aws:PrincipalArn": "arn:aws:iam::123456789012:role/harbor-prod-updater" } });
+  const { Path, RoleName } = say(t.Resources.UpdaterRole.Properties);
+  assert.deepEqual([Path, RoleName], [undefined, "harbor-prod-updater"]);
+  const update = (kind) => say(where(t.Resources.UpdaterRole.Properties.Policies, "UpdatesItself", kind)).find((p) => p.PolicyName === "update").PolicyDocument;
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    assert.ok(may(update(kind), "sts:AssumeRole", at("iam", "role/harbor-update/prod/made-up", "")));
+    // It starts nothing with its own rights, and hands no role to CloudFormation, which would keep it.
+    for (const action of ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"]) assert.equal(may(update(kind), action, "made-up"), false, action);
+  }
+  for (const [id, r] of Object.entries(t.Resources)) if (r.Type === "AWS::IAM::Role" && id !== "DeployRole") assert.ok(!JSON.stringify(r.Properties.Policies).includes("iam:PassRole"), id);
+});
+
+test("nothing of the update role is left when the stack is deleted", () => {
+  for (const id of ["DeployRole", "Boundary"]) assert.deepEqual([t.Resources[id].DeletionPolicy, t.Resources[id].UpdateReplacePolicy], [undefined, undefined], id);
+  // Every role is limited by it, so AWS deletes it last.
+  for (const [id, r] of Object.entries(t.Resources)) if (r.Type === "AWS::IAM::Role") assert.ok(JSON.stringify(r.Properties).includes('{"Ref":"Boundary"}'), id);
+  // What a club wants to have afterwards does stay.
+  assert.equal(t.Resources.Database.DeletionPolicy, "Snapshot");
+  for (const id of ["Files", "Kept"]) assert.equal(t.Resources[id].DeletionPolicy, "RetainExceptOnCreate", id);
 });

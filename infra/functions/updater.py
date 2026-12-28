@@ -47,7 +47,10 @@ def latest():
     found = json.loads(fetch(LATEST, 20_000))
     if not number(found.get("version")) or not re.fullmatch(r"[0-9a-f]{64}", found.get("sha256", "")):
         raise ValueError("The list of releases could not be read.")
-    return {"version": found["version"], "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000]}
+    # What the longest steps take, of every release that is not here yet.
+    running = number(os.environ["VERSION"]) or (0, 0, 0)
+    minutes = sum(m for v, m in (found.get("minutes") or {}).items() if (number(v) or running) > running and type(m) is int)
+    return {"version": found["version"], "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000]}
 
 
 def read_status():
@@ -92,6 +95,8 @@ def apply(release, by):
         return write_status(state="busy", detail="The stack is already changing. Try again when it is done.")
     if current["StackStatus"] == STUCK:
         return write_status(state="stuck", detail=HALFWAY)
+    if release["minutes"] > LONGEST:
+        raise NeedsRights(needs_time(release["minutes"]))
     body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
     if hashlib.sha256(body).hexdigest() != release["sha256"]:
         raise ValueError("The new release is not the one that was announced. Nothing was changed.")
@@ -106,15 +111,33 @@ def apply(release, by):
 
 
 class NeedsRights(RuntimeError):
-    """The update changes the update role or the limit of all others, and that role may touch neither."""
+    """Only a person with rights in AWS can do this one."""
+
+
+# A session of the update role lasts an hour at most. A usual update, the ten minutes it is watched and the way back
+# take about forty minutes, so this is what a long step may add.
+LONGEST = 15
+
+
+def needs_time(minutes):
+    return f"This update has steps that take about {minutes} minutes, and AWS lets Harbor work on itself for an hour at most. Ask somebody with administrator rights in AWS to do it. Nothing was changed."
+
+
+def as_update_role():
+    """CloudFormation, asked with a session of the update role. It is not handed the role, because it would keep it for good."""
+    it = boto3.client("sts").assume_role(RoleArn=os.environ["DEPLOY_ROLE"], RoleSessionName=f"{os.environ['NAME']}-update"[:64], DurationSeconds=3600)["Credentials"]
+    return boto3.client("cloudformation", aws_access_key_id=it["AccessKeyId"], aws_secret_access_key=it["SecretAccessKey"], aws_session_token=it["SessionToken"])
 
 
 def change(name, current, parameters, **template):
     """Changes the stack, unless that would take data away or could not be finished. CloudFormation goes back by itself when Harbor fails after it."""
+    if current.get("RoleARN"):
+        # CloudFormation would work with that role, whoever asks.
+        raise NeedsRights(f"Somebody gave this stack a role of its own, {current['RoleARN'].split('/')[-1]}, and AWS makes every change with it. Harbor leaves such a stack alone. Ask somebody with administrator rights in AWS to do the update.")
     alarm = next(o["OutputValue"] for o in current["Outputs"] if o["OutputKey"] == "FailingAlarm")
     name = f"{name}-{int(time.time())}"
-    stacks.create_change_set(
-        StackName=os.environ["STACK"], ChangeSetName=name, ChangeSetType="UPDATE", RoleARN=os.environ["DEPLOY_ROLE"], Capabilities=["CAPABILITY_NAMED_IAM"], Parameters=parameters, **template,
+    as_update_role().create_change_set(
+        StackName=os.environ["STACK"], ChangeSetName=name, ChangeSetType="UPDATE", Capabilities=["CAPABILITY_NAMED_IAM"], Parameters=parameters, **template,
         RollbackConfiguration={"RollbackTriggers": [{"Arn": alarm, "Type": "AWS::CloudWatch::Alarm"}], "MonitoringTimeInMinutes": 10},
     )
     for _ in range(60):
@@ -137,7 +160,8 @@ def change(name, current, parameters, **template):
     if lost:
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
         raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so it was not applied.")
-    stacks.execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+    # A new session, so that the hour begins here.
+    as_update_role().execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
 
 
 def settings(current):
@@ -177,18 +201,27 @@ def holds_data(change):
     return kept and (change.get("Action") == "Remove" or change.get("Replacement") in ("True", "Conditional"))
 
 
+def trouble(what):
+    """The line that rings the alarm for trouble Harbor found, as the program writes it too."""
+    counts = [{"Namespace": os.environ["NAME"], "Dimensions": [[]], "Metrics": [{"Name": "alarms", "Unit": "Count"}]}]
+    return {"_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": counts}, "alarm": what, "what": what, "alarms": 1}
+
+
 def settle(status):
     """Says how an update that was started has ended."""
     if status.get("state") not in ("updating", "stuck"):
         return status
     where = stack()["StackStatus"]
     if status["state"] == "stuck":
+        if where == STUCK:
+            print(json.dumps(trouble("update_stuck")))
         return status if where == STUCK or BUSY in where else write_status(state="current", detail="")
     if BUSY in where:
         return status
     if status.get("target") == os.environ["VERSION"] and "ROLLBACK" not in where:
         return write_status(state="current", detail="", finished_at=now().isoformat(timespec="seconds"))
     if where == STUCK:
+        print(json.dumps(trouble("update_stuck")))
         return write_status(state="stuck", detail=HALFWAY, failed=status.get("target"))
     return write_status(state="taken_back", detail=f"The update to {status.get('target')} did not go well and was taken back. Harbor is running {os.environ['VERSION']}.", failed=status.get("target"))
 

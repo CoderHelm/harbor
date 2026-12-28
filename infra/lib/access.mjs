@@ -2,17 +2,17 @@
  * What an install may do in the account.
  *
  * Boundary: the most any of its roles can ever do, whatever their own policies say.
- * DeployRole: what CloudFormation uses to apply an update started from Harbor.
+ * DeployRole: what an update started from Harbor may do. The updater takes it for that one update.
  * Neither can reach anything whose name does not start with harbor-<stage>.
  *
- * Once a stack was updated through a role, CloudFormation also deletes the stack through it, and
- * a role cannot delete itself. So both are kept when the stack is deleted, `uninstall` removes
- * them after, and AWS picks their names so that one left behind is never in the way.
+ * CloudFormation keeps a role that was handed to it, for every later change of the stack and for its
+ * deletion. So it is handed none: it works with the session of whoever starts the change. That is
+ * the updater with DeployRole, or an administrator with their own rights.
  *
  * With RolesBoundary filled in, a pipeline outside the stack does the updates (infra/deploys). Then
  * the stack makes neither: its roles carry that boundary, and nothing in it can start an update.
  */
-import { allow, arn, assumedBy, iam, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
+import { allow, arn, iam, NAME, policy, ref, s3, sub, tags, when } from "./names.mjs";
 
 /** Only on a server with many teams. Elsewhere it is not part of the policy at all. */
 export const ifMany = (statement) => when("HoldsMany", statement);
@@ -31,6 +31,9 @@ export const makesPools = () => [
 
 const own = (service, kind) => arn(service, `${kind}${NAME}*`);
 const ZONE = "arn:${AWS::Partition}:route53:::hostedzone/${HostedZone}";
+
+/** What the updater needs to make a change set and to start it. Everything in it is done by CloudFormation. */
+const STARTS = ["cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"];
 
 /** The update role, put together from its name. CloudFormation knows the name. For the address it would have to ask as this role, which may not read itself. */
 export const updateRole = sub(iam("role/harbor-update/${Stage}/${DeployRole}"));
@@ -59,9 +62,9 @@ export function access() {
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], ["directory", "directory/*", "connections", "connections/*"].map((p) => arn("ssm", `parameter/${NAME}/${p}`))),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
     allow(["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"], arn("cognito-idp", "userpool/*"), { Condition: tagged }),
-    allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
+    allow(["cloudformation:DescribeStacks", "cloudformation:DescribeChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
     allow("cloudformation:GetTemplateSummary", "*"),
-    allow("iam:PassRole", deployRole),
+    allow("sts:AssumeRole", deployRole),
     ifMany(allow("rds-db:connect", arn("rds-db", "dbuser:*/harbor_team_*"))),
     ifMany(allow("sts:AssumeRole", iam(`role/${NAME}-team-files`))),
     ifMany(allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))),
@@ -70,6 +73,9 @@ export function access() {
   );
 
   const deploy = policy(
+    allow(STARTS, ref("AWS::StackId")),
+    // Everything else only while CloudFormation does it. AWS leaves the key out when nobody is in between, and then this holds as well.
+    { Effect: "Deny", NotAction: STARTS, Resource: "*", Condition: { "ForAllValues:StringNotEquals": { "aws:CalledVia": "cloudformation.amazonaws.com" } } },
     allow("s3:GetObject", s3("release", "/*")),
     allow(["s3:CreateBucket", "s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:ListBucket", "s3:PutBucket*", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"], [s3("release"), s3("files"), s3("kept")]),
     allow("lambda:*", [arn("lambda", `function:${NAME}-*`)]),
@@ -123,14 +129,15 @@ export function access() {
 
   return {
     Boundary: {
-      Type: "AWS::IAM::ManagedPolicy", Condition: "UpdatesItself", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
+      Type: "AWS::IAM::ManagedPolicy", Condition: "UpdatesItself",
       Properties: { Path: sub("/harbor-update/${Stage}/"), Description: "The most any role of this Harbor install can do.", PolicyDocument: boundary },
     },
     DeployRole: {
-      Type: "AWS::IAM::Role", Condition: "UpdatesItself", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
+      Type: "AWS::IAM::Role", Condition: "UpdatesItself",
       Properties: {
-        Path: sub("/harbor-update/${Stage}/"), Description: "CloudFormation uses this to apply an update started from Harbor.",
-        AssumeRolePolicyDocument: assumedBy("cloudformation.amazonaws.com"), Policies: [{ PolicyName: "deploy", PolicyDocument: deploy }], Tags: tags,
+        Path: sub("/harbor-update/${Stage}/"), Description: "What an update started from Harbor may do.",
+        // Named by its address in a condition, because the updater's own role is made after this one.
+        AssumeRolePolicyDocument: policy({ Effect: "Allow", Principal: { AWS: sub(iam("root")) }, Action: "sts:AssumeRole", Condition: { ArnEquals: { "aws:PrincipalArn": sub(iam(`role/${NAME}-updater`)) } } }), Policies: [{ PolicyName: "deploy", PolicyDocument: deploy }], Tags: tags,
       },
     },
   };

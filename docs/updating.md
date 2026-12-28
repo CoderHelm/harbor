@@ -56,13 +56,13 @@ If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a
 
 The update role cannot give itself more permission. If a release needs more, Harbor changes nothing, and **Updates** says that an administrator of AWS has to do it once. Automatic updates wait too, and go on with the release after it.
 
-1. In AWS, sign in as an administrator. Under [IAM, Roles](https://console.aws.amazon.com/iam/home#/roles), use a role that CloudFormation may use and that has administrator rights. To make one, choose **Create role**, **AWS service**, **CloudFormation**, and the policy **AdministratorAccess**.
+1. In AWS, sign in as an administrator.
 2. Download `harbor.json` of the new version from the [releases](https://github.com/CoderHelm/harbor/releases).
 3. Open the stack `harbor-<name>` in [CloudFormation](https://console.aws.amazon.com/cloudformation/home) and choose **Update**, **Replace existing template**, **Upload a template file**.
-4. Leave the parameters as they are. Under **Permissions**, choose the role from step 1. With Harbor's own update role, the update can stop halfway.
+4. Leave the parameters as they are, and leave **Permissions** empty. AWS then works with your own rights. A role chosen there stays with the stack for good, and Harbor makes no update by itself on such a stack.
 5. Tick the box about IAM, and press **Submit**.
 
-The stack keeps the role you chose until Harbor updates itself again. Delete the role only after that: CloudFormation could not change or delete the stack without it.
+The same steps are for a release with a step that takes long. AWS lets Harbor work on itself for an hour at most, so it does not begin what may take longer.
 
 ## Time zones
 
@@ -78,9 +78,10 @@ Harbor keeps running the release it had, and **Updates** says what happened. Ala
 
 ### The stack says UPDATE_ROLLBACK_FAILED
 
-AWS could not put one part back. Harbor goes on running, but the stack takes no update until this is done:
+AWS could not put everything back. Harbor goes on running, and you get the alarm `update_stuck`, but the stack takes no update until this is done:
 
-1. Open the stack in [CloudFormation](https://console.aws.amazon.com/cloudformation/home), then **Events**, and find the lines with **UPDATE_FAILED** that came after **UPDATE_ROLLBACK_IN_PROGRESS**. They name the part.
-2. If the part is **DeployRole**, choose **Stack actions**, **Continue update rollback**. Open the advanced settings, and under **Resources to skip** choose **DeployRole** and nothing else. Its rights were not changed, so nothing is lost.
-3. For any other part, [open an issue](https://github.com/CoderHelm/harbor/issues) before you skip it.
-4. Wait until the stack says **UPDATE_ROLLBACK_COMPLETE**. Then start the change again with a role of your own, as [above](#releases-that-need-more-permission).
+1. In AWS, sign in as an administrator and open the stack in [CloudFormation](https://console.aws.amazon.com/cloudformation/home).
+2. Choose **Stack actions**, **Continue update rollback**, and skip nothing. AWS goes on with your own rights.
+3. Wait until the stack says **UPDATE_ROLLBACK_COMPLETE**. Then start the update again.
+
+If it stops once more, look under **Events** for the part with **UPDATE_FAILED** and [open an issue](https://github.com/CoderHelm/harbor/issues) before you skip anything.
