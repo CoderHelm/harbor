@@ -212,10 +212,12 @@ impl Files {
             Files::Within { files, place, kinds } => Box::pin(files.put(&Self::within(place, kinds, key)?, bytes)).await,
             Files::Folder(folder) => {
                 let path = Self::path(folder, key)?;
-                if let Some(parent) = path.parent() {
-                    tokio::fs::create_dir_all(parent).await?;
-                }
-                tokio::fs::write(&path, bytes).await.context("could not store a file")
+                let parent = path.parent().context("not a file key")?.to_path_buf();
+                tokio::fs::create_dir_all(&parent).await?;
+                let mut file = tokio::fs::File::create(&path).await.context("could not store a file")?;
+                crate::billing::stops::here().await;
+                tokio::io::AsyncWriteExt::write_all(&mut file, &bytes).await?;
+                tokio::io::AsyncWriteExt::flush(&mut file).await.context("could not store a file")
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => {
@@ -309,7 +311,12 @@ impl Files {
                         entries => entries.context("could not list files")?,
                     };
                     while let Some(entry) = entries.next_entry().await? {
-                        let key = format!("{at}/{}", entry.file_name().to_string_lossy());
+                        let name = entry.file_name();
+                        // Not whole yet, or left there by a program that died.
+                        if name.as_encoded_bytes().starts_with(b".") {
+                            continue;
+                        }
+                        let key = format!("{at}/{}", name.to_string_lossy());
                         if entry.file_type().await?.is_dir() { open.push(key) } else { out.push(key) }
                     }
                 }
