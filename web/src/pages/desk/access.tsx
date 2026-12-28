@@ -149,19 +149,22 @@ function Doors({ club }: { club: Club }) {
   );
 }
 
-const states: Record<string, string> = { waiting: "Not paired yet", connected: "Connected", off: "Switched off" };
+const states: Record<string, string> = { waiting: "Not paired yet", connected: "Connected", ready: "Ready", off: "Switched off" };
 const stateOf = (m: Machine) => (m.state === "quiet" ? <Problem>No connection</Problem> : m.devices.some((d) => !d.working) ? <Problem>{m.devices.find((d) => !d.working)!.name} does not work</Problem> : states[m.state] ?? m.state);
+
+/** The code to pair with, and what it is for. */
+type Made = Schemas["PairCode"] & { kind: string };
 
 function Machines({ club }: { club?: Club }) {
   const machines = useQuery({ queryKey: ["machines", club?.id], refetchInterval: 30_000, queryFn: () => ask(api.GET("/v1/access/machines", { params: { query: { club_id: club?.id } } })) });
   const [open, setOpen] = useState<string>();
   const [adding, setAdding] = useState(false);
-  const [code, setCode] = useState<Schemas["PairCode"]>();
+  const [code, setCode] = useState<Made>();
   const m = machines.data?.find((x) => x.id === open);
   return (
     <>
       <Section title="Machines" aside={club && <TextButton onClick={() => setAdding(true)}>Add a machine</TextButton>}>
-        {machines.error ? <Failed error={machines.error} again={() => machines.refetch()} /> : !machines.data ? <Loading /> : !machines.data.length ? <Empty title="No machines yet">A desk with a keyboard scanner does not need one. Add one for a door, or for a desk that has to work offline.</Empty> : (
+        {machines.error ? <Failed error={machines.error} again={() => machines.refetch()} /> : !machines.data ? <Loading /> : !machines.data.length ? <Empty title="No machines yet">A desk with a keyboard scanner does not need one. Add one for a door, for a desk that has to work offline, or for a screen at the entrance that nobody is signed in at.</Empty> : (
           <List headed label="Machines" rows={machines.data} id={(x) => x.id} name={(x) => x.name} sub={(x) => `${x.point}, ${x.club}`} open={(x) => setOpen(x.id)} current={open} columns={[
             { name: "Kind", cell: (x) => x.kind_name }, { name: "Last seen", cell: (x) => (x.last_seen_at ? ago(x.last_seen_at) : <span className="quiet">Never</span>) }, { name: "Status", phone: true, cell: stateOf },
           ]} />
@@ -169,23 +172,30 @@ function Machines({ club }: { club?: Club }) {
       </Section>
       {m && <MachinePanel key={m.id} machine={m} onCode={setCode} onClose={() => setOpen(undefined)} />}
       {adding && club && <MachineDialog club={club} onClose={() => setAdding(false)} onMade={(c) => { setAdding(false); setCode(c); }} />}
-      {code && (
-        <Dialog title="Pair the machine" onClose={() => setCode(undefined)}>
-          <p>{code.code ? "Run this on the machine. The code works once, for 15 minutes." : "The code was already shown once. Create a new one if you lost it."}</p>
-          {code.code && <><p className="pair-code"><code>{code.code}</code></p><p><code className="command">harbor-desk pair {window.location.origin} {code.code}</code></p></>}
-          <footer>{code.code && <Button onClick={() => navigator.clipboard.writeText(`harbor-desk pair ${window.location.origin} ${code.code}`).then(() => toast("Copied."))}>Copy</Button>}<Button kind="main" onClick={() => setCode(undefined)}>Done</Button></footer>
-        </Dialog>
-      )}
+      {code && <PairDialog code={code} onClose={() => setCode(undefined)} />}
     </>
   );
 }
 
-function MachinePanel({ machine: m, onCode, onClose }: { machine: Machine; onCode: (c: Schemas["PairCode"]) => void; onClose: () => void }) {
+/** A screen is paired in its browser, and any other machine by the program that runs there. */
+function PairDialog({ code, onClose }: { code: Made; onClose: () => void }) {
+  const screen = code.kind === "screen", { origin } = window.location;
+  const type = screen ? `${origin}/screen` : `harbor-desk pair ${origin} ${code.code}`;
+  return (
+    <Dialog title={screen ? "Pair the screen" : "Pair the machine"} onClose={onClose}>
+      <p>{!code.code ? "The code was already shown once. Create a new one if you lost it." : screen ? "Open this address on the screen at the entrance and type the code. The code works once, for 15 minutes." : "Run this on the machine. The code works once, for 15 minutes."}</p>
+      {code.code && <><p className="pair-code"><code>{code.code}</code></p><p><code className="command">{type}</code></p></>}
+      <footer>{code.code && <Button onClick={() => navigator.clipboard.writeText(type).then(() => toast("Copied."))}>{screen ? "Copy the address" : "Copy"}</Button>}<Button kind="main" onClick={onClose}>Done</Button></footer>
+    </Dialog>
+  );
+}
+
+function MachinePanel({ machine: m, onCode, onClose }: { machine: Machine; onCode: (c: Made) => void; onClose: () => void }) {
   const [off, setOff] = useState(false);
-  const code = useChange((_: null, key) => ask(api.POST("/v1/access/machines/{id}/code", { params: { path: { id: m.id } }, headers: key })), { fresh: ["machines"], done: onCode });
+  const code = useChange((_: null, key) => ask(api.POST("/v1/access/machines/{id}/code", { params: { path: { id: m.id } }, headers: key })), { fresh: ["machines"], done: (c) => onCode({ ...c, kind: m.kind }) });
   const end = useChange((reason: string, key) => ask(api.POST("/v1/access/machines/{id}/switch-off", { params: { path: { id: m.id } }, headers: key, body: { reason } })), { fresh: ["machines"], done: () => { setOff(false); toast(`${m.name} is switched off.`); } });
   return (
-    <SidePanel title={m.name} about={`${m.point}, ${m.club}`} onClose={onClose} foot={m.state !== "off" && <><Button onClick={() => setOff(true)}>Switch off</Button><Button busy={code.busy} onClick={() => code.go(null)}>{m.paired_at ? "Pair a new computer" : "New code"}</Button></>}>
+    <SidePanel title={m.name} about={`${m.point}, ${m.club}`} onClose={onClose} foot={m.state !== "off" && <><Button onClick={() => setOff(true)}>Switch off</Button><Button busy={code.busy} onClick={() => code.go(null)}>{m.paired_at ? (m.kind === "screen" ? "Pair a new screen" : "Pair a new computer") : "New code"}</Button></>}>
       <Facts rows={[["Status", stateOf(m)], ["Why", m.switched_off_why], ["Last seen", m.last_seen_at && ago(m.last_seen_at)], ["Paired", m.paired_at && date(dayOf(m.paired_at))], ["Program", m.program_version && `${m.program_version}, ${m.platform}`]]} />
       {m.devices.length > 0 && <Section title="Scanners and doors"><ul className="lines">{m.devices.map((d) => <li key={d.name}><span><strong>{d.name}</strong>{d.detail && <small>{d.detail}</small>}</span>{d.working ? "Works" : <Problem>Does not work</Problem>}</li>)}</ul></Section>}
       {code.error && <Failed error={code.error} />}
@@ -203,15 +213,18 @@ function MachinePanel({ machine: m, onCode, onClose }: { machine: Machine; onCod
   );
 }
 
-function MachineDialog({ club, onClose, onMade }: { club: Club; onClose: () => void; onMade: (c: Schemas["PairCode"]) => void }) {
+function MachineDialog({ club, onClose, onMade }: { club: Club; onClose: () => void; onMade: (c: Made) => void }) {
   const points = usePoints(club.id).data ?? [];
-  const add = useChange((form: FormData, key) => ask(api.POST("/v1/access/machines", { headers: key, body: { name: String(form.get("name") ?? "").trim(), point_id: String(form.get("point_id")), kind: String(form.get("kind")) } })), { fresh: ["machines"], done: onMade });
+  const add = useChange(async (form: FormData, key): Promise<Made> => {
+    const kind = String(form.get("kind"));
+    return { ...(await ask(api.POST("/v1/access/machines", { headers: key, body: { name: String(form.get("name") ?? "").trim(), point_id: String(form.get("point_id")), kind } }))), kind };
+  }, { fresh: ["machines"], done: onMade });
   return (
     <Dialog title="Add a machine" onClose={onClose}>
       {!points.length ? <p>Add a desk or a door first.</p> : (
         <form onSubmit={(e) => { e.preventDefault(); add.go(new FormData(e.currentTarget)); }} noValidate>
           <Field label="Name" name="name" hint="Such as Pool door controller" error={add.wrong("name")} autoComplete="off" />
-          <div className="two"><Choose label="Connected to" name="point_id">{points.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Choose><Choose label="Kind" name="kind"><option value="door">Door controller</option><option value="gate">Gate or turnstile</option><option value="desk">Desk computer</option></Choose></div>
+          <div className="two"><Choose label="Connected to" name="point_id">{points.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Choose><Choose label="Kind" name="kind"><option value="door">Door controller</option><option value="gate">Gate or turnstile</option><option value="desk">Desk computer</option><option value="screen">Screen at the entrance</option></Choose></div>
           {add.error && !add.wrong("name") && <Failed error={add.error} />}
           <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={add.busy}>Add machine</Button></footer>
         </form>

@@ -2575,6 +2575,16 @@ async fn machine(p: &Place, name: &str) -> (Uuid, String) {
     (paired.body["machine_id"].as_str().unwrap().parse().unwrap(), paired.body["key"].as_str().unwrap().into())
 }
 
+/// Pairs a screen at the entrance with a code and gives its key.
+async fn screen(p: &Place, made: &Value) -> String {
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/screen/pair", None).await;
+    paired.body["key"].as_str().unwrap().into()
+}
+
+async fn hears(p: &Place, key: &str) -> u16 {
+    Client::new(&p.app).with("x-harbor-machine", key).send("POST", "/v1/machine/screen/scan", Some(json!({ "text": "TW9999" }))).await.status.as_u16()
+}
+
 async fn opens(p: &Place, key: &str) -> u16 {
     Client::new(&p.app).with("x-harbor-machine", key).get("/v1/machine/allow-list").await.status.as_u16()
 }
@@ -2631,6 +2641,9 @@ async fn papers_messages_doors_and_webhooks_stay_in_their_team(pool: PgPool) {
     assert_eq!((a.scan(&code).await["kind"].clone(), b.scan(&code).await["kind"].clone()), (json!("person"), json!("unknown")));
     let (_, key) = machine(&a, "Left").await;
     assert_eq!((opens(&a, &key).await, opens(&b, &key).await), (200, 401));
+    let tablet = a.made("/v1/access/machines", json!({ "point_id": a.desk, "name": "Tablet", "kind": "screen" })).await;
+    let key = screen(&a, &tablet).await;
+    assert_eq!((hears(&a, &key).await, hears(&b, &key).await), (200, 401));
 
     // Each writes to its own people, from its own way out, and says so in its own name.
     for (p, team) in [(&a, of_a), (&b, of_b)] {
@@ -2701,6 +2714,8 @@ async fn a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again(poo
     p.sends().await;
     p.made("/v1/webhooks", json!({ "name": "Books", "url": "https://books.invalid/hook", "events": ["person.created"] })).await;
     let ((stays, before), (gone, old)) = (machine(&p, "Left").await, machine(&p, "Right").await);
+    let tablet = p.made("/v1/access/machines", json!({ "point_id": p.desk, "name": "Tablet", "kind": "screen" })).await;
+    let screen_before = screen(&p, &tablet).await;
     happens(&p.app, p.ada).await;
     p.app.run(Job::Route, None).await.unwrap();
     assert_eq!(p.one::<String>("SELECT state FROM platform.webhook_delivery").await, "waiting", "nobody answers there");
@@ -2714,6 +2729,8 @@ async fn a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again(poo
     let new = p.post(&format!("/v1/access/machines/{stays}/code"), json!({})).await;
     let paired = Client::new(&p.app).with("x-harbor-pair", new.body["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
     let now = paired.body["key"].as_str().unwrap().to_string();
+    let new = p.post(&format!("/v1/access/machines/{}/code", tablet["machine_id"].as_str().unwrap()), json!({})).await;
+    let screen_now = screen(&p, &new.body).await;
     sqlx::query("INSERT INTO messages.address_stop (id, channel, address, why) VALUES ($1, 'email', 'ada@example.com', 'complained')")
         .bind(Uuid::now_v7())
         .execute(&p.app.pool)
@@ -2727,6 +2744,7 @@ async fn a_team_that_is_put_back_sends_nothing_twice_and_opens_no_door_again(poo
     assert_eq!((done.state.as_str(), &done.problem), ("done", &None));
     let p = Place { app: s.app("tidewater").await, ..p };
     assert_eq!((opens(&p, &now).await, opens(&p, &before).await, opens(&p, &old).await), (200, 401, 401));
+    assert_eq!((hears(&p, &screen_now).await, hears(&p, &screen_before).await), (200, 401));
     assert_eq!(p.one::<Option<String>>("SELECT switched_off_why FROM access.machine WHERE name = 'Right'").await.as_deref(), Some("Stolen"));
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.address_stop WHERE lifted_at IS NULL").await, 1);
     p.app.run(Job::Tidy, None).await.unwrap();

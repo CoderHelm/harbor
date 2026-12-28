@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import api, { ask, once, type Schemas } from "../../api";
+import { renew } from "../../release";
 import { inWords } from "../schedule/data";
 import { sayTime } from "../schedule/plan";
 import { Button, Icon, Loading, Tick, toast } from "../../ui";
@@ -11,21 +12,21 @@ import { Clock, clockThere, desksOf, Face, POINT, pointsOf, useOneClub } from ".
 import { useDeskKeys } from "./keys";
 import { demoCodes, useSamples } from "./sample";
 import { play, setSound, type Sound, soundOn, useHeard, useSpeaker } from "./sound";
-import { useTurns } from "./turns";
+import { type Turn, useTurns } from "./turns";
 import "../desk.css";
 
 type Club = Schemas["Club"];
 type Setup = { seenBy: Schemas["SeenBy"]; camera: boolean };
 /** Without an answer nobody is let in and nobody is refused. */
-type Said = Schemas["ScreenAnswer"] | "none";
+export type Said = Schemas["ScreenAnswer"] | "none";
 const KEPT = "harbor-scan-mode";
 const kept = (): Setup | undefined => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "") as Setup; } catch { return undefined; } };
 /** After this there is no answer. */
-const LIMIT = 10_000;
-const SHOWN: Record<Sound, number> = { yes: 4_000, no: 10_000, again: 3_000 };
+export const LIMIT = 10_000;
+export const SHOWN: Record<Sound, number> = { yes: 4_000, no: 10_000, again: 3_000 };
 /** So often the screen asks whether somebody who was refused has been let in at the desk. */
 const LOOK = 2_000;
-const soundOf = (said: Said): Sound => (said !== "none" && (said.answer === "yes" || said.answer === "again") ? said.answer : "no");
+export const soundOf = (said: Said): Sound => (said !== "none" && (said.answer === "yes" || said.answer === "again") ? said.answer : "no");
 
 /** One screen for one thing: whether whoever has just scanned may come in, to be read from the other side of the hall. */
 export function ScanMode() {
@@ -57,15 +58,19 @@ function Start({ was, onStart, onClose }: { was?: Setup; onStart: (setup: Setup)
           <label><input type="radio" name="seen" checked={seenBy === "staff"} onChange={() => setSeenBy("staff")} /><span><strong>Staff</strong><span>Shows the photo, the full name and the reason.</span></span></label>
         </fieldset>
         {hasCamera() && <Tick label="Read codes with the camera of this device" checked={camera} onChange={(e) => setCamera(e.target.checked)} />}
-        <div className="scan-sounds" role="group" aria-label="Try the sounds">
-          <span>Try the sounds</span>
-          {([["yes", "Come in"], ["no", "Not yet"], ["again", "Scan again"]] as const).map(([sound, name]) => <Button key={sound} small onClick={() => { setSound(true); void play(sound); }}>{name}</Button>)}
-        </div>
+        <Sounds />
         <footer>{onClose && <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="main">Start</Button></footer>
       </form>
     </div>
   );
 }
+
+export const Sounds = () => (
+  <div className="scan-sounds" role="group" aria-label="Try the sounds">
+    <span>Try the sounds</span>
+    {([["yes", "Come in"], ["no", "Not yet"], ["again", "Scan again"]] as const).map(([sound, name]) => <Button key={sound} small onClick={() => { setSound(true); void play(sound); }}>{name}</Button>)}
+  </div>
+);
 
 function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange: () => void }) {
   const client = useQueryClient(), go = useNavigate();
@@ -90,7 +95,6 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
   });
   useDeskKeys({ search: () => null, live: false, lengths: rule?.card_lengths, onScan: hear, onType: () => undefined, onEscape: () => go("/desk") });
   useSamples((what) => void demoCodes(club.id, what).then((codes) => { for (const c of codes) hear(c); }, () => undefined));
-  useAwake();
 
   const said = now?.answer, refused = said !== undefined && said !== "none" && said.answer === "no" ? said : undefined;
   const turn = now?.id, entry = refused?.entry_id;
@@ -101,22 +105,29 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
     }, LOOK);
     return () => clearInterval(t);
   }, [entry, turn]);
+  return <Board name={club.name} zone={club.time_zone} {...setup} now={now} hear={hear} left={<Back />} onChange={onChange} />;
+}
 
-  const look = !now ? "waiting" : said === undefined ? "heard" : said === "none" || said.answer === "ask" ? "none" : said.answer;
+/** What stands on the screen: the club while nobody scans, and then one answer. */
+export function Board({ name, zone, seenBy, camera, now, hear, left, onChange }: Setup & { name: string; zone: string; now?: Turn<Said>; hear: (code: string) => void; left?: ReactNode; onChange: () => void }) {
+  useAwake();
+  // Nobody opens another page here, so a new release is taken between two scans.
+  useEffect(() => { if (!now) renew(false); }, [now]);
+  const said = now?.answer, look = !now ? "waiting" : said === undefined ? "heard" : said === "none" || said.answer === "ask" ? "none" : said.answer;
   return (
-    <div className={`scan-mode ${look} to-${setup.seenBy}`}>
+    <div className={`scan-mode ${look} to-${seenBy}`}>
       <header className="scan-top">
-        <Back />
-        <h1 tabIndex={-1}>{club.name}</h1>
-        <div>{!now && <Button onClick={onChange}>Change</Button>}<Loudspeaker /><Clock zone={club.time_zone} /></div>
+        {left ?? <span />}
+        <h1 tabIndex={-1}>{name}</h1>
+        <div>{!now && <Button onClick={onChange}>Change</Button>}<Loudspeaker /><Clock zone={zone} /></div>
       </header>
       {/* Read out as one, and each answer anew. */}
       <div className="scan-says" role="status" aria-atomic="true" key={now?.id ?? 0}>
         {!now ? <strong>Scan your card or phone</strong>
           : said === undefined ? now.slow && <><strong>Checking</strong><p>One moment</p></>
-          : setup.seenBy === "staff" ? <ToStaff said={said} zone={club.time_zone} /> : <ToMembers said={said} />}
+          : seenBy === "staff" ? <ToStaff said={said} zone={zone} /> : <ToMembers said={said} />}
       </div>
-      {setup.camera && <Eye hidden={now !== undefined} onRead={hear} />}
+      {camera && <Eye hidden={now !== undefined} onRead={hear} />}
     </div>
   );
 }

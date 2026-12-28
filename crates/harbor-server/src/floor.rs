@@ -80,7 +80,7 @@ pub struct Floor {
     pub in_today: i64,
     /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
     pub card_lengths: Vec<i32>,
-    /// How many machines of this club are paired and in use.
+    /// How many machines of this club are paired and in use. Screens at the entrance are not counted.
     pub machines: i64,
     /// What of them does not work now, machines that are quiet first.
     pub not_working: Vec<NotWorking>,

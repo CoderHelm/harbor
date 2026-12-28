@@ -6,6 +6,7 @@ import { areasFor, firstOf, placeOf, places } from "./areas";
 import { KnownClubs, useClubList } from "./club";
 import { Blank, Frame } from "./frame";
 import { HOSTED, HOSTING } from "./hosting";
+import { Entrance } from "./pages/desk/entrance";
 import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
 import { PayLink } from "./pages/pay-link";
@@ -49,6 +50,7 @@ function Which() {
   if (pathname === "/pay") return <PayLink />;
   if (pathname === "/sign") return <Sign />;
   if (pathname === "/stop") return <Stop />;
+  if (pathname === "/screen") return <Entrance />;
   return <SignedIn />;
 }
 

@@ -144,7 +144,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `club_rule`, `plan_access` | What a club chose about coming in, and where and when a plan opens the door | built |
 | `signing_key` | The key that signs entry codes and allow lists | built |
 | `card_system`, `entry_credential` | Where cards come from, and one person's card or barcode | built |
-| `point`, `machine_kind`, `machine` | A desk or a door, and a computer beside it with its own key | built |
+| `point`, `machine_kind`, `machine` | A desk or a door, and a computer beside it with its own key. The key of a screen is kept apart from the others | built |
 | `entry`, `entry_undone`, `guest_pass` | Someone came or was turned away, that this was a mistake, and a guest of a member | built |
 
 ### Desk

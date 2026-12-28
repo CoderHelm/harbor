@@ -35,6 +35,9 @@ const FREE: &[&str] = &[
     // A machine names each entry itself, and each code works once.
     "POST /v1/machine/entries",
     "POST /v1/machine/pair",
+    "POST /v1/machine/screen/pair",
+    // The same card within a minute is the same visit.
+    "POST /v1/machine/screen/scan",
     "POST /v1/sign",
     "POST /v1/sign/code",
     "POST /v1/sign/code/check",

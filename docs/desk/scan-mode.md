@@ -3,7 +3,7 @@ menu: Scan mode
 description: One large answer after each scan, on a screen that stands further away or that members look at themselves.
 order: 12
 who: Any role that can check members in, such as Front desk or Club manager
-also: kiosk entrance screen tablet stand hall lobby far away big full screen green red sound self check in scan mode turnstile gate camera
+also: kiosk pair unattended nobody signed in entrance screen tablet stand hall lobby far away big full screen green red sound self check in scan mode turnstile gate camera
 ---
 
 # Put a screen at the entrance
@@ -47,7 +47,18 @@ The camera stays on while scan mode is open. Members hold the code of their phon
 
 Press **Back to the desk** at the top left, or `Esc`.
 
-This computer stays signed in as you, and one press leads to the front desk. Where nobody watches the screen, keep the keyboard and the mouse out of reach.
+This computer stays signed in as you, and one press leads to the front desk. Where nobody watches the screen, pair it instead.
+
+## Without anybody signed in
+
+A paired screen has a key of its own. It sends a scan at its club and shows the answer for members. It opens no list, no member and no other page, and there is no way from it to the front desk.
+
+1. Open **Settings**, **Access and doors**, **Machines** and press **Add a machine**. Choose **Screen at the entrance** and the desk it stands near. This takes a role that can manage doors.
+2. On the screen, open the address Harbor shows, such as `https://harbor.example.com/screen`.
+3. Type the code. It works once, for 15 minutes.
+4. Tick the camera if there is no scanner, try the sounds and press **Pair**.
+
+The screen starts by itself from then on, also after the computer was off. **Machines** shows when it was last used. If it is lost, open it there and press **Switch off**. Its key stops working at once, and the screen asks for a new code.
 
 ## Troubleshooting
 
@@ -57,6 +68,8 @@ This computer stays signed in as you, and one press leads to the front desk. Whe
 | This browser lets the screen go dark | Switch off the sleep of the screen in the settings of the computer. |
 | **Checking** stays for some seconds | Harbor is still asking. Without an answer after ten seconds the screen says **No answer**. |
 | The sign in page | The session ended. Sign in again, and open **Scan mode**. |
+| **Pair this screen** | The screen was switched off, or the browser forgot it. Make a new code under **Machines**. |
+| **No answer** after very many scans | One paired screen takes 120 scans a minute. Wait a moment. |
 
 ## Next steps
 

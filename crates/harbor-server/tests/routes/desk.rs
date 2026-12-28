@@ -65,6 +65,8 @@ fn desk() -> Vec<Route> {
         ("switchOffMachine", person(May("access.manage", Its)), json!({ "reason": "x" })),
         // A machine shows the key it got when it was paired.
         ("pairMachine", ItsOwnKey, json!({ "code": "x" })),
+        ("pairScreen", ItsOwnKey, none()),
+        ("scanAtEntrance", ItsOwnKey, json!({ "text": "x" })),
         ("machineCheck", ItsOwnKey, json!({ "text": "x" })),
         ("sendMachineEntries", ItsOwnKey, json!({ "entries": [] })),
         ("readAllowList", ItsOwnKey, none()),

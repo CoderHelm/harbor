@@ -695,6 +695,8 @@ pub const ANYONE: &[&str] = &[
     "backFromMethodLink",
     "readPublishedImage",
     "pairMachine",
+    "pairScreen",
+    "scanAtEntrance",
     "machineCheck",
     "sendMachineEntries",
     "readAllowList",

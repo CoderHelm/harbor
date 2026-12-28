@@ -513,6 +513,30 @@ test("the desk keeps the clock and the day of its club, wherever the device is",
   await away.close();
 });
 
+test("a screen at the entrance is paired and lets a member in, with nobody signed in there", async ({ browser }) => {
+  const key = () => ({ "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() });
+  const point = (await get<{ id: string; kind: string }[]>(`/v1/access/points?club_id=${club}`)).find((p) => p.kind === "desk")!.id;
+  const { code, machine_id: id } = await (await page.request.post("/v1/access/machines", { headers: key(), data: { point_id: point, name: "Tablet at the entrance", kind: "screen" } })).json() as { code: string; machine_id: string };
+  const hall = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" }), screen = await hall.newPage();
+  await screen.goto("/screen");
+  await screen.getByLabel("Code").fill(code.toLowerCase());
+  await screen.getByRole("button", { name: "Pair", exact: true }).click();
+  const word = screen.locator(".scan-says strong");
+  await expect(word).toHaveText("Scan your card or phone");
+  await screen.keyboard.type(await codeOf(member));
+  await screen.keyboard.press("Enter");
+  await expect(word).toHaveText("Come in");
+  expect(await hall.cookies()).toEqual([]);
+  // Its key reads nothing about anybody.
+  const its = await screen.evaluate(() => (JSON.parse(localStorage.getItem("harbor-entrance")!) as { key: string }).key);
+  for (const path of ["/v1/machine/allow-list", `/v1/desk/floor?club_id=${club}`, `/v1/people/${member.person_id}`]) expect((await hall.request.get(path, { headers: { "x-harbor-machine": its } })).status(), path).toBe(401);
+  expect((await page.request.post(`/v1/access/machines/${id}/switch-off`, { headers: key(), data: { reason: "Replaced" } })).ok()).toBe(true);
+  await screen.keyboard.type(await codeOf(member));
+  await screen.keyboard.press("Enter");
+  await expect(screen.getByRole("heading", { name: "Pair this screen" })).toBeVisible();
+  await hall.close();
+});
+
 test("a visit written by mistake is taken back", async () => {
   await openDesk();
   await cameIn().getByRole("button", { name: new RegExp(nameOf(member)) }).first().click();

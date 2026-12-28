@@ -48,6 +48,10 @@ The service keeps a signed list of who may come in, renewed every few minutes. W
 
 The list runs out after 24 hours, or what the club set under **Access and doors**, **Rules**. After that the door stays shut and staff let people in at the desk. A freeze or an ended membership reaches the door only once the link is back.
 
+## A screen at the entrance
+
+A computer or tablet that shows whether somebody may come in needs no program. [Pair it in its browser](../desk/scan-mode.md#without-anybody-signed-in).
+
 ## If a machine is lost
 
 Open it under **Access and doors**, **Machines** and press **Switch off**. Its key stops working at once. A lost machine keeps the list it had until that runs out. The list holds no contact details and no secrets that make a code.

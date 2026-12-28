@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -14,7 +15,9 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
 use crate::desk::{DeskCard, Scan, ScanAnswer, day_start, scanned};
+use crate::developer::limits::{Limit, count};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::machines::AtEntrance;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -165,6 +168,47 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     let read = Scan { club_id: club.id, point_id: body.point_id, text: body.text, again: body.again, by_hand: false };
     let answer = short(scanned(tx, &caller.actor(), &read, false).await?, &club, body.seen_by);
     change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await
+}
+
+/// More scans than a full hall makes, and few enough that nobody tries all the card numbers with the key of a screen.
+const SCANS: Limit = Limit { name: "screen", most: 120, seconds: 60 };
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EntranceScan {
+    /// What the scanner typed, or the camera read.
+    pub text: String,
+    /// The same was read here a moment ago and nobody was found, so it is the whole number.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// All that a screen nobody is signed in at may know.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct EntranceAnswer {
+    pub answer: AtScreen,
+    pub first_name: Option<String>,
+    /// How many letters and digits a card of this club has, when the club said so.
+    pub card_lengths: Vec<i32>,
+}
+
+/// Read a code or a card at a screen that nobody is signed in at. The visit is written down as at the desk, and whoever is refused
+/// stands in line there. The answer never says why.
+#[utoipa::path(post, path = "/v1/machine/screen/scan", operation_id = "scanAtEntrance", tag = "Machines", params(("X-Harbor-Machine" = String, Header)),
+    request_body = EntranceScan, responses((status = 200, body = EntranceAnswer), (status = 401, body = Problem), (status = 422, body = Problem)))]
+pub async fn at_entrance(State(app): State<App>, AtEntrance(at): AtEntrance, body: Sent<EntranceScan>) -> Result<Json<EntranceAnswer>> {
+    let Json(body) = body?;
+    count(&app.pool, None, &SCANS, &at.id.to_string()).await?;
+    if body.text.trim().is_empty() || body.text.len() > 400 {
+        return Err(Error::invalid("text", "Scan again."));
+    }
+    let mut tx = app.pool.begin().await?;
+    let actor = json!({ "kind": "machine", "id": at.id, "name": at.name });
+    let read = Scan { club_id: at.club.id, point_id: Some(at.point), text: body.text, again: body.again, by_hand: false };
+    let said = short(scanned(&mut tx, &actor, &read, false).await?, &at.club, SeenBy::Members);
+    let card_lengths = rule(&mut tx, at.club.id).await?.card_lengths;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(EntranceAnswer { answer: said.answer, first_name: said.first_name, card_lengths }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

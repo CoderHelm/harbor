@@ -49,7 +49,8 @@ const NOW: &[&str] = &[
 ];
 /// A machine at a door keeps the key it has now, and one that was switched off since stays off. The rest of
 /// its row is put back, because it stands beside a door that may not have been there yet.
-const MACHINES: &str = "SELECT id, pair_hash, pair_expires_at, paired_at, key_hash, switched_off_at, switched_off_why, last_sequence FROM access.machine";
+const MACHINES: &str =
+    "SELECT id, pair_hash, pair_expires_at, paired_at, key_hash, screen_key_hash, switched_off_at, switched_off_why, last_sequence FROM access.machine";
 #[derive(FromRow)]
 struct Machine {
     id: Uuid,
@@ -57,6 +58,7 @@ struct Machine {
     pair_expires_at: Option<DateTime<Utc>>,
     paired_at: Option<DateTime<Utc>>,
     key_hash: Option<String>,
+    screen_key_hash: Option<String>,
     switched_off_at: Option<DateTime<Utc>>,
     switched_off_why: Option<String>,
     last_sequence: i64,
@@ -433,13 +435,14 @@ impl Teams {
         }
         for m in machines? {
             sqlx::query(
-                "UPDATE access.machine SET pair_hash = $2, pair_expires_at = $3, paired_at = $4, key_hash = $5, switched_off_at = $6, switched_off_why = $7, last_sequence = greatest(last_sequence, $8) WHERE id = $1",
+                "UPDATE access.machine SET pair_hash = $2, pair_expires_at = $3, paired_at = $4, key_hash = $5, screen_key_hash = $6, switched_off_at = $7, switched_off_why = $8, last_sequence = greatest(last_sequence, $9) WHERE id = $1",
             )
             .bind(m.id)
             .bind(m.pair_hash)
             .bind(m.pair_expires_at)
             .bind(m.paired_at)
             .bind(m.key_hash)
+            .bind(m.screen_key_hash)
             .bind(m.switched_off_at)
             .bind(m.switched_off_why)
             .bind(m.last_sequence)

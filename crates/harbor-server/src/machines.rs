@@ -36,7 +36,7 @@ pub struct Machine {
     pub point_id: Uuid,
     pub point: String,
     pub name: String,
-    /// `desk`, `door` or `gate`.
+    /// `desk`, `door`, `gate` or `screen`.
     pub kind: String,
     pub kind_name: String,
     pub program_version: Option<String>,
@@ -45,7 +45,7 @@ pub struct Machine {
     pub devices: Vec<Device>,
     pub paired_at: Option<DateTime<Utc>>,
     pub last_seen_at: Option<DateTime<Utc>>,
-    /// `waiting` to be paired, `connected`, `quiet` or `off`.
+    /// `waiting` to be paired, `connected`, `quiet` or `off`. A screen is heard from only when somebody scans, so it is `ready` in between.
     #[sqlx(default)]
     pub state: String,
     pub switched_off_at: Option<DateTime<Utc>>,
@@ -63,6 +63,7 @@ impl Machine {
             (Some(_), _) => "off",
             (_, None) => "waiting",
             _ if heard(self.last_seen_at) => "connected",
+            _ if self.kind == "screen" => "ready",
             _ => "quiet",
         }
         .into();
@@ -82,9 +83,11 @@ pub struct NotWorking {
     pub last_seen_at: Option<DateTime<Utc>>,
 }
 
-/// How many machines a club has in use, and what of them does not work. What belongs to a quiet machine is not told apart.
+/// How many machines a club has in use that are always on, and what of them does not work. What belongs to a quiet machine is not told apart.
 pub async fn not_working(db: &mut PgConnection, club: Uuid) -> Result<(i64, Vec<NotWorking>)> {
-    let sql = format!("{MACHINE} WHERE m.club_id = $1 AND m.paired_at IS NOT NULL AND m.switched_off_at IS NULL ORDER BY m.last_seen_at, m.id");
+    let sql = format!(
+        "{MACHINE} WHERE m.club_id = $1 AND m.paired_at IS NOT NULL AND m.switched_off_at IS NULL AND m.kind <> 'screen' ORDER BY m.last_seen_at, m.id"
+    );
     let all: Vec<Machine> = sqlx::query_as(crate::db::fixed(sql)).bind(club).fetch_all(db).await?;
     let (count, mut quiet, mut broken) = (all.len() as i64, vec![], vec![]);
     for m in all {
@@ -122,7 +125,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MaybeC
 pub struct NewMachine {
     pub point_id: Uuid,
     pub name: String,
-    /// `desk`, `door` or `gate`.
+    /// `desk`, `door`, `gate`, or `screen` for one that shows whether somebody may come in and can do nothing else.
     pub kind: String,
 }
 
@@ -231,7 +234,7 @@ pub async fn switch_off(State(app): State<App>, caller: Caller, Path(id): Path<U
     let had = machine(tx, id).await?;
     caller.need_of("access.manage", had.club_id, "machine")?;
     let done = sqlx::query(
-        "UPDATE access.machine SET switched_off_at = now(), switched_off_why = $2, key_hash = NULL, pair_hash = NULL, pair_expires_at = NULL, version = version + 1
+        "UPDATE access.machine SET switched_off_at = now(), switched_off_why = $2, key_hash = NULL, screen_key_hash = NULL, pair_hash = NULL, pair_expires_at = NULL, version = version + 1
          WHERE id = $1 AND switched_off_at IS NULL",
     )
     .bind(id)
@@ -269,25 +272,41 @@ fn code_used() -> Error {
 
 /// A paired machine that is calling with its own key.
 pub struct AtMachine {
-    id: Uuid,
-    name: String,
-    club: Club,
-    point: Uuid,
+    pub id: Uuid,
+    pub name: String,
+    pub club: Club,
+    pub point: Uuid,
+}
+
+/// A screen at the entrance that is calling with its own key, which opens nothing that takes an `AtMachine`.
+pub struct AtEntrance(pub AtMachine);
+
+async fn calling(parts: &Parts, app: &App, by_key: &'static str) -> Result<AtMachine> {
+    let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(switched_off)?;
+    let row: Option<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(by_key).bind(auth::hash(key)).fetch_optional(&app.pool).await?;
+    let (id, name, club, point) = row.ok_or_else(switched_off)?;
+    let club = Club::read(&mut *app.pool.acquire().await?, club).await?;
+    Ok(AtMachine { id, name, club, point })
 }
 
 impl FromRequestParts<App> for AtMachine {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        let key = parts.headers.get("x-harbor-machine").and_then(|v| v.to_str().ok()).ok_or_else(switched_off)?;
-        let row: Option<(Uuid, String, Uuid, Uuid)> = sqlx::query_as(
+        calling(
+            parts,
+            app,
             "UPDATE access.machine SET last_seen_at = now() WHERE key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id",
         )
-        .bind(auth::hash(key))
-        .fetch_optional(&app.pool)
-        .await?;
-        let (id, name, club, point) = row.ok_or_else(switched_off)?;
-        let club = Club::read(&mut *app.pool.acquire().await?, club).await?;
-        Ok(Self { id, name, club, point })
+        .await
+    }
+}
+
+impl FromRequestParts<App> for AtEntrance {
+    type Rejection = Error;
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        let by_key =
+            "UPDATE access.machine SET last_seen_at = now() WHERE screen_key_hash = $1 AND switched_off_at IS NULL RETURNING id, name, club_id, point_id";
+        calling(parts, app, by_key).await.map(Self)
     }
 }
 
@@ -306,29 +325,61 @@ impl FromRequestParts<App> for Code {
     }
 }
 
+/// Takes a code once and keeps the hash of a new key. A code for a screen makes a screen and nothing else, and the other way round.
+async fn take_code(tx: &mut PgConnection, code: &Code, key: &str, for_screen: bool) -> Result<(Uuid, Club, String, i64)> {
+    let sql = if for_screen {
+        "UPDATE access.machine SET screen_key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
+         WHERE pair_hash = $1 AND pair_expires_at > now() AND switched_off_at IS NULL AND kind = 'screen' RETURNING id, name, club_id, last_sequence"
+    } else {
+        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
+         WHERE pair_hash = $1 AND pair_expires_at > now() AND switched_off_at IS NULL AND kind <> 'screen' RETURNING id, name, club_id, last_sequence"
+    };
+    let row: Option<(Uuid, String, Uuid, i64)> = sqlx::query_as(sql).bind(&code.0).bind(auth::hash(key)).fetch_optional(&mut *tx).await?;
+    let (id, name, club, sequence) = row.ok_or_else(code_used)?;
+    let club = Club::read(tx, club).await?;
+    let actor = json!({ "kind": "machine", "id": id, "name": name });
+    audit(tx, &actor, "machine.paired", ("machine", id), None, None, Some(json!({ "club_id": club.id }))).await?;
+    event(tx, &actor, "machine.paired", ("machine", id), 3, json!({ "club_id": club.id })).await?;
+    Ok((id, club, name, sequence))
+}
+
 /// Pair a machine with the code from the back office. The code works once.
 #[utoipa::path(post, path = "/v1/machine/pair", operation_id = "pairMachine", tag = "Machines", params(("X-Harbor-Pair" = String, Header)),
     responses((status = 200, body = Paired), (status = 401, body = Problem)))]
 pub async fn pair(State(app): State<App>, code: Code) -> Result<Json<Paired>> {
     let key = format!("hbm_{}", auth::secret());
     let mut tx = app.pool.begin().await?;
-    let row: Option<(Uuid, String, Uuid, i64)> = sqlx::query_as(
-        "UPDATE access.machine SET key_hash = $2, pair_hash = NULL, pair_expires_at = NULL, paired_at = now(), last_seen_at = now(), version = version + 1
-         WHERE pair_hash = $1 AND pair_expires_at > now() AND switched_off_at IS NULL RETURNING id, name, club_id, last_sequence",
-    )
-    .bind(&code.0)
-    .bind(auth::hash(&key))
-    .fetch_optional(&mut *tx)
-    .await?;
-    let (id, name, club, sequence) = row.ok_or_else(code_used)?;
-    let club = Club::read(&mut tx, club).await?;
+    let (id, club, name, sequence) = take_code(&mut tx, &code, &key, false).await?;
     let public_key = hex::encode(signing(&mut tx).await?.pair.public_key().as_ref());
-    let actor = json!({ "kind": "machine", "id": id, "name": name });
-    audit(&mut tx, &actor, "machine.paired", ("machine", id), None, None, Some(json!({ "club_id": club.id }))).await?;
-    event(&mut tx, &actor, "machine.paired", ("machine", id), 3, json!({ "club_id": club.id })).await?;
     tx.commit().await?;
     app.publish().await;
     Ok(Json(Paired { machine_id: id, name, club_id: club.id, club: club.name, key, public_key, sequence }))
+}
+
+/// What a screen at the entrance is given once, when it is paired.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct PairedScreen {
+    pub machine_id: Uuid,
+    pub name: String,
+    pub club: String,
+    pub time_zone: String,
+    /// Its own key. It sends a scan at this club and does nothing else.
+    pub key: String,
+    /// How many letters and digits a card of this club has, when the club said so.
+    pub card_lengths: Vec<i32>,
+}
+
+/// Pair a screen at the entrance with the code from the back office. The code works once.
+#[utoipa::path(post, path = "/v1/machine/screen/pair", operation_id = "pairScreen", tag = "Machines", params(("X-Harbor-Pair" = String, Header)),
+    responses((status = 200, body = PairedScreen), (status = 401, body = Problem)))]
+pub async fn pair_screen(State(app): State<App>, code: Code) -> Result<Json<PairedScreen>> {
+    let key = format!("hbs_{}", auth::secret());
+    let mut tx = app.pool.begin().await?;
+    let (id, club, name, _) = take_code(&mut tx, &code, &key, true).await?;
+    let card_lengths = rule(&mut tx, club.id).await?.card_lengths;
+    tx.commit().await?;
+    app.publish().await;
+    Ok(Json(PairedScreen { machine_id: id, name, club: club.name, time_zone: club.time_zone, key, card_lengths }))
 }
 
 /// Ask whether to open for what was scanned. Nothing is written down: the machine sends the entry after.
