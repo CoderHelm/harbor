@@ -4,6 +4,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Key, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { useClub } from "../club";
+import { useFile } from "../file";
 import { ago, count, date, dayIn, many, money, month } from "../format";
 import { useClubAsked } from "../scope";
 import { useMay } from "../session";
@@ -164,6 +165,7 @@ function Cards({ club }: { club: Club }) {
     queryFn: ({ pageParam }) => ask(api.GET("/v1/clubs/{id}/proving/methods", { params: { ...path, query: { finding: only || undefined, search: search || undefined, offset: pageParam, limit: LIMIT } } })),
     getNextPageParam: (last, all) => (last.length === LIMIT ? all.length * LIMIT : undefined),
   });
+  const file = useFile(() => api.GET("/v1/clubs/{id}/proving/methods.csv", { params: { ...path, query: { finding: only || undefined } }, parseAs: "blob" }), "stored-methods.csv");
   const act = useAct((body: Schemas["ProvingAction"], key) => ask(api.POST("/v1/clubs/{id}/proving", { params: path, headers: key, body })), () => setAsking(false));
   const fix = useAct((fixes: Schemas["Fix"][], key) => sure(() => api.POST("/v1/clubs/{id}/proving/fix", { params: path, headers: key, body: { fixes } })), (r) => { setChoosing(undefined); toast(`${many(r.fixed, "reference")} replaced.${r.left.length ? ` ${count(r.left.length)} could not be, because the card is on file for somebody else.` : ""}`); });
   if (state.error) return <Failed error={state.error} again={() => state.refetch()} />;
@@ -183,7 +185,7 @@ function Cards({ club }: { club: Club }) {
           : <p>{last?.failure ?? "Harbor asks the provider what it holds for each payer. That charges nothing."}</p>}
       </Now>
       {act.error && !asking && <Failed error={act.error} />}
-      <Section title="What was found" aside={<a href={`/v1/clubs/${club.id}/proving/methods.csv${only ? `?finding=${only}` : ""}`} download>Download as a spreadsheet</a>}>
+      <Section title="What was found" aside={<TextButton disabled={file.isPending} onClick={() => file.mutate()}>Download as a spreadsheet</TextButton>}>
         {fits > 0 && !running && writes && <p className="note">{many(fits, "number is", "numbers are")} only the old system's own, and the provider holds exactly one card that fits. <TextButton disabled={fix.isPending} onClick={() => fix.mutate([])}>Use the provider's</TextButton></p>}
         {fix.error && !choosing && <Failed error={fix.error} />}
         <Search label="Search cards on file" hint="Name of the payer" value={text} onChange={setText}>
@@ -407,12 +409,13 @@ function Made({ links, onClose }: { links: Schemas["MethodLinkMade"][]; onClose:
   );
 }
 
-const ToSend = ({ club }: { club: Club }) => (
-  <Section title="Cards at another processor">
+function ToSend({ club }: { club: Club }) {
+  const file = useFile(() => api.GET("/v1/clubs/{id}/moving/to-send.csv", { params: { path: { id: club.id } }, parseAs: "blob" }), "cards-to-move.csv");
+  return <Section title="Cards at another processor">
     <p>Your old processor sends the cards to the new one, encrypted, and never through Harbor. Give them this list, so that each card finds its payer again. It has references, and no names or card numbers.</p>
-    <a className="button plain" href={`/v1/clubs/${club.id}/moving/to-send.csv`} download>Download the list to send</a>
-  </Section>
-);
+    <Button kind="plain" busy={file.isPending} onClick={() => file.mutate()}>Download the list to send</Button>
+  </Section>;
+}
 
 function FromFile({ club }: { club: Club }) {
   const picker = useRef<HTMLInputElement>(null);

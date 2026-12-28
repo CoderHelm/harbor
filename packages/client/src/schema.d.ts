@@ -1924,7 +1924,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The payers of a club with the reference each will have at the new provider, for whoever sends the cards. */
+        /**
+         * The payers of a club with the reference each will have at the new provider, for whoever sends the cards.
+         *     Only for a person who signed in within the last ten minutes.
+         */
         get: operations["downloadCardsToMove"];
         put?: never;
         post?: never;
@@ -1993,7 +1996,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The same list as a file, to work through in the old system or at the provider. */
+        /**
+         * The same list as a file, to work through in the old system or at the provider.
+         *     Only for a person who signed in within the last ten minutes.
+         */
         get: operations["downloadProvedMethods"];
         put?: never;
         post?: never;
@@ -7022,7 +7028,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The same as a file for payroll, one line for each session taught. */
+        /**
+         * The same as a file for payroll, one line for each session taught.
+         *     Only for a person who signed in within the last ten minutes.
+         */
         get: operations["readPayrollFile"];
         put?: never;
         post?: never;
@@ -13230,7 +13239,7 @@ export interface components {
             allowed: boolean;
             /** @description The plan the answer rests on, when there is one. */
             plan?: string | null;
-            /** @description `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
+            /** @description `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
             reason: string;
             /**
              * Format: date
