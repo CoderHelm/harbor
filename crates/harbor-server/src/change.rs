@@ -52,6 +52,7 @@ pub const NEEDS_KEY: &[(&str, &str)] = &[
     ("POST", "/v1/clubs/{id}/billing"),
     ("PUT", "/v1/clubs/{id}/billing/by-itself"),
     ("POST", "/v1/clubs/{id}/billing/by-itself"),
+    ("POST", "/v1/billing/by-itself"),
     ("POST", "/v1/clubs/{id}/billing/works-again"),
     ("PUT", "/v1/companies/{id}/billing"),
     ("PATCH", "/v1/company-agreements/{id}"),
@@ -368,6 +369,14 @@ pub async fn audit(
     Ok(())
 }
 
+/// Says in the activity list that somebody downloaded a file about people of this club. It is written before they get it.
+pub async fn fetched(app: &App, caller: &Caller, what: &str, club: Uuid, mut about: Value) -> Result<()> {
+    let mut db = app.pool.acquire().await?;
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(club).fetch_optional(&mut *db).await?;
+    about["name"] = name.ok_or_else(|| Error::not_found("club"))?.into();
+    audit(&mut db, &caller.actor(), what, ("club", club), None, None, Some(about)).await
+}
+
 /// Somebody looked at something that is not for everybody, or was refused. The same again within the hour adds no line.
 /// Call it inside a transaction.
 pub async fn looked(tx: &mut PgConnection, actor: &Value, action: &str, subject: (&str, Uuid), person: Uuid, after: Value) -> Result<()> {
@@ -397,12 +406,16 @@ pub fn and(line: impl serde::Serialize, more: Value) -> Result<Value> {
     Ok(line)
 }
 
-pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
-    // The actor's name stays in the audit log. An event carries ids only.
+/// The actor's name stays in the audit log. An event carries ids only.
+fn nameless(actor: &Value) -> Value {
     let mut actor = actor.clone();
     if let Some(a) = actor.as_object_mut() {
         a.remove("name");
     }
+    actor
+}
+
+pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&str, Uuid), sequence: i32, data: Value) -> Result<()> {
     sqlx::query(
         "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)
          VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -412,8 +425,52 @@ pub async fn event(tx: &mut PgConnection, actor: &Value, kind: &str, subject: (&
     .bind(subject.0)
     .bind(subject.1)
     .bind(sequence)
-    .bind(actor)
+    .bind(nameless(actor))
     .bind(data)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// What happened to one of many things that were changed at once.
+pub struct Done {
+    pub what: &'static str,
+    pub subject: Uuid,
+    pub version: i32,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+}
+
+/// A line in the audit log and an event for each of them, with one statement for all lines and one for all events.
+pub async fn all_done(tx: &mut PgConnection, actor: &Value, subject_type: &str, done: Vec<Done>) -> Result<()> {
+    let ids = || done.iter().map(|_| Uuid::now_v7()).collect::<Vec<_>>();
+    let what: Vec<&str> = done.iter().map(|d| d.what).collect();
+    let subjects: Vec<Uuid> = done.iter().map(|d| d.subject).collect();
+    sqlx::query(
+        "INSERT INTO platform.outbox_event (id, type, subject_type, subject_id, sequence, actor, data)
+         SELECT id, what, $5, subject, version, $6, '{}'::jsonb FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::int[]) x (id, what, subject, version)",
+    )
+    .bind(ids())
+    .bind(&what)
+    .bind(&subjects)
+    .bind(done.iter().map(|d| d.version).collect::<Vec<_>>())
+    .bind(subject_type)
+    .bind(nameless(actor))
+    .execute(&mut *tx)
+    .await?;
+    let ids = ids();
+    let (before, after): (Vec<_>, Vec<_>) = done.into_iter().map(|d| (d.before, d.after)).unzip();
+    sqlx::query(
+        "INSERT INTO platform.audit_log (id, actor, action, subject_type, subject_id, before, after)
+         SELECT id, $6, what, $7, subject, before, after FROM unnest($1::uuid[], $2::text[], $3::uuid[], $4::jsonb[], $5::jsonb[]) x (id, what, subject, before, after)",
+    )
+    .bind(ids)
+    .bind(what)
+    .bind(subjects)
+    .bind(before)
+    .bind(after)
+    .bind(actor)
+    .bind(subject_type)
     .execute(tx)
     .await?;
     Ok(())

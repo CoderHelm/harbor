@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
-use crate::db::fixed;
+use crate::db::{Held, fixed};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Upload;
 use crate::hosted;
@@ -1430,17 +1430,13 @@ async fn fail(app: &App, batch: Uuid, doing: &str, e: Error) -> Result<()> {
 
 /// Reads and checks the files, and works out what a load would do.
 pub async fn check(app: &App, batch: Uuid) -> Result<()> {
-    use sqlx::Connection;
-    let mut lock = holder(app).await?;
     // Whoever holds it is doing this very check.
-    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(check_key(batch)).fetch_one(&mut lock).await? {
-        return Ok(());
-    }
+    let Some(lock) = Held::take(&app.pool, check_key(batch), Some(Duration::ZERO)).await? else { return Ok(()) };
     let ended = match check_now(app, batch).await {
         Ok(()) => Ok(()),
         Err(e) => fail(app, batch, "checking", e).await,
     };
-    lock.close().await?;
+    lock.let_go().await;
     ended
 }
 
@@ -1502,13 +1498,6 @@ fn check_key(batch: Uuid) -> i64 {
 
 fn load_key(source: &str) -> i64 {
     crate::db::lock_key(&format!("import {source}"))
-}
-
-/// A connection that only holds a lock. The database frees it within two minutes when this program is gone without a word.
-async fn holder(app: &App) -> Result<PgConnection> {
-    let mut held = app.pool.acquire().await?.detach();
-    sqlx::raw_sql("SET tcp_keepalives_idle = 60; SET tcp_keepalives_interval = 15; SET tcp_keepalives_count = 4").execute(&mut held).await?;
-    Ok(held)
 }
 
 async fn checking(db: &mut PgConnection, batch: Uuid) -> Result<bool> {
@@ -1715,7 +1704,6 @@ const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// Loads while holding the source, so two loads from one source never run together.
 async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<bool> {
-    use sqlx::Connection;
     let row = sqlx::query("SELECT source, state FROM platform.import_batch WHERE id = $1")
         .bind(batch)
         .fetch_optional(&app.pool)
@@ -1726,26 +1714,21 @@ async fn load_now(app: &App, batch: Uuid, deadline: Option<Instant>) -> Result<b
     }
     let source: String = row.get("source");
     let key = load_key(&source);
-    // Held by this connection, so it is freed even when this program is stopped half way.
-    let mut lock = holder(app).await?;
-    let asked = Instant::now();
-    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {
+    // Held by a connection, so it is freed even when this program is stopped half way.
+    let Some(mut lock) = Held::take(&app.pool, key, deadline.map(|_| LOCK_WAIT)).await? else {
         // The holder may have been stopped and its connection not cleared yet. That is not the
         // same as done, so the job goes back in the queue. With no deadline there is no queue.
-        if deadline.is_some() && asked.elapsed() >= LOCK_WAIT {
-            tracing::warn!(%batch, "another load from this source is still running");
-            lock.close().await?;
-            return Ok(false);
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let ended = load_held(app, batch, &source, deadline).await;
+        tracing::warn!(%batch, "another load from this source is still running");
+        return Ok(false);
+    };
+    let ended = load_held(app, batch, &source, deadline, &mut lock).await;
     // Freed before this turn ends, because the next one may start at once.
-    crate::db::let_go(lock, key).await?;
+    lock.let_go().await;
     ended
 }
 
-async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>) -> Result<bool> {
+/// Stops when the lock is lost, because another load of the same source may begin then. What is left is taken up again.
+async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instant>, lock: &mut Held) -> Result<bool> {
     // Read only now that nobody else is loading. It may have been finished in the meantime.
     let Some(row) =
         sqlx::query("SELECT overwrite, rows_done, counts, started_by, allowed_by, files_sum FROM platform.import_batch WHERE id = $1 AND state = 'loading'")
@@ -1801,6 +1784,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 return Ok(false);
             }
             moved = true;
+            if !lock.still().await {
+                return Ok(false);
+            }
             let from = done - start;
             let chunk = &file.rows[from..(from + CHUNK).min(file.rows.len())];
             let writing = Writing { allowed, batch, source, spec: file.spec, actor: &actor };
@@ -1837,7 +1823,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         start = end;
     }
-    if !crate::moving_payments::settling::settle(app, source, deadline).await? {
+    if !crate::moving_payments::settling::settle(app, source, deadline, lock).await? || !lock.still().await {
         return Ok(false);
     }
 

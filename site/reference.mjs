@@ -192,7 +192,7 @@ export const REFERENCE = [
     ] },
     { slug: "payroll", name: "Payroll", object: "Taught", about: "Classes taught, with their hours and pay.", routes: [
       ["readPayroll", "Get payroll", "Lists the classes taught in a period with their hours and pay."],
-      ["readPayrollFile", "Download payroll as CSV", "Returns the same as a file, one line for each class taught."],
+      ["readPayrollFile", "Download payroll as CSV", "Returns the same as a file, one line for each class taught. Only for a person who signed in within the last ten minutes, and every download is in the activity list. A program reads the same from `GET /v1/payroll`."],
     ] },
   ] },
   { name: "Seasons and leagues", resources: [
@@ -271,6 +271,8 @@ export const REFERENCE = [
       ["markBillingClubs", "Get places in the list of clubs", "Returns about a hundred places spread over the billing of the clubs, to jump to."],
       ["readBillingByItself", "Get the monthly billing", "Returns whether Harbor bills a club by itself, on which day, and when it does so next."],
       ["decideBillingByItself", "Decide about the monthly billing", "Decides whether Harbor bills a club every month by itself, on which day and at which hour, and how far above last month a run stops. Only a person can do this."],
+      ["lookAtBillingDays", "Look at a billing day for many clubs", "Returns at which clubs a decision about the monthly billing changes something, when each is billed first, and which clubs are left out and why. Nothing is saved. Only a person can do this."],
+      ["decideBillingDays", "Decide about the monthly billing of many clubs", "Decides for many clubs at once whether Harbor bills them every month by itself, and on which day. All of them change or none. Only a person can do this."],
       ["pauseBillingByItself", "Pause the monthly billing", "Pauses the runs that start by themselves, or lets them go on. Only a person lets them go on."],
       ["readBillingSettings", "Get billing settings", "Returns everything a club decided about its billing."],
       ["changeBillingSettings", "Update billing settings", "Changes a club's billing settings."],
@@ -776,13 +778,13 @@ export const REFERENCE = [
       ["listPaidThere", "List payers charged elsewhere", "Lists the latest 500 payers whom the previous system charged although Harbor charges them now."],
     ] },
     { slug: "moving-cards", name: "Moving cards", object: "Proving", about: "Stored cards and bank accounts that come along, by a file between providers or by a link to the payer.", routes: [
-      ["downloadCardsToMove", "Download the cards to move as CSV", "Returns the payers of a club with the reference each will have at the new provider, for whoever sends the cards."],
+      ["downloadCardsToMove", "Download the cards to move as CSV", "Returns the payers of a club with the reference each will have at the new provider, for whoever sends the cards. Only for a person who signed in within the last ten minutes, and every download is in the activity list."],
       ["readStoredFile", "Import a provider's card file", "Reads the file a provider gave back after moving cards, or a report of its stored cards, and matches it to the payers."],
       ["readProving", "Get the state of a card check", "Returns how far checking a club's stored cards and bank accounts is, and what came of it."],
       ["changeProving", "Check stored cards", "Looks up every stored card and bank account of a club at its provider. Nothing is charged."],
       ["fixStoredMethods", "Correct stored references", "Takes the provider's own reference in place of a number that belonged only to the previous system."],
       ["listProvedMethods", "List checked cards", "Lists the stored cards and bank accounts of a club, with what the provider said of each."],
-      ["downloadProvedMethods", "Download checked cards as CSV", "Returns the same list as a spreadsheet, to work through in the previous system or at the provider."],
+      ["downloadProvedMethods", "Download checked cards as CSV", "Returns the same list as a spreadsheet, to work through in the previous system or at the provider. Only for a person who signed in within the last ten minutes, and every download is in the activity list."],
       ["listMethodLinks", "List card links", "Lists who has a link to store a card or bank account, and who has used it."],
       ["makeMethodLinks", "Create card links", "Creates a link for each payer to store a card or bank account. It replaces the links made for them before, and works for 30 days."],
       ["readMethodLink", "Get a card link", "Returns what a link is for. Whoever has the link needs no sign in."],

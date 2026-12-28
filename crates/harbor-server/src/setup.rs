@@ -583,11 +583,12 @@ fn billing(clubs: &[ClubNow]) -> Seen {
         )
         .part("runs")
     } else if !open.is_empty() {
-        seen(
+        let decide = seen(
             "todo",
             format!("Nobody has decided who bills {}.", some(&open)),
             "Choose the day of the month, and whether Harbor bills by itself on that day or a person starts each month.",
-        )
+        );
+        if clubs.len() > 1 { decide.part("clubs") } else { decide }
     } else {
         let by_itself = match own[..] {
             [] => String::new(),

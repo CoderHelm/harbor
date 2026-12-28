@@ -4,8 +4,10 @@ import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { date, many, moment, money } from "../../format";
-import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, List, Loading, MoneyField, Now, Page, Section, TextButton, Tick, toast, Views } from "../../ui";
-import { BillingDay } from "./by-itself";
+import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, MoneyField, Now, Page, Section, TextButton, Tick, toast, Views } from "../../ui";
+import { useSession } from "../../session";
+import { BillingDay, needs } from "./by-itself";
+import { BillingDays } from "./days";
 import { WorksAgain } from "./works-again";
 import { type ClubLine, lastNotice, looked, lookedWord, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
@@ -28,7 +30,12 @@ const ready = {
     { key: "currency", name: "Currency", width: 110, cell: (c) => c.currency },
   ] satisfies Col<ClubLine>[],
 };
-export const Setup = () => <OneClub title="Billing setup" every={ready}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
+export function Setup() {
+  const { "*": view } = useParams(), held = useSession().data?.permissions;
+  if (view === "days") return <BillingDays />;
+  const decides = needs.every((n) => held && n in held);
+  return <OneClub title="Billing setup" every={{ ...ready, actions: decides && <LinkButton to="/billing-setup/days">Monthly billing</LinkButton> }}>{(club) => <Those key={club.id} club={club} />}</OneClub>;
+}
 
 function Those({ club }: { club: Schemas["Club"] }) {
   const { "*": view = "" } = useParams();

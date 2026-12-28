@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, world};
-use common::{Client, app, with_person};
+use common::{Client, app, with_key, with_person};
 use harbor::change::NEEDS_KEY;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -104,6 +104,7 @@ const FREE: &[&str] = &[
     "POST /v1/message-kinds/{kind}/preview",
     "POST /v1/me/memberships/quote",
     "POST /v1/me/memberships/{id}/changes/preview",
+    "POST /v1/billing/by-itself/look",
     "POST /v1/billing/splits/preview",
     "POST /v1/content/{id}/check",
     "POST /v1/content/{id}/preview",
@@ -366,6 +367,23 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("Trip", "url"),
 ];
 
+/// An id that nothing has.
+const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// Files that open without a fresh sign in, and why. Any other file is for a person who signed in within the last ten minutes.
+const NO_PROOF: &[(&str, &str)] = &[
+    ("/v1/billing/journal.csv", "sums of the books, about nobody"),
+    ("/v1/imports/template", "blank files"),
+    ("/v1/imports/{id}/problems.csv", "lines of files that whoever reads this sent"),
+    ("/v1/jobs/{id}/file", "asks when the list in it is about people, which tests/list_files.rs tries"),
+    ("/v1/moves/example.zip", "invented people"),
+    ("/v1/moves/{id}/plan.csv", "steps and days"),
+    ("/v1/moves/{id}/sheet.csv", "steps, times and who does them"),
+];
+
+/// A key that may take a copy of everything fetches this one.
+const FOR_A_KEY: &str = "/v1/exports/{id}/file";
+
 fn changes(spec: &Value) -> Vec<(String, String, &Value)> {
     let paths = spec["paths"].as_object().unwrap().iter();
     let all = paths.flat_map(|(path, methods)| methods.as_object().unwrap().iter().map(move |(method, what)| (method.to_uppercase(), path.clone(), what)));
@@ -382,6 +400,33 @@ fn every_change_says_whether_it_needs_a_key() {
     let said: BTreeSet<String> = keyed.union(&free).cloned().collect();
     assert_eq!(all.difference(&said).collect::<Vec<_>>(), Vec::<&String>::new(), "if it moves money or changes what is owed, add it to NEEDS_KEY");
     assert_eq!(said.difference(&all).collect::<Vec<_>>(), Vec::<&String>::new(), "there is no such route any more");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_needs_a_fresh_sign_in_or_a_reason(pool: PgPool) {
+    let app = app(pool);
+    let (person, program) = (with_person(&app, harbor::auth::PERMISSIONS).await, with_key(&app, harbor::auth::PERMISSIONS).await);
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&app.pool).await.unwrap();
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let is_file = |what: &Value| {
+        what["responses"].as_object().unwrap().values().any(|r| ["text/csv", "application/zip"].iter().any(|kind| r["content"].get(kind).is_some()))
+    };
+    let mut open = BTreeSet::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for method in methods.as_object().unwrap().iter().filter(|(_, what)| is_file(what)).map(|(method, _)| method.to_uppercase()) {
+            let part = |p: &str| if p.starts_with('{') { NOBODY.to_string() } else { p.to_string() };
+            let to = path.split('/').map(part).collect::<Vec<_>>().join("/") + &format!("?club_id={NOBODY}&from=2030-01-07&to=2030-01-07");
+            let old = person.send(&method, &to, None).await;
+            if old.body["type"] != "prove_again" {
+                open.insert(path.as_str());
+            } else if path != FOR_A_KEY {
+                assert_eq!(program.send(&method, &to, None).await.status, StatusCode::FORBIDDEN, "{method} {path} for a key");
+            }
+        }
+    }
+    let said: BTreeSet<&str> = NO_PROOF.iter().map(|(path, _)| *path).collect();
+    assert_eq!(open.difference(&said).collect::<Vec<_>>(), Vec::<&&str>::new(), "ask with proved_person(), or say in NO_PROOF why not");
+    assert_eq!(said.difference(&open).collect::<Vec<_>>(), Vec::<&&str>::new(), "these ask by now, or are gone");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

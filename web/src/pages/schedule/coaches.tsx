@@ -3,6 +3,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
+import { useFile } from "../../file";
 import { count, many, money } from "../../format";
 import { useMay, useSession } from "../../session";
 import { Button, Choose, type Col, DateField, Empty, Failed, LinkButton, List, Loading, Page, Panel, Problem, Rows, Section, Segments, State, TextButton, ViewLine } from "../../ui";
@@ -133,6 +134,7 @@ function Taught() {
   const [first, setFrom] = useState<string | null>(), [last, setTo] = useState<string | null>();
   const from = first === undefined ? `${today.slice(0, 8)}01` : first, to = last === undefined ? today : last;
   const q = useQuery({ queryKey: ["schedule", "payroll", id, from, to], enabled: Boolean(id && from && to), queryFn: () => ask(api.GET("/v1/payroll", { params: { query: { club_id: id, from: from!, to: to! } } })) });
+  const file = useFile(() => api.GET("/v1/payroll.csv", { params: { query: { club_id: id, from: from!, to: to! } }, parseAs: "blob" }), `payroll-${from}-to-${to}.csv`);
   const rows = useMemo(() => {
     const out = new Map<string, Line>();
     for (const t of q.data ?? []) {
@@ -146,7 +148,7 @@ function Taught() {
   const [only, setOnly] = useState(false), without = useMemo(() => rows.filter((r) => r.unpaid), [rows]), unrated = without.reduce((n, r) => n + r.unpaid, 0);
   const days = <span className="in-days"><DateField label="From" value={from} onChange={setFrom} /><DateField label="To" value={to} min={from ?? undefined} onChange={setTo} /></span>;
   return (
-    <Frame at="pay" actions={rows.length > 0 && <a className="button main" href={`/v1/payroll.csv?club_id=${id}&from=${from}&to=${to}`} download>Download for payroll</a>}>
+    <Frame at="pay" actions={rows.length > 0 && <Button kind="main" busy={file.isPending} onClick={() => file.mutate()}>Download for payroll</Button>}>
       {q.error ? <State error={q.error} again={() => q.refetch()} /> : (
         <Rows<Line>
           name="payroll" label="Hours and pay" noun={["coach", "coaches"]} rows={from && to ? q.data && (only && unrated ? without : rows) : []} first={{ name: "Coach", width: 240, sort: "name", cell: (r) => r.name }} columns={lines} by={order} sort="name" to={(r) => `/coaches/${r.id}`} hint="Find a coach" words={(r) => r.name} tools={days}
