@@ -945,7 +945,7 @@ export const SAMPLES = {
 
   // Content
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
-  "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
+  "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "PriceQuestion.was_most_minor": 12900, "PriceQuestion.was_prices": 1, "PriceQuestion.waits_with": 0, "AskedOneByOne.payers": 1, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
   "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
   "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
@@ -1022,6 +1022,9 @@ export const SAMPLES = {
   "IncreaseRow.by": "Lena Marsh", "Increase.by": "Lena Marsh",
   "Invoice.credit_notes": [], "Invoice.disputed_minor": 0, "Invoice.going_back_minor": 0, "Invoice.settlements": [], "Installment.amount_minor": 13020, "BillingAccount.entries": [], "BillingAccount.booking_fees": [], "BillingAccount.way_to_pay": "chosen",
   "BillingRun.kind": "bill", "BillingRun.odd": [], "BillingRun.payers": 185, "BillingRun.total_minor": 4216404, "BillingRun.net_minor": 3900094, "BillingRun.tax_minor": 316310, "BillingRun.previous_minor": 3575658,
+  "BillingRun.credit_used_minor": 5000, "BillingRun.charged_minor": 4211404, "BillingRun.not_billed_minor": 0, "BillingRun.not_billed_payers": 0, "BillingRun.nothing_to_pay": 0, "BillingRun.by_how": [{ key: "card", count: 185, amount_minor: 4211404 }, { key: "credit", count: 1, amount_minor: 5000 }],
+  "RunRow.total_minor": 4216404, "RunRow.credit_used_minor": 5000, "RunRow.charged_minor": 4211404, "RunRow.not_billed_minor": 0, "RunRow.not_billed_payers": 0, "RunRow.nothing_to_pay": 0, "ItemPage.total_minor": 12900, "ItemPage.charged_minor": 7900,
+  "RunItem.total_minor": 12900, "RunItem.credit_minor": 0, "RunItem.credit_used_minor": 5000, "RunItem.charged_minor": 7900, "RunItem.waits_minor": 0, "RunItem.waits_for": [],
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
   "DebtPage.count": 1, "DebtPage.people": 1, "DebtPage.companies": 0, "DebtPage.total": [{ amount_minor: 12900, currency: "USD" }],
   "Debt.open_minor": 12900, "Debt.due_minor": 12900, "Debt.by_invoice": false, "Debt.method_expired": false, "Debt.in_flight": false, "Debt.needs_person": false, "Debt.ask_for_card": true, "Debt.promises_broken": 0, "Debt.tries": 0,

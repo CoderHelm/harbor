@@ -1477,7 +1477,7 @@ pub(super) async fn took(tx: &mut PgConnection, club: &Club, payer: &Payer, pay:
 }
 
 /// What a payment leaves over that was taken after its bills were paid in another way.
-pub(super) const SURPLUS: &str = "Less was owed when the provider took this. What is left over is their credit, and Harbor puts it on no other bill by itself.";
+pub const SURPLUS: &str = "Less was owed when the provider took this. What is left over is their credit, and Harbor puts it on no other bill by itself.";
 const LINK_SURPLUS: &str = "They paid with a link, and less was owed by then. The rest is their credit. See whether it has to be given back.";
 pub(super) const TWICE_ON_PAGE: &str = "They paid twice on the same page. What is not owed is their credit. Give one of the two back.";
 const CAME_BACK: &str = "A refund came back and is kept as account credit.";

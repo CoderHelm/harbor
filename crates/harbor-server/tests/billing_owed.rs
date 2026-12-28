@@ -230,6 +230,11 @@ async fn a_company_pays_its_half_until_the_middle_of_the_month(pool: PgPool) {
 async fn leaving_early_is_paid_exactly_once(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     let made = change(&w, 0, on(21), What::BuyOut { asked_on: on(3), fee_minor: 5_000 }).await;
+    // It is more than such a fee ever was here, so a person says first that it is right.
+    let path = format!("/v1/billing/runs/{}", w.looked(false).await);
+    let price = w.get(&path).await["prices"][0].clone();
+    assert_eq!((&price["kind"], &price["price_minor"]), (&json!("fee"), &json!(5_000)));
+    w.done("POST", &format!("{path}/prices"), json!({ "about_id": price["about_id"], "price_minor": 5_000, "is_right": true })).await;
     let billed = agree(&w).await;
     assert_eq!(billed, [PRICE * 20 / days_in_month() + 5_000]);
     let keys: Vec<String> = sqlx::query_scalar("SELECT once_key FROM billing.invoice_line WHERE once_key LIKE 'once:%'").fetch_all(&w.pool).await.unwrap();
