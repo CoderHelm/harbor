@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportMembersAsked {
-    /// `club:<id>` for one club. Left out is every club you may see.
+    /// `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.
     pub scope: Option<String>,
     /// The first day. Left out it follows from `days`.
     pub from: Option<NaiveDate>,
@@ -283,7 +283,7 @@ pub async fn report_members(State(app): State<App>, caller: Caller, Query(q): Qu
     let mut tx = moment(&app).await?;
     let only = scope(&mut tx, q.scope.as_deref(), |club| reaches(&reach, club)).await?;
     let clubs: Vec<(Uuid, String, NaiveDate)> =
-        sqlx::query_as("SELECT id, name, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
+        sqlx::query_as("SELECT id, name, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)")
             .bind(only)
             .fetch_all(&mut *tx)
             .await?;

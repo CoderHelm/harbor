@@ -5,7 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { clock, count, date, many } from "../../format";
 import type { List } from "../../lists";
-import { useScope } from "../../scope";
+import { useByRegion, useScope } from "../../scope";
 import { useMay } from "../../session";
 import { type Col, ColumnsButton, Icon, Page, Panel, Slow, State, Table, useLayout } from "../../ui";
 import { change } from "./numbers";
@@ -28,6 +28,7 @@ const flow = (its: Day[]) => ({ now: its.reduce((n, d) => n + d.joined, 0), befo
 /** What there is to know about memberships: how many there are, who came and went, and how long they stay. */
 export function Members() {
   const scope = useScope(), [params, setParams] = useSearchParams(), at = params.get("by");
+  useByRegion();
   const views: [key: string, name: string][] = [["plan", "By plan"], ...(scope.kind === "club" ? [] : [["club", "By club"] as [string, string]]), ["stay", "How long they stay"]], on = views.some(([k]) => k === at) ? at : "plan";
   // The days stay when somebody goes from one to another and back.
   const line = <nav className="view-line" aria-label="Views">{views.map(([k, name]) => <button type="button" key={k} aria-current={on === k ? "true" : undefined} onClick={() => setParams((p) => { for (const x of ["sort", "search", "open", "show"]) p.delete(x); if (k === "plan") p.delete("by"); else p.set("by", k); return p; }, { replace: true })}>{name}</button>)}</nav>;
