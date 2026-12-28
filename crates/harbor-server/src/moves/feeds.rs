@@ -1,6 +1,7 @@
 //! Exports that arrive again and again. A delivery that looks odd waits for a person and changes nothing.
 
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -21,7 +22,7 @@ use super::connections;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event, expected_version};
-use crate::db::lock_key;
+use crate::db::{Held, lock_key};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::files::Files;
 use crate::imports::{self, Counts, Delivery, Import, LoadChoice};
@@ -186,10 +187,14 @@ pub async fn arrived(app: &App, batch: Uuid) -> Result<()> {
 
 /// Looks for new deliveries, picks up what had to wait, and says when one is overdue.
 pub async fn look(app: &App) -> Result<()> {
-    let mut tx = app.pool.begin().await?;
-    if !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_xact_lock($1)").bind(lock_key("look for deliveries")).fetch_one(&mut *tx).await? {
-        return Ok(());
-    }
+    // No transaction stays open meanwhile, so the look also gets on when nobody else may have a connection.
+    let Some(lock) = Held::take(&app.pool, lock_key("look for deliveries"), Some(Duration::ZERO)).await? else { return Ok(()) };
+    let looked = look_held(app).await;
+    lock.let_go().await;
+    looked
+}
+
+async fn look_held(app: &App) -> Result<()> {
     imports::take_up(app, imports::STILL).await?;
     connections::settle(app).await?;
     connections::upkeep(app).await?;
@@ -202,6 +207,7 @@ pub async fn look(app: &App) -> Result<()> {
     for id in waiting {
         arrived(app, id).await?;
     }
+    let mut tx = app.pool.begin().await?;
     let late: Vec<(Uuid, String)> = sqlx::query_as(
         "UPDATE platform.feed f SET told_late_at = now() FROM (SELECT f.id, coalesce(max(b.finished_at), f.created_at) AS last FROM platform.feed f
            LEFT JOIN platform.import_batch b ON b.feed_id = f.id AND b.state = 'done' GROUP BY f.id) l

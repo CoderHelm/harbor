@@ -1,7 +1,10 @@
 //! The lists of what is planned: changes of single memberships, and new prices for everyone on a plan.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
+use chrono::NaiveDate;
 use harbor_core::money;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -197,8 +200,17 @@ async fn increased(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<ListedIncr
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(ids).fetch_all(db).await?)
 }
 
-/// The price increases for a file.
+/// The price increases for a file. Each was made on the day it was at its club, and one for every club on the earliest day at any of them.
 pub(crate) async fn increases_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let made: HashMap<Uuid, NaiveDate> = sqlx::query_as(
+        "SELECT r.id, min(platform.local(r.created_at, c.zone_moments, c.zone_offsets)::date)
+         FROM memberships.price_increase r JOIN platform.club c ON r.club_id IS NULL OR c.id = r.club_id WHERE r.id = ANY($1) GROUP BY r.id",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
     let rows = increased(db, ids).await?.into_iter().map(|r| {
         let a = &r.about;
         let sum = a.currency.as_deref().map(|c| format!("{} {c}", money::format(a.amount, c)));
@@ -210,7 +222,7 @@ pub(crate) async fn increases_in_words(db: &mut PgConnection, ids: &[Uuid]) -> R
         };
         Ok(json!({ "plan": a.plan, "club": a.club.as_deref().unwrap_or("Every club"), "how": how, "effective_on": a.effective_on, "status": r.status,
             "members": a.waiting + a.done, "more_minor": a.more_minor, "currency": a.currency, "cadence": a.cadence, "reason": a.reason, "by": a.by,
-            "created": a.created_at.date_naive() }))
+            "created": made.get(&a.id) }))
     });
     rows.collect()
 }

@@ -837,6 +837,8 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
         .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
+        .routes(routes!(billing::by_itself::many::look))
+        .routes(routes!(billing::by_itself::many::set))
         .routes(routes!(billing::slips::confirm))
         .routes(routes!(billing::slips::answer))
         .routes(routes!(billing::refusals::to_go_on, billing::refusals::works_again))
