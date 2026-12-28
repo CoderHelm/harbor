@@ -2411,6 +2411,43 @@ async fn regular_work_that_stays_undone_sets_off_an_alarm(pool: PgPool) {
     assert!(tried > 2, "it failed once and was tried again");
 }
 
+/// A payout is being written down, and the answer about a charge has to wait for it, once until the program ends and once
+/// for longer than it waits at a time. It is written down afterwards, and the card is not asked again.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_waits_for_a_payout_is_not_lost(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (payment, key) = b.charge().await;
+    b.tell(&key).await;
+    let payout = async || {
+        let mut tx = b.w.pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('payout ' || a.id::text), n) FROM billing.provider_account a, generate_series(0, 1023) n WHERE a.state = 'on'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx
+    };
+    let still_open = async || assert!(["sent", "unknown"].contains(&b.state(payment).await.as_str()));
+    let first = payout().await;
+    let ends = tokio::time::timeout(std::time::Duration::from_secs(2), b.record()).await;
+    assert!(ends.is_err(), "it did not wait, so this shows nothing");
+    still_open().await;
+    first.commit().await.unwrap();
+    let second = payout().await;
+    let done = async {
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        still_open().await;
+        second.commit().await.unwrap();
+    };
+    tokio::join!(b.record(), done);
+    for time in ["at once", "a day later"] {
+        assert_eq!((b.state(payment).await.as_str(), b.w.owes(0).await, b.w.credit(0).await), ("paid", 0, 0), "{time}");
+        assert_eq!(b.fake.taken().len(), 1, "{time}");
+        assert_eq!(b.w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'payment.paid' AND $1::uuid IS NOT NULL").await, 1, "{time}");
+        b.after(24).await;
+    }
+    b.w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_failure_that_holds_nothing_back_is_found_and_said(pool: PgPool) {
     let b = bucket(pool).await;

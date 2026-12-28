@@ -14,11 +14,17 @@ use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
 use crate::moving_payments::nobody::{billed_by, billed_monthly};
 
 /// What was to be paid before the day `$today` and is not, of people and companies, at each club. It is what `billing.overdue`
-/// says of each payer, worked out for all of them at once: a balance that came along without a bill has no day and is due.
+/// says of each payer, worked out for all of them at once. Only what was put on an account that day or later is asked for by itself.
 macro_rules! late {
     ($today:literal, $of:literal) => {
         concat!(
-            "(SELECT w.club_id, sum(greatest(0, least(w.open_minor, w.open_minor - coalesce(s.open, 0) + coalesce(s.late, 0) - coalesce(l.later, 0))))::bigint AS minor
+            "(SELECT w.club_id, sum(greatest(0, least(w.open_minor, w.open_minor - coalesce(s.open, 0) + coalesce(s.late, 0) - coalesce(l.later, 0))
+                - CASE WHEN w.open_minor > coalesce(s.open, 0) + coalesce(l.dated, 0)
+                    AND EXISTS (SELECT 1 FROM billing.ledger_entry e WHERE e.account_id = w.account_id AND e.entry_date >= ",
+            $today,
+            " AND e.ledger_code = 'receivable' AND e.amount_minor > 0) THEN billing.put_on_since(w.account_id, (w.open_minor - coalesce(s.open, 0) - coalesce(l.dated, 0))::bigint, ",
+            $today,
+            ") ELSE 0 END))::bigint AS minor
               FROM billing.owing w
               CROSS JOIN LATERAL (SELECT sum(s.open_minor) AS open, sum(CASE WHEN p.id IS NULL THEN CASE WHEN s.due_on < ",
             $today,
@@ -27,9 +33,10 @@ macro_rules! late {
             $today,
             "), 0) - (p.total_minor - s.open_minor)) END) AS late
                 FROM billing.invoice_standing s LEFT JOIN billing.installment_plan p ON p.invoice_id = s.id WHERE s.account_id = w.account_id AND s.open_minor > 0) s
-              CROSS JOIN LATERAL (SELECT sum(o.open_minor) AS later FROM billing.old_invoice o WHERE o.account_id = w.account_id AND o.open_minor > 0 AND o.due_on >= ",
+              CROSS JOIN LATERAL (SELECT sum(o.open_minor) FILTER (WHERE o.due_on >= ",
             $today,
-            ") l
+            ") AS later, sum(o.open_minor) FILTER (WHERE o.due_on IS NOT NULL) AS dated
+                FROM billing.old_invoice o WHERE o.account_id = w.account_id AND o.open_minor > 0) l
               WHERE w.open_minor > 0",
             $of,
             " GROUP BY w.club_id)"
@@ -53,20 +60,20 @@ const CLUBS: List = List {
         Field::new("country", Holds::Text).sort(&["r.country::text"]),
         Field::new("state", Holds::OneOf(&["planned", "open", "closed"])).is("r.state = ANY({})"),
         Field::new("active", Holds::Number)
-            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM memberships.membership WHERE state = 'active' GROUP BY club_id) a ON a.club_id = r.id")
+            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM memberships.membership WHERE state = 'active' AND ({at}::uuid[] IS NULL OR club_id = ANY({at})) GROUP BY club_id) a ON a.club_id = r.id")
             .is("coalesce(a.n, 0)")
             .sort(&["coalesce(a.n, 0)"]),
         Field::new("frozen", Holds::Number)
-            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM memberships.membership WHERE state = 'frozen' GROUP BY club_id) f ON f.club_id = r.id")
+            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM memberships.membership WHERE state = 'frozen' AND ({at}::uuid[] IS NULL OR club_id = ANY({at})) GROUP BY club_id) f ON f.club_id = r.id")
             .is("coalesce(f.n, 0)")
             .sort(&["coalesce(f.n, 0)"]),
         Field::new("owing", Holds::Number)
-            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM (SELECT DISTINCT club_id, person_id, company_id FROM billing.owing WHERE open_minor > 0) y GROUP BY club_id) o ON o.club_id = r.id")
+            .join("LEFT JOIN (SELECT club_id, count(*) AS n FROM (SELECT DISTINCT club_id, person_id, company_id FROM billing.owing WHERE open_minor > 0 AND ({at}::uuid[] IS NULL OR club_id = ANY({at}))) y GROUP BY club_id) o ON o.club_id = r.id")
             .is("coalesce(o.n, 0)")
             .last("coalesce(o.n, 0) = 0 AND h.billed_by IN ('other_system', 'nobody_said')")
             .sort(&["coalesce(o.n, 0)"]),
         Field::new("overdue", Holds::Number)
-            .join(concat!("LEFT JOIN ", late!("{today}", ""), " d ON d.club_id = r.id"))
+            .join(concat!("LEFT JOIN ", late!("{today}", " AND ({at}::uuid[] IS NULL OR w.club_id = ANY({at}))"), " d ON d.club_id = r.id"))
             .of("r.currency")
             .last("coalesce(d.minor, 0) = 0 AND h.billed_by IN ('other_system', 'nobody_said')")
             .sort(&["coalesce(d.minor, 0)"]),
@@ -76,7 +83,7 @@ const CLUBS: List = List {
             .last(NOT_BILLED)
             .sort(&["coalesce(b.month_minor, 0)"]),
         Field::new("no_way_to_pay", Holds::Number)
-            .join("LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way GROUP BY home_club_id) w ON w.home_club_id = r.id")
+            .join("LEFT JOIN (SELECT home_club_id, count(*) AS n FROM people.listed WHERE lacks_way AND ({at}::uuid[] IS NULL OR home_club_id = ANY({at})) GROUP BY home_club_id) w ON w.home_club_id = r.id")
             .is("coalesce(w.n, 0)")
             .sort(&["coalesce(w.n, 0)"]),
     ],

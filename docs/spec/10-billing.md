@@ -331,7 +331,7 @@ Every provider's code leads to one cause, and the cause to what happens. The lis
 
 ## Unpaid bills
 
-A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
+A payment that is turned down opens a debt at once. Any other bill opens one after the club's days of grace. What is owed without a bill, such as a sale on account or a balance that was brought along, counts from the day it was put on the account, and money received pays the oldest of it first. The steps that follow are rows the club can change: after how many days to try again, to say that a message is due, to ask at the door, or to hand it to a person. A new club starts with these:
 
 | Days | Step |
 | --- | --- |

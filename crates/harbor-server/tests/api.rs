@@ -3,7 +3,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, actor, app, day, folder, with_key, with_person};
+use common::{Client, actor, app, day, described, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::{auth, demo, imports};
 use serde_json::json;
@@ -21,38 +21,14 @@ fn the_routes_leave_most_of_the_stack_alone() {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        let path =
-            path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000").replace("{width}", "320");
-        for method in methods.as_object().unwrap().keys() {
-            // Images a website shows are open, and only once something published shows them.
-            let open = matches!(
-                (method.as_str(), path.as_str()),
-                ("get", "/v1/health" | "/v1/ready" | "/v1/session/options")
-                    | (
-                        "post",
-                        "/v1/session"
-                            | "/v1/session/begin"
-                            | "/v1/session/return"
-                            | "/v1/method-links/read"
-                            | "/v1/method-links/open"
-                            | "/v1/method-links/back"
-                    )
-                    | ("delete", "/v1/session")
-                    | ("get" | "post", "/v1/unsubscribe/{code}")
-            ) || path.starts_with("/v1/published/images/");
-            // Members sign in there, with tests of their own in developers.rs.
-            if open || path.starts_with("/v1/oauth/") {
-                continue;
-            }
-            let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;
-            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{method} {path}");
-            asked += 1;
-        }
+    // The table in tests/routes holds the same open ones, and tests/roles.rs compares the two.
+    for route in described().into_iter().filter(|r| !r.open) {
+        let reply = Client::new(&app).send(&route.method, &route.path, Some(json!({}))).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{} {}", route.method, route.path);
+        asked += 1;
     }
-    assert!(asked > 15);
+    assert!(asked > 200);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
