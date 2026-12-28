@@ -103,6 +103,15 @@ test("what CloudFront keeps is kept for each address apart", () => {
   assert.deepEqual(key.HeadersConfig, { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] });
 });
 
+test("CloudFront hands on the headers of Harbor as they are", () => {
+  // The program says what a page may load and that only its own pages may use the camera. Nothing in front of it says otherwise.
+  assert.deepEqual(of("AWS::CloudFront::ResponseHeadersPolicy"), []);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    const edge = where(t.Resources.Edge.Properties.DistributionConfig, kind, "MakesDatabases", "HasHostname");
+    for (const b of [edge.DefaultCacheBehavior, ...(edge.CacheBehaviors ?? [])]) assert.equal(b.ResponseHeadersPolicyId, undefined, kind);
+  }
+});
+
 test("the limits AWS sets for policies are kept in every kind of install", () => {
   // What the policy is once CloudFormation has filled in the names, with an account and a stage as long as they get.
   const filled = (v) => {

@@ -118,8 +118,8 @@ impl Land {
     /// The text of the emails left for somebody.
     fn mails(&self, to: &str) -> Vec<String> {
         let Files::Folder(folder) = &self.app.files else { panic!("not a folder") };
-        let Ok(all) = std::fs::read_dir(folder.join("mail/requests")) else { return vec![] };
-        let read = all.map(|f| serde_json::from_slice::<Value>(&std::fs::read(f.unwrap().path()).unwrap()).unwrap());
+        let all = common::whole(&folder.join("mail/requests"));
+        let read = all.iter().map(|f| serde_json::from_slice::<Value>(&std::fs::read(f).unwrap()).unwrap());
         read.filter(|m| m["to"] == to).map(|m| m["text"].as_str().unwrap().to_string()).collect()
     }
 }

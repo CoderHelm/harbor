@@ -57,10 +57,15 @@ test("a link signs in once, and never stays in the address", async ({ browser })
 test("the overview leads to the people behind a number", async () => {
   await page.goto("/");
   await page.getByRole("link", { name: /owe money/ }).click();
-  await expect(page.getByRole("link", { name: "Owing", exact: true })).toHaveAttribute("aria-current", "page");
-  await page.locator(".row .lead a").first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Unpaid" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "page");
+  // A company can come first.
+  await page.locator('.row .lead a[href^="/members/"]').first().click();
   await page.getByRole("link", { name: "Open the full page" }).click();
-  await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
+  await expect(page).toHaveURL(/\/members\/[^/]+\/payments$/);
+  await expect(page.getByRole("region", { name: "Balance" }).filter({ hasText: "Owes $" }).first()).toBeVisible();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Owes $");
 });
 
 test("anyone is found from the keyboard", async () => {

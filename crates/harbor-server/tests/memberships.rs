@@ -1270,7 +1270,7 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
             c.desk.get("/v1/overview").await.body["attention"]
                 .as_array()
                 .unwrap()
-                .contains(&json!({ "code": "endless_freeze", "filter": "needs:any:no_end", "count": 2 }))
+                .contains(&json!({ "code": "endless_freeze", "list": "people", "filters": ["needs:any:no_end"], "filter": "needs:any:no_end", "count": 2 }))
         );
         c.settle(0).await;
     }
