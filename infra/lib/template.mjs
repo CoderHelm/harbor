@@ -549,7 +549,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
     UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
     UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
-  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub", UpdateReplacePolicy: "Retain" });
+  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub", DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
 
   // -------------------------------------------------------------------- email
   // With many teams each has its own pool, made by the program, and all of them send from here.
