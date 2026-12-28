@@ -1492,6 +1492,13 @@ const LEFT_OVER: [&str; 5] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK, T
 /// Begins what is said when a payment came after all and the credit is from the other one.
 const CAME_TWICE: &str = "The money came twice";
 
+/// What Harbor puts on no other bill by itself, as SQL about a payment `p`. A refund that came back is theirs like any other
+/// credit, so it pays what they owe before a card is charged.
+pub(super) fn held_apart() -> String {
+    let marks = LEFT_OVER.into_iter().filter(|mark| *mark != CAME_BACK).chain([CAME_TWICE]);
+    format!("({})", marks.map(|mark| format!("strpos(p.look, '{mark}') > 0")).collect::<Vec<_>>().join(" OR "))
+}
+
 /// The part of a payment `p` that came twice, was never asked for or came back from a refund, and is still account credit.
 /// None once it was given back, used or kept, and for a payment that has no such note. No more is left of it than the least
 /// credit they had since it came, so credit that somebody gave later is not taken for it.

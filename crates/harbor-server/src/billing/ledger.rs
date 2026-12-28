@@ -98,7 +98,7 @@ pub async fn credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
         .await?)
 }
 
-/// Credit that is listed as paid twice, taken without being asked for or not given back. It pays nothing by itself until
+/// Credit from money that came twice, was never asked for or came late through a link. It pays nothing by itself until
 /// somebody gives it back or keeps it as credit.
 pub async fn held_back(db: &mut PgConnection, account: Uuid) -> Result<i64> {
     let held: i64 = sqlx::query_scalar(crate::db::fixed(format!("SELECT {}", left_over("$1")))).bind(account).fetch_one(&mut *db).await?;
@@ -110,8 +110,9 @@ pub(super) fn left_over(account: &str) -> String {
     format!(
         "(SELECT coalesce(sum(greatest(x.left_over - x.on_its_way, 0)), 0)::bigint FROM (
            SELECT {} AS left_over, (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state IN ('sent', 'unknown')) AS on_its_way
-           FROM billing.payment p WHERE p.account_id = {account} AND p.state = 'paid' AND p.look IS NOT NULL) x)",
-        super::payments::twice()
+           FROM billing.payment p WHERE p.account_id = {account} AND p.state = 'paid' AND {}) x)",
+        super::payments::twice(),
+        super::payments::held_apart()
     )
 }
 
