@@ -684,7 +684,7 @@ async fn said(tx: &mut PgConnection, club: Uuid, about: &[Uuid], amounts: &[i64]
 async fn hold(tx: &mut PgConnection, run: Uuid) -> Result<Option<Uuid>> {
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1 AND kind = 'bill'").bind(run).fetch_optional(&mut *tx).await?;
     if let Some(club) = club {
-        by_itself::hold(tx, club).await?;
+        by_itself::hold(tx, &[club]).await?;
         sqlx::query("SELECT id FROM billing.run WHERE id = $1 FOR UPDATE").bind(run).execute(tx).await?;
     }
     Ok(club)

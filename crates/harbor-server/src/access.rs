@@ -407,7 +407,7 @@ pub async fn read(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<U
         None if rules::is_part(text, if sure { &[] } else { &lengths }) => Ok(Found::No(None, rules::cut_short())),
         None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Nothing matches that code."))),
         None if part_of_a_card(db, text).await? => Ok(Found::No(None, rules::cut_short())),
-        None => Ok(Found::No(None, EntryDecision::no("not_read", "This card may not have been read completely. Scan it again."))),
+        None => Ok(Found::No(None, EntryDecision::no("not_read", "This card may not have been read completely. Scan it once more, slowly."))),
     }
 }
 

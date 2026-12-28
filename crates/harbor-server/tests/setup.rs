@@ -553,6 +553,7 @@ async fn every_club_says_who_bills_it_and_on_which_day(pool: PgPool) {
     assert_eq!(step(&ada, "billing").await["part"], "club");
     let north = add_club(&ada, "Tidewater North", "EUR").await;
     says("todo", "Nobody has decided who bills Tidewater North.").await;
+    assert_eq!(step(&ada, "billing").await["part"], Value::Null);
     decides(&ada, north, 0, json!({ "bills": false })).await;
     says("done", "A person starts the billing of each month.").await;
     decides(&ada, north, 1, json!({ "bills": true, "day": 5 })).await;
@@ -560,6 +561,7 @@ async fn every_club_says_who_bills_it_and_on_which_day(pool: PgPool) {
 
     let south = add_club(&ada, "Tidewater South", "EUR").await;
     says("todo", "Nobody has decided who bills Tidewater South.").await;
+    assert_eq!(step(&ada, "billing").await["part"], "clubs", "more than one club is decided about at once");
     decides(&ada, south, 0, json!({ "bills": true, "day": 5 })).await;
     says("done", "Harbor bills 2 clubs by itself on day 5 of each month.").await;
     decides(&ada, south, 1, json!({ "bills": true, "day": 8 })).await;

@@ -58,6 +58,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "makeKey",
             "revokeKey",
             "decideBillingByItself",
+            "lookAtBillingDays",
+            "decideBillingDays",
             "changeBillingSettings",
             "setBillingPart",
             "testProviderAccount",
@@ -689,6 +691,9 @@ pub const ANYONE: &[&str] = &[
     "readJobFile",
     "linkJobFile",
     "removeJob",
+    "listJobProblems",
+    // Each thing it does asks for its own permission, and tests/bulk.rs looks at that.
+    "doToMany",
     "readMethodLink",
     "openMethodLink",
     "backFromMethodLink",

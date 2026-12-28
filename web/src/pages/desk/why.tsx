@@ -7,9 +7,11 @@ const short: Record<string, string> = {
   owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
   not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known", not_read: "Not read",
 };
-export const shortWhy = (reason: string) => short[reason] ?? "Check first";
-/** What the desk can put right, or somebody may decide. Everything else is no. */
-export const isQuestion = (reason: string) => ["unsigned", "owes", "outside_hours"].includes(reason);
+export const shortWhy = (reason: string) => short[reason] ?? "Not let in";
+/** What the desk can put right, or somebody may decide. */
+export const isSettled = (reason: string) => ["unsigned", "owes", "outside_hours", "frozen"].includes(reason);
+/** These say something about the code and nothing about the person who holds it. */
+export const isOfCode = (reason?: string) => reason === "not_read" || reason === "code_old";
 /** There is no plan at all, or none any more. */
 export const isOver = (reason: string) => ["no_membership", "ended"].includes(reason);
 

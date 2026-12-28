@@ -420,6 +420,7 @@ impl Teams {
             "DELETE FROM platform.sign_in_link",
             "DELETE FROM platform.staff_session",
             "DELETE FROM platform.long_job",
+            "DELETE FROM platform.bulk_look",
             "UPDATE platform.help_grant SET ended_at = now() WHERE ended_at IS NULL",
         ];
         if !from_us {
