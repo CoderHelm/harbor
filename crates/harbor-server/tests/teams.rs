@@ -256,9 +256,8 @@ async fn tell(v: &mut Visitor, kind: &str, values: Value, on: Option<chrono::Nai
 /// What was mailed to somebody, oldest first.
 async fn mails(files: &Files, to: &str) -> Vec<String> {
     let Files::Folder(folder) = files else { panic!("tests keep files in a folder") };
-    let mut all: Vec<_> = std::fs::read_dir(folder.join("mail/requests")).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
-    all.sort();
-    all.iter()
+    common::whole(&folder.join("mail/requests"))
+        .iter()
         .map(|p| serde_json::from_slice::<Value>(&std::fs::read(p).unwrap()).unwrap())
         .filter(|m| m["to"] == to)
         .map(|m| m["text"].as_str().unwrap().to_string())
@@ -920,7 +919,7 @@ async fn a_team_that_has_to_wait_is_carried_on_and_never_left_half_made(pool: Pg
     let answer = async |answer: Answer| {
         let Files::Folder(folder) = &s.main.files else { unreachable!() };
         let asked = folder.join("directory/requests").join(&id);
-        let file = std::fs::read_dir(&asked).unwrap().next().unwrap().unwrap().path();
+        let file = common::whole(&asked).remove(0);
         let question: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         std::fs::remove_file(&file).unwrap();
         let to = folder.join("directory/answers").join(&id);
