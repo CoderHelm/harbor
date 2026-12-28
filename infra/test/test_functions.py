@@ -148,6 +148,46 @@ class Helper(unittest.TestCase):
         begin(10, kind="Update")
         begin(10, hosting="one")
 
+    def files_end(self, pages, seconds=0.0, refused=(), **props):
+        """Deletes a stack with so many files on each page of the list. `seconds` is what a page takes."""
+        store, clock = mock.MagicMock(), types.SimpleNamespace(now=1000.0)
+
+        def listed(**_):
+            for n in range(pages):
+                yield {"Contents": [{"Key": f"photos/{n}-{i}"} for i in range(1000)]}
+                clock.now += seconds
+
+        store.get_paginator.return_value.paginate.side_effect = listed
+        store.delete_objects.side_effect = lambda **_: {"Errors": [{"Key": k, "Code": "AccessDenied"} for k in refused]}
+        self.it.s3 = store
+        with mock.patch.object(self.it.time, "monotonic", side_effect=lambda: clock.now), mock.patch("builtins.print") as said:
+            told = self.answer({"RequestType": "Delete", "ResourceProperties": {"Kind": "files", "Keep": "false", **props}})
+        # A stack must always be deletable.
+        self.assertEqual(told["Status"], "SUCCESS")
+        gone = [o["Key"] for call in store.delete_objects.call_args_list for o in call.kwargs["Delete"]["Objects"]]
+        self.assertTrue(all(len(call.kwargs["Delete"]["Objects"]) <= 1000 for call in store.delete_objects.call_args_list))
+        return store, gone, " ".join(str(call.args[0]) for call in said.call_args_list)
+
+    def test_the_files_go_a_thousand_at_a_time_and_then_the_bucket(self):
+        store, gone, _ = self.files_end(pages=20)
+        self.assertEqual((len(gone), len(set(gone)), store.delete_objects.call_count), (20_000, 20_000, 20))
+        store.delete_object.assert_not_called()
+        store.delete_bucket.assert_called_once_with(Bucket="files")
+        store, _, _ = self.files_end(pages=2, Keep="true")
+        self.assertEqual(store.mock_calls, [])
+
+    def test_files_that_take_too_long_end_in_time_for_an_answer(self):
+        """AWS waits 890 seconds for the answer. What is not gone by then is said, and the bucket stays with it."""
+        store, gone, said = self.files_end(pages=200, seconds=10)
+        self.assertTrue(70_000 <= len(gone) <= 90_000, len(gone))
+        store.delete_bucket.assert_not_called()
+        self.assertIn("not all of it is deleted", said)
+
+    def test_a_file_that_s3_keeps_is_said_and_the_bucket_stays(self):
+        store, _, said = self.files_end(pages=1, refused=["photos/0-7"])
+        store.delete_bucket.assert_not_called()
+        self.assertIn("photos/0-7", said)
+
     def test_what_an_install_is_made_with_stays(self):
         made = {"Kind": "enough", "Stage": "prod", "AccountInNames": "off", "Hosting": "one", "RestoreFromSnapshot": ""}
         cloud = mock.MagicMock()
