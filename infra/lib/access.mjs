@@ -52,6 +52,7 @@ export function access() {
     allow("secretsmanager:GetSecretValue", arn("secretsmanager", `secret:${NAME}-payments-*`)),
     allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-migrate`)),
     allow("lambda:GetAccountSettings", "*"),
+    allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
     allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
     allow(["ssm:GetParameter", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter", "ssm:DeleteParameters"], ["directory", "directory/*", "connections", "connections/*"].map((p) => arn("ssm", `parameter/${NAME}/${p}`))),
     allow(["kms:Encrypt", "kms:Decrypt"], arn("kms", "key/*"), { Condition: { StringEquals: { "kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com") } } }),
@@ -80,7 +81,7 @@ export function access() {
     allow(["cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource"], arn("cloudwatch", `alarm:${NAME}-*`)),
     allow("cloudwatch:DescribeAlarms", "*"),
     allow(["cloudwatch:GetDashboard", "cloudwatch:PutDashboard", "cloudwatch:DeleteDashboards"], iam(`dashboard/${NAME}`).replace(":iam:", ":cloudwatch:")),
-    allow(["rds:*"], ["cluster:", "db:", "subgrp:", "cluster-snapshot:"].map((k) => own("rds", k))),
+    allow(["rds:*"], ["cluster:", "cluster-pg:", "db:", "subgrp:", "cluster-snapshot:"].map((k) => own("rds", k))),
     allow("rds:Describe*", "*"),
     // It can make the secret for payment keys, and cannot read what is put in it.
     allow(["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:UpdateSecret", "secretsmanager:DeleteSecret", "secretsmanager:TagResource", "secretsmanager:UntagResource"], arn("secretsmanager", `secret:${NAME}-payments-*`)),

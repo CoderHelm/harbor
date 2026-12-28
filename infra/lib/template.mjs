@@ -227,15 +227,19 @@ export function template({ version, files, source, helper, updater, mailer }) {
 
   // ----------------------------------------------------------------- database
   add("DatabaseSubnets", "AWS::RDS::DBSubnetGroup", { DBSubnetGroupDescription: "Harbor", SubnetIds: subnets, Tags: tags });
+  // A row that is refused is not written into the database's log, only which rule refused it.
+  add("DatabaseSettings", "AWS::RDS::DBClusterParameterGroup", {
+    DBClusterParameterGroupName: sub(`${NAME}-postgresql${POSTGRES.split(".")[0]}`), Description: "Harbor", Family: `aurora-postgresql${POSTGRES.split(".")[0]}`, Parameters: { log_error_verbosity: "terse" }, Tags: tags,
+  });
   add("Database", "AWS::RDS::DBCluster", {
     DBClusterIdentifier: sub(NAME), Engine: "aurora-postgresql", EngineVersion: POSTGRES,
     DatabaseName: when("FromSnapshot", ref("AWS::NoValue"), "harbor"), SnapshotIdentifier: when("FromSnapshot", ref("RestoreFromSnapshot")),
     MasterUsername: when("FromSnapshot", ref("AWS::NoValue"), "harbor_admin"), ManageMasterUserPassword: true,
     EnableIAMDatabaseAuthentication: true, EnableHttpEndpoint: true, StorageEncrypted: true,
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
-    DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
+    DBClusterParameterGroupName: ref("DatabaseSettings"), DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
-  }, { DependsOn: "Enough", DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  }, { DependsOn: ["Enough", "DatabaseLogDays"], DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
@@ -320,6 +324,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("lambda:GetAccountSettings", "*"),
       allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
+      allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
   });
@@ -331,6 +336,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
   // Before anything that takes long or costs money. Always there, since the database waits for it.
   custom("Enough", { Kind: "enough", Hosting: ref("Hosting") }, { DependsOn: "HelperRole" });
+  // RDS makes the database's log by itself and keeps it for ever, so CloudFormation cannot. Before the database, and gone after it.
+  custom("DatabaseLogDays", { Kind: "log-days", Log: sub(`/aws/rds/cluster/${NAME}/postgresql`), Days: 90 }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });

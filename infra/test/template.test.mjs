@@ -248,6 +248,16 @@ test("the database and the files outlive the stack", () => {
   assert.equal(t.Resources.Files.UpdateReplacePolicy, "Retain");
 });
 
+test("the log of the database holds no rows, and is kept no longer than the others", () => {
+  const db = t.Resources.Database;
+  assert.deepEqual(t.Resources[db.Properties.DBClusterParameterGroupName.Ref].Properties.Parameters, { log_error_verbosity: "terse" });
+  // Set before the database writes its first line, and in an install that has the log already.
+  assert.ok(db.DependsOn.includes("DatabaseLogDays"));
+  const { Log, Days } = t.Resources.DatabaseLogDays.Properties;
+  assert.equal(Log["Fn::Sub"], `/aws/rds/cluster/${db.Properties.DBClusterIdentifier["Fn::Sub"]}/postgresql`);
+  assert.deepEqual([...new Set(of("AWS::Logs::LogGroup").map(([, g]) => g.Properties.RetentionInDays))], [Days]);
+});
+
 test("a bucket left by an earlier install is never in the way of a new one", () => {
   for (const [id, bucket] of of("AWS::S3::Bucket")) assert.ok(JSON.stringify(bucket.Properties.BucketName).includes("AWS::StackId"), id);
 });
@@ -530,7 +540,7 @@ test("an install fits its requests to its account by itself, and never fails for
   assert.deepEqual(Object.keys(read).toSorted(), Object.keys(Room.Properties).filter((k) => !["Kind", "Version", "ServiceToken", "ServiceTimeout"].includes(k)).toSorted());
   // With many teams the account is asked before there is a database, so the helper cannot wait for one.
   assert.equal(Enough.Condition, undefined, "the database waits for it in every install");
-  assert.equal(Database.DependsOn, "Enough");
+  assert.ok(Database.DependsOn.includes("Enough"));
   for (const id of ["Helper", "HelperRole", "HelperLog", "Enough"]) assert.ok(!JSON.stringify(t.Resources[id]).includes('["Database",'), id);
 });
 

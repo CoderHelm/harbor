@@ -115,6 +115,30 @@ def forget_secrets(path):
             ssm.delete_parameters(Names=names)
 
 
+def log_days(props, deleting):
+    """How long a log is kept that AWS makes by itself. It may be there already, and it goes with the install."""
+    logs, name = boto3.client("logs"), props["Log"]
+    for attempt in range(6):
+        try:
+            if deleting:
+                logs.delete_log_group(logGroupName=name)
+                return
+            try:
+                logs.create_log_group(logGroupName=name)
+            except Exception as error:
+                if code(error) != "ResourceAlreadyExistsException":
+                    raise
+            logs.put_retention_policy(logGroupName=name, retentionInDays=int(props["Days"]))
+            return
+        except Exception as error:
+            if deleting and code(error) == "ResourceNotFoundException":
+                return
+            # A right that was just given takes a moment to hold.
+            if attempt == 5 or code(error) not in ("AccessDeniedException", "OperationAbortedException"):
+                raise
+            time.sleep(10)
+
+
 # What AWS leaves free in an account whatever is asked for.
 LEFT_FREE = 100
 # More has no use: at a tenth of a second for each, it is more than the gateway lets through.
@@ -224,6 +248,8 @@ def act(event):
         return {"Says": ""} if deleting else room(props)
     elif kind == "enough" and event["RequestType"] == "Create" and props["Hosting"] == "many":
         enough()
+    elif kind == "log-days":
+        log_days(props, deleting)
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":

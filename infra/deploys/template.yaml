@@ -402,6 +402,9 @@ Resources:
         - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate"] }
         - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
         - Effect: Allow
+          Action: ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"]
+          Resource: [!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/rds/cluster/harbor-demo/postgresql*"]
+        - Effect: Allow
           Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
           Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-api"]
         - Effect: Allow
@@ -675,6 +678,9 @@ Resources:
         - { Effect: Allow, Action: "sns:ListSubscriptionsByTopic", Resource: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-hosted-alerts"] }
         - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate"] }
         - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
+        - Effect: Allow
+          Action: ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"]
+          Resource: [!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/rds/cluster/harbor-hosted/postgresql*"]
         - Effect: Allow
           Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
           Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-api"]
