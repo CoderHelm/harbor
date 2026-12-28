@@ -105,7 +105,7 @@ pub async fn held_back(db: &mut PgConnection, account: Uuid) -> Result<i64> {
 }
 
 /// What such payments of an account left over.
-fn left_over(account: &str) -> String {
+pub(super) fn left_over(account: &str) -> String {
     format!(
         "(SELECT coalesce(sum(greatest(x.left_over - x.on_its_way, 0)), 0)::bigint FROM (
            SELECT {} AS left_over, (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state IN ('sent', 'unknown')) AS on_its_way
