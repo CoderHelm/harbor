@@ -4,8 +4,8 @@
 mod common;
 
 use chrono::NaiveDate;
-use common::desk::{ALLOWED, Place, account, id, keyed, member, owe, person, place};
-use common::{Client, with_person};
+use common::desk::{ALLOWED, Place, account, id, keyed, member, owe, owe_since, person, place};
+use common::{Client, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -84,11 +84,12 @@ async fn an_unpaid_bill_is_a_question_at_the_door_and_never_a_wall(pool: PgPool)
     let ask = async |who: Uuid| p.staff.get(&format!("/v1/desk/people/{who}?club_id={}", p.club)).await.body["decision"].clone();
     assert_eq!(ask(p.ada).await["reason"], "ok", "a debt says nothing before its step comes");
     sqlx::query("UPDATE billing.account SET blocked_since = current_date WHERE id = $1").bind(a).execute(db).await.unwrap();
+    let since: NaiveDate = sqlx::query_scalar("SELECT platform.today($1) - 10").bind(p.club).fetch_one(db).await.unwrap();
     // The one who pays, and whoever comes in on that plan.
     for who in [p.ada, p.leo] {
         let d = ask(who).await;
         assert_eq!((&d["allowed"], &d["reason"]), (&json!(false), &json!("owes")));
-        assert_eq!(d["words"], "Overdue: 129.00 USD.");
+        assert_eq!(d["words"], format!("Overdue: 129.00 USD since {since}."));
         assert!(d["plan"].is_string(), "the plan is there all the same: {d}");
     }
     // Staff let the person in with a reason, which stays with their name.
@@ -250,6 +251,104 @@ async fn nobody_is_stopped_before_the_days_of_grace_are_over(pool: PgPool) {
     assert_eq!(card().await["decision"]["reason"], "owes", "the day after three days of grace");
     sqlx::query(fresh).bind(p.club).execute(db).await.unwrap();
     assert_eq!(card().await["decision"]["reason"], "owes", "the same with fresh settings");
+}
+
+/// Something bought on account, or a balance that was brought along, has no bill and so no day to be paid by. It gets the days
+/// of grace too, from the day it was put on the account, at the door as in the lists.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_has_no_bill_gets_the_days_of_grace_too(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    let person = p.signed_in().await;
+    let books = with_key(&p.app, &["people.read", "billing.read"]).await;
+    member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    let a = account(db, p.ada, p.club).await;
+    let rule = json!({ "club_id": p.club, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
+    let today: NaiveDate = sqlx::query_scalar("SELECT platform.today($1)").bind(p.club).fetch_one(db).await.unwrap();
+    // Whether the payer and the family are asked, what the desk shows as overdue and since when. The door, the rule for one payer,
+    // the list of clubs and the days on the list of who owes all say the same.
+    let see = async |asked: bool, overdue: i64, since: Option<i64>| {
+        for who in [p.ada, p.leo] {
+            let card = p.staff.get(&format!("/v1/desk/people/{who}?club_id={}", p.club)).await.body;
+            assert_eq!(card["decision"]["reason"], if asked { "owes" } else { "ok" }, "{}", card["decision"]);
+            let payer =
+                card["payers"].as_array().unwrap().iter().find(|x| x["owes_minor"].as_i64() > Some(0)).cloned().unwrap_or(json!({ "overdue_minor": 0 }));
+            assert_eq!(payer["overdue_minor"], overdue);
+            assert_eq!(payer["overdue_since"], json!(since.map(|n| today - chrono::Days::new(n as u64))));
+        }
+        let clubs = books.get("/v1/clubs/page?limit=50").await.body;
+        let club = clubs["rows"].as_array().unwrap().iter().find(|c| c["id"] == json!(p.club)).unwrap().clone();
+        let one: i64 = sqlx::query_scalar("SELECT billing.overdue($1, $2)").bind(a).bind(today).fetch_one(db).await.unwrap();
+        assert_eq!((one, club["overdue_minor"].as_i64()), (overdue, Some(overdue)));
+    };
+    let listed = async || {
+        let since: Option<NaiveDate> = sqlx::query_scalar("SELECT late_since FROM billing.unpaid_since($1)").bind(a).fetch_one(db).await.unwrap();
+        since.map(|d| (today - d).num_days())
+    };
+
+    // Bought today at the desk of a club whose limit is zero: owed, and nobody is asked.
+    let balls = item(&p, "Balls", 2000, 10).await;
+    let sold = person
+        .made(
+            "/v1/desk/sales",
+            json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 2000 }],
+                "payments": [{ "method": "on_account", "amount_minor": 2160, "payer_id": p.ada }] }),
+        )
+        .await;
+    see(false, 0, None).await;
+    assert_eq!(listed().await, Some(0));
+
+    // A balance from three days ago is on its last day of grace, and shown. A day later they are asked, for that part only.
+    owe_since(db, a, 5000, 3).await;
+    see(false, 5000, Some(3)).await;
+    owe_since(db, a, 700, 4).await;
+    see(true, 5700, Some(4)).await;
+    assert_eq!(listed().await, Some(4));
+    let words = p.staff.get(&format!("/v1/desk/people/{}?club_id={}", p.leo, p.club)).await.body["decision"]["words"].clone();
+    assert_eq!(words, format!("Overdue: 57.00 USD since {}.", today - chrono::Days::new(4)));
+
+    // Money received pays the oldest first, whatever the day it came.
+    owe_since(db, a, -500, 0).await;
+    see(true, 5700 - 500, Some(4)).await;
+    owe_since(db, a, -200, 0).await;
+    see(false, 5000, Some(3)).await;
+    // What is given back at the desk is taken off its own sale and leaves the older part as it is.
+    let back = json!({ "point_id": p.desk, "reason": "Wrong size", "lines": [{ "line_id": sold["lines"][0]["id"], "quantity": 1, "to_shelf": true }],
+        "payments": [{ "method": "on_account", "amount_minor": 2160, "payer_id": p.ada }] });
+    person.made(&format!("/v1/desk/sales/{}/returns", id(&sold)), back).await;
+    see(false, 5000, Some(3)).await;
+
+    // A bill keeps its own day beside it.
+    bill(db, a, 1000, -5).await;
+    see(true, 6000, Some(5)).await;
+}
+
+/// A debt that opens at once after a declined payment stops nobody for what was only bought today.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_declined_payment_of_before_stops_nobody_for_what_was_bought_today(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "TW0001" })).await;
+    let a = account(db, p.ada, p.club).await;
+    let rule = json!({ "club_id": p.club, "owes_limit_minor": 0, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "version": 0 });
+    assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule)).await.status, 200);
+    let sql = async |sql: &str| assert_eq!(sqlx::query(sqlx::AssertSqlSafe(sql.to_string())).bind(a).execute(db).await.unwrap().rows_affected(), 1, "{sql}");
+    owe(db, a, 4_500).await;
+    sql("INSERT INTO billing.payment (id, club_id, account_id, how, amount_minor, currency, state, cause, actor) SELECT gen_random_uuid(), club_id, id, 'card', 4500, 'USD', 'declined', 'staff', '{}' FROM billing.account WHERE id = $1").await;
+    let scanned = async || p.scan("TW0001").await["card"]["decision"]["reason"].clone();
+    assert_eq!(scanned().await, "owes");
+    owe_since(db, a, -4_500, 0).await;
+    assert_eq!(scanned().await, "ok", "settled in another way");
+
+    let balls = item(&p, "Balls", 500, 10).await;
+    let sale = json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": [{ "item_id": balls, "quantity": 1, "unit_minor": 500 }],
+        "payments": [{ "method": "on_account", "amount_minor": 540, "payer_id": p.ada }] });
+    p.signed_in().await.made("/v1/desk/sales", sale).await;
+    sql("INSERT INTO billing.debt_case (id, club_id, account_id, opened_on) SELECT gen_random_uuid(), club_id, id, platform.today(club_id) FROM billing.account WHERE id = $1").await;
+    let owes: i64 = sqlx::query_scalar("SELECT billing.overdue($1, platform.today($2) + 1)").bind(a).bind(p.club).fetch_one(db).await.unwrap();
+    assert_eq!((owes, scanned().await), (540, json!("ok")), "it is owed, and nobody is asked for it yet");
 }
 
 /// The door goes by the same days as the steps for a debt, and asks nobody for what the club or the provider has to settle.

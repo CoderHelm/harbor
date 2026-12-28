@@ -129,6 +129,44 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
     f
 }
 
+/// An id that nothing has.
+pub const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// A route from the description.
+pub struct Described {
+    pub method: String,
+    /// With a value of its own kind in the place of each part, so that the route can be asked.
+    pub path: String,
+    pub name: String,
+    /// The description says that it needs nobody signed in.
+    pub open: bool,
+}
+
+/// Every route there is.
+pub fn described() -> Vec<Described> {
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let mut all = Vec::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for (method, about) in methods.as_object().unwrap() {
+            let mut filled = path.clone();
+            for part in about["parameters"].as_array().into_iter().flatten().filter(|p| p["in"] == "path") {
+                let value = match (part["schema"]["type"].as_str(), part["schema"]["format"].as_str()) {
+                    (Some("string"), None | Some("uuid")) => NOBODY,
+                    (Some("string"), Some("date")) if part["name"] == "month" => "2030-01-01",
+                    (Some("string"), Some("date")) => "2030-01-07",
+                    (Some("integer"), _) => "320",
+                    _ => panic!("say here what stands for {part} in {path}"),
+                };
+                filled = filled.replace(&format!("{{{}}}", part["name"].as_str().unwrap()), value);
+            }
+            assert!(!filled.contains('{'), "{method} {path} does not describe every part of its path");
+            let (name, open) = (about["operationId"].as_str().unwrap().to_string(), about["security"] == json!([]));
+            all.push(Described { method: method.to_uppercase(), path: filled, name, open });
+        }
+    }
+    all
+}
+
 /// Every address of members and of other websites, with every method and the question a browser asks first.
 pub fn closed(club: uuid::Uuid) -> Vec<(String, String)> {
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
