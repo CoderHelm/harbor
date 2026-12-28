@@ -755,11 +755,14 @@ pub async fn payroll(State(app): State<App>, caller: Caller, Query(q): Query<Per
 }
 
 /// The same as a file for payroll, one line for each session taught.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/payroll.csv", operation_id = "readPayrollFile", tag = "Instructors", params(Period),
-    responses((status = 200, content_type = "text/csv", body = String), (status = 422, body = Problem)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Query<Period>) -> Result<Response> {
     caller.need_at("schedule.write", q.club_id)?;
+    caller.proved_person()?;
     let rows = taught(&mut *app.pool.acquire().await?, &q).await?;
+    let count = rows.len();
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record([
@@ -802,6 +805,7 @@ pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Quer
         .map_err(broken)?;
     }
     let bytes = out.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
+    change::fetched(&app, &caller, "payroll.fetched", q.club_id, json!({ "from": q.from, "to": q.to, "count": count })).await?;
     let name = format!("attachment; filename=\"payroll-{}-to-{}.csv\"", q.from, q.to);
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, name)], bytes).into_response())
 }

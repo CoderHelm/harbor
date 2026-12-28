@@ -77,6 +77,8 @@ Where it depends on the account, the answer is `403` too, and says why:
 
 A key never exports what Harbor holds about one person. `POST /v1/people/{id}/export` and the file it makes are for a person who signed in within the last ten minutes, with `export.read` and `health.read` at every club. A key gets `403`.
 
+These files too are only for a person with such a sign in: `GET /v1/payroll.csv`, `GET /v1/clubs/{id}/proving/methods.csv`, `GET /v1/clubs/{id}/moving/to-send.csv`, and the lists of payers, bills, shared bills and changes under `/v1/moves/{id}/turns/{turn}/`. A program that pays the coaches reads the same numbers from `GET /v1/payroll`.
+
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
 
 ## At the front desk

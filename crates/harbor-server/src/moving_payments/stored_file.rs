@@ -17,19 +17,21 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::PAYER;
-use crate::change::{audit, event};
+use crate::change::{audit, event, fetched};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
 
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// The payers of a club with the reference each will have at the new provider, for whoever sends the cards.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/clubs/{id}/moving/to-send.csv", operation_id = "downloadCardsToMove", tag = "Moving payments", params(("id" = Uuid, Path)),
-    responses((status = 200, content_type = "text/csv", body = String)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem)))]
 pub async fn to_send(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<axum::response::Response> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    caller.proved_person()?;
     let rows: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT a.id::text, coalesce((SELECT min(source_key) FROM platform.import_record WHERE file = 'payment_methods' AND target_id = m.id), m.id::text), coalesce(m.payer_ref, ''), m.token_ref, m.kind, coalesce(m.last_four, ''),
            coalesce(m.expires_on::text, '')
@@ -41,10 +43,13 @@ pub async fn to_send(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let mut csv = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     csv.write_record(["shopperReference", "echodata", "old_payer_reference", "old_stored_reference", "kind", "last_four", "expires_on"]).map_err(broken)?;
+    let count = rows.len();
     for (account, echo, payer, token, kind, four, expires) in rows {
         csv.write_record([account, echo, payer, token, kind, four, expires]).map_err(broken)?;
     }
-    super::history::file("cards-to-move.csv", csv)
+    let file = super::history::file("cards-to-move.csv", csv)?;
+    fetched(&app, &caller, "cards_to_move.fetched", id, json!({ "count": count })).await?;
+    Ok(file)
 }
 
 #[derive(Deserialize, IntoParams)]
