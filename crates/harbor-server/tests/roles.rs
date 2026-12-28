@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -63,13 +63,14 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         May(p, _) => vec![*p],
         Both(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
+        BillsAndSets(_) => vec!["billing.write", "billing.read", "settings.manage"],
         Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
         _ => vec![],
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) | Report(_) => vec![needs(a)],
+        Both(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -205,6 +206,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
             May(p, _) => &[*p],
             Both(p, q) => &[*p, *q],
             Bills(_) => &["billing.write", "billing.read"],
+            BillsAndSets(_) => &["billing.write", "billing.read", "settings.manage"],
             Report(p) => &["reports.read", *p],
             Any(list) => list,
             ItsOwnKey => {
@@ -292,6 +294,7 @@ fn what_a_key_can_do_with_money_is_named() {
         May(p, _) => *p == permission,
         Both(p, q) => [*p, *q].contains(&permission),
         Bills(_) => permission == "billing.write",
+        BillsAndSets(_) => ["billing.write", "settings.manage"].contains(&permission),
         Report(p) => ["reports.read", *p].contains(&permission),
         Any(list) => list.contains(&permission),
         _ => false,
