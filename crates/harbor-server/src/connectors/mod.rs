@@ -44,7 +44,11 @@ pub fn add_the_pretend_one() -> anyhow::Result<()> {
     if connectors::find(PRETEND_CODE).is_some() {
         return Ok(());
     }
-    connectors::add(Arc::new(Described::parse(PRETEND).map_err(anyhow::Error::msg)?)).map_err(anyhow::Error::msg)
+    match connectors::add(Arc::new(Described::parse(PRETEND).map_err(anyhow::Error::msg)?)) {
+        // Somebody else added it at the same moment.
+        Err(_) if connectors::find(PRETEND_CODE).is_some() => Ok(()),
+        done => done.map_err(anyhow::Error::msg),
+    }
 }
 
 /// Adds every description in a folder to the list.

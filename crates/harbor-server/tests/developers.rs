@@ -1725,7 +1725,8 @@ async fn the_description_is_complete_and_the_reference_has_every_route(pool: PgP
         assert!(page.text.len() < 1_000_000, "{part} is {} long, which is slow to open", page.text.len());
         pages.push_str(&page.text);
     }
-    assert!(first.contains("id=\"bookClass\"") && !first.contains("id=\"findPeople\"") && first.len() < 1_000_000);
+    assert!(first.contains("id=\"start\"") && !first.contains("id=\"findPeople\"") && first.len() < 1_000_000);
+    assert!(!first.contains("id=\"bookClass\"") && !pages.contains("id=\"bookClass\""), "what no server answers is not described");
     pages.push_str(&first);
     assert!(!pages.contains("<script") && !pages.contains("src=\"http"));
     assert_eq!(w.call("GET", "/v1/reference?part=nothing", &[], None).await.status, 404);

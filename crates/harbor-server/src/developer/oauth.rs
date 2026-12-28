@@ -1070,7 +1070,7 @@ pub struct AboutSignIn {
 }
 
 /// How members sign in here, for OAuth libraries.
-#[utoipa::path(get, path = "/.well-known/oauth-authorization-server", operation_id = "aboutMemberSignIn", tag = "Member sign-in",
+#[utoipa::path(get, path = "/.well-known/oauth-authorization-server", operation_id = "aboutMemberSignIn", tag = "Member sign-in", security(()),
     responses((status = 200, body = AboutSignIn), (status = 404, body = Problem)))]
 pub async fn about(State(app): State<App>) -> Result<Response> {
     let own = Own::read(&app.pool).await?;

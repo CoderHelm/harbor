@@ -4,7 +4,7 @@
 mod common;
 
 use common::front::{Front, followed_with, nobody_knows_yet};
-use common::{A_NEW_KEY, Client, Reply, actor, folder, program, someone, with_key};
+use common::{A_NEW_KEY, Client, Reply, actor, folder, program, someone, with_person};
 use harbor::connected::command::due;
 use harbor::connected::quiet::no_money_open;
 use harbor::imports::run_folder;
@@ -61,7 +61,7 @@ async fn club(pool: PgPool) -> Club {
     .execute(&f.pool)
     .await
     .unwrap();
-    let staff = with_key(&f.app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "desk.use"])
+    let staff = with_person(&f.app, &["people.read", "people.write", "memberships.read", "memberships.sell", "memberships.write", "desk.use"])
         .await
         .with("idempotency-key", A_NEW_KEY);
     Club { f, staff, membership, plan }

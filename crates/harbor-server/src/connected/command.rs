@@ -870,6 +870,7 @@ pub async fn one(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -
 #[utoipa::path(post, path = "/v1/requests/{id}/told", operation_id = "toldAboutRequest", tag = "Connected systems", params(("id" = Uuid, Path)),
     responses((status = 200, body = SentRequest), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn told(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["desk.use"])?;
     let command = read(&mut *app.pool.acquire().await?, id).await?;
     visible(&caller, &command)?;
@@ -910,6 +911,8 @@ pub struct SettleRequest {
 #[utoipa::path(post, path = "/v1/requests/{id}/settle", operation_id = "settleRequest", tag = "Connected systems", params(("id" = Uuid, Path)), request_body = SettleRequest,
     responses((status = 200, body = SentRequest), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SettleRequest>) -> Result<Answer> {
+    // Somebody looked there.
+    caller.person()?;
     caller.need_any(&["desk.use"])?;
     let before = read(&mut *app.pool.acquire().await?, id).await?;
     let club = before.club_id;
@@ -917,7 +920,6 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     caller.need_at(takes(before.act.kind()), club)?;
     let money = before.act.kind().is_money();
     if money {
-        caller.person()?;
         caller.just_proved()?;
     }
     let Json(body) = body?;

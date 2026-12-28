@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD as B64;
-use harbor::app::{App, Job, router_with};
+use harbor::app::{App, Job, behind};
 use harbor::developer::passwords::Old;
 use harbor::developer::sample::Sample;
 use harbor::imports;
@@ -151,7 +151,8 @@ impl World {
                 .body(Body::from(url::form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish())),
             None => r.body(Body::empty()),
         };
-        let mut router = router_with(self.app.clone(), std::sync::Arc::new(Sample::default()));
+        // No server answers here yet, so these tests go past the door.
+        let mut router = behind(self.app.clone(), std::sync::Arc::new(Sample::default()));
         if let Some(old) = &self.old {
             router = router.layer(axum::Extension(old.clone()));
         }

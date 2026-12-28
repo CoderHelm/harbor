@@ -3537,7 +3537,7 @@ pub(crate) async fn as_seen(tx: &mut PgConnection, payer: &Payer, m: &Meant) -> 
 async fn still_open(tx: &mut PgConnection, payer: &Payer, bill: Uuid) -> Result<i64> {
     let found: Option<(i64, bool, bool, bool)> = sqlx::query_as(
         "SELECT s.open_minor, i.written_off_minor > 0, EXISTS (SELECT 1 FROM billing.settlement t WHERE t.invoice_id = i.id AND t.kind IN ('payment', 'balance', 'gift_card')),
-           platform.may_take(s.account_id, 1, NULL)
+           platform.takes_at_most(s.account_id) IS NULL
          FROM billing.invoice_standing s JOIN billing.invoice i ON i.id = s.id WHERE s.id = $1 AND s.account_id = $2",
     )
         .bind(bill)

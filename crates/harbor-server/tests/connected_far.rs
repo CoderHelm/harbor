@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chrono::{SubsecRound, TimeDelta, Utc};
 use common::far::{self, BLIND, COUNTS, KEY, LOOK, NAMED, SLY, Stand, Trouble, UNSURE};
 use common::front::{Front, copied_plan, followed_with, follows};
-use common::{Client, Reply, program, with_key};
+use common::{Client, Reply, program, with_person};
 use harbor::app::{App, Job, Work};
 use harbor::connected::command::due;
 use harbor::connected::{Link, wire};
@@ -61,7 +61,7 @@ async fn club(pool: PgPool) -> Club {
     let saved = f.save(0, &["classes"]).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let class = sqlx::query_scalar("SELECT id FROM bookings.session").fetch_one(&f.pool).await.unwrap();
-    let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await.with("x-forwarded-for", "192.0.2.44");
+    let staff = with_person(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await.with("x-forwarded-for", "192.0.2.44");
     Club { f, far, staff, keys, connection, class }
 }
 
@@ -144,8 +144,8 @@ async fn a_class_is_booked_and_cancelled_over_a_real_line(pool: PgPool) {
     assert_eq!(c.far.bookings(), ["P1 cancelled"]);
     assert!(c.last_answer().await.is_string());
 
-    // Only Harbor's own key says there who asks, and nothing says where from.
-    let harbors = c.staff.headers.iter().find(|h| h.0 == "x-api-key").unwrap().1.clone();
+    // Only Harbor's own key says there who asks. Nothing says from where, or how somebody is signed in here.
+    let harbors = c.staff.headers.iter().find(|h| h.0 == "cookie").unwrap().1.clone();
     for call in c.far.heard() {
         let lower = call.to_ascii_lowercase();
         assert!(call.contains(&format!("authorization: Bearer {KEY}")) && !call.contains(&harbors), "{call}");

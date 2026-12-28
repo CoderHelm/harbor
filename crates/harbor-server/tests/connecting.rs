@@ -34,18 +34,27 @@ async fn a_club(app: &App, name: &str) -> Uuid {
     .unwrap()
 }
 
-/// Everything that was read is checked and loaded.
-async fn arrive(app: &App) {
+/// Everything that was read is checked and loaded. What Harbor holds for somebody to look at first is loaded by Ada.
+async fn arrive(app: &App, ada: &Browser) -> Vec<String> {
+    let mut held = Vec::new();
     program(app).await.run(Job::Follow, None).await.unwrap();
     let came: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.import_batch WHERE state = 'checking' ORDER BY id").fetch_all(&app.pool).await.unwrap();
     assert!(!came.is_empty(), "nothing was read");
     for batch in came {
         program(app).await.run(Job::Check(batch), None).await.unwrap();
+        let why: Vec<String> = sqlx::query_scalar("SELECT held_why FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&app.pool).await.unwrap();
+        if !why.is_empty() {
+            let sum = ada.get(&format!("/v1/imports/{batch}")).await.body["files_sum"].clone();
+            let loads = ada.post(&format!("/v1/imports/{batch}/load"), json!({ "files_sum": sum })).await;
+            assert_eq!(loads.status, 202, "{}", loads.body);
+            held.extend(why);
+        }
         program(app).await.run(Job::Load(batch), None).await.unwrap();
         let (state, why): (String, Option<String>) =
             sqlx::query_as("SELECT state, failure FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&app.pool).await.unwrap();
         assert_eq!((state.as_str(), why), ("done", None));
     }
+    held
 }
 
 fn soon() -> Value {
@@ -93,7 +102,7 @@ async fn a_matched_club_is_connected_keeps_its_name_and_starts_with_everything_o
 
     let done = ada.send("POST", CONNECT, None, Some(soon())).await;
     assert_eq!((done.status, &done.body), (StatusCode::OK, &json!({ "clubs": 1, "new": 0 })));
-    arrive(&app).await;
+    assert_eq!(arrive(&app, &ada).await, Vec::<String>::new(), "their system charges the members of this club");
     let (name, zone, n): (String, String, i64) =
         sqlx::query_as("SELECT name, time_zone, (SELECT count(*) FROM platform.club) FROM platform.club WHERE id = $1")
             .bind(club)
@@ -144,7 +153,8 @@ async fn a_new_club_is_made_and_one_that_is_left_out_never_comes(pool: PgPool) {
     assert_eq!(ada.send("PUT", CLUBS, Some(0), Some(choices)).await.status, 200);
     let done = ada.send("POST", CONNECT, None, Some(soon())).await;
     assert_eq!((done.status, &done.body), (StatusCode::OK, &json!({ "clubs": 1, "new": 1 })));
-    arrive(&app).await;
+    let held = arrive(&app, &ada).await;
+    assert!(held.len() == 1 && held[0].contains("Nobody has said yet who charges the members at Tidewater North"), "{held:?}");
     let clubs: Vec<(String, bool)> =
         sqlx::query_as("SELECT c.name, EXISTS (SELECT 1 FROM platform.move m WHERE m.club_id = c.id AND m.state = 'preparing') FROM platform.club c")
             .fetch_all(&app.pool)
@@ -180,6 +190,8 @@ async fn a_club_switches_from_its_own_tomorrow_on(pool: PgPool, new: bool) {
                 .execute(&app.pool)
                 .await
                 .unwrap();
+            // A server has the rules of every zone. This database asks for them one by one.
+            sqlx::query("SELECT platform.zone_named($1)").bind(zone).execute(&app.pool).await.unwrap();
             sqlx::query_scalar("SELECT (now() AT TIME ZONE $1)::date").bind(zone).fetch_one(&app.pool).await.unwrap()
         } else {
             sqlx::query("UPDATE platform.club SET time_zone = $1").bind(zone).execute(&app.pool).await.unwrap();

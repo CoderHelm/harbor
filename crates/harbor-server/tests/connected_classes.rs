@@ -5,11 +5,14 @@ mod common;
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use common::front::{Front, followed_with, nobody_knows_yet};
-use common::{Client, Reply, actor, folder, program, with_key};
+use common::{Client, Reply, actor, folder, program, with_person};
+use harbor::app::Job;
 use harbor::connected::command::due;
 use harbor::imports::run_folder;
+use harbor::moves::feeds;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, Session, System};
+use harbor_core::check::Folder;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -63,7 +66,7 @@ async fn class(pool: PgPool) -> Class {
             .unwrap()
     };
     let (session, ben) = (id("class_sessions", "S1").await, id("people", "P2").await);
-    let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
+    let staff = with_person(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
     Class { f, staff, starts, id: session, ben }
 }
 
@@ -81,11 +84,31 @@ impl Class {
     async fn load_all(&self, bookings: &str) {
         self.update(bookings, true).await;
     }
+    /// Only what changed since the export before, as Harbor reads it most of the time.
     async fn update(&self, bookings: &str, all: bool) {
-        let files = files(self.starts, bookings, all);
-        let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
-        let done = run_folder(&self.f.app, &folder(&files), "export", false, &actor()).await.unwrap();
+        let (files, app) = (self.files(bookings, all), program(&self.f.app).await);
+        feeds::put(&app, "old", &files, false, None).await.unwrap();
+        app.run(Job::Follow, None).await.unwrap();
+        let batch: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY created_at DESC LIMIT 1").fetch_one(&self.f.pool).await.unwrap();
+        for job in [Job::Check(batch), Job::Load(batch)] {
+            app.run(job, None).await.unwrap();
+        }
+        let done: (String, bool, Vec<String>, Option<String>) =
+            sqlx::query_as("SELECT state, whole, held_why, failure FROM platform.import_batch WHERE id = $1")
+                .bind(batch)
+                .fetch_one(&self.f.pool)
+                .await
+                .unwrap();
+        assert_eq!(done, ("done".into(), false, vec![], None));
+    }
+    /// Everything the other system has.
+    async fn load_whole(&self, bookings: &str) {
+        let done = run_folder(&self.f.app, &self.files(bookings, true), "export", false, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?}", done.failure);
+    }
+    fn files(&self, bookings: &str, all: bool) -> Folder {
+        let files = files(self.starts, bookings, all);
+        folder(&files.iter().map(|(n, t)| (*n, t.as_str())).collect::<Vec<_>>())
     }
     /// The times of a request do not change, so the test goes around the rule.
     async fn decided(&self, at: &'static str) {
@@ -155,6 +178,18 @@ async fn a_booking_cancelled_there_is_cancelled_here_and_the_next_in_line_has_th
     assert_eq!(c.here().await, ["Ada booked", "Ben cancelled"]);
     c.load_all("").await;
     assert_eq!(c.here().await, ["Ada cancelled", "Ben cancelled"]);
+}
+
+/// The same when everything comes again at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_place_that_changed_hands_there_makes_no_second_one_in_a_whole_export(pool: PgPool) {
+    let c = class(pool).await;
+    c.load_whole(&format!("{ADA}{BEN_WAITS}")).await;
+    c.load_whole(BEN).await;
+    assert_eq!(c.here().await, ["Ada cancelled", "Ben booked"]);
+    let places: (i32, i32, i32) =
+        sqlx::query_as("SELECT capacity, taken, waiting FROM bookings.session WHERE id = $1").bind(c.id).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(places, (1, 1, 0));
 }
 
 /// Only an update that read the whole class says that a booking is not there any more.

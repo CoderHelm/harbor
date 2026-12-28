@@ -101,7 +101,7 @@ async fn the_other_system_decides_who_comes_in(pool: PgPool) {
     sqlx::query("DELETE FROM access.asked").execute(&f.pool).await.unwrap();
     let door = door(&f).await;
     let no = at_door(&door, "TW0007").await;
-    assert_eq!((&no["allowed"], &no["words"]), (&json!(false), &json!("Please ask at the desk.")), "a door says no more than that");
+    assert_eq!((&no["allowed"], &no["words"]), (&json!(false), &json!("Please ask at the front desk.")), "a door says no more than that");
 }
 
 #[sqlx::test]
@@ -234,7 +234,7 @@ async fn a_wrong_person_never_comes_in(pool: PgPool) {
         .execute(&f.pool)
         .await
         .unwrap();
-    assert_eq!(at_door(&door, "TW0007").await["words"], json!("Please ask at the desk."));
+    assert_eq!(at_door(&door, "TW0007").await["words"], json!("Please ask at the front desk."));
     assert_eq!(says(&scan(&f, "TW0007").await).1, json!("blocked"));
 }
 

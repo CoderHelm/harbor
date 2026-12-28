@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::front::{Front, followed_with};
-use super::{Client, Reply, program, someone, with_key};
+use super::{Client, Reply, program, someone, with_person};
 
 pub struct Club {
     pub f: Front,
@@ -39,7 +39,7 @@ pub async fn club(pool: PgPool, by_bank: bool) -> Club {
     system.people.insert("P1".into(), Person { owes_minor: 8000, by_bank, ..Person::default() });
     f.faults(system, &[]).await;
     let account = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1").bind(f.ada).fetch_one(&f.pool).await.unwrap();
-    let staff = with_key(&f.app, &["billing.read", "billing.write", "desk.use"]).await;
+    let staff = with_person(&f.app, &["billing.read", "billing.write", "desk.use"]).await;
     let person = someone(&f.app, &["billing.read", "billing.write", "desk.use"]).await;
     Club { f, staff, person, account }
 }

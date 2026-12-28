@@ -81,6 +81,10 @@ async fn a_trial_keeps_nothing_and_then_harbor_follows_the_app(pool: PgPool) {
     assert_eq!(came.len(), 1);
     app.run(Job::Check(came[0]), None).await.unwrap();
     app.run(Job::Load(came[0]), None).await.unwrap();
+    assert_eq!(count(&app, "SELECT count(*) FROM people.person").await, 0, "nobody has said yet who charges there, so somebody looks at it first");
+    let sum = ada.get(&format!("/v1/imports/{}", came[0])).await.body["files_sum"].clone();
+    assert_eq!(ada.post(&format!("/v1/imports/{}/load", came[0]), json!({ "files_sum": sum })).await.status, 202);
+    app.run(Job::Load(came[0]), None).await.unwrap();
     assert_eq!(count(&app, "SELECT count(*) FROM people.person").await, people);
     app.run(Job::Follow, None).await.unwrap();
     assert_eq!(count(&app, "SELECT count(*) FROM platform.import_batch").await, 1, "not again before it is time");

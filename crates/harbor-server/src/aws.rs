@@ -440,8 +440,8 @@ async fn reader() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
-/// Carries what people do in Harbor to the current systems of clubs. A function of its own, so that nobody waits behind
-/// a long read. It cannot reach the database.
+/// Carries what people do in Harbor to the current systems of clubs. A function of its own, so that nobody waits for
+/// a long read to end. It cannot reach the database.
 async fn carrier() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
     let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true };

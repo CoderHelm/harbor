@@ -61,10 +61,10 @@ pub fn differ(new: &Shape, updated: &Shape) -> Vec<String> {
         .collect()
 }
 
-/// The rows of every table, without the ids and times that each database gets for itself.
+/// The rows of every table, without the ids, the times and the secret that each database gets for itself.
 pub async fn rows(pool: &PgPool) -> Shape {
     let tables: Vec<(String, Vec<String>)> = sqlx::query_as(
-        "SELECT format('%I.%I', n.nspname, c.relname), coalesce(array_agg(a.attname::text) FILTER (WHERE a.atttypid IN ('uuid'::regtype, 'timestamptz'::regtype)), '{}')
+        "SELECT format('%I.%I', n.nspname, c.relname), coalesce(array_agg(a.attname::text) FILTER (WHERE a.atttypid IN ('uuid'::regtype, 'timestamptz'::regtype) OR a.attname = 'proof_key'), '{}')
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
          WHERE c.relkind = 'r' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' AND c.relname <> '_sqlx_migrations' GROUP BY 1",
     )

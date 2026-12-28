@@ -16,7 +16,7 @@ pub fn routes() -> Vec<Route> {
         ("lookAtDifference", May("imports.run", Its), json!({ "note": "x" })),
         ("listRequests", May("desk.use", Its), none()),
         ("readRequest", May("desk.use", Its), none()),
-        ("toldAboutRequest", May("desk.use", Its), none()),
-        ("settleRequest", May("desk.use", Its), json!({ "done": true, "note": "x" })),
+        ("toldAboutRequest", person(May("desk.use", Its)), none()),
+        ("settleRequest", person(May("desk.use", Its)), json!({ "done": true, "note": "x" })),
     ]
 }

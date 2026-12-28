@@ -1930,7 +1930,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
         }
         start = end;
         // Before the bookings, so that whoever moved up finds the place free. A turn that goes on does it once more, which changes nothing.
-        if file.spec.name == "class_sessions" && !around.whole {
+        if file.spec.name == "class_sessions" {
             let mut tx = app.pool.begin().await?;
             follow(&mut tx).await?;
             if gone_from_classes(&mut tx, &checked, around.taken).await? {

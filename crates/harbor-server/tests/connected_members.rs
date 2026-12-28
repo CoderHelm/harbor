@@ -254,7 +254,7 @@ async fn trouble_there_never_signs_a_member_out_and_its_words_stay_with_staff(po
 async fn what_staff_asked_for_is_not_the_members_to_read(pool: PgPool) {
     let p = phone(pool).await;
     p.f.next(&[Fault::AnswerLost]).await;
-    let staff = common::with_key(&p.f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
+    let staff = common::with_person(&p.f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
     let asked = staff.send("POST", "/v1/bookings", Some(json!({ "session_id": p.class, "person_id": p.f.ada, "or_wait": false }))).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     let same = p.ada("POST", "/v1/me/bookings", p.ask()).await;
