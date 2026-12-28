@@ -403,7 +403,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, Js
     // A code from a phone is good at the desk that read it first.
     let reader = body.point_id.unwrap_or(club.id);
     // Another system may take a second to answer, so it is asked before anything here is held.
-    let asked = door::scan(&app, &club, (reader, &place), text).await?;
+    let asked = door::scan(&app, &club, door::At { reader, place: &place, gate: false }, text).await?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
     let tx = &mut change.tx;
     let (now, actor, mut visit) = (Utc::now(), caller.actor(), None);

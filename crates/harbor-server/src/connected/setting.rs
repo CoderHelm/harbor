@@ -124,11 +124,14 @@ pub struct FrontDoors {
     /// Who decides when the other system does not answer: `copy` or `desk`.
     #[schema(example = "copy")]
     pub without_answer: String,
+    /// Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system.
+    #[serde(default)]
+    pub gates_without_id: bool,
 }
 
 impl Default for FrontDoors {
     fn default() -> Self {
-        Self { door_ms: 1200, fresh_minutes: 10, copy_hours: 48, without_answer: "copy".into() }
+        Self { door_ms: 1200, fresh_minutes: 10, copy_hours: 48, without_answer: "copy".into(), gates_without_id: false }
     }
 }
 
@@ -146,7 +149,7 @@ pub struct ClubFrontChoice {
 pub struct PlaceThere {
     pub point_id: Uuid,
     pub name: String,
-    /// The id it has in the current system. Null when nobody has given it, and Harbor then asks about the person without a door.
+    /// The id it has in the current system. Null when nobody has given it.
     pub id_there: Option<String>,
 }
 
@@ -171,13 +174,14 @@ struct Row {
     fresh_minutes: Option<i32>,
     copy_hours: Option<i32>,
     without_answer: Option<String>,
+    gates_without_id: Option<bool>,
     holding_until: Option<DateTime<Utc>>,
     version: Option<i32>,
 }
 
 async fn row(db: &mut PgConnection, club: Uuid) -> Result<Row> {
     let found: Option<Row> = sqlx::query_as(
-        "SELECT b.name AS club, m.source, m.id AS move_id, a.id AS connection_id, a.connector, a.found, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until, c.version
+        "SELECT b.name AS club, m.source, m.id AS move_id, a.id AS connection_id, a.connector, a.found, c.areas, c.door_ms, c.gates_without_id, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until, c.version
          FROM platform.club b JOIN platform.move m ON m.club_id = b.id AND m.state IN ('preparing', 'switched') JOIN platform.feed f ON f.source = m.source
          JOIN platform.app_connection a ON a.feed_id = f.id LEFT JOIN platform.connected c ON c.club_id = b.id WHERE b.id = $1",
     )
@@ -369,6 +373,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
             fresh_minutes: row.fresh_minutes.unwrap_or(set.fresh_minutes),
             copy_hours: row.copy_hours.unwrap_or(set.copy_hours),
             without_answer: row.without_answer.unwrap_or(set.without_answer),
+            gates_without_id: row.gates_without_id.unwrap_or(set.gates_without_id),
         },
         unknown: about.unknown.iter().copied().chain([UNSEEN]).map(Into::into).collect(),
         checking,
@@ -456,9 +461,9 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
         return Err(Error::conflict("Some requests have no confirmed result yet. Wait until none is open, or check them in the other system."));
     }
     sqlx::query(
-        "INSERT INTO platform.connected (club_id, connection_id, areas, door_ms, fresh_minutes, copy_hours, without_answer) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO platform.connected (club_id, connection_id, areas, door_ms, fresh_minutes, copy_hours, without_answer, gates_without_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (club_id) DO UPDATE SET connection_id = excluded.connection_id, areas = excluded.areas, door_ms = excluded.door_ms, fresh_minutes = excluded.fresh_minutes,
-           copy_hours = excluded.copy_hours, without_answer = excluded.without_answer, version = platform.connected.version + 1, updated_at = now()",
+           copy_hours = excluded.copy_hours, without_answer = excluded.without_answer, gates_without_id = excluded.gates_without_id, version = platform.connected.version + 1, updated_at = now()",
     )
     .bind(club)
     .bind(connection)
@@ -467,6 +472,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     .bind(d.fresh_minutes)
     .bind(d.copy_hours)
     .bind(&d.without_answer)
+    .bind(d.gates_without_id)
     .execute(&mut **tx)
     .await?;
     for p in &body.places {

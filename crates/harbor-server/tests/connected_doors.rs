@@ -120,6 +120,57 @@ async fn a_code_of_the_other_system_opens_here(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_code_of_a_phone_is_good_only_when_the_other_system_says_so(pool: PgPool) {
+    let f = club(pool).await;
+    copied_plan(&f).await;
+    let door = door(&f).await;
+    let made = |ago: i64, who: &str| format!("PT{}.{who}", chrono::Utc::now().timestamp() - ago);
+
+    let old = at_door(&door, &made(90, "P1")).await;
+    assert_eq!((&old["reason"], &old["words"]), (&json!("code_old"), &json!("This code is old. Open the app again.")));
+    assert_eq!(says(&scan(&f, &made(90, "P1")).await), (json!(false), json!("code_old"), json!(null)));
+    assert_eq!(at_door(&door, &made(0, "NOBODY")).await["reason"], json!("unknown"));
+
+    // Nobody answers. The person can be read in the code, and that proves nothing.
+    for fault in [Fault::Down, Fault::LostOnTheWay, Fault::Nonsense, Fault::BadGateway, Fault::WrongKey] {
+        sqlx::query("UPDATE platform.connected SET missed = 0, quiet_until = NULL").execute(&f.pool).await.unwrap();
+        f.next(&[fault; 6]).await;
+        let no = at_door(&door, &made(0, "P1")).await;
+        assert_eq!((&no["allowed"], &no["reason"]), (&json!(false), &json!("ask_desk")), "{fault:?}");
+    }
+    sqlx::query("UPDATE platform.connected SET missed = 3, quiet_until = now() + interval '1 minute'").execute(&f.pool).await.unwrap();
+    f.next(&[]).await;
+    assert_eq!(at_door(&door, &made(0, "P1")).await["reason"], json!("ask_desk"), "also while nobody is asked");
+    let visits: i64 = sqlx::query_scalar("SELECT count(*) FROM access.entry WHERE let_in").fetch_one(&f.pool).await.unwrap();
+    assert_eq!(visits, 0);
+}
+
+#[sqlx::test]
+async fn a_code_of_a_phone_is_no_card_and_is_kept_nowhere(pool: PgPool) {
+    let f = club(pool).await;
+    let code = format!("PT{}.P1", chrono::Utc::now().timestamp());
+    let card = json!({ "kind": "card", "value": code });
+    let got = f.boss.send("POST", &format!("/v1/people/{}/cards", f.ada), Some(card)).await;
+    assert_eq!(got.status, 422, "{}", got.body);
+    assert_eq!(says(&scan(&f, &code).await).0, json!(true));
+    // Every text in every table, so that none is forgotten.
+    let tables: Vec<(String,)> = sqlx::query_as(
+        "SELECT format('%I.%I', table_schema, table_name) FROM information_schema.tables WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')",
+    )
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    for (table,) in tables {
+        let kept: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT EXISTS (SELECT 1 FROM {table} t WHERE t::text LIKE '%' || $1 || '%')")))
+            .bind(&code)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        assert!(!kept, "{table} has the code");
+    }
+}
+
+#[sqlx::test]
 async fn no_answer_is_never_a_no(pool: PgPool) {
     let f = club(pool).await;
     copied_plan(&f).await;

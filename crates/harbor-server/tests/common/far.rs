@@ -38,7 +38,9 @@ pub const LOOK: &str = "Open the class in the other system and see whether they 
 pub const COUNTS: &str = "counting-cloud";
 /// The same system, where nobody knows whether it is.
 pub const UNSURE: &str = "unsure-cloud";
-const ALL: [&str; 5] = [CODE, SLY, BLIND, COUNTS, UNSURE];
+/// The same system, which answers only for a door that it knows by its id.
+pub const NAMED: &str = "named-cloud";
+const ALL: [&str; 6] = [CODE, SLY, BLIND, COUNTS, UNSURE, NAMED];
 
 /// Speaks like the pretend system, under a name of its own.
 struct Far(&'static str);
@@ -51,6 +53,7 @@ impl Connector for Far {
             BLIND => About { can: BY_HAND, ..about },
             COUNTS => About { asking_is_a_visit: Counts::Yes, ..about },
             UNSURE => About { asking_is_a_visit: Counts::NotKnown, ..about },
+            NAMED => About { needs_door: true, ..about },
             _ => about,
         }
     }

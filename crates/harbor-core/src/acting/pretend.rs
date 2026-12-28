@@ -171,9 +171,11 @@ impl System {
                 let by_code = said
                     .strip_prefix("PT")
                     .and_then(|rest| rest.split_once('.'))
-                    .filter(|(at, _)| at.parse::<i64>().is_ok_and(|at| (0..CODE_SECONDS).contains(&(now.timestamp() - at))));
-                let person = by_card.or_else(|| by_code.map(|(_, id)| id.to_string()).filter(|id| self.people.contains_key(id)));
-                Ok(json!({ "person": person }))
+                    .and_then(|(at, id)| Some((now.timestamp() - at.parse::<i64>().ok()?, id)))
+                    .filter(|(_, id)| self.people.contains_key(*id));
+                let good = by_code.filter(|(age, _)| (0..CODE_SECONDS).contains(age)).map(|(_, id)| id.to_string());
+                let old = by_card.is_none() && by_code.is_some_and(|(age, _)| age >= CODE_SECONDS);
+                Ok(json!({ "person": by_card.or(good), "old": old }))
             }
             "/codes/new" => {
                 let person = text("person");
@@ -511,7 +513,9 @@ impl Connector for Pretend {
             can: CAN,
             calls: CALLS,
             knows_codes: true,
+            codes_begin: Some("PT"),
             knows_entry: true,
+            needs_door: false,
             gives_codes: true,
             knows_charges: true,
             asking_is_a_visit: Counts::No,
@@ -629,6 +633,7 @@ impl Connector for Pretend {
             return Step::Say(Word::Asked(asked));
         }
         let word = match (ask, read(reply)) {
+            (Ask::WhoHas { .. }, Some(Ok(said))) if said["old"] == true => Some(Word::Old),
             (Ask::WhoHas { .. }, Some(Ok(said))) if said.get("person").is_some() => Some(Word::Person(said["person"].as_str().map(Into::into))),
             (Ask::MayEnter { .. }, Some(Ok(said))) => {
                 said["allowed"].as_bool().map(|allowed| Word::Enter { allowed, words: said["words"].as_str().unwrap_or_default().into() })
@@ -731,6 +736,8 @@ mod tests {
                 (Ask::Asked { person: "cy".into() }, Word::Asked(vec![])),
                 (Ask::WhoHas { text: "0042".into(), had_by: None }, Word::Person(Some("ada".into()))),
                 (Ask::WhoHas { text: "9999".into(), had_by: Some("ada".into()) }, Word::Person(None)),
+                (Ask::WhoHas { text: "PT1772441900.ada".into(), had_by: None }, Word::Old),
+                (Ask::WhoHas { text: "PT1772442000.nobody".into(), had_by: None }, Word::Person(None)),
                 (Ask::Rights, Word::Lacks(vec![])),
                 (enter("ada"), says(true, "Welcome.")),
                 (enter("ben"), says(false, "No membership for today.")),

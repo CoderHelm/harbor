@@ -390,6 +390,9 @@ pub async fn add_card(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/people/{id}/cards"));
     let tx = &mut change.tx;
     let id = people::known_at(tx, id, &clubs).await?;
+    if door::is_their_code(tx, value).await? {
+        return Err(Error::invalid("value", "This is the code of a phone, and it is only good for a moment. Scan the card."));
+    }
     match who(tx, value, Uuid::nil(), None, Utc::now()).await? {
         Some(Found::Person(other, _)) if other != id => return Err(Error::conflict("Someone else has this card. Switch it off on their page first.")),
         Some(Found::Person(..)) => return Err(Error::conflict("They already have this card.")),

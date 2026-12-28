@@ -297,8 +297,13 @@ pub struct About {
     pub calls: &'static [May],
     /// It can say whose code something is.
     pub knows_codes: bool,
+    /// What every code on a phone of this system begins with. Harbor knows one by it, and never lets anybody in for it alone,
+    /// since everybody can write such a text.
+    pub codes_begin: Option<&'static str>,
     /// It can say whether somebody may come in.
     pub knows_entry: bool,
+    /// It says who may come in only for a door that is named by its id there. A yes for one door is none for another.
+    pub needs_door: bool,
     /// It can say which code somebody shows.
     pub gives_codes: bool,
     /// It can say whether what somebody was charged has ended.
@@ -509,6 +514,8 @@ pub enum Word {
     /// Empty only when it is certain that nobody there has it. A door refuses a copied card then. A system that knows
     /// only some kinds of codes answers `Unclear` for the others.
     Person(Option<String>),
+    /// A code of a phone that was good a moment ago. The phone shows a new one.
+    Old,
     Enter {
         allowed: bool,
         words: String,

@@ -14,6 +14,8 @@ CREATE TABLE platform.connected (
   copy_hours     int NOT NULL DEFAULT 48 CHECK (copy_hours BETWEEN 1 AND 336),
   -- who decides when the other system does not answer
   without_answer text NOT NULL DEFAULT 'copy' CHECK (without_answer IN ('copy', 'desk')),
+  -- where that system answers only for doors it knows, whether a gate it does not know opens by the copy
+  gates_without_id boolean NOT NULL DEFAULT false,
   -- a switch is waiting for the last answers, and new actions are held until then
   holding_until  timestamptz,
   -- questions in a row that nobody answered, and until when none is asked
@@ -204,10 +206,12 @@ CREATE TRIGGER nothing_on_its_way BEFORE INSERT OR UPDATE OF since ON platform.p
 CREATE TABLE access.asked (
   club_id    uuid NOT NULL REFERENCES platform.club (id),
   person_id  uuid NOT NULL,
+  -- its id there, where a yes is for one door only
+  door       text NOT NULL DEFAULT '',
   allowed    boolean NOT NULL,
   words      text NOT NULL,
   asked_at   timestamptz NOT NULL,
-  PRIMARY KEY (club_id, person_id)
+  PRIMARY KEY (club_id, person_id, door)
 );
 
 -- An app can ask for the codes that open the doors.
@@ -221,7 +225,7 @@ ALTER TABLE access.point ADD COLUMN id_there text CHECK (id_there <> '');
 CREATE TABLE access.visit_not_sent (
   entry_id    uuid PRIMARY KEY REFERENCES access.entry (id),
   club_id     uuid NOT NULL REFERENCES platform.club (id),
-  why         text NOT NULL CHECK (why IN ('not_known', 'not_asked', 'not_possible')),
+  why         text NOT NULL CHECK (why IN ('not_known', 'not_asked', 'not_possible', 'no_door_id')),
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX visit_not_sent_club ON access.visit_not_sent (club_id, why);

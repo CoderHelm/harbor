@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{SubsecRound, TimeDelta, Utc};
-use common::far::{self, BLIND, COUNTS, KEY, LOOK, SLY, Stand, Trouble, UNSURE};
+use common::far::{self, BLIND, COUNTS, KEY, LOOK, NAMED, SLY, Stand, Trouble, UNSURE};
 use common::front::{Front, copied_plan, followed_with, follows};
 use common::{Client, Reply, program, with_key};
 use harbor::app::{App, Job, Work};
@@ -487,6 +487,68 @@ async fn a_visit_by_the_copy_is_shown_where_harbor_must_not_send_it(pool: PgPool
     let c = at_the_door(pool, COUNTS).await;
     sqlx::query("UPDATE platform.connected SET quiet_until = now() + interval '1 hour'").execute(&c.f.pool).await.unwrap();
     assert_eq!(let_in(&c).await, [("not_asked".to_string(), 1)]);
+}
+
+/// A door that nobody watches, with this id in the other system.
+async fn gate(c: &Club, name: &str, id_there: Option<&str>) -> (Uuid, Client) {
+    let point: Uuid =
+        sqlx::query_scalar("INSERT INTO access.point (id, club_id, name, kind, id_there) VALUES (gen_random_uuid(), $1, $2, 'door', $3) RETURNING id")
+            .bind(c.f.club)
+            .bind(name)
+            .bind(id_there)
+            .fetch_one(&c.f.pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO access.machine (id, club_id, point_id, name, kind, key_hash, paired_at) VALUES (gen_random_uuid(), $1, $2, $3, 'door', $4, now())",
+    )
+    .bind(c.f.club)
+    .bind(point)
+    .bind(name)
+    .bind(harbor::auth::hash(&format!("hbm_{name}")))
+    .execute(&c.f.pool)
+    .await
+    .unwrap();
+    (point, Client::new(&c.f.app).with("x-harbor-machine", &format!("hbm_{name}")))
+}
+
+async fn at_gate(gate: &Client) -> (Value, Value) {
+    let got = gate.send("POST", "/v1/machine/check", Some(json!({ "text": "0042" }))).await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    (got.body["decision"]["allowed"].clone(), got.body["decision"]["reason"].clone())
+}
+
+#[sqlx::test]
+async fn a_yes_for_one_door_opens_no_other(pool: PgPool) {
+    let c = at_the_door(pool, NAMED).await;
+    let ((_, front), (_, sauna)) = (gate(&c, "Front", Some("4r1")).await, gate(&c, "Sauna", Some("4r2")).await);
+    assert_eq!(at_gate(&front).await.0, json!(true));
+    c.far.system.lock().unwrap().memberships.clear();
+    assert_eq!(at_gate(&front).await.0, json!(true), "the answer of a moment ago");
+    assert_eq!(at_gate(&sauna).await, (json!(false), json!("refused_there")), "and that one was about another door");
+}
+
+#[sqlx::test]
+async fn a_door_without_an_id_is_never_opened_by_the_copy_unless_the_club_chose_it(pool: PgPool) {
+    let c = at_the_door(pool, NAMED).await;
+    let (_, gate) = gate(&c, "Front", None).await;
+    assert_eq!(at_gate(&gate).await, (json!(false), json!("ask_desk")));
+    let ends = async || {
+        let got = gate.get("/v1/machine/allow-list").await;
+        assert_eq!(got.status, 200, "{}", got.body);
+        sqlx::query_scalar::<_, bool>("SELECT list_until > now() FROM access.machine WHERE name = 'Front'").fetch_one(&c.f.pool).await.unwrap()
+    };
+    assert!(!ends().await, "also not while the door has no link");
+    // Somebody of the club is at the desk, and reads what the answer goes by.
+    let got = c.staff.send("POST", "/v1/desk/scan", Some(json!({ "club_id": c.f.club, "text": "0042" }))).await.body;
+    assert_eq!((&got["entry"]["let_in"], &got["said"]["by"], &got["said"]["no_door_id"]), (&json!(true), &json!("copy"), &json!(true)), "{got}");
+    assert_eq!(c.far.system.lock().unwrap().visits.len(), 0);
+    let front = c.f.boss.get(&format!("/v1/clubs/{}/front", c.f.club)).await.body;
+    assert_eq!((&front["doors"]["gates_without_id"], &front["visits_not_sent"][0]["why"]), (&json!(false), &json!("no_door_id")), "{front}");
+
+    sqlx::query("UPDATE platform.connected SET gates_without_id = true").execute(&c.f.pool).await.unwrap();
+    assert_eq!(at_gate(&gate).await, (json!(true), json!("ok")));
+    assert!(ends().await);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

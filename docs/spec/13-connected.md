@@ -152,7 +152,7 @@ A block always counts, however old the copy is. A club can choose that 3 is left
 
 **Harbor also asks about the card itself,** wherever the other system knows its cards. When it says that nobody has this card, the card does not open the door, also when its holder may come in. Staff read that the card has ended there. Harbor remembers it, so that the copy does not let it in later. The next complete read takes ended cards away.
 
-**Each door has the ID that the other system uses for it.** It is typed in once, with the connected data. Without it Harbor asks about the person and names no door. The page of the club and the page of the connection list each door that has no ID, also before the first scan.
+**Each door has the ID that the other system uses for it.** It is typed in once, with the connected data. Some systems say who may come in only for a door they know. There, a yes for one door opens no other, and a door without an ID stays closed unless the club has allowed it to open by the data in Harbor. A desk uses that data and says so. The page of the club and the page of the connection list each door that has no ID, also before the first scan.
 
 The visit is written there afterwards, once. If the other system would have refused it, the visit is on a list for staff.
 
@@ -297,7 +297,9 @@ The last column is the test that proves it.
 | An answer lost? | It is unknown until it is found, and found by looking | `a_lost_answer_is_found_and_never_sent_again`, `not_there_counts_only_when_it_can_no_longer_arrive` |
 | A visit that nobody counts? | Harbor sends it, or shows that it did not | `where_asking_is_no_visit_harbor_sends_it`, `where_asking_is_a_visit_nothing_is_sent_or_missing`, `where_nobody_knows_whether_asking_is_a_visit_staff_see_how_many_may_be_missing`, `a_visit_by_the_copy_is_shown_where_harbor_must_not_send_it` |
 | A card that ended there and still opens a door? | Harbor asks about the card and not only about the person | `a_card_that_ended_there_opens_nothing_though_its_holder_may_come_in`, `a_card_from_harbor_that_ended_there_opens_nothing`, `the_next_read_takes_ended_cards_away` |
-| A question about the wrong door? | Each door is asked about by the ID it has there | `a_door_is_asked_about_by_the_id_it_has_there` |
+| A question about the wrong door? | Each door is asked about by the ID it has there, and a yes counts for that door | `a_door_is_asked_about_by_the_id_it_has_there`, `a_yes_for_one_door_opens_no_other`, `a_door_without_an_id_is_never_opened_by_the_copy_unless_the_club_chose_it` |
+| A made-up phone code? | The name in a code proves nothing. Only the other system can check the code, and without its answer the desk decides | `a_code_of_a_phone_is_good_only_when_the_other_system_says_so` |
+| A phone code in a log or on a list of cards? | It is refused as a card and saved nowhere | `a_code_of_a_phone_is_no_card_and_is_kept_nowhere` |
 | A member locked out? | A timeout is never a no. The copy decides, then the desk | `no_answer_is_never_a_no`, `after_three_silences_nobody_waits_for_a_while`, `doors_go_on_through_a_switch` |
 | A wrong person let in? | An ended card, a second use of a code and two systems that name different people never open a door | `a_wrong_person_never_comes_in`, `a_code_from_a_phone_opens_one_door_once` |
 | A phone that signed out, or a child's code after a right ended? | The sign-in, the right and the age are looked at each time a code is used | `signing_out_ends_the_codes_also_at_a_door_without_its_link`, `a_right_taken_back_ends_the_code_of_that_child_and_no_other`, `a_childs_code_ends_on_the_18th_birthday_in_the_club` |

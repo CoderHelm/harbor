@@ -21,6 +21,7 @@ const notSent = (why: string, system: string) =>
   ({
     not_known: `It is not known whether ${system} counts the question at the door as a visit`,
     not_asked: `Let in without a yes from ${system}`,
+    no_door_id: `The door or desk has no ID from ${system}`,
     not_possible: `Harbor cannot record visits in ${system}`,
   })[why] ?? why;
 
@@ -53,7 +54,7 @@ export function InFront({ move: m }: { move: Move }) {
       </Section>
       {!ran && f.places.length > 0 && (
         <Section title="Doors and desks" aside={<TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
-          {noId.length > 0 && <p>Without an ID, Harbor asks {f.system} about the person and names no door. If there is no answer, {f.doors.without_answer === "copy" ? "the data in Harbor decides" : "the front desk decides"}.</p>}
+          {noId.length > 0 && <p>Without an ID, {f.system} may not say who can come in. A desk then uses the data in Harbor. A door {f.doors.gates_without_id ? "does the same" : "stays closed"}.</p>}
           <List label="Doors and desks" first="Name" rows={f.places} id={(p) => p.point_id} name={(p) => p.name} columns={[{ name: `ID in ${f.system}`, phone: true, right: true, cell: (p) => p.id_there ?? <Problem>No ID</Problem> }]} />
         </Section>
       )}
@@ -77,7 +78,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
     const form = new FormData(e.currentTarget);
     save.mutate({
       areas: form.getAll("area").map(String),
-      doors: { door_ms: Math.round(Number(form.get("seconds")) * 1000), fresh_minutes: f.doors.fresh_minutes, copy_hours: Number(form.get("hours")), without_answer: form.get("copy") ? "copy" : "desk" },
+      doors: { door_ms: Math.round(Number(form.get("seconds")) * 1000), fresh_minutes: f.doors.fresh_minutes, copy_hours: Number(form.get("hours")), without_answer: form.get("copy") ? "copy" : "desk", gates_without_id: Boolean(form.get("gates")) },
       places: f.places.map((p) => ({ point_id: p.point_id, id_there: String(form.get(p.point_id) ?? "") })),
     });
   };
@@ -89,6 +90,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
         <fieldset className="ticks"><legend>Sent to {f.system}</legend>{f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}</fieldset>
         <Field label="Door timeout in seconds" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
         <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="If there is no response, use the data in Harbor" />
+        <Tick name="gates" defaultChecked={f.doors.gates_without_id} label={`Open doors that have no ID from ${f.system}, using the data in Harbor`} />
         <Field label="Maximum age of the data in hours" name="hours" type="number" min={1} max={336} required defaultValue={f.doors.copy_hours} error={wrong("copy_hours")} hint="Older data does not open a door." />
         {f.places.map((p) => <Field key={p.point_id} label={`ID of ${p.name} in ${f.system}`} name={p.point_id} defaultValue={p.id_there ?? ""} autoComplete="off" error={wrong("places")} />)}
         {save.error !== null && !wrong("door_ms") && !wrong("copy_hours") && <Failed error={save.error} />}

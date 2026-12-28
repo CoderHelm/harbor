@@ -48,6 +48,7 @@ pub struct Link {
     pub copy_hours: i32,
     /// `copy` or `desk`.
     pub without_answer: String,
+    pub gates_without_id: bool,
     /// A switch is under way, and nothing new is sent.
     pub holding: bool,
 }
@@ -64,13 +65,14 @@ struct Row {
     fresh_minutes: i32,
     copy_hours: i32,
     without_answer: String,
+    gates_without_id: bool,
     holding_until: Option<DateTime<Utc>>,
 }
 
 /// The link of a club, when it has one and Harbor knows how to act there.
 pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT a.id AS connection, f.source, a.connector, a.settings, k.time_zone, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until
+        "SELECT a.id AS connection, f.source, a.connector, a.settings, k.time_zone, c.areas, c.door_ms, c.fresh_minutes, c.copy_hours, c.without_answer, c.gates_without_id, c.holding_until
          FROM platform.connected c JOIN platform.app_connection a ON a.id = c.connection_id JOIN platform.feed f ON f.id = a.feed_id
          JOIN platform.club k ON k.id = c.club_id WHERE c.club_id = $1",
     )
@@ -90,6 +92,7 @@ pub async fn link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
             fresh_minutes: r.fresh_minutes,
             copy_hours: r.copy_hours,
             without_answer: r.without_answer,
+            gates_without_id: r.gates_without_id,
             holding: r.holding_until.is_some_and(|t| t > Utc::now()),
         })
     }))
