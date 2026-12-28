@@ -402,11 +402,15 @@ pub async fn credit_to_spend(db: &mut PgConnection, account: Uuid) -> Result<i64
 
 /// Uses account credit for what is owed, before anything is charged. The payer must be held.
 pub async fn use_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<i64> {
+    use_credit_as(tx, club, payer, Uuid::now_v7(), actor).await
+}
+
+/// The same under the name `source`, which leads to what it paid.
+pub async fn use_credit_as(tx: &mut PgConnection, club: &Club, payer: &Payer, source: Uuid, actor: &Value) -> Result<i64> {
     let amount = ledger::free_credit(tx, payer.id).await?.min(ledger::owes(tx, payer.id).await?);
     if amount <= 0 {
         return Ok(0);
     }
-    let source = Uuid::now_v7();
     put(tx, payer.id, amount, "credit", source, None).await?;
     let p = Post { club: club.id, kind: "credit_used", source, on: club.today, currency: &payer.currency, memo: "Account credit used", actor };
     post(tx, p, &[("credit", Some(payer.id), amount), ("receivable", Some(payer.id), -amount)]).await?;

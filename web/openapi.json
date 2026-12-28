@@ -2474,7 +2474,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Pay with a gift card. Only a person can.",
+        "summary": "Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "useGiftCard",
         "parameters": [
@@ -2504,7 +2504,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BillingAccount"
+                  "$ref": "#/components/schemas/GiftCardUsed"
                 }
               }
             }
@@ -37335,7 +37335,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next\nbills from then on, and the payment is no longer\namong those to look at. Only a person who signed in can do this.",
+        "summary": "Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe\nfirst, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.",
         "operationId": "keepPaymentAsCredit",
         "parameters": [
           {
@@ -55711,6 +55711,7 @@
           "collect",
           "owes_minor",
           "credit_minor",
+          "still_owed_minor",
           "methods",
           "way_to_pay",
           "splits",
@@ -55821,6 +55822,11 @@
             "items": {
               "$ref": "#/components/schemas/SplitRow"
             }
+          },
+          "still_owed_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself."
           },
           "terms_days": {
             "type": [
@@ -64753,6 +64759,32 @@
             "description": "False until the bill for it is paid."
           }
         }
+      },
+      "GiftCardUsed": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BillingAccount"
+          },
+          {
+            "type": "object",
+            "required": [
+              "used_minor",
+              "left_minor"
+            ],
+            "properties": {
+              "left_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "What is still on the gift card."
+              },
+              "used_minor": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How much of the gift card was used."
+              }
+            }
+          }
+        ]
       },
       "GiveCredit": {
         "type": "object",
@@ -91633,7 +91665,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "All that is on it when empty. What is more than they owe becomes account credit."
+            "description": "What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card."
           },
           "code": {
             "type": "string"
@@ -91641,6 +91673,10 @@
           "even_if_open": {
             "type": "boolean",
             "description": "Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment."
+          },
+          "more_than_owed": {
+            "type": "boolean",
+            "description": "Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing."
           },
           "open_reason": {
             "type": [

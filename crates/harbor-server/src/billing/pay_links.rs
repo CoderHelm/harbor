@@ -15,7 +15,7 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, provider_said, settings};
+use super::{failures, harbor, ledger, provider_said, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -91,11 +91,15 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     Answer::unversioned(StatusCode::CREATED, &PayLinkMade { url, amount_minor, currency: payer.currency, expires_at })
 }
 
-/// What a payer owes today, as the steps of a debt count it, less the credit they have.
+/// What a payer owes today, as the steps of a debt count it, less the credit that pays it.
 async fn due(db: &mut PgConnection, payer: &Payer) -> Result<i64> {
-    let club = settings::club(&mut *db, payer.club_id).await?;
-    let sql = "SELECT greatest(0, billing.overdue($1, $2::date + 1) + coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = $1 AND ledger_code = 'credit'), 0))::bigint";
-    Ok(sqlx::query_scalar(sql).bind(payer.id).bind(club.today).fetch_one(db).await?)
+    let sql = format!("SELECT {} FROM billing.account a WHERE a.id = $1", due_of_a());
+    Ok(sqlx::query_scalar(fixed(sql)).bind(payer.id).fetch_one(db).await?)
+}
+
+/// The same for an account `a`.
+fn due_of_a() -> String {
+    format!("greatest(0, billing.overdue(a.id, billing.today(a.club_id) + 1) - {})::bigint", ledger::free_credit_of("a.id"))
 }
 
 /// How long a payer has for a page. Nothing else is charged meanwhile.
@@ -128,6 +132,10 @@ impl Open {
     fn over_time(&self) -> bool {
         Utc::now() >= self.created_at + OPEN_FOR
     }
+    /// Whether somebody could pay more there than is owed by now. What was paid there already cannot be stopped.
+    fn asks_too_much(&self, due: i64) -> bool {
+        self.is_page() && self.state == "sent" && self.page_state.as_deref() != Some("done") && self.amount_minor > due
+    }
 }
 
 async fn open(db: &mut PgConnection, account: Uuid) -> Result<Option<Open>> {
@@ -152,9 +160,11 @@ pub(crate) struct Shown {
 pub(crate) async fn shown(db: &mut PgConnection, link: Uuid, payer: &Payer) -> Result<Shown> {
     let currency = payer.currency.clone();
     if let Some(open) = open(db, payer.id).await? {
+        let due = due(db, payer).await?;
         let state = match open.page_state.as_deref() {
             _ if !open.is_page() || open.state == "pending" => "on_its_way",
             Some("paying" | "done") => "on_its_way",
+            _ if open.asks_too_much(due) => return Ok(Shown { state: if due == 0 { "settled" } else { "closing" }, url: None, amount_minor: due, currency }),
             _ if open.closing_at.is_some() || open.over_time() => "closing",
             Some("no_answer") => "failed",
             _ if open.url.is_some() => "ready",
@@ -264,14 +274,15 @@ async fn next(tx: &mut PgConnection, open: &Open) -> Result<Option<Ask>> {
     Ok(Some(question(tx, &account, name, open.id, what).await?))
 }
 
-/// Asks about the page a payer has open, if any. With `close` it is closed first. The browser of
+/// Asks about the page a payer has open, if any. With `close`, or when it asks for more than is owed, it is closed first. The browser of
 /// whoever comes back from a page is not believed, so this is all that happens then too.
 async fn look(app: &App, account: Uuid, close: bool, pause: TimeDelta) -> Result<Option<Uuid>> {
     let mut tx = app.pool.begin().await?;
     not_long(&mut tx).await?;
-    hold(&mut tx, account).await?;
+    let payer = hold(&mut tx, account).await?;
     let mut ask = None;
     if let Some(mut open) = open(&mut tx, account).await?.filter(Open::is_page) {
+        let close = close || (open.closing_at.is_none() && open.asks_too_much(due(&mut tx, &payer).await?));
         if close {
             open.closing_at = open.closing_at.or_else(|| Some(Utc::now()));
         }
@@ -378,8 +389,21 @@ pub async fn close_all(app: &App, club: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Follows every page until it is known how it ended, and lists those that take longer than a day.
+/// Closes every page that asks for more than is still owed, follows all of them until it is known how they ended, and lists
+/// those that take longer than a day.
 pub async fn follow(app: &App) -> Result<()> {
+    // The books say what is owed by now, so whatever made it less closes the page.
+    let too_much = format!(
+        "SELECT p.id, p.account_id FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id JOIN billing.account a ON a.id = p.account_id
+         WHERE p.cause = 'link' AND p.state = 'sent' AND l.closing_at IS NULL AND l.page_state IS DISTINCT FROM 'done' AND p.amount_minor > {} ORDER BY p.id",
+        due_of_a()
+    );
+    let too_much: Vec<(Uuid, Uuid)> = sqlx::query_as(fixed(too_much)).fetch_all(&app.pool).await?;
+    for (payment, account) in too_much {
+        if let Err(e) = look(app, account, false, TimeDelta::zero()).await {
+            tracing::error!(%payment, error = %e, "a page that asks for more than is owed could not be closed");
+        }
+    }
     let open: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT p.id, p.account_id FROM billing.payment p JOIN billing.method_link l ON l.payment_id = p.id
          WHERE p.cause = 'link' AND p.state IN ('sent', 'pending') AND (l.gone_at IS NULL OR l.gone_at < now() - make_interval(secs => $1))
