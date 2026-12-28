@@ -28,7 +28,7 @@ const OWNER_ONLY: [(&str, &str, &str); 10] = [
 ];
 
 /// Where the table is put in later, or stands apart from the words that hold its rows: the tables it can be.
-const PUT_TOGETHER: [(&str, &str, &[&str]); 21] = [
+const PUT_TOGETHER: [(&str, &str, &[&str]); 22] = [
     ("copy.rs", "{}", &["every table"]),
     ("billing/demo/past.rs", "{table}", &["every table with days"]),
     (
@@ -42,6 +42,7 @@ const PUT_TOGETHER: [(&str, &str, &[&str]); 21] = [
     ("billing/fees.rs", "FOR NO KEY UPDATE OF b SKIP LOCKED", &["bookings.booking"]),
     ("billing/payments.rs", "{PAY} WHERE id = $1 AND state = ANY($2) FOR UPDATE", &["billing.payment"]),
     ("billing/payments.rs", "{PAY} WHERE id = $1 FOR UPDATE", &["billing.payment"]),
+    ("billing/shared_payouts.rs", "{WAITING} AND l.id = $1 FOR UPDATE OF l", &["billing.shared_line"]),
     ("content/mod.rs", "FOR UPDATE OF d", &["catalog.draft"]),
     ("content/release.rs", "FOR NO KEY UPDATE", &["catalog.release"]),
     (

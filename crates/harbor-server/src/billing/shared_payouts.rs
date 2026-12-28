@@ -461,12 +461,11 @@ pub async fn give_to(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     for permission in caller.bills_a_club() {
         caller.need_any(&[permission])?;
     }
+    caller.person()?;
     let Json(body) = body?;
     // A choice for the future is made by somebody who has just proved who they are.
     if body.from_now_on {
-        caller.proved_person()?
-    } else {
-        caller.person().map(drop)?
+        caller.proved_person()?;
     }
     let note = reason(&body.note)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/shared-lines/{id}/club"));
@@ -550,11 +549,10 @@ pub async fn fee(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     for permission in caller.bills_a_club() {
         caller.need_any(&[permission])?;
     }
+    caller.person()?;
     let Json(body) = body?;
     if body.club_id.is_some() {
-        caller.proved_person()?
-    } else {
-        caller.person().map(drop)?
+        caller.proved_person()?;
     }
     let note = reason(&body.note)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/shared-fees/{id}"));
