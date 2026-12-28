@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
-import api, { ask, once, type Schemas } from "../../api";
+import api, { ask, type Schemas } from "../../api";
+import { useKeptEach } from "../../kept";
 import { inWords } from "../schedule/data";
 import { sayTime } from "../schedule/plan";
 import { Button, Icon, Loading, Tick, toast } from "../../ui";
@@ -72,6 +73,8 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
   const { data: rule } = useQuery({ queryKey: ["screen", club.id], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/desk/screen", { params: { query: { club_id: club.id } } })) });
   /** What was scanned last and not read whole. When the same comes once more, it was. */
   const unread = useRef<string>(undefined);
+  /** Every scan has a key of its own, also when the same card comes again, since what was true then may not be true now. */
+  const each = useKeptEach(), scans = useRef(0);
   const atDesk = async () => {
     const points = desksOf(await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined)), mine = localStorage.getItem(POINT);
     return (points.find((p) => p.id === mine) ?? points[0])?.id;
@@ -80,7 +83,8 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
     ask: async (text) => {
       try {
         const signal = AbortSignal.timeout(LIMIT), again = unread.current === text;
-        const said = await ask(api.POST("/v1/desk/screen/scan", { signal, headers: once(), body: { club_id: club.id, point_id: await atDesk(), text, again, seen_by: setup.seenBy } }));
+        const point_id = await atDesk();
+        const said = await each(`${++scans.current}`, (key) => ask(api.POST("/v1/desk/screen/scan", { signal, headers: key, body: { club_id: club.id, point_id, text, again, seen_by: setup.seenBy } })));
         unread.current = said.answer === "again" ? text : undefined;
         return said;
       } catch { return "none"; }
