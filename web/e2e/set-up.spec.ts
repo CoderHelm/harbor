@@ -232,7 +232,7 @@ test("the front desk gets a place, ways to pay, a waiver and messages", async ()
 
 test("when the rest is left for later the first page is about the club, and the guide stays in Settings", async () => {
   await ada.goto("/");
-  await expect(ada.getByRole("heading", { name: "Clubs" })).toBeVisible();
+  await expect(ada.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(ada.getByRole("link", { name: /steps? left/ })).toHaveCount(0);
   await expect(ada.getByText("Set up Harbor")).toHaveCount(0);
   await ada.goto("/set-up");

@@ -30,7 +30,8 @@ fn holder(p: &Place, made: &Value) -> Client {
     Client::new(&p.app)
         .with("x-harbor-link", url.split_once("/sign#").unwrap().1)
         .with("user-agent", "Test phone")
-        .with("x-forwarded-for", "10.0.0.1, 203.0.113.9, 198.51.100.7")
+        .with("x-forwarded-for", "10.0.0.1, 10.0.0.2")
+        .with("x-harbor-address", "203.0.113.9")
 }
 
 fn signature(paper: &Value, more: Value) -> Value {

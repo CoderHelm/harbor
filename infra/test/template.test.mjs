@@ -101,8 +101,6 @@ test("what CloudFront keeps is kept for each address apart", () => {
   assert.deepEqual(many.CacheBehaviors.map((b) => b.CachePolicyId), [{ Ref: "CacheForEach" }]);
   const key = t.Resources.CacheForEach.Properties.CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin;
   assert.deepEqual(key.HeadersConfig, { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] });
-  // The edge writes that header itself, in front of both.
-  for (const b of [many.DefaultCacheBehavior, ...many.CacheBehaviors]) assert.equal(b.FunctionAssociations.length, 1);
 });
 
 test("the limits AWS sets for policies are kept in every kind of install", () => {
@@ -179,6 +177,12 @@ test("names keep the account's number in an old install and leave it out of a ne
   assert.equal(t.Parameters.AccountInNames.Default, "on");
   const policy = t.Resources.Api.Properties.Environment.Variables.HARBOR_MAY_CALL;
   assert.equal(say(policy, false), "https://harbor-prod-files-0a1b2c3d.s3.us-east-1.amazonaws.com");
+});
+
+test("the deploy role of an install can make the function at the edge", () => {
+  // AWS names no function before it exists, so a right for one name does not reach it.
+  const making = statements(t.Resources.DeployRole).filter((s) => [s.Action].flat().includes("cloudfront:CreateFunction"));
+  assert.ok(making.length > 0 && making.every((s) => s.Effect === "Allow" && s.Resource.includes("*") && !s.Condition));
 });
 
 test("the deploy role cannot loosen itself or the boundary", () => {
@@ -291,7 +295,7 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
   assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
-  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole"]);
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
@@ -330,11 +334,40 @@ test("a zone in the account is enough for an address, and an own certificate sti
   assert.ok(may.Condition["ForAllValues:StringLike"]);
 });
 
-test("the demo is told the address the edge saw, never one a visitor sent", () => {
-  const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
-  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
+test("in every kind of install the edge says who calls, on every way to the server", () => {
+  const { SayAddress, Edge, Migration, Api } = t.Resources;
+  assert.equal(SayAddress.Condition, undefined);
+  for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsForAClub", "HasHostname", "HasFirewall"], ["HoldsOne", "IsDemo", "MakesDatabases"], ["HoldsMany", "MakesDatabases", "HasHostname"]]) {
+    const config = where(Edge.Properties.DistributionConfig, ...kind);
+    for (const b of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+      assert.deepEqual(b.FunctionAssociations, [{ EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["SayAddress", "FunctionMetadata.FunctionARN"] } }], `${kind} ${b.PathPattern}`);
+    }
+  }
+  // An update changes the edge, then the database, then the program. Whatever the choices of an install are, nothing
+  // the edge waits for may wait for one of the others, so every reference counts here, also one behind a condition.
+  assert.ok(Migration.DependsOn.includes("Edge") && Api.DependsOn === "Migration");
+  const named = (v) => (Array.isArray(v) ? v.flatMap(named) : v && typeof v === "object" ? [v.Ref, v["Fn::GetAtt"]?.[0], ...Object.values(v).flatMap(named)] : typeof v === "string" ? [...v.matchAll(/\$\{(\w+)[.}]/g)].map((m) => m[1]) : []);
+  const before = new Set(), look = ["Edge"];
+  for (let id = look.pop(); id; id = look.pop()) {
+    if (before.has(id)) continue;
+    before.add(id);
+    look.push(...[t.Resources[id].DependsOn].flat(), ...named(t.Resources[id].Properties));
+    look.splice(0, look.length, ...look.filter((x) => t.Resources[x]));
+  }
+  assert.ok(before.has("SayAddress") && before.has("Gateway") && !before.has("Migration") && !before.has("Api"), [...before].join(" "));
+});
+
+test("Harbor is told the address the edge saw, never one a visitor sent", () => {
+  const [code, { EdgeKey }] = t.Resources.SayAddress.Properties.FunctionCode["Fn::Sub"];
+  // The program compares it with what it was given, and answers only what comes through this edge.
+  assert.deepEqual(EdgeKey, t.Resources.Api.Properties.Environment.Variables.HARBOR_EDGE_KEY);
+  assert.deepEqual(EdgeKey, t.Resources.Edge.Properties.DistributionConfig.Origins[0].OriginCustomHeaders[0].HeaderValue);
+  assert.deepEqual([...code.matchAll(/\$\{[^}]*\}/g)].map(String), ["${EdgeKey}"]);
+  const handler = new Function(`${code.replace("${EdgeKey}", "the key")}; return handler;`)();
+  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-edge-ran": { value: "a guess", multiValue: [{ value: "a guess" }] }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
   assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });
   assert.deepEqual(handler(sent).headers["x-harbor-host"], { value: "tidewater.app.example.com" });
+  assert.deepEqual(handler(sent).headers["x-harbor-edge-ran"], { value: "the key" });
 });
 
 test("a version that is not a release is refused", () => {

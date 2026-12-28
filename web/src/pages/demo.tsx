@@ -3,10 +3,10 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation, useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
 import { fetch } from "../release";
-import { placeOf } from "../areas";
+import { opens, placeOf } from "../areas";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
-import { keepSession, may } from "../session";
+import { keepSession } from "../session";
 import { Button, Facts, Failed, Icon, Logo, Menu, TextButton } from "../ui";
 import { TryThis } from "./try-this";
 import "./demo.css";
@@ -45,7 +45,7 @@ async function landing(address: string, role: Role, was?: Role) {
   url.searchParams.delete("as");
   const session = await ask(api.GET("/v1/session"));
   const place = placeOf(url.pathname);
-  return url.origin === location.origin && url.pathname !== (was?.first ?? "/") && place && may(session, place.needs) ? url.pathname + url.search : role.first;
+  return url.origin === location.origin && url.pathname !== (was?.first ?? "/") && place && opens(session, place) ? url.pathname + url.search : role.first;
 }
 
 /** Above every page: what this is, as whom it is seen, and when it goes. */
@@ -74,9 +74,15 @@ export function DemoBar({ name }: { name: string }) {
       // Loaded again, so that nothing the last role saw stays.
       window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {
-      setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      if (!(e instanceof Failure && e.kind === "signed_out")) return setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      // The copy is gone. The first page says so, and offers whom they wanted to be.
+      const wanted = new URL(location.href);
+      wanted.searchParams.set("as", next.as);
+      keepSession();
+      sessionStorage.setItem(AFTER, wanted.pathname + wanted.search);
+      go("/sign-in", { replace: true });
     }
-  }, [role]);
+  }, [role, go]);
   // A link can name the role to look with.
   useEffect(() => {
     if (!asked) return;
