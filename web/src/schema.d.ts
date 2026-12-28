@@ -3190,6 +3190,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a screen has to know before the first scan. */
+        get: operations["readScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/screen/entries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether somebody who was refused has been let in since, so that the screen can say so while they still stand in front of it. */
+        get: operations["readScreenEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/screen/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is
+         *     refused stands in line there. The barcode of an item is nobody's card here. Only a person can do this.
+         */
+        post: operations["scanAtScreen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/waiting/leave": {
         parameters: {
             query?: never;
@@ -10295,6 +10349,8 @@ export interface components {
             /** @description Why, as in `decision`. */
             reason: string;
         };
+        /** @enum {string} */
+        AtScreen: "yes" | "no" | "again" | "ask";
         Attachment: {
             added_by?: string | null;
             content_type: string;
@@ -13668,6 +13724,28 @@ export interface components {
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
+        /** @description What staff compare with whoever stands there. */
+        ForStaff: {
+            /**
+             * Format: date-time
+             * @description They came in earlier today, at this time.
+             */
+            came_in_at?: string | null;
+            /** @description The first class of today they are booked into and that is not over. */
+            class?: string | null;
+            /** @description Its start as the clock of the club shows it, such as `2030-01-31T18:00`. */
+            class_starts_local?: string | null;
+            name?: string | null;
+            /** Format: uuid */
+            person_id?: string | null;
+            /**
+             * Format: int32
+             * @description Changes when the photo does. Empty when there is none.
+             */
+            photo?: number | null;
+            /** @description The plan that lets them in, or why they are not let in. */
+            words: string;
+        };
         /** @description Somebody asked for their papers to be deleted. */
         ForgetRequest: {
             /** Format: date-time */
@@ -14893,6 +14971,10 @@ export interface components {
             no_answer?: boolean;
             /** @description What they found there. */
             reason: string;
+        };
+        LetInSince: {
+            /** @description They came in after they were refused, and it was not taken back. */
+            let_in: boolean;
         };
         LetMonthGo: {
             /**
@@ -21182,6 +21264,34 @@ export interface components {
             /** Format: int32 */
             home: number;
         };
+        ScreenAnswer: {
+            answer: components["schemas"]["AtScreen"];
+            /**
+             * Format: uuid
+             * @description What was written in the entry log.
+             */
+            entry_id?: string | null;
+            first_name?: string | null;
+            staff?: components["schemas"]["ForStaff"] | null;
+        };
+        ScreenRule: {
+            /** @description How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for. */
+            card_lengths: number[];
+        };
+        ScreenScan: {
+            /** @description The same was read here a moment ago and nobody was found, so it is the whole number. */
+            again?: boolean;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description The desk that sees to whoever is refused here.
+             */
+            point_id?: string | null;
+            seen_by: components["schemas"]["SeenBy"];
+            /** @description What the scanner typed, or the camera read. */
+            text: string;
+        };
         Season: {
             /** Format: uuid */
             club_id: string;
@@ -21236,6 +21346,8 @@ export interface components {
         };
         /** @description Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept. */
         Secret: string;
+        /** @enum {string} */
+        SeenBy: "members" | "staff";
         SendTo: {
             name: string;
             url?: components["schemas"]["Secret"] | null;
@@ -34927,6 +35039,146 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScreen: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScreenEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LetInSince"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    scanAtScreen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenScan"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenAnswer"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -17787,6 +17787,205 @@
         ]
       }
     },
+    "/v1/desk/screen": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "What a screen has to know before the first scan.",
+        "operationId": "readScreen",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen/entries/{id}": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Whether somebody who was refused has been let in since, so that the screen can say so while they still stand in front of it.",
+        "operationId": "readScreenEntry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LetInSince"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen/scan": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is\nrefused stands in line there. The barcode of an item is nobody's card here. Only a person can do this.",
+        "operationId": "scanAtScreen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenScan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/waiting/leave": {
       "post": {
         "tags": [
@@ -55001,6 +55200,15 @@
           }
         }
       },
+      "AtScreen": {
+        "type": "string",
+        "enum": [
+          "yes",
+          "no",
+          "again",
+          "ask"
+        ]
+      },
       "Attachment": {
         "type": "object",
         "required": [
@@ -64505,6 +64713,62 @@
           }
         }
       },
+      "ForStaff": {
+        "type": "object",
+        "description": "What staff compare with whoever stands there.",
+        "required": [
+          "words"
+        ],
+        "properties": {
+          "came_in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "They came in earlier today, at this time."
+          },
+          "class": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first class of today they are booked into and that is not over."
+          },
+          "class_starts_local": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its start as the clock of the club shows it, such as `2030-01-31T18:00`."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Changes when the photo does. Empty when there is none."
+          },
+          "words": {
+            "type": "string",
+            "description": "The plan that lets them in, or why they are not let in."
+          }
+        }
+      },
       "ForgetRequest": {
         "type": "object",
         "description": "Somebody asked for their papers to be deleted.",
@@ -68117,6 +68381,18 @@
           "reason": {
             "type": "string",
             "description": "What they found there."
+          }
+        }
+      },
+      "LetInSince": {
+        "type": "object",
+        "required": [
+          "let_in"
+        ],
+        "properties": {
+          "let_in": {
+            "type": "boolean",
+            "description": "They came in after they were refused, and it was not taken back."
           }
         }
       },
@@ -85970,6 +86246,91 @@
           }
         }
       },
+      "ScreenAnswer": {
+        "type": "object",
+        "required": [
+          "answer"
+        ],
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AtScreen"
+          },
+          "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What was written in the entry log."
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "staff": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForStaff",
+                "description": "Only for a screen that staff look at."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ScreenRule": {
+        "type": "object",
+        "required": [
+          "card_lengths"
+        ],
+        "properties": {
+          "card_lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for."
+          }
+        }
+      },
+      "ScreenScan": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "text",
+          "seen_by"
+        ],
+        "properties": {
+          "again": {
+            "type": "boolean",
+            "description": "The same was read here a moment ago and nobody was found, so it is the whole number."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "point_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The desk that sees to whoever is refused here."
+          },
+          "seen_by": {
+            "$ref": "#/components/schemas/SeenBy"
+          },
+          "text": {
+            "type": "string",
+            "description": "What the scanner typed, or the camera read."
+          }
+        }
+      },
       "Season": {
         "type": "object",
         "required": [
@@ -86143,6 +86504,13 @@
       "Secret": {
         "type": "string",
         "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
+      },
+      "SeenBy": {
+        "type": "string",
+        "enum": [
+          "members",
+          "staff"
+        ]
       },
       "SendTo": {
         "type": "object",
