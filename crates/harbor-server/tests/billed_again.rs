@@ -759,22 +759,28 @@ async fn a_key_reads_what_was_refused_and_not_whom_it_is_about(pool: PgPool) {
     put_in(&w, &who, id).await;
     let told = nobody_is_named(&key, &who, id).await;
     assert!(told.contains("The membership of Ada0 Mossa is billed up to"), "{told}");
+}
 
-    // Another payer and another price: of the payer only the new number.
-    let other = with(files(&[Row { payer: "K1", ..row("Ma0", month().1) }], &[]), &[(MS, "129.00", "139.00")]);
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_what_would_change_and_not_for_whom(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let other = with(files(&[Row { payer: "K1", ..row("Ma0", before()) }], &[]), &[(MS, "129.00", "139.00")]);
     let (id, counts) = sent(&w, &key, &other).await;
-    let payer = counts["waiting"][0]["differs"]
-        .as_array()
-        .unwrap_or_else(|| panic!("{counts}"))
-        .iter()
-        .find(|c| c["what"] == "payer")
-        .unwrap_or_else(|| panic!("{counts}"));
-    assert_eq!((&payer["before"], &payer["now"]), (&json!(""), &json!("K1")));
+    let its =
+        |what: &str| counts["waiting"][0]["differs"].as_array().and_then(|all| all.iter().find(|c| c["what"] == what)).unwrap_or_else(|| panic!("{counts}"));
+    assert_eq!((&its("price")["before"], &its("price")["now"]), (&json!("129.00 USD"), &json!("139.00 USD")));
+    // Of the payer only the new number.
+    assert_eq!((&its("payer")["before"], &its("payer")["now"]), (&json!(""), &json!("K1")));
     let told = nobody_is_named(&key, &who, id).await;
-    assert!(told.contains("This changes what Harbor charges for Ada0 Mossa") && told.contains("(Pa0) and is Ben Mossa (K1) now"), "{told}");
+    assert!(told.contains("This changes what Harbor charges for Ada0 Mossa") && told.contains("who pays was Ada0 Mossa and is Ben Mossa now"), "{told}");
 
     // Where the other system still charges it is only told.
-    sqlx::query("INSERT INTO platform.run_by (club_id, area, runner) VALUES ($1, 'payments', 'there')").bind(w.club).execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
     let (id, _) = sent(&w, &key, &other).await;
     let told = nobody_is_named(&key, &who, id).await;
     assert!(told.contains("This changes the membership of Ada0 Mossa"), "{told}");

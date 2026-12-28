@@ -149,7 +149,7 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
     let columns = ["name", "status", "why", "refunded", "amount"];
     let file = async |ask: Value| list_file(&w.app, &boss, ask).await;
     let its = file(json!({ "list": "payments", "columns": columns })).await;
-    assert_eq!(its[0], ["Payer", "Status", "What happened", "Refunded", "Currency", "Amount"]);
+    assert_eq!(its[0], ["Payer", "Status", "What happened", "Refunded", "Amount", "Currency"]);
     let said = page["rows"].as_array().unwrap().iter().map(|p| {
         let word = match p["standing"].as_str().unwrap() {
             "partly_refunded" => "Partly refunded",
@@ -163,7 +163,7 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
             _ => "Paid",
         };
         let back = format!("{:.2}", p["refunded_minor"].as_i64().unwrap() as f64 / 100.0);
-        [p["payer"].as_str().unwrap(), word, p["in_short"].as_str().unwrap_or_default(), &back, "USD", "129.00"].map(String::from).to_vec()
+        [p["payer"].as_str().unwrap(), word, p["in_short"].as_str().unwrap_or_default(), &back, "129.00", "USD"].map(String::from).to_vec()
     });
     assert_eq!(its[1..], said.collect::<Vec<_>>());
     for (ask, n) in [("status:any:look", 4), ("status:any:taken_back", 2), ("status:any:refunded,declined", 3)] {

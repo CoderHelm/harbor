@@ -644,7 +644,7 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
     let boss = Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
     let file = list_file(&c.app, &boss, json!({ "list": "membership-changes", "columns": ["name", "club", "kind", "on", "reason"] })).await;
     let line = |kind: &str, on: String, reason: &str| ["Ada Moss", "Tidewater North", kind, &on, "", reason].map(String::from).to_vec();
-    assert_eq!(file[1..], [line("Person joins", day(9), ""), line("Leaving", day(20), "Moving away")]);
+    assert_eq!(file[1..], [line("Person joins", day(9), "Asked at the desk"), line("Leaving", day(20), "Moving away")]);
     let first = &c.desk.get("/v1/membership-changes/page?limit=1").await.body;
     assert!(first["rows"][0] == list["changes"][0], "a row says the same in both");
     let after = c.desk.get(&format!("/v1/membership-changes/page?limit=1&after={}", first["next"].as_str().unwrap())).await.body;
