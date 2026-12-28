@@ -10,7 +10,7 @@ also: offline connection door controller turnstile not working check in scan car
 You see at once whether somebody may come in, and the visit is written down.
 
 1. Open **Front desk**. The first time, type the name of the club this desk is in. This computer keeps it.
-2. Scan the card, or the code on the phone. You do not have to click anywhere first, and a scan works at any moment.
+2. Scan the card, or the code on the phone. You do not have to click anywhere first, and a scan works at any moment. Without a scanner, [use the camera](scan-with-a-camera.md).
 3. Without a card, type a few letters of the name, a phone number or an email, and press Enter. Whoever came in today stands first, then the members of this club. The photo, the birth date and the plan tell two people with one name apart.
 4. Read the band below the name.
 

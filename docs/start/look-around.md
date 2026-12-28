@@ -18,7 +18,7 @@ Your copy is deleted after three hours. The bar at the top says when. Do not typ
 
 ## 2. Open the overview
 
-**Overview** shows how yesterday went at each club. Below the numbers it says what needs somebody, such as people who owe money. Press a line to see who is behind it.
+**Overview** shows how yesterday went at each club. Below the numbers it says what needs somebody, such as payers who owe money. Press a line to see who is behind it.
 
 ![The overview with the numbers of a day, what needs attention and the four clubs](../images/today-wide-light.webp)
 

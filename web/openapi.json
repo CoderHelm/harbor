@@ -49954,7 +49954,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "A page of the people who owe, with why. What a company owes is not in it.",
+        "summary": "A page of the people and companies who owe, with why.",
         "operationId": "pageUnpaid",
         "parameters": [
           {
@@ -52470,22 +52470,35 @@
         "type": "object",
         "required": [
           "code",
+          "list",
+          "filters",
           "filter",
           "count"
         ],
         "properties": {
           "code": {
             "type": "string",
-            "description": "The `standing` that finds these people."
+            "description": "What they are called. `/v1/people` knows it as a `standing`."
           },
           "count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many people it finds."
+            "description": "How many the list finds."
           },
           "filter": {
             "type": "string",
-            "description": "The `where` that finds them in `/v1/people/page`."
+            "description": "One `where` for `/v1/people/page`, as a page of an earlier version reads it. Read `list` and `filters` instead."
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Each `where` that finds them in that list. Without one, it is the whole list."
+          },
+          "list": {
+            "type": "string",
+            "description": "The list that shows them: `people` for `/v1/people/page`, `unpaid` for `/v1/unpaid/page`."
           }
         }
       },
@@ -55639,7 +55652,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Its members who have chosen no way to pay, and need one."
+            "description": "Members at home there who have chosen no way to pay, and need one."
           },
           "overdue_minor": {
             "type": [
@@ -55655,7 +55668,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "People who owe the club something."
+            "description": "People and companies who owe the club something."
           },
           "state": {
             "type": "string",
@@ -86791,6 +86804,7 @@
           {
             "type": "object",
             "required": [
+              "kind",
               "late_days",
               "tries",
               "invoices"
@@ -86806,6 +86820,10 @@
               "invoices": {
                 "type": "integer",
                 "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "description": "`person`, or `company`. A company has its name, the first of the clubs it owes, the email of its contact and what is said about the debt. Its `status` is `none`."
               },
               "late_days": {
                 "type": "integer",
