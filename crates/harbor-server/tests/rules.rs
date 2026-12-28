@@ -720,3 +720,45 @@ async fn the_desk_sees_the_commitment_of_its_club(pool: PgPool) {
         assert_eq!(solo["commitment_months"], json!(months), "{solo}");
     }
 }
+
+#[sqlx::test]
+async fn a_booked_class_opens_nothing_while_frozen_by_the_rule_or_after_leaving(pool: PgPool) {
+    let c = open(pool).await;
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), json!({ "max_days": 30 })).await;
+    let id = c.join(FAMILY, ADA, &[], 0).await;
+    let staff = common::with_key(&c.app, &["schedule.read", "schedule.write", "bookings.write", "people.read"]).await;
+    let made = async |path: &str, body: Value| ok(staff.send("POST", path, Some(body)).await);
+    let group = made("/v1/activity-groups", json!({ "name": "Studio" })).await["id"].clone();
+    let row = json!({ "group_id": group, "kind": "class", "name": "Row", "minutes": 60, "capacity": 9, "entitlement": "classes" });
+    let row = made("/v1/activities", row).await["id"].clone();
+    let class = async |on: i64, clock: &str| {
+        made("/v1/schedule/sessions", json!({ "activity_id": row, "club_id": NORTH, "starts_local": format!("{}T{clock}", day(on)), "publish": true })).await
+    };
+    let wants = |class: &Value| json!({ "session_id": class["id"], "person_id": ADA });
+    let early = class(5, "07:15").await;
+    made("/v1/bookings", wants(&early)).await;
+    // From now on the plan opens the club from ten to four, so only the place opens it for the early class.
+    let hours = "INSERT INTO access.plan_access (id, plan_id, days, opens, closes) VALUES (gen_random_uuid(), $1::uuid, '{1,2,3,4,5,6,7}', 600, 960)";
+    sqlx::query(hours).bind(FAMILY).execute(&c.pool).await.unwrap();
+    let door = async || {
+        let at: chrono::DateTime<chrono::Utc> = early["starts_at"].as_str().unwrap().parse().unwrap();
+        harbor::access::may_enter(&mut c.pool.acquire().await.unwrap(), ADA.parse().unwrap(), NORTH.parse().unwrap(), at).await.unwrap().reason
+    };
+    let freeze = |until: i64| json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(4), "until": day(until) });
+    c.refused(&id, freeze(44), "30 days").await;
+    assert_eq!(door().await, "booked", "a freeze that the rule refused stops nobody");
+
+    let frozen = c.made(&id, freeze(6)).await;
+    assert_eq!(door().await, "frozen");
+    let (noon, before) = (class(5, "12:00").await, class(2, "12:00").await);
+    let no = staff.send("POST", "/v1/bookings", Some(wants(&noon))).await;
+    assert_eq!(no.status, 422, "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("no membership or pack that covers this"), "{}", no.body);
+    made("/v1/bookings", wants(&before)).await;
+
+    assert!(c.undo(&frozen, c.row(&id).await.2.into()).await.status.is_success());
+    assert_eq!(door().await, "booked");
+    made("/v1/bookings", wants(&noon)).await;
+    c.made(&id, json!({ "kind": "cancel", "last_day": day(3) })).await;
+    assert_eq!(door().await, "ended");
+}
