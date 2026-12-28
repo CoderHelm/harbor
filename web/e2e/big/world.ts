@@ -461,7 +461,7 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   if (pick.search) q.set("search", pick.search);
   if (pick.sort) q.set("sort", pick.sort);
   for (const w of pick.where ?? []) q.append("where", w);
-  const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : id.startsWith("company-") ? indebted.find((r) => r.id === id)! : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
+  const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : id.startsWith("company-") ? payer(PEOPLE + indebted.findIndex((r) => r.id === id)) as Row : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
   if (!said.dry_run) return ok({ job_id: "j3" }, 202);
   if (name === "club-hours") {
     const set = said.set as { on?: string; closed?: boolean; opens?: string; closes?: string }, can = rows.filter((r) => r.set), none = rows.length - can.length, all = said.show === "missing" ? rows.filter((r) => !r.set) : can;
