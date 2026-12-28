@@ -4,14 +4,14 @@ use axum::Json;
 use axum::extract::State;
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Problem, Result};
-use crate::lists::{Adds, Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Adds, Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 
 const STATES: &[&str] = &["open", "overdue", "paid", "written_off", "credited", "credit_note"];
 
@@ -54,7 +54,7 @@ macro_rules! fields {
     };
 }
 
-const INVOICES: List = List {
+pub(crate) const INVOICES: List = List {
     name: "invoices",
     from: "billing.invoice r {sample}",
     mine: "r.club_id = ANY({})",
@@ -136,7 +136,8 @@ fn only_not_paid(filters: &[String]) -> bool {
     filters.iter().filter_map(|f| f.strip_prefix("status:any:")).any(|s| !s.is_empty() && s.split(',').all(|s| ["open", "overdue"].contains(&s.trim())))
 }
 
-fn list(ask: &Ask) -> &'static List {
+/// The list that finds the rows of this question the soonest.
+pub(crate) fn list(ask: &Ask) -> &'static List {
     if only_not_paid(&ask.filters) {
         return &NOT_PAID;
     }
@@ -182,13 +183,9 @@ pub struct ListedInvoices {
     pub place: ListPlace,
 }
 
-/// A page of the invoices and credit notes.
-#[utoipa::path(get, path = "/v1/invoices/page", operation_id = "pageInvoices", tag = "Billing", params(Ask),
-    responses((status = 200, body = ListedInvoices), (status = 422, body = Problem)))]
-pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedInvoices>> {
-    let asked = list(&ask).read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
-    let (ids, place) = asked.page(&app.pool).await?;
-    let rows = sqlx::query_as(
+/// These rows of the list, in this order.
+pub(crate) async fn rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<ListedInvoice>> {
+    Ok(sqlx::query_as(
         "SELECT i.id, i.prefix || lpad(i.number::text, 5, '0') AS number, i.club_id, c.name AS club, i.account_id, a.person_id, a.company_id, i.bill_to ->> 'name' AS payer,
            i.issued_on, coalesce(s.due, i.due_on) AS due_on, i.total_minor, coalesce(s.open_minor, 0) AS open_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, i.currency::text AS currency,
            CASE WHEN i.kind = 'invoice' AND s.open_minor > 0 THEN greatest(0, $2 - s.due) ELSE 0 END::bigint AS late_days,
@@ -200,8 +197,17 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     )
     .bind(ids)
     .bind(asked.today())
-    .fetch_all(&app.pool)
-    .await?;
+    .fetch_all(db)
+    .await?)
+}
+
+/// A page of the invoices and credit notes.
+#[utoipa::path(get, path = "/v1/invoices/page", operation_id = "pageInvoices", tag = "Billing", params(Ask),
+    responses((status = 200, body = ListedInvoices), (status = 422, body = Problem)))]
+pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedInvoices>> {
+    let asked = list(&ask).read(&mut *app.pool.acquire().await?, &ask, caller.clubs("billing.read")?).await?;
+    let (ids, place) = asked.page(&app.pool).await?;
+    let rows = rows(&mut *app.pool.acquire().await?, &asked, &ids).await?;
     Ok(Json(ListedInvoices { rows, place }))
 }
 

@@ -146,7 +146,7 @@ pub struct Export {
 /// Write everything out as a zip in the import format.
 #[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
-    caller.need("export.read")?;
+    caller.may_take_all()?;
     caller.just_proved()?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
         Begin::New(change) => change,
@@ -183,11 +183,9 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     )
     .bind(id)
     .fetch_optional(&app.pool)
-    .await?
-    .ok_or_else(|| Error::not_found("export"))?;
-    if r.get::<Option<Uuid>, _>("person_id").is_some() {
-        caller.need("health.read")?;
-    }
+    .await?;
+    may_see(&caller, r.as_ref().and_then(|r| r.get("person_id")))?;
+    let r = r.ok_or_else(|| Error::not_found("export"))?;
     let ready = r.get::<String, _>("state") == "done" && r.get::<Option<DateTime<Utc>>, _>("file_removed_at").is_none();
     Ok(Json(Export {
         id,
@@ -201,25 +199,77 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }))
 }
 
-/// The zip itself.
-#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
-    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
-pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+/// The copy of everything takes one permission, and what Harbor holds about one person another.
+fn may_see(caller: &Caller, person: Option<Uuid>) -> Result<()> {
+    if person.is_some() { caller.need("health.read") } else { caller.may_take_all() }
+}
+
+struct Zip {
+    id: Uuid,
+    key: String,
+    name: String,
+    /// Whose it is, when it is about one person.
+    person: Option<Uuid>,
+}
+
+/// Finds the zip for whoever may have it now. A key fetches the copy of everything, and never what is about one person.
+async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<Zip> {
     caller.need("export.read")?;
-    let key: Option<(String, Option<Uuid>)> =
-        sqlx::query_as("SELECT e.object_key, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1 AND e.state = 'done' AND e.file_removed_at IS NULL")
-            .bind(id)
-            .fetch_optional(&app.pool)
-            .await?;
-    let (key, person) = key.ok_or_else(|| Error::not_found("export"))?;
+    let found: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT CASE WHEN e.state = 'done' AND e.file_removed_at IS NULL THEN e.object_key END, p.person_id
+         FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let (key, person) = found.unwrap_or_default();
+    may_see(caller, person)?;
     if person.is_some() {
-        caller.need("health.read")?;
+        caller.proved_person()?
+    } else {
+        caller.just_proved()?
     }
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
-    if let Some(url) = app.files.link(&key, &name).await? {
+    Ok(Zip { id, key: key.ok_or_else(|| Error::not_found("export"))?, name, person })
+}
+
+/// Written down before anything is handed out.
+async fn fetched(app: &App, caller: &Caller, zip: &Zip) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    if let Caller::Key { id, .. } = caller {
+        sqlx::query("UPDATE platform.api_key SET last_copy_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    audit(&mut tx, &caller.actor(), "export.fetched", ("export", zip.id), zip.person, None, None).await?;
+    Ok(tx.commit().await?)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FileLink {
+    /// Open it at once. It is good for a minute.
+    pub url: String,
+}
+
+/// Where a browser can download the zip from.
+#[utoipa::path(get, path = "/v1/exports/{id}/link", operation_id = "linkExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, body = FileLink), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<FileLink>> {
+    let zip = zip(&app, &caller, id).await?;
+    let Some(url) = app.files.link(&zip.key, &zip.name).await? else { return Ok(Json(FileLink { url: format!("/v1/exports/{id}/file") })) };
+    fetched(&app, &caller, &zip).await?;
+    Ok(Json(FileLink { url }))
+}
+
+/// The zip itself. A person needs a sign in from the last ten minutes.
+#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+    let zip = zip(&app, &caller, id).await?;
+    if let Some(url) = app.files.link(&zip.key, &zip.name).await? {
+        fetched(&app, &caller, &zip).await?;
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
     }
-    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("export"))?;
-    let named = format!("attachment; filename=\"{name}\"");
+    let bytes = app.files.get(&zip.key).await?.ok_or_else(|| Error::not_found("export"))?;
+    fetched(&app, &caller, &zip).await?;
+    let named = format!("attachment; filename=\"{}\"", zip.name);
     Ok(([(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
 }

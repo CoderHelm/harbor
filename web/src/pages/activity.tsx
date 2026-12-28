@@ -27,8 +27,14 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.change_allowed": return "Said that Harbor may charge what the files changed";
     case "import.allowed": return "Looked at files a program sent, and loaded them";
     case "import.finished": return `Moved data in: ${count(Number(after.created ?? 0))} new, ${count(Number(after.updated ?? 0))} changed, ${count(Number(after.refused ?? 0))} refused`;
-    case "export.started": return "Took a copy of everything";
+    case "export.started": return "Made a copy of everything";
     case "export.stands_still": return "Could not make a copy that was asked for";
+    case "export.fetched": return "Downloaded a copy of everything";
+    case "list.exported": return `Exported ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "view.saved": return `Saved the view ${after.name}`;
+    case "view.changed": return `Changed the view ${after.name}`;
+    case "view.removed": return `Removed the view ${(e.before as { name?: string } | null)?.name ?? ""}`;
+    case "job.removed": return `Took ${(e.before as { name?: string } | null)?.name ?? "something"} off their running work`;
     case "update.asked": return `Asked for the update to ${after.version}`;
     case "setup.left": return "Left a step of the setup for later";
     case "setup.taken_up": return "Took up a step of the setup again";
