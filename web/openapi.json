@@ -70633,6 +70633,7 @@
         "required": [
           "payouts",
           "reading",
+          "not_read",
           "problems",
           "reports",
           "late",
@@ -70667,6 +70668,13 @@
               "$ref": "#/components/schemas/Waiting"
             },
             "description": "Card and bank payments that no payout has named, though the provider usually needs less time."
+          },
+          "not_read": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayoutsNotRead"
+            },
+            "description": "Accounts whose payouts could not be read for two days, so some can be missing."
           },
           "payouts": {
             "type": "array",
@@ -79665,6 +79673,13 @@
           },
           "provider": {
             "type": "string"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the provider did not give it, the last time."
           }
         }
       },
@@ -79720,6 +79735,34 @@
           },
           "provider_ref": {
             "type": "string"
+          }
+        }
+      },
+      "PayoutsNotRead": {
+        "type": "object",
+        "description": "An account whose payouts nobody could read to their end for two days.",
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "The name of the provider, such as `Stripe`."
+          },
+          "read_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Up to when they were read. Empty when they never were."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the provider said, the last time it was asked. Empty when it gave no answer."
           }
         }
       },

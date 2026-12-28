@@ -15698,6 +15698,8 @@ export interface components {
             desk: components["schemas"]["DeskMoney"][];
             /** @description Card and bank payments that no payout has named, though the provider usually needs less time. */
             late: components["schemas"]["Waiting"][];
+            /** @description Accounts whose payouts could not be read for two days, so some can be missing. */
+            not_read: components["schemas"]["PayoutsNotRead"][];
             payouts: components["schemas"]["PayoutRow"][];
             problems: components["schemas"]["PayoutLine"][];
             /** @description Payout reports that are not in the books to their end yet. */
@@ -18849,6 +18851,8 @@ export interface components {
              */
             payouts: number;
             provider: string;
+            /** @description Why the provider did not give it, the last time. */
+            why?: string | null;
         };
         PayoutRow: {
             /** Format: date */
@@ -18871,6 +18875,18 @@ export interface components {
             problems: number;
             provider: string;
             provider_ref: string;
+        };
+        /** @description An account whose payouts nobody could read to their end for two days. */
+        PayoutsNotRead: {
+            /** @description The name of the provider, such as `Stripe`. */
+            provider: string;
+            /**
+             * Format: date
+             * @description Up to when they were read. Empty when they never were.
+             */
+            read_to?: string | null;
+            /** @description What the provider said, the last time it was asked. Empty when it gave no answer. */
+            why?: string | null;
         };
         PaysWith: {
             /** Format: uuid */
