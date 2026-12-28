@@ -299,6 +299,56 @@ async fn money_in_the_hand_is_refused_wherever_the_other_system_bills(pool: PgPo
     assert_eq!(c.send(Uuid::now_v7(), hand(2500, Some(&json!(bill)))).await.status, 201);
 }
 
+/// Harbor's own bills with nothing open, at a club whose current system takes the money: each says why, and nothing is taken.
+#[sqlx::test]
+async fn cash_for_a_bill_with_nothing_open_reads_why(pool: PgPool) {
+    let c = club(pool, false).await;
+    let mut bills: Vec<Uuid> = Vec::new();
+    for _ in 0..4 {
+        let sold = json!({ "account_id": c.account, "amount_minor": 2500, "how": "bill" });
+        let sold = c.person.send("POST", "/v1/billing/gift-cards", Some(sold)).await;
+        assert_eq!(sold.status, 201, "{}", sold.body);
+        bills.push(
+            sqlx::query_scalar("SELECT id FROM billing.invoice WHERE account_id = $1 AND kind = 'invoice' AND id <> ALL ($2)")
+                .bind(c.account)
+                .bind(&bills)
+                .fetch_one(&c.f.pool)
+                .await
+                .unwrap(),
+        );
+    }
+    let cash = async |bill: Uuid, amount: i64| {
+        let body = json!({ "account_id": c.account, "amount_minor": amount, "how": "cash", "invoice_id": bill, "again": true });
+        let r = c.send(Uuid::now_v7(), body).await;
+        (r.status.as_u16(), r.body["detail"].as_str().unwrap_or_default().to_string())
+    };
+    let [written_off, paid, taken_off, open] = bills[..] else { panic!("four bills") };
+    sqlx::query("INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind, source_id) VALUES (gen_random_uuid(), $1, 2500, 'write_off', $1)")
+        .bind(written_off)
+        .execute(&c.f.pool)
+        .await
+        .unwrap();
+    assert_eq!(cash(paid, 2500).await.0, 201);
+    let credit = json!({ "reason": "Sold by mistake" });
+    let r = c.person.send("POST", &format!("/v1/invoices/{taken_off}/credit"), Some(credit)).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    for (bill, why) in [
+        (written_off, "Nothing was taken. This bill was written off, so nothing is open on it. Your current system takes what this person owes."),
+        (paid, "This bill has been paid already. Nothing was taken."),
+        (taken_off, "Nothing was taken. All of this bill was taken off, so nothing is open on it."),
+    ] {
+        assert_eq!(cash(bill, 2500).await, (409, why.to_string()));
+    }
+    // The open one takes what it has open and not a cent more.
+    assert_eq!(cash(open, 2501).await.0, 409);
+    assert_eq!(cash(open, 2500).await.0, 201);
+    let taken: i64 =
+        sqlx::query_scalar("SELECT sum(amount_minor)::bigint FROM billing.payment WHERE account_id = $1").bind(c.account).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(taken, 5000);
+    let wrong: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.club c, billing.mend_open(c.id)").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(wrong, 0);
+}
+
 /// The answer is lost, somebody looks and finds nothing, and it arrives beside the one that was asked for again.
 #[sqlx::test]
 async fn a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_person(pool: PgPool) {
