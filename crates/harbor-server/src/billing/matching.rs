@@ -657,11 +657,9 @@ pub async fn arrived(tx: &mut PgConnection, account: Uuid, payouts: &[Sent], unt
             }
         }
         let mut lines = p.lines.clone();
-        if clubs > 1 {
-            // The parts have to come to the whole, so a line counts once.
-            let mut kept = HashSet::new();
-            lines.retain(|l| kept.insert(l.line_ref.clone()));
-        }
+        // One that is told twice counts once, as it is kept once.
+        let mut kept = HashSet::new();
+        lines.retain(|l| kept.insert(l.line_ref.clone()));
         let sum: i64 = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum();
         if sum != p.net_minor {
             // What the lines leave unexplained is a line of its own, for somebody to look at.

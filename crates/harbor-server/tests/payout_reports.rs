@@ -186,6 +186,20 @@ async fn lines_in_one_payout_are_placed_as_each_would_be_by_itself(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_line_that_a_payout_tells_twice_counts_once(pool: PgPool) {
+    let w = world(app(pool), &["good"; 5]).await;
+    let mut lines = paid(&w).await;
+    lines.truncate(1);
+    let mut sent = payout("po", lines.clone());
+    sent.lines.extend(lines);
+    assert_eq!(w.notice(About::Payouts(vec![sent.clone()]), "twice").await, 200);
+    let (ledger, lines) = books(&w).await;
+    assert_eq!(lines, [("payment".to_string(), PRICE, None, 0)]);
+    assert_eq!((ledger["bank"], ledger["fees"], ledger.get("unmatched").copied().unwrap_or_default()), (sent.net_minor, PRICE - sent.net_minor, 0));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_report_that_was_stopped_goes_on_with_the_next_payout(pool: PgPool) {
     let app = app(pool);
     let mut right = None;
