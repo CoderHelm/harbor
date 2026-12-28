@@ -850,7 +850,7 @@ async fn adyen_is_never_reached_from_a_copy(pool: PgPool) {
 }
 
 /// Tables that say who comes in and what they may do.
-const DOORS: [&str; 11] = [
+const DOORS: [&str; 12] = [
     "role",
     "role_grant",
     "group_rule",
@@ -859,6 +859,7 @@ const DOORS: [&str; 11] = [
     "sign_in_link",
     "sign_in_attempt",
     "staff_identity",
+    "staff_passkey",
     "api_key",
     // When somebody was last here is the one thing that changes.
     "(SELECT id, email, name, disabled_at, invited_to, asked, problem FROM platform.staff_user)",

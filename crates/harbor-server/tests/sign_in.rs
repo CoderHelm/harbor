@@ -624,21 +624,14 @@ async fn a_sign_in_proves_as_much_as_the_time_the_provider_gives(pool: PgPool) {
     let late: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.staff_session WHERE proved_at > now()").fetch_one(&app.pool).await.unwrap();
     assert_eq!(late, 0);
 
-    // A provider that gives no time is taken as before.
+    // One that gives no time lets them in, and proves nothing.
     p.person(json!({ "sub": "u-ada", "email": "ada@tidewater.example.com", "auth_time": null }));
     let silent = Browser::new(&app);
     assert_eq!(trip(&silent, &p, "sign_in", Some(&id)).await.status, 200);
-    assert!(export(&silent).await.status.is_success());
+    assert_eq!(silent.get("/v1/people").await.status, 200);
+    assert_eq!(export(&silent).await.body["type"], "prove_again");
     assert_eq!(trip(&silent, &p, "again", None).await.status, 200);
-
-    // Google cannot be made to ask again, so its time does not decide.
-    sqlx::query("UPDATE platform.sign_in_provider SET kind = 'google'").execute(&app.pool).await.unwrap();
-    let mut google = ago(60);
-    google["hd"] = json!("tidewater.example.com");
-    p.person(google);
-    let b = Browser::new(&app);
-    assert_eq!(trip(&b, &p, "sign_in", Some(&id)).await.status, 200);
-    assert!(export(&b).await.status.is_success());
+    assert_eq!(export(&silent).await.body["type"], "prove_again");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

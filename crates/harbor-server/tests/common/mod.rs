@@ -2,6 +2,7 @@
 
 pub mod club;
 pub mod desk;
+pub mod phone;
 pub mod provider;
 #[cfg(feature = "aws")]
 pub mod s3;
