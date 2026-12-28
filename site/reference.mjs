@@ -48,7 +48,6 @@ export const REFERENCE = [
     { slug: "memberships", name: "Memberships", object: "HeldMembership", about: "A plan that one person holds and one person pays for, who can be the same.", routes: [
       ["readPersonMemberships", "List a person's memberships", "Lists every membership of a person, with what is planned for each."],
       ["readMembership", "Get a membership", "Returns one membership."],
-      ["listFreezeWays", "List the freezes that are possible", "Returns each kind of freeze with the days that are allowed, what is left in the year and the cost."],
       ["previewMembership", "Preview a new membership", "Returns what a membership would cost and cover. Nothing is saved."],
       ["joinMembership", "Create a membership", "Sells a membership. A key can preview one."],
       ["readMembershipChoices", "List membership choices", "Lists what there is to choose from when a membership is sold or changed."],
@@ -62,10 +61,6 @@ export const REFERENCE = [
       ["changeMembership", "Change a membership", "Makes a change or schedules it. Send the version its preview gave. A key can preview one."],
       ["previewUndo", "Preview an undo", "Returns how the membership goes on without a change, with its next payment. Nothing is saved."],
       ["undoMembershipChange", "Undo a change", "Undoes a change that has not taken effect yet, one made today, or a price or extra that is on no bill yet. Send the version of the membership. Only a person can do this."],
-    ] },
-    { slug: "membership-exceptions", name: "Membership exceptions", object: "MembershipException", about: "What was done against the rules, and what waits for a second person.", routes: [
-      ["listMembershipExceptions", "List exceptions", "Lists what was done against the rules, latest first, with how far it went and who agreed."],
-      ["answerMembershipException", "Answer an exception", "Says yes or no to an exception that waits. Only a person can, and never the one who asked. A yes makes the change."],
     ] },
     { slug: "price-increases", name: "Price increases", object: "Increase", about: "A new price for everyone on a plan, drafted first and then scheduled.", routes: [
       ["listPriceIncreases", "List price increases", "Lists the price increases there are."],
@@ -607,17 +602,11 @@ export const REFERENCE = [
       ["readContentHistory", "List the versions of a record", "Lists every version of a record, newest first, each with what differs from the one before."],
       ["restoreContent", "Restore a version", "Brings an earlier version back as a new draft. Nothing is published by this."],
       ["readContentCalendar", "Get the content calendar", "Returns what changes for members between two days."],
-      ["listContentDifferences", "List published rules that are not followed", "Lists what was published about unpaid balances, bookings and accounting where Harbor does something else, with both. These are set on pages of their own now. A record is listed until somebody has seen it."],
-      ["seeContentDifference", "Mark a difference as seen", "Says that you have seen a published rule that is not followed. Nothing else changes, and it is not listed again."],
     ] },
     { slug: "prices", name: "Prices", object: "PricedRow", about: "What each product costs, and where.", routes: [
       ["pagePrices", "List prices by page", "Returns one page of the products with what they cost, with the filters and the order you ask for."],
       ["markPrices", "Get places in the price list", "Returns about a hundred places spread over the list of prices, to jump to."],
       ["listProductPrices", "List the prices of a product", "Returns what a product costs at each club that sells it. Clubs without a price come first."],
-    ] },
-    { slug: "rules", name: "Rules", object: "RuleRow", about: "The rules for freezes, leaving, changing plan and exceptions, and the kinds of freeze and the reasons they name.", routes: [
-      ["pageRules", "List rules by page", "Returns one page of the rules with what each says, with the filters and the order you ask for."],
-      ["markRules", "Get places in the list of rules", "Returns about a hundred places spread over the rules, to jump to."],
     ] },
     { slug: "club-hours", name: "Club hours", object: "ClubHoursRow", about: "When each club is open.", routes: [
       ["pageClubHours", "List club hours by page", "Returns one page of the clubs with when each is open, with the filters and the order you ask for."],
@@ -667,8 +656,9 @@ export const REFERENCE = [
     { slug: "exports", name: "Exports", object: "Export", about: "A copy of everything Harbor holds, as plain files.", routes: [
       ["startExport", "Create an export", "Writes everything out as a zip in the import format."],
       ["readExport", "Get an export", "Returns one export."],
-      ["downloadExport", "Download an export", "Returns the zip itself."],
-      ["exportPerson", "Export one person", "Writes out everything Harbor holds about one person, with their documents and files."],
+      ["downloadExport", "Download an export", "Returns the zip itself. A person needs a sign in from the last ten minutes, and every download is in the activity list."],
+      ["linkExport", "Get a link to an export", "Returns an address that a browser can download the zip from for one minute."],
+      ["exportPerson", "Export one person", "Writes out everything Harbor holds about one person, with their documents and files. Only for a person who signed in within the last ten minutes, never for a key."],
     ] },
     { slug: "feeds", name: "Feeds", object: "Feed", about: "Another system that Harbor follows while both run.", routes: [
       ["listFeeds", "List feeds", "Lists the systems Harbor follows, how old their data is, and what waits."],
@@ -811,6 +801,23 @@ export const REFERENCE = [
       ["readSignInSettings", "Get sign-in settings", "Returns the rules of signing in."],
       ["saveSignInSettings", "Update sign-in settings", "Changes the rules of signing in."],
     ] },
+    { slug: "views", name: "Saved views", object: "ListView", about: "A list with its filters, its search and its order under a name. A program with a key has none.", routes: [
+      ["listViews", "List views", "Lists your views of one list, and the shared ones."],
+      ["addView", "Save a view", "Saves what a list is asked for under a name. To share it you need `settings.manage` at every club."],
+      ["changeView", "Update a view", "Changes the name of a view, what it asks for, or whether it is shared."],
+      ["removeView", "Delete a view", "Deletes a view. The list stays as it is."],
+    ] },
+    { slug: "list-exports", name: "List exports", object: "ListExportStart", about: "A list written to a CSV file, with the filters and the order you ask for. Only a person who signed in can start one.", routes: [
+      ["exportList", "Export a list", "Starts to write a list to a file. With `dry_run` it only says how many rows there are, and which clubs are left out. A list of people needs a sign in within the last ten minutes."],
+      ["listBulkActions", "List what you may do to many rows", "Lists what you may do to many rows of a list at once. `export` is writing them to a file."],
+    ] },
+    { slug: "jobs", name: "Running work", object: "LongJob", about: "Work that goes on after the answer, such as an export. You see only what you asked for yourself.", routes: [
+      ["listJobs", "List running work", "Lists what is not done yet, and what was done in the last day."],
+      ["readJob", "Get a job", "Returns how far a job is, and its file when it is done."],
+      ["readJobFile", "Download the file of a job", "Returns the CSV file, for a day after it was written. For a file about people you need to have signed in within the last ten minutes."],
+      ["linkJobFile", "Get a link to the file of a job", "Returns an address that a browser can download the file from for one minute. The same sign in is needed as for the file."],
+      ["removeJob", "Delete a job", "Takes a job that is done off the list, and deletes its file."],
+    ] },
     { slug: "session", name: "Session", object: "Session", about: "The session of a person in a browser. A program uses a key instead.", routes: [
       ["readSession", "Get the session", "Returns who is signed in, and what they may do."],
       ["readProfile", "Get your account", "Returns your own account: what you may do, how you sign in, and where you are signed in."],
@@ -873,6 +880,8 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
  * The same club, people and amounts everywhere: Tidewater, June Harrow and 129.00 dollars.
  */
 export const SAMPLES = {
+  // A list of nothing but words
+  ".": "export", ".list": "people",
   // People
   first_name: "June", last_name: "Harrow", preferred_name: "June", email: "june.harrow@example.com", "NewStaff.email": "lena.marsh@tidewater.example.com", "OwnWay.email": "lena.marsh@tidewater.example.com", "StaffWay.email": "lena.marsh@tidewater.example.com", phone: "+12125550134", birth_date: "1991-04-12",
   "SetupStep.code": "administrator", "SetupStep.state": "waiting", "SetupStep.found": "Lena Marsh has not signed in yet.", "SetupStep.mend": "Send the invitation again, or invite somebody else.", "SetupStep.who": "An administrator", "SetupStep.takes": null, "SetupStep.otherwise": "Look in the spam folder together, then send it again under Users.", "SetupStep.part": null, "SetupStep.later": null, "Setup.next": "administrator",
@@ -910,8 +919,7 @@ export const SAMPLES = {
   "ContentKind.code": "plan", "ContentKind.name": "Plan", "ContentKind.plural": "Plans", "ContentKind.about": "What a member can join.", "ContentKind.section": "Memberships", "ContentKind.title_from": "name", "ContentKind.summary_from": "cadence",
   "PriceQuestion.kind": "plan", "PriceQuestion.name": "One Club", "PriceQuestion.price_minor": 129000, "PriceQuestion.was_minor": 12900, "PriceQuestion.was_most_minor": 12900, "PriceQuestion.was_prices": 1, "PriceQuestion.waits_with": 0, "AskedOneByOne.payers": 1, "RaisedPrice.kind": "plan", "RaisedPrice.name": "One Club", "RaisedPrice.price_minor": 129000, "RaisedPrice.was_minor": 12900, "RaisedPrice.usual_minor": 12900,
   "RecordRow.kind": "plan", "RecordRow.name": "One Club", "RecordRow.where": "Tidewater Harbour", "RecordRow.state": "live", "RecordRow.draft": null, "RecordRow.every": "monthly", "RecordRow.members": 1840,
-  "RuleRow.kind": "freeze_policy", "RuleRow.name": "Ordinary freeze", "RuleRow.where": "All clubs", "RuleRow.plans": "All plans", "RuleRow.state": "live", "RuleRow.draft": null, "RuleRow.asked_at": null, "RuleRow.says": { "freeze_kind": "Ordinary", "days_a_year": "60 days", "monthly_fee": "15.00 USD" }, "RuleRow.changed_by": "Petra Novak",
-  "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "All clubs", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
+  "PricedRow.kind": "plan", "PricedRow.name": "One Club", "PricedRow.where": "Every club", "PricedRow.every": "monthly", "PricedRow.currencies": 1, "PricedRow.prices": 4, "PricedRow.clubs": 4, "PricedRow.missing": 0,
   "ClubHoursRow.name": "Tidewater Harbour", "ClubHoursRow.live": true, "ClubHoursRow.draft": false, "OpenFor.opens": "06:00", "OpenFor.closes": "22:00", "WeekHours.opens": "06:00", "WeekHours.closes": "22:00",
   "ListedCompany.name": "Saltmarsh Boats", "ListedCompany.people": 48, "ListedCompany.memberships": 31, "ClubRow.name": "Tidewater Harbour", "ClubRow.state": "open", "ClubRow.billed_by": "harbor", "ClubRow.active": 1840, "ClubRow.frozen": 36, "ClubRow.owing": 64, "ClubRow.overdue_minor": 512000, "ClubRow.no_way_to_pay": 12, "ClubRow.monthly_minor": 21400000,
   "Content.kind": "plan", "ContentFound.kind": "plan", "ContentPreview.kind": "plan", "ContentRelated.kind": "plan", "ContentReleaseItem.kind": "plan", "ContentRow.kind": "plan", "ContentRow.cadence": "monthly", "ContentWaiting.kind": "plan", "NewContent.kind": "plan", "Published.kind": "plan",
@@ -923,6 +931,10 @@ export const SAMPLES = {
 
   // Long lists and names to choose from
   "Choice.name": "Lena Marsh", "Choice.number": "T10042", "Choice.detail": "Coach at Tidewater North", "Choice.state": null, "Choice.problem": null, "Choice.group": "likely", "Choice.can": true, "Choice.asks_reason": false, more: false,
+  "ListView.list": "people", "NewListView.list": "people", "ListView.name": "Frozen members", "NewListView.name": "Frozen members", "ListViewChange.name": "Frozen members", "ListView.query": "where=status%3Aany%3Afrozen&sort=name", "NewListView.query": "where=status:any:frozen&sort=name", "ListViewChange.query": "where=status:any:frozen&sort=name", left_out: "club_id",
+  "ListExportAsk.list": "people", "ListExportAsk.scope": "club:0190a000-0000-7000-8000-000000000001", "ListExportAsk.search": null, "ListExportAsk.where": "status:any:frozen", "ListExportAsk.sort": "name", "ListExportAsk.columns": "name", "ListExportAsk.format": "csv", "ListExportAsk.dry_run": false, clubs_left_out: 0, columns_left_out: "Owes",
+  "FileLink.url": "/v1/jobs/0190a000-0000-7000-8000-000000000001/file",
+  "LongJob.name": "Members", "LongJob.kind": "export", "LongJob.state": "done", "LongJob.done": 1256, "LongJob.total": 1256, "LongJob.problem": null, "LongJob.file": "/v1/jobs/0190a000-0000-7000-8000-000000000001/file", "LongJob.fetched": false,
   "ListMark.value": "lena marsh", "ListMark.position": 420,
   "MemberRow.name": "June Harrow", "MemberRow.number": "20417", "MemberRow.status": "active", "MemberRow.plan": "One Club", "MemberRow.club": "Tidewater North", "MemberRow.owes_minor": 0, "MemberRow.age": 34, "MemberRow.needs": null, "MemberRow.company": null, joined: "2028-03-04",
   "UnpaidRow.name": "June Harrow", "UnpaidRow.number": "20417", "UnpaidRow.status": "active", "UnpaidRow.plan": "One Club", "UnpaidRow.club": "Tidewater North", "UnpaidRow.owes_minor": 12900, "UnpaidRow.age": 34, "UnpaidRow.needs": null, "UnpaidRow.company": null,
@@ -995,12 +1007,6 @@ export const SAMPLES = {
   "Import.held_why": [], "Import.needs_person": [], "Counts.needs_person": [], "Import.sent_by_program": false, "Import.allowed_by": null, files_sum: "9f2c61d07be4a85310c7f4de2b96a1583e0fd7429ab6c815f03e7d24b8a9c651", "Arrival.changed": [], "Arrival.later_prices": [], "Arrival.differs": [], "Arrival.was": null, "NewImportFile.name": "members.csv", "SendTo.name": "members.csv", "Feed.full_late": false, "Feed.waiting": 0, "RunBy.waits_to_charge": false, "Refused.rows": 1,
   "AskNow.why": "Everything else points at a person by member number.", "AskNow.holds": "Member number, name and birth date.", "AskNow.state": "here", "AskNow.later": false, "AskNow.from_payments": false, "Asks.cannot_move": [["Passwords", "No system can read them back. Members choose a new one."]],
   "SampleMember.changed_since": false, "SampleMember.why": ["Pays for somebody else"], "PassOver.reason": "One company pays by bank transfer and is checked by hand.", "NewReason.reason": "Test account", "ChangeBack.kind": "changed", "Turn.rehearsal": false, "Turn.state": "switched", "MoveRow.state": "switched", "Move.state": "switched",
-  "FreezeWay.code": "ordinary", "FreezeWay.name": "Ordinary", "FreezeWay.rule": "Ordinary freeze", "FreezeWay.counts": true, "FreezeWay.own_year": false, "FreezeWay.begins_with_month": false, "FreezeWay.not_while_owing": false, "FreezeWay.not_after_notice": false, "FreezeWay.notice_days": 0, "FreezeWay.back_days": 0, "FreezeWay.not_first_days": 0, "FreezeWay.why": "It is for every plan and club.", "FreezeWay.no": null, "FreezeWay.first_day": "2030-01-15", "FreezeWay.on": "2030-01-15", "FreezeWay.shortest": "2030-01-21", "FreezeWay.longest": "2030-04-14", "FreezeWay.days_left": 90, "FreezeWay.times_left": 2,
-  "FreezeWay.fee_minor": 1500, "FreezeWay.fee_once": false, "FreezeWay.days_a_year": 90, "FreezeWay.min_days": 7, "FreezeWay.max_days": 90, "FreezeWay.times_a_year": 2,
-  "MembershipException.title": "Freeze", "MembershipException.text": "Ordinary freeze until 2030-05-31, 15.00 USD a month.", "MembershipException.broken": ["The rule allows 90 days in twelve months, and this makes 137."], "MembershipException.gives_up_minor": 0, "MembershipException.over_days": 47,
-  "MembershipException.reason": "Works on a ship until June.", "MembershipException.state": "waiting", "MembershipException.asked_by": "Lena Marsh", "MembershipExceptions.waiting": 1, "ExceptionAnswer.approved": true, "ExceptionAnswer.note": "Agreed for this season.",
-  "ContentChecked.counted": ["It applies to 1,240 memberships at 6 clubs.", "31 freezes are longer than this and stay as they are."],
-  "ContentDifference.kind": "booking_policy", "ContentDifference.title": "Classes", "ContentUnlike.places": ["Tidewater Harbour"], "ContentUnlike.published": "12 hours before", "ContentUnlike.applied": "6 hours before",
   "Role.name": "Front desk", "Role.about": "Members, bookings and check-in.", "Role.everything": false, "Role.offered": [], "Role.offered_away": [], "Role.people": 6,
   "DeskStaff.email": "lena.marsh@tidewater.example.com", "DeskStaffChoice.email": "lena.marsh@tidewater.example.com", "StaffProfile.email": "lena.marsh@tidewater.example.com", "OpenSession.locked": false, "Provider.people": 14, "Provider.state": "checked", "Arrived.purpose": "sign_in",
 
@@ -1122,7 +1128,6 @@ export const AFTER = {
   answerRental: { state: "approved" },
   takeCover: { state: "taken", taken_by: "Maya Lindqvist", taken_at: "2030-01-15T14:00:00Z", candidates: [] },
   addGame: { kind: "game", name: "Harbour League", staff: [] },
-  answerMembershipException: { state: "made", answered_by: "Maya Lund", answered_at: "2030-01-15T14:00:00Z", note: "Agreed for this season.", yours_to_answer: false },
   setScore: { kind: "game", name: "Harbour League", staff: [], home_score: 3, away_score: 1 },
   changeBillingRun: { state: "running" },
   useGiftCard: { credit_minor: 5000 },
