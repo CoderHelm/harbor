@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use harbor_core::acting::{Act, Ask, Came, Ended, Find, Kind, Made, Marked, Sight, Still, Word};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{About, Link, Way, apply, link, way, wire};
+use super::{About, Link, Way, apply, ends, link, way, wire};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
@@ -72,11 +72,13 @@ pub struct Command {
     pub words: Option<String>,
     /// It is done there, and could not be written here yet.
     pub behind: bool,
+    /// It was refused, and somebody has to end it in the other system.
+    pub to_end_there: bool,
 }
 
-const COLUMNS: &str =
+pub(super) const COLUMNS: &str =
     "id, club_id, area, kind, person_id, activity_id, about, subject_id, asked, act, state, here, actor, member_id, asked_at, sent_at, decided_at,
-  tries, looked, by_hand, still, reason, words, copy_problem IS NOT NULL AS behind";
+  tries, looked, by_hand, still, reason, words, copy_problem IS NOT NULL AS behind, to_end_there";
 
 impl Command {
     pub fn is_open(&self) -> bool {
@@ -101,7 +103,7 @@ pub async fn read(db: &mut PgConnection, id: Uuid) -> Result<Command> {
     found.ok_or_else(|| Error::not_found("request"))
 }
 
-async fn locked(db: &mut PgConnection, id: Uuid) -> Result<Command> {
+pub(super) async fn locked(db: &mut PgConnection, id: Uuid) -> Result<Command> {
     Ok(sqlx::query_as(fixed(format!("SELECT {COLUMNS} FROM platform.command WHERE id = $1 FOR UPDATE"))).bind(id).fetch_one(db).await?)
 }
 
@@ -250,7 +252,17 @@ async fn took(app: &App, link: &Link, command: &Command, came: Ended<Came>) -> R
             let reason = serde_json::to_value(no.reason)?.as_str().unwrap_or("refused_there").to_string();
             decide(app, id, End::Refused(reason, no.words)).await
         }
-        Ended::Said(Came::NotTaken(why)) | Ended::NotReached(why) => {
+        // Nobody hears of a visit that was not written, so it goes on until the club has given Harbor the right.
+        Ended::Said(Came::NoRight(why)) if !command.act.kind().is_news() => {
+            tracing::warn!(command = %id, why, "Harbor has no right to do this in the other system");
+            let (reason, words) = if command.act.kind() == Kind::CancelMembership {
+                (ends::NO_RIGHT, ends::HAS_TO_END_THERE)
+            } else {
+                ("not_possible_there", "Harbor has no right to do this in the other system. Do it there, and it shows here after the next update.")
+            };
+            decide(app, id, End::Refused(reason.into(), words.into())).await
+        }
+        Ended::Said(Came::NotTaken(why) | Came::NoRight(why)) | Ended::NotReached(why) => {
             tracing::warn!(command = %id, why, "nothing was done in the other system");
             decide(app, id, not_done()).await
         }
@@ -394,14 +406,15 @@ fn never_sent() -> End {
 async fn decide(app: &App, id: Uuid, end: End) -> Result<()> {
     let mut tx = app.pool.begin().await?;
     decided(&mut tx, id, end, None).await?;
+    let to_end = locked(&mut tx, id).await?.to_end_there;
     tx.commit().await?;
     app.publish().await;
-    Ok(())
+    if to_end { app.wake(Utc::now()).await } else { Ok(()) }
 }
 
 /// Writes into the activity log what was asked and how it ended, always with the name of whoever asked. The action is
 /// such as `cancel_membership.asked` and then `cancel_membership.done`, `.refused` or `.not_known`. A visit has the entry log.
-async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Option<&str>) -> Result<()> {
+pub(super) async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Option<&str>) -> Result<()> {
     let subject = match command.act.kind() {
         Kind::WriteVisit => return Ok(()),
         Kind::GiveCard | Kind::EndCard => "card",
@@ -427,7 +440,7 @@ async fn noted(tx: &mut PgConnection, command: &Command, how: &str, words: Optio
 }
 
 /// Tells everybody who waits for it. Ids only, as in every event.
-async fn tell(tx: &mut PgConnection, command: &Command, actor: &Value, state: &str, reason: Option<&str>) -> Result<()> {
+pub(super) async fn tell(tx: &mut PgConnection, command: &Command, actor: &Value, state: &str, reason: Option<&str>) -> Result<()> {
     let data = json!({ "club_id": command.club_id, "person_id": command.person_id, "what": command.kind, "about_id": command.subject_id, "reason": reason });
     event(tx, actor, if state == "done" { "request.done" } else { "request.refused" }, ("request", command.id), 2, data).await
 }
@@ -476,6 +489,9 @@ async fn decided(tx: &mut PgConnection, id: Uuid, end: End, by: Option<(&Value, 
             .execute(&mut *tx)
             .await?;
     }
+    if command.act.kind() == Kind::CancelMembership {
+        ends::after(&mut *tx, &command, state == "refused" && by.is_none(), reason.as_deref()).await?;
+    }
     noted(tx, &command, state, words.as_deref()).await?;
     if reason.as_deref() == Some("not_reachable") && command.act.kind().is_news() && command.tries < MOST_TRIES {
         return again(tx, &command).await;
@@ -510,7 +526,7 @@ pub async fn due(app: &App) -> Result<()> {
     let all: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, state, (SELECT x.connection_id FROM platform.connected x WHERE x.club_id = c.club_id) FROM platform.command c WHERE (state IN ('sent', 'not_known') AND look_at <= now())
            OR (state = 'saved' AND coalesce(look_at, asked_at + interval '10 seconds') <= now())
-           OR (state = 'refused' AND look_at <= now() AND sent_at > now() - make_interval(days => $1))
+           OR (state = 'refused' AND look_at <= now() AND (to_end_there OR sent_at > now() - make_interval(days => $1)))
            OR (state = 'held' AND NOT EXISTS (SELECT 1 FROM platform.connected x WHERE x.club_id = c.club_id AND x.holding_until > now()))
          ORDER BY asked_at LIMIT 200",
     )
@@ -542,7 +558,7 @@ pub async fn due(app: &App) -> Result<()> {
     }
     let next: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(CASE WHEN c.state = 'held' THEN x.holding_until ELSE coalesce(c.look_at, c.asked_at + interval '10 seconds') END) FROM platform.command c LEFT JOIN platform.connected x ON x.club_id = c.club_id
-         WHERE c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.look_at IS NOT NULL AND c.sent_at > now() - make_interval(days => $1))",
+         WHERE c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.look_at IS NOT NULL AND (c.to_end_there OR c.sent_at > now() - make_interval(days => $1)))",
     )
     .bind(RETURNS_WITHIN)
     .fetch_one(&app.pool)
@@ -564,6 +580,7 @@ async fn go_on(app: &App, id: Uuid, state: &str) -> Result<()> {
             }
             send(app, id).await
         }
+        "refused" if read(&mut *app.pool.acquire().await?, id).await?.to_end_there => ends::look(app, id).await.map(|_| ()),
         "refused" => came_after_all(app, id).await,
         _ => look(app, id).await,
     }
@@ -771,6 +788,13 @@ pub struct SentRequest {
     pub copy_problem: Option<String>,
     /// The person who asked has not been informed of the result. When it was refused, staff have to inform them.
     pub not_told: bool,
+    /// The other system refused to end this membership, and it goes on there with its charges. Somebody has to end it
+    /// there. Harbor checks every day, and this turns false when the membership has a last day there.
+    pub to_end_there: bool,
+    /// The next charge for that membership, as far as the other system says so.
+    pub next_charge_on: Option<NaiveDate>,
+    pub next_charge_minor: Option<i64>,
+    pub currency: String,
 }
 
 const SENT: &str = "SELECT c.id, c.club_id, c.kind AS what, CASE WHEN c.state IN ('done', 'refused') THEN c.state ELSE 'checking' END AS state, c.state = 'held' AS held, c.person_id,
@@ -779,8 +803,9 @@ const SENT: &str = "SELECT c.id, c.club_id, c.kind AS what, CASE WHEN c.state IN
       WHEN 'sent' THEN 'We are checking whether this went through. Please do not do it again yet.'
       WHEN 'done' THEN CASE WHEN c.copy_problem IS NULL OR c.arrived_at IS NOT NULL THEN 'It is done in the other system.' ELSE 'It is done in the other system, and shows here after the next update.' END
       WHEN 'not_known' THEN 'We are checking whether this went through. Please do not do it again yet.' ELSE c.words END AS detail, c.by_hand,
-    CASE WHEN c.arrived_at IS NULL THEN c.copy_problem END AS copy_problem, c.decided_at IS NOT NULL AND c.seen_at IS NULL AS not_told
-  FROM platform.command c LEFT JOIN people.person p ON p.id = c.person_id";
+    CASE WHEN c.arrived_at IS NULL THEN c.copy_problem END AS copy_problem, c.decided_at IS NOT NULL AND c.seen_at IS NULL AS not_told,
+    c.to_end_there, c.next_charge_on, c.next_charge_minor, k.currency
+  FROM platform.command c JOIN platform.club k ON k.id = c.club_id LEFT JOIN people.person p ON p.id = c.person_id";
 
 pub async fn shown(db: &mut PgConnection, id: Uuid) -> Result<SentRequest> {
     let found = sqlx::query_as(fixed(format!("{SENT} WHERE c.id = $1"))).bind(id).fetch_optional(db).await?;
@@ -791,7 +816,8 @@ pub async fn shown(db: &mut PgConnection, id: Uuid) -> Result<SentRequest> {
 #[into_params(parameter_in = Query)]
 pub struct SentFilter {
     pub club_id: Option<Uuid>,
-    /// Only what needs attention: the result is not confirmed yet, or it was refused and the person who asked has not been informed.
+    /// Only what needs attention: the result is not confirmed yet, it was refused and the person who asked has not been informed,
+    /// or a membership still has to be ended in the other system.
     #[serde(default)]
     pub open: bool,
 }
@@ -804,7 +830,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SentFi
     let rows = sqlx::query_as(fixed(format!(
         "{SENT} WHERE ($1::uuid IS NULL OR c.club_id = $1) AND ($2::uuid[] IS NULL OR c.club_id = ANY($2))
            AND (c.kind <> 'pay' OR $4::uuid[] IS NULL OR c.club_id = ANY($4) OR c.actor ->> 'id' = $5)
-           AND (NOT $3 OR c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.seen_at IS NULL) OR (c.copy_problem IS NOT NULL AND c.arrived_at IS NULL))
+           AND (NOT $3 OR c.state IN ('held', 'saved', 'sent', 'not_known') OR (c.state = 'refused' AND c.seen_at IS NULL) OR c.to_end_there OR (c.copy_problem IS NOT NULL AND c.arrived_at IS NULL))
          ORDER BY c.asked_at DESC LIMIT 200"
     )))
     .bind(q.club_id)
@@ -872,7 +898,7 @@ fn takes(kind: Kind) -> &'static str {
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct SettleRequest {
-    /// Whether it was completed there.
+    /// Whether it was completed there. For a membership that has to be ended there, false says that it goes on after all.
     pub done: bool,
     /// What the other system shows.
     pub note: String,
@@ -903,10 +929,26 @@ pub async fn settle(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         sqlx::query("UPDATE platform.command SET look_at = now() WHERE id = $1 AND state = 'not_known'").bind(id).execute(&app.pool).await?;
         look(&app, id).await?;
     }
+    let shows = if before.to_end_there && body.done {
+        sqlx::query("UPDATE platform.command SET look_at = now() WHERE id = $1 AND to_end_there").bind(id).execute(&app.pool).await?;
+        Some(ends::look(&app, id).await?)
+    } else {
+        None
+    };
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/requests/{id}/settle"));
     let tx = &mut change.tx;
     sqlx::query("SELECT platform.steady()").execute(&mut **tx).await?;
     let command = locked(tx, id).await?;
+    if before.to_end_there {
+        if command.to_end_there {
+            if shows == Some(ends::Shows::GoesOn) {
+                return Err(Error::conflict("This membership has no last day in the other system yet. End it there, and then record it."));
+            }
+            ends::said(tx, &command, body.done, &caller.actor(), note).await?;
+        }
+        let answer = Answer::unversioned(StatusCode::OK, &shown(tx, id).await?)?;
+        return change.finish(&app, answer).await;
+    }
     if command.state != "not_known" {
         return Err(Error::conflict("This request has a result already, or Harbor is still waiting for the response."));
     }

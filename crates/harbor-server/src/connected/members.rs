@@ -131,8 +131,15 @@ pub async fn join(
 /// so they come with the next update. A guess here would be a second one then.
 pub async fn done(tx: &mut PgConnection, command: &Command) -> Result<()> {
     let later = || Error::conflict("It is done in the other system, and shows here after the next update.");
+    let Act::CancelMembership { last_day, .. } = &command.act.0 else { return Err(later()) };
+    ended(tx, command, *last_day).await
+}
+
+/// Writes down that the membership ends there on this day.
+pub async fn ended(tx: &mut PgConnection, command: &Command, last_day: NaiveDate) -> Result<()> {
+    let later = || Error::conflict("It is done in the other system, and shows here after the next update.");
     let source = link(tx, command.club_id).await?.ok_or_else(later)?.source;
-    let Act::CancelMembership { membership, last_day, .. } = &command.act.0 else { return Err(later()) };
+    let Act::CancelMembership { membership, .. } = &command.act.0 else { return Err(later()) };
     sqlx::query(
         "UPDATE memberships.membership SET ends_on = $2, next_on = least(next_on, platform.today($3)), version = version + 1, updated_at = now() WHERE id = $1",
     )

@@ -66,6 +66,7 @@ fn in_our_words(reason: &str) -> &'static str {
         "already_cancelled" => "This booking was already cancelled.",
         "too_late" => "It is too late to change this online. Please ask the club.",
         "not_reachable" => "This was not done. Please try again.",
+        super::ends::NO_RIGHT => "Your membership has not ended yet. The club has your request and has to finish it.",
         "still_checking" => CHECKING,
         _ => ASK_THE_CLUB,
     }
@@ -76,8 +77,16 @@ pub(super) fn refused(reason: &str) -> Error {
         "class_full" => full(in_our_words(reason)),
         // Never 401 or 403, which would end the member's sign-in in their app.
         "not_reachable" => Error::because(503, reason, in_our_words(reason)),
-        "already_booked" | "booking_not_open" | "booking_closed" | "plan_needed" | "limit_reached" | "overlaps" | "already_cancelled" | "too_late"
-        | "still_checking" => Error::because(409, reason, in_our_words(reason)),
+        "already_booked"
+        | "booking_not_open"
+        | "booking_closed"
+        | "plan_needed"
+        | "limit_reached"
+        | "overlaps"
+        | "already_cancelled"
+        | "too_late"
+        | "still_checking"
+        | super::ends::NO_RIGHT => Error::because(409, reason, in_our_words(reason)),
         _ => Error::conflict(ASK_THE_CLUB),
     }
 }
@@ -294,7 +303,19 @@ mod tests {
 
     #[test]
     fn a_failure_there_never_ends_a_sign_in_and_never_shows_its_words() {
-        for reason in ["not_reachable", "class_full", "blocked", "owes", "unsigned", "refused_there", "not_possible_there", "moved", "", "still_checking"] {
+        for reason in [
+            "not_reachable",
+            "class_full",
+            "blocked",
+            "owes",
+            "unsigned",
+            "refused_there",
+            "not_possible_there",
+            "moved",
+            "",
+            "still_checking",
+            "no_right_there",
+        ] {
             let Error::Told(no) = refused(reason) else { panic!("{reason}") };
             assert!([409, 503].contains(&no.status), "{reason}: {}", no.status);
         }

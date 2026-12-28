@@ -273,6 +273,11 @@ async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
     all.extend(
         payers.iter().map(|name| one("requests", Some(1), &format!("Open request for {name}"), "A payment or membership request has no confirmed result.")),
     );
+    let to_end: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE club_id = $1 AND to_end_there").bind(club).fetch_one(&mut *db).await?;
+    if to_end > 0 {
+        let what = counted(to_end, "membership to end in your current system", "memberships to end in your current system");
+        all.push(one("requests", Some(to_end), &what, "Your current system refused to end them, and still charges for them."));
+    }
     let checking: i64 =
         sqlx::query_scalar("SELECT count(*) FROM platform.command WHERE club_id = $1 AND payer_id IS NULL AND state IN ('saved', 'sent', 'not_known')")
             .bind(club)

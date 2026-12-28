@@ -53,7 +53,7 @@ pub async fn end(app: &App, club: Uuid) -> Result<()> {
 pub async fn no_money_open(db: &mut PgConnection, club: Uuid, people: Option<&[Uuid]>) -> Result<()> {
     let payer: Option<String> = sqlx::query_scalar(
         "SELECT p.first_name || ' ' || p.last_name FROM platform.command c JOIN people.person p ON p.id = c.payer_id
-         WHERE c.club_id = $1 AND c.state IN ('saved', 'sent', 'not_known') AND ($2::uuid[] IS NULL OR c.payer_id = ANY($2) OR c.person_id = ANY($2))
+         WHERE c.club_id = $1 AND (c.state IN ('saved', 'sent', 'not_known') OR c.to_end_there) AND ($2::uuid[] IS NULL OR c.payer_id = ANY($2) OR c.person_id = ANY($2))
          ORDER BY c.asked_at LIMIT 1",
     )
     .bind(club)

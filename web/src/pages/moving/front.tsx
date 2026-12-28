@@ -100,7 +100,13 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
   );
 }
 
-/** Requests without a confirmed result, and refusals that the person who asked has not seen. */
+/** What a membership still costs while nobody has ended it in the other system. */
+const stillThere = (r: Sent) => {
+  const next = r.next_charge_minor == null ? "Its charges continue there." : `Next charge there: ${money(r.next_charge_minor, r.currency)}${r.next_charge_on ? ` on ${local(r.next_charge_on)}` : ""}.`;
+  return `End this membership in the other system. ${next}`;
+};
+
+/** Requests without a confirmed result, refusals that the person who asked has not seen, and memberships still to be ended in the other system. */
 function Requests({ club }: { club: string }) {
   const q = useQuery({ queryKey: ["move", "requests", club], queryFn: () => ask(api.GET("/v1/requests", { params: { query: { club_id: club, open: true } } })), refetchInterval: 15_000 });
   const [about, setAbout] = useState<Sent>();
@@ -110,17 +116,17 @@ function Requests({ club }: { club: string }) {
   return (
     <Section title="Needs attention">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !q.data.length ? <p className="quiet">Nothing needs attention.</p> : (
-        <List label="Needs attention" first="Request" rows={q.data} id={(r) => r.id} name={(r) => <>{asked[r.what] ?? r.what}{r.person && `, ${r.person}`}</>} sub={(r) => r.by_hand ?? r.detail} columns={[
+        <List label="Needs attention" first="Request" rows={q.data} id={(r) => r.id} name={(r) => <>{asked[r.what] ?? r.what}{r.person && `, ${r.person}`}</>} sub={(r) => (r.to_end_there ? stillThere(r) : r.by_hand ?? r.detail)} columns={[
           { name: "Requested", cell: (r) => <>{ago(r.asked_at)}<small>{r.asked_by}</small></> },
-          { name: "Status", phone: true, right: true, cell: (r) => (r.state === "refused" ? <Problem>Not done</Problem> : r.state === "done" ? "Completed" : "Checking") },
-          ...(q.data.some((r) => r.state === "refused" || r.by_hand) ? [{ name: "Action", quiet: true, right: true, cell: (r: Sent) => (r.state === "refused" ? <TextButton onClick={() => told.mutate(r.id)}>Mark as informed</TextButton> : r.by_hand && <TextButton onClick={() => { setDone(false); setAbout(r); }}>Record result</TextButton>) }] : []),
+          { name: "Status", phone: true, right: true, cell: (r) => (r.to_end_there ? <Problem>Not ended yet</Problem> : r.state === "refused" ? <Problem>Not done</Problem> : r.state === "done" ? "Completed" : "Checking") },
+          ...(q.data.some((r) => r.state === "refused" || r.by_hand) ? [{ name: "Action", quiet: true, right: true, cell: (r: Sent) => (r.to_end_there ? <TextButton onClick={() => { setDone(true); setAbout(r); }}>Record result</TextButton> : r.state === "refused" ? <TextButton onClick={() => told.mutate(r.id)}>Mark as informed</TextButton> : r.by_hand && <TextButton onClick={() => { setDone(false); setAbout(r); }}>Record result</TextButton>) }] : []),
         ]} />
       )}
       {told.error !== null && <Failed error={told.error} />}
       {about && (
         <Why title="Record result" label="What the other system shows" does={done ? "Record as completed" : "Record as not done"} busy={settle.isPending} error={settle.error} onClose={() => setAbout(undefined)} onSay={(note) => settle.mutate(note)}>
-          <p>{asked[about.what] ?? about.what}{about.person && `, ${about.person}`}. {about.by_hand}</p>
-          <Tick checked={done} onChange={(e) => setDone(e.target.checked)} label="It was completed there" />
+          <p>{asked[about.what] ?? about.what}{about.person && `, ${about.person}`}. {about.to_end_there ? stillThere(about) : about.by_hand}</p>
+          <Tick checked={done} onChange={(e) => setDone(e.target.checked)} label={about.to_end_there ? "It has a last day there. Leave this off when the member stays." : "It was completed there"} />
         </Why>
       )}
     </Section>

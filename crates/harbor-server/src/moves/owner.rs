@@ -50,7 +50,7 @@ pub async fn may_write(db: &mut PgConnection, club: Uuid, area: &str, person: Op
 /// Refuses a switch while something about money of this payer has no certain end.
 pub fn money_open(payer: &str) -> Error {
     Error::conflict(format!(
-        "A payment or membership request for {payer} has no confirmed result in the current system. Nothing was switched. Check it there and record the result."
+        "A payment or membership request for {payer} has no confirmed result in the current system, or a membership still has to be ended there. Nothing was switched. Check it there and record the result."
     ))
 }
 

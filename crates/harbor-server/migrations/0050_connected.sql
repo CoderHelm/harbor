@@ -98,6 +98,11 @@ CREATE TABLE platform.command (
   words        text,
   -- whoever asked heard how it ended. Until then a refusal is on the list of staff
   seen_at      timestamptz,
+  -- it was refused there, and somebody has to end it in the other system. Harbor looks there every day until it has a last day
+  to_end_there boolean NOT NULL DEFAULT false,
+  -- what the other system says it charges next
+  next_charge_on    date,
+  next_charge_minor bigint,
   -- it is done there, and could not be written here
   copy_problem text,
   -- when an update brought what could not be written here at once
@@ -112,6 +117,7 @@ CREATE TABLE platform.command (
   CHECK (state NOT IN ('sent', 'not_known') OR (sent_at IS NOT NULL AND look_at IS NOT NULL)),
   CHECK (state <> 'refused' OR (reason IS NOT NULL AND words IS NOT NULL)),
   CHECK (NOT here OR sent_at IS NULL),
+  CHECK (NOT to_end_there OR (state = 'refused' AND kind = 'cancel_membership')),
   -- nothing about money waits for later, and none is carried over a switch
   CHECK (payer_id IS NULL OR (state <> 'held' AND NOT here)),
   CHECK ((payer_id IS NOT NULL) = (kind IN ('join', 'freeze', 'end_freeze', 'cancel_membership', 'pay'))),
@@ -120,6 +126,7 @@ CREATE TABLE platform.command (
 CREATE UNIQUE INDEX command_one_open ON platform.command (about) WHERE state IN ('held', 'saved', 'sent', 'not_known');
 CREATE UNIQUE INDEX command_one_for_a_payer ON platform.command (club_id, payer_id) WHERE state IN ('saved', 'sent', 'not_known');
 CREATE INDEX command_open ON platform.command (club_id, asked_at) WHERE state IN ('held', 'saved', 'sent', 'not_known');
+CREATE INDEX command_to_end ON platform.command (club_id) WHERE to_end_there;
 CREATE INDEX command_to_arrive ON platform.command (club_id) WHERE copy_problem IS NOT NULL AND arrived_at IS NULL;
 CREATE INDEX command_club ON platform.command (club_id, asked_at DESC);
 CREATE INDEX command_member ON platform.command (member_id, asked_at DESC) WHERE member_id IS NOT NULL;
@@ -171,7 +178,7 @@ CREATE VIEW platform.compared AS
           WHEN (made #>> '{cost,loses_session}')::boolean THEN 'lose_session' ELSE 'free' END
         WHEN (made ->> 'waiting')::boolean THEN 'waiting' ELSE 'booked' END AS there
     FROM platform.command
-    WHERE would IS NOT NULL AND NOT here AND settled_by IS NULL AND (state = 'done' OR (state = 'refused' AND reason <> 'not_reachable'))) c;
+    WHERE would IS NOT NULL AND NOT here AND settled_by IS NULL AND (state = 'done' OR (state = 'refused' AND reason NOT IN ('not_reachable', 'not_possible_there')))) c;
 CREATE TRIGGER command_stays BEFORE DELETE OR TRUNCATE ON platform.command FOR EACH STATEMENT EXECUTE FUNCTION platform.only_added_to();
 
 -- Harbor does not take over what the other system may still be working on. What is held was not sent, and goes on after.
@@ -180,7 +187,7 @@ DECLARE open int; payer text; r jsonb := to_jsonb(NEW);
 BEGIN
   -- Whatever is about money stops every switch of the club, and says whose it is.
   SELECT p.first_name || ' ' || p.last_name INTO payer FROM platform.command c JOIN people.person p ON p.id = c.payer_id
-  WHERE c.club_id = NEW.club_id AND c.state IN ('saved', 'sent', 'not_known')
+  WHERE c.club_id = NEW.club_id AND (c.state IN ('saved', 'sent', 'not_known') OR c.to_end_there)
     AND (TG_TABLE_NAME <> 'person_here' OR (r ->> 'person_id')::uuid IN (c.payer_id, c.person_id))
   ORDER BY c.asked_at LIMIT 1;
   IF payer IS NOT NULL THEN

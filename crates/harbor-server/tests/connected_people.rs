@@ -4,8 +4,9 @@
 mod common;
 
 use common::front::{Front, followed_with, nobody_knows_yet};
-use common::{A_NEW_KEY, Client, Reply, actor, folder, program, with_key};
+use common::{A_NEW_KEY, Client, Reply, actor, folder, program, someone, with_key};
 use harbor::connected::command::due;
+use harbor::connected::quiet::no_money_open;
 use harbor::imports::run_folder;
 use harbor_core::acting::Call;
 use harbor_core::acting::faults::{Fault, Other};
@@ -263,4 +264,115 @@ async fn a_membership_whose_sale_was_sent_is_never_told_as_not_sold(pool: PgPool
     let c = club(pool).await;
     c.f.fail_after_sending().await;
     nobody_knows_yet("a sale", &c.sell(c.f.ada).await);
+}
+
+/// Asks to end Ada's membership in 40 days, at a club whose key may not do that there.
+async fn may_not_end(c: &Club) -> (Reply, chrono::NaiveDate) {
+    let mut system = c.f.system().await.other;
+    system.lacks = vec!["End memberships".into()];
+    c.f.faults(system, &[]).await;
+    let last = common::day() + chrono::Days::new(40);
+    (c.change(json!({ "kind": "cancel", "last_day": last })).await, last)
+}
+
+impl Club {
+    /// What staff see that needs attention.
+    async fn waiting(&self) -> Vec<Value> {
+        self.f.boss.get("/v1/requests?open=true").await.body.as_array().unwrap().clone()
+    }
+    /// A person at the desk, who signed in a moment ago, says how a request ended.
+    async fn says(&self, path: &str, body: Option<Value>) -> Reply {
+        someone(&self.f.app, &["desk.use", "memberships.write"]).await.send("POST", path, body).await
+    }
+    async fn last_day_here(&self) -> Option<chrono::NaiveDate> {
+        sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(self.membership).fetch_one(&self.f.pool).await.unwrap()
+    }
+    /// Somebody ends it in the other system itself.
+    async fn ends_there(&self, last: chrono::NaiveDate) {
+        let mut system = self.f.system().await.other;
+        system.memberships.get_mut("M1").unwrap().ends_on = Some(last);
+        self.f.faults(system, &[]).await;
+    }
+    async fn days_pass(&self, days: i32) {
+        self.f.pass(days * 86_400).await;
+        due(&program(&self.f.app).await).await.unwrap();
+    }
+}
+
+/// The other system goes on charging. So nobody is told that it ended, and somebody works through it until it has.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_harbor_may_not_end_there_stays_on_the_list_until_it_has_ended(pool: PgPool) {
+    let c = club(pool).await;
+    let (no, last) = may_not_end(&c).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("no_right_there")), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("This has to be ended in the other system too"), "{}", no.body);
+    assert_eq!((c.last_day_here().await, c.f.system().await.other.memberships["M1"].ends_on), (None, None), "it does not look done");
+
+    let all = c.waiting().await;
+    assert_eq!(all.len(), 1, "whoever asked has read it, and it still has to be done: {all:?}");
+    assert_eq!((&all[0]["what"], &all[0]["to_end_there"]), (&json!("cancel_membership"), &json!(true)));
+    let told = c.says(&format!("/v1/requests/{}/told", all[0]["id"].as_str().unwrap()), None).await;
+    assert_eq!((told.status.as_u16(), c.waiting().await.len()), (200, 1), "telling somebody ends nothing there: {}", told.body);
+
+    let no = no_money_open(&mut c.f.pool.acquire().await.unwrap(), c.f.club, None).await;
+    assert!(no.is_err(), "Harbor does not take over a member who has left");
+
+    // Harbor looks there every day, also long after.
+    for days in [1, 1, 90] {
+        c.days_pass(days).await;
+        let all = c.waiting().await;
+        assert_eq!((all.len(), &all[0]["next_charge_minor"], &all[0]["currency"]), (1, &json!(8000), &json!("USD")), "{all:?}");
+        assert!(all[0]["next_charge_on"].is_string(), "{all:?}");
+    }
+    c.ends_there(last).await;
+    assert_eq!(c.waiting().await.len(), 1);
+    c.days_pass(1).await;
+    assert_eq!((c.waiting().await.len(), c.last_day_here().await), (0, Some(last)), "it has a last day there, so nobody has to do anything");
+    assert_eq!(Other::changes(&c.f.system().await.other), 0, "Harbor only looked");
+    let written: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'cancel_membership.ended_there'").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(written, 1);
+}
+
+/// A club that is not reached says nothing about the membership, and asking again is no second item.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_never_came_ends_no_such_item(pool: PgPool) {
+    let c = club(pool).await;
+    may_not_end(&c).await;
+    may_not_end(&c).await;
+    assert_eq!(c.waiting().await.len(), 1, "it has to be ended once");
+    c.f.next(&[Fault::Down]).await;
+    c.days_pass(1).await;
+    assert_eq!(c.waiting().await.len(), 1);
+    // The club gave Harbor the right in between, so it can do it after all.
+    let mut system = c.f.system().await.other;
+    system.lacks.clear();
+    c.f.faults(system, &[]).await;
+    let last = common::day() + chrono::Days::new(50);
+    let done = c.change(json!({ "kind": "cancel", "last_day": last })).await;
+    assert_eq!((done.status.as_u16(), &done.body["state"]), (202, &json!("done")), "{}", done.body);
+    assert_eq!((c.waiting().await.len(), c.last_day_here().await), (0, Some(last)));
+}
+
+/// A word is not enough while the other system shows that it goes on.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_records_an_end_that_is_not_there(pool: PgPool) {
+    let c = club(pool).await;
+    let (_, last) = may_not_end(&c).await;
+    let path = format!("/v1/requests/{}/settle", c.waiting().await[0]["id"].as_str().unwrap());
+    let no = c.says(&path, Some(json!({ "done": true, "note": "I ended it" }))).await;
+    assert_eq!((no.status.as_u16(), c.waiting().await.len()), (409, 1), "{}", no.body);
+    c.ends_there(last).await;
+    let yes = c.says(&path, Some(json!({ "done": true, "note": "I ended it" }))).await;
+    assert_eq!((yes.status.as_u16(), c.waiting().await.len(), c.last_day_here().await), (200, 0, Some(last)), "{}", yes.body);
+}
+
+/// Somebody can change their mind, and then nothing has to be done there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_membership_that_goes_on_after_all_leaves_the_list(pool: PgPool) {
+    let c = club(pool).await;
+    may_not_end(&c).await;
+    let path = format!("/v1/requests/{}/settle", c.waiting().await[0]["id"].as_str().unwrap());
+    let kept = c.says(&path, Some(json!({ "done": false, "note": "Ada stays" }))).await;
+    assert_eq!((kept.status.as_u16(), c.waiting().await.len(), c.last_day_here().await), (200, 0, None), "{}", kept.body);
 }

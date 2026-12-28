@@ -62,6 +62,13 @@ The person who asked waits up to five seconds. After that they are told that it 
 
 **Needs attention** lists every request without a confirmed result, and every refusal that the person who asked has not seen yet. A refusal stays there until staff have informed them.
 
+**A cancelled membership that the other system refuses** is not cancelled in Harbor either, and it stays under **Needs attention** until it has a last day there, because its charges go on. Somebody ends it in the other system. Harbor checks every day and removes the entry by itself. The entry has the days it has waited and the next charge, as far as the other system says so. When the member stays after all, a person records that. The club cannot switch before.
+
+| `type` of the refusal | Meaning |
+| --- | --- |
+| `no_right_there` | Harbor's user in the other system may not end memberships |
+| `not_possible_there` | Harbor's user has no right for something else, or the other system cannot do it |
+
 ## Calls to the other system
 
 On an own server Harbor calls the other system itself. On AWS the API and the worker have no way out, so they leave the request as a file under `reading/errands/`. The carrier function sends it and leaves the reply. When the reply takes longer than the person waited, a job tells the worker. No function that calls out can reach Harbor's database.

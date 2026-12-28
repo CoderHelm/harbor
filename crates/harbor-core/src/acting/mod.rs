@@ -223,6 +223,8 @@ pub enum Ask {
     LastCharge { person: String },
     /// What programs asked for there that could come twice: every payment of this person, and every membership.
     Asked { person: String },
+    /// Whether this membership has a last day there, and what is charged for it next.
+    Goes { membership: String, person: String },
     /// Which of the rights that Harbor needs its key does not have.
     Rights,
 }
@@ -477,6 +479,8 @@ pub enum Came {
     Refused(No),
     /// It was turned away before anybody looked at it, such as for a wrong key. Nothing changed there.
     NotTaken(String),
+    /// The key has no right to do this there. Nothing changed, and the same again would end the same way.
+    NoRight(String),
     /// It is there, and its end is not. Says what to look at.
     Open(Still, String),
     /// The reply does not say. Nobody knows whether it was done.
@@ -530,6 +534,12 @@ pub enum Word {
     },
     /// Oldest first, with whatever mark each one has.
     Asked(Vec<Marked>),
+    /// Without a last day it goes on. The next charge is only what the other system says itself.
+    Goes {
+        last_day: Option<NaiveDate>,
+        next_charge_on: Option<NaiveDate>,
+        next_charge_minor: Option<i64>,
+    },
     /// The names of the rights the key does not have. Empty when it has all of them.
     Lacks(Vec<String>),
     Unclear(String),

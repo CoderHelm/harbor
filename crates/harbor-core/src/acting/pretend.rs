@@ -163,6 +163,9 @@ impl System {
         let text = |name: &str| body[name].as_str().unwrap_or_default().to_string();
         let day = |name: &str| text(name).parse::<NaiveDate>().map_err(|_| (400, "bad_request", "A day is missing."));
         let today = now.date_naive();
+        if self.lacks.iter().any(|r| right_for(path, body) == Some(r.as_str())) {
+            return Err((403, "no_right", "The key has no right to do this."));
+        }
         match path {
             "/key" => Ok(json!({ "lacks": self.lacks })),
             "/codes/who" => {
@@ -379,11 +382,19 @@ impl System {
             "/memberships/list" => {
                 let (id, person, note) = (text("id"), text("person"), text("note"));
                 let rows = self.memberships.iter().filter(|(m, v)| **m == id || v.person == person || (!note.is_empty() && v.mark.as_ref() == Some(&note)));
-                let row = |(id, m): (&String, &Membership)| json!({ "id": id, "ends_on": m.ends_on, "frozen": m.frozen, "plan": m.plan, "starts_on": m.starts_on, "price": self.prices.get(&m.plan), "at": m.made_at, "note": m.mark });
+                let row = |(id, m): (&String, &Membership)| json!({ "id": id, "ends_on": m.ends_on, "frozen": m.frozen, "plan": m.plan, "starts_on": m.starts_on, "price": self.prices.get(&m.plan), "at": m.made_at, "note": m.mark, "next_on": m.next_on(today) });
                 Ok(rows.map(row).collect())
             }
             _ => Err(GONE),
         }
+    }
+}
+
+impl Membership {
+    /// It is charged every month on the day it began.
+    fn next_on(&self, today: NaiveDate) -> Option<NaiveDate> {
+        let on = (0..).map_while(|n| self.starts_on.checked_add_months(chrono::Months::new(n))).find(|d| *d > today)?;
+        self.ends_on.is_none_or(|end| end >= on).then_some(on)
     }
 }
 
@@ -403,6 +414,19 @@ impl Other for System {
 
 /// The connector.
 pub struct Pretend;
+
+/// What a key has to be allowed for a change.
+fn right_for(path: &str, body: &Value) -> Option<&'static str> {
+    Some(match path {
+        "/memberships/new" => "Sell memberships",
+        "/memberships/change" if body["last_day"].is_string() => "End memberships",
+        "/memberships/change" => "Freeze memberships",
+        "/people/new" => "Add members",
+        "/people/change" => "Change members",
+        "/cards/new" | "/cards/end" => "Change cards",
+        _ => return None,
+    })
+}
 
 const LOOK: Find = Find::After(LATE_SECONDS);
 const CAN: &[Can] = &[
@@ -546,7 +570,10 @@ impl Connector for Pretend {
             };
             return Step::Send(Call::json(path, &body, true));
         };
-        if matches!(reply.status, 401 | 403 | 429) {
+        if reply.status == 403 {
+            return Step::Say(Came::NoRight("Harbor's key has no right to do this in the other system.".into()));
+        }
+        if matches!(reply.status, 401 | 429) {
             return Step::Say(Came::NotTaken("The other system did not accept Harbor's key.".into()));
         }
         // A yes to one payment does not say that there is only one, or that a bank has collected it.
@@ -619,6 +646,7 @@ impl Connector for Pretend {
                 Ask::MayEnter { person, place } => ("/entry", json!({ "person": person, "place": place })),
                 Ask::CodeFor { person } => ("/codes/new", json!({ "person": person })),
                 Ask::LastCharge { person } | Ask::Asked { person } => ("/payments/list", json!({ "person": person })),
+                Ask::Goes { membership, .. } => ("/memberships/list", json!({ "id": membership })),
                 Ask::Rights => ("/key", json!({})),
             };
             return Step::Send(Call::json(path, &body, false));
@@ -644,6 +672,10 @@ impl Connector for Pretend {
                 good_until: said["good_until"].as_str().and_then(|t| t.parse().ok()),
             }),
             (Ask::LastCharge { .. }, Some(Ok(Value::Array(rows)))) => Some(Word::LastCharge { ended: rows.iter().all(|r| r["state"] != "on_its_way") }),
+            (Ask::Goes { membership, .. }, Some(Ok(Value::Array(rows)))) => rows.iter().find(|r| r["id"] == json!(membership)).map(|r| {
+                let last_day = r["ends_on"].as_str().and_then(|d| d.parse().ok());
+                Word::Goes { last_day, next_charge_on: r["next_on"].as_str().and_then(|d| d.parse().ok()), next_charge_minor: r["price"].as_i64() }
+            }),
             (Ask::Rights, Some(Ok(said))) => {
                 said["lacks"].as_array().map(|all| Word::Lacks(all.iter().filter_map(|r| Some(r.as_str()?.to_string())).collect()))
             }
@@ -739,6 +771,10 @@ mod tests {
                 (Ask::WhoHas { text: "PT1772441900.ada".into(), had_by: None }, Word::Old),
                 (Ask::WhoHas { text: "PT1772442000.nobody".into(), had_by: None }, Word::Person(None)),
                 (Ask::Rights, Word::Lacks(vec![])),
+                (
+                    Ask::Goes { membership: "m-ada".into(), person: "ada".into() },
+                    Word::Goes { last_day: None, next_charge_on: "2026-04-01".parse().ok(), next_charge_minor: Some(12_000) },
+                ),
                 (enter("ada"), says(true, "Welcome.")),
                 (enter("ben"), says(false, "No membership for today.")),
                 (enter("dee"), says(false, "Please ask at the desk.")),
