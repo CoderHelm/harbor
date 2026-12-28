@@ -127,6 +127,30 @@ async fn a_changed_balance_posts_to_the_ledger_and_edits_nothing(pool: PgPool) {
     }
 }
 
+/// A balance that is brought along is due on the day its file gives. Brought again it keeps that day, and only what is new begins
+/// on the new one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_balance_brought_along_is_due_on_the_day_in_its_file(pool: PgPool) {
+    let app = app(pool.clone());
+    let bring = async |name: &str, amount: &str, days: u64| {
+        let on = day() - chrono::Days::new(days);
+        let files = folder(&[("balances", &format!("id,person_id,club_id,amount,currency,as_of\nB1,P1,C1,{amount},USD,{on}\n"))]);
+        assert!(run_folder(&app, &files, name, false, &actor()).await.unwrap().reconcile.unwrap().agrees, "{name}");
+    };
+    // What is late once so many days have passed since.
+    let late = async |days: i32| -> i64 {
+        sqlx::query_scalar("SELECT billing.overdue(id, $1 - $2) FROM billing.account").bind(day()).bind(days).fetch_one(&pool).await.unwrap()
+    };
+    bring("first", "40.00", 5).await;
+    assert_eq!((late(5).await, late(4).await), (0, 4_000));
+    bring("the same a day later", "40.00", 4).await;
+    assert_eq!((late(5).await, late(4).await), (0, 4_000), "no new day for the same balance");
+    bring("more of it", "55.00", 1).await;
+    assert_eq!((late(4).await, late(1).await, late(0).await), (4_000, 4_000, 5_500));
+    bring("less of it", "15.00", 0).await;
+    assert_eq!((late(4).await, late(1).await, late(0).await), (0, 0, 1_500), "the oldest is paid first");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_ledger_refuses_edits_and_lines_that_do_not_balance(pool: PgPool) {
     let line = "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, amount_minor, currency, actor) VALUES (gen_random_uuid(), gen_random_uuid(), '2030-01-01', 'opening', 5, 'USD', '{}')";
