@@ -18,6 +18,7 @@ pub mod blocks;
 pub mod catalog;
 pub mod change;
 pub mod club_find;
+pub mod club_page;
 pub mod club_sets;
 pub mod companies;
 pub mod company_find;

@@ -14,7 +14,7 @@ use axum::body::Body;
 use axum::http::{Request, header};
 use chrono::{DateTime, Utc};
 use common::{Client, Reply, actor, app, folder, with_key};
-use harbor::address::Address;
+use harbor::address::{Address, EDGE_RAN, EDGE_SAW};
 use harbor::app::{App, Job, Work};
 use harbor::demo;
 use harbor::demo_desk;
@@ -493,17 +493,17 @@ async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
     keep(&main, &small, true).await.unwrap();
     let demo = Demo::new(main.clone(), small, 2, 4);
     let mut states = Vec::new();
-    // The last two are what the edge and the gateway add.
-    for sent in
-        ["192.0.2.1, 198.51.100.7", "10.0.0.1, 192.0.2.1, 198.51.100.7", "192.0.2.2, 10.0.0.2, 192.0.2.1, 198.51.100.7", "192.0.2.1, 192.0.2.2, 198.51.100.7"]
-    {
+    let key = Uuid::now_v7().to_string();
+    // What the edge writes, and what the visitor sends beside it.
+    for (saw, sent) in [("192.0.2.1", "192.0.2.1"), ("192.0.2.1", "10.0.0.1"), ("192.0.2.1", "192.0.2.2, 10.0.0.2"), ("192.0.2.2", "192.0.2.1")] {
         let mut r = Request::post("/v1/demo")
             .header("x-harbor-request", "1")
             .header("x-forwarded-for", sent)
-            .header("x-harbor-address", "10.0.0.9")
+            .header(EDGE_SAW, saw)
+            .header(EDGE_RAN, &key)
             .body(Body::empty())
             .unwrap();
-        let from = Address::behind_the_edge(r.headers(), Some("198.51.100.7"));
+        let from = Address::from_the_edge(r.headers(), &key);
         r.extensions_mut().insert(from);
         states.push(front::router(demo.clone()).oneshot(r).await.unwrap().status().as_u16());
     }
@@ -648,7 +648,10 @@ async fn no_real_money_moves_in_a_copy(pool: PgPool) {
     // The provider's books are in the copy's own folder, and no question or event was written for anything outside.
     let files = stored(&main);
     assert!(files.contains(&format!("payments/demo/{name}/charges/{payment}.json")));
-    for file in &files {
+    // What its runs started is written down as in any install. It says nothing to anybody outside, and goes with the copy.
+    let started = format!("moves/{name}/by-itself/{club}.json");
+    assert!(files.contains(&started), "{files:?}");
+    for file in files.iter().filter(|file| **file != started) {
         assert!(file.starts_with("hosted/") || file.starts_with(&format!("jobs/{name}/")) || file.starts_with(&format!("payments/demo/{name}/")), "{file}");
     }
     assert_eq!(count(&of_b, payments).await, before);
@@ -1139,6 +1142,23 @@ async fn whoever_opens_a_copy_finds_people_at_the_desk_at_any_hour(pool: PgPool)
     assert_eq!(just_before(&copy, club, night).await, (5, 1, 0));
     demo_desk::up_to_now(&copy, night).await.unwrap();
     assert_eq!(just_before(&copy, club, night).await, (5, 1, 0), "nobody comes twice");
+
+    // Whatever the hour, somebody whose plan really is frozen was refused, also right after the invented day refused another.
+    for minutes in (0..24 * 60).step_by(20) {
+        let at = night + chrono::Duration::minutes(24 * 60 + minutes);
+        demo_desk::up_to_now(&copy, at).await.unwrap();
+        let frozen: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM access.entry e WHERE e.club_id = $1 AND NOT e.let_in AND e.happened_at BETWEEN $2 - interval '30 minutes' AND $2
+               AND (SELECT bool_and(m.state = 'frozen') FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+                 WHERE mp.person_id = e.person_id AND mp.ends_on IS NULL AND m.state IN ('active', 'frozen')))",
+        )
+        .bind(club)
+        .bind(at)
+        .fetch_one(&copy)
+        .await
+        .unwrap();
+        assert!(frozen, "{at}");
+    }
     copy.close().await;
     end(&main).await;
 }

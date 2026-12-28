@@ -106,6 +106,7 @@ const work = async (p) => {
  */
 const SHOTS = {
   today: { at: "/", every: true, high: 620, phone: 620 },
+  attendance: { at: "/reports/attendance", high: 720, phone: 720 },
   search: { at: "/", go: async (p) => { await p.keyboard.press("ControlOrMeta+k"); await box(p).getByRole("combobox").or(box(p).getByRole("searchbox")).first().fill(family.last_name); }, show: box },
   members: { at: "/members", high: 620, phone: 620 },
   member: { at: `/members/${family.id}`, high: 760, phone: 700 },

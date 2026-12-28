@@ -38,5 +38,8 @@ If you do not know the last day, tick **No last day yet**. The member then shows
 | --- | --- |
 | The terms allow 90 days in twelve months, and this makes 120. | Choose fewer days. If you have to, tick **Do it anyway, against the terms**. It takes a role that can make exceptions, such as Club manager, and the history keeps your name. |
 | The terms allow 90 days in twelve months, so give it a last day. | Choose a last day. |
-| Choose today or a later day. | An ordinary freeze cannot begin in the past. A medical one can begin up to 30 days back. |
+| Choose today or a later day. | An ordinary freeze begins today at the earliest. For one that was undone and is entered again, a role that can make exceptions can go back to the first of last month, with **Do it anyway, against the terms**, as long as no bill was made after that day. |
+| These days are on the bill of January 1, 2027. Choose a later day. | A bill was made after that day, so the freeze can only begin after it. |
+| This kind may begin up to 30 days back. | The same holds for a medical freeze that would begin earlier. |
+| A month of this freeze can cost 49.00 USD at most, which is the price of a month. | Check the amount. A role that can make exceptions can go above it. |
 | The last day is before the first. | Check the month and the year. |

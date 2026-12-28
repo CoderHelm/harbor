@@ -212,6 +212,23 @@ async fn buying_out_costs_what_the_terms_say(pool: PgPool) {
     // 70 days at 49.00 a month is between 105 and 125, and half of that is owed.
     assert!((5_250..6_250).contains(&fee), "{seen}");
     c.refused(&id, json!({ "kind": "buy_out", "last_day": day(30), "fee_minor": 100 }), "Leaving before").await;
+    // More than what is left takes a person who may go against the terms. So does a freeze that costs more than a month.
+    for (wrong, says) in [
+        (json!({ "kind": "buy_out", "last_day": day(30), "fee_minor": 49_000 }), "at most, which is what is left until"),
+        (json!({ "kind": "freeze", "freeze_kind": "medical", "until": day(20), "fee_minor": 15_000 }), "can cost 49.00 USD at most"),
+    ] {
+        let r = c.change(&id, wrong.clone()).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some("fee_minor")), "{}", r.body);
+        assert!(r.body["detail"].as_str().unwrap().contains(says), "{}", r.body);
+    }
+    // A day that has passed takes the same person, for one that was wrong and is entered again.
+    let late = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-20), "until": day(-10) });
+    let past = c.old(SOLO, BEN, 4900, -200, None).await;
+    let r = c.change(&past, late).await;
+    assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (409, Some("terms")), "{}", r.body);
+    let early = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-70), "until": day(-10), "waive": true });
+    assert_eq!(c.change(&past, early).await.status, 422, "that is before the first of last month");
+    c.made(&past, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-20), "until": day(-10), "waive": true })).await;
     c.made(&id, ask).await;
     let (from, to) = (day(0).parse().unwrap(), day(60).parse().unwrap());
     let due = harbor::memberships::due(&mut c.pool.acquire().await.unwrap(), from, to, 1, None, 100).await.unwrap();

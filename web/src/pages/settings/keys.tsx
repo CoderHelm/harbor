@@ -7,7 +7,7 @@ import { useKept } from "../../kept";
 import { moment } from "../../format";
 import { useSession } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Page, Section, TextButton, toast } from "../../ui";
-import { ClubPicker, Copy, RightsPicker, useClubs, useKeyRights, when } from "./parts";
+import { ClubPicker, Copy, RightsTable, useClubs, useKeyRights, when } from "./parts";
 import { clubNames, rightOfKey, toStart } from "./rights";
 
 type Key = Schemas["ApiKey"];
@@ -91,15 +91,14 @@ export function NewKey() {
   if (!session.data || !clubs.data || !rights.data) return <Page title="Add a key"><Loading /></Page>;
   return (
     <Page title="Add a key">
-      <form className="narrow" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
-        <Field label="Name" hint="The program that uses this key" value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Choose label="Expires" value={days} hint={ends ? "A key that can change something or see something sensitive expires within a year." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option>{!ends && <option value="">No end date</option>}</Choose>
+      <form className="one-role" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!make.isPending) make.mutate(); }}>
+        <div className="two">
+          <Field label="Name" hint="The program that uses this key" value={form.name} error={wrong("name")} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Choose label="Expires" value={days} hint={ends ? "A key that can change something or see something sensitive expires within a year." : undefined} error={wrong("expires_at")} onChange={(e) => setForm({ ...form, days: e.target.value })}><option value="30">In 30 days</option><option value="90">In 90 days</option><option value="365">In 1 year</option>{!ends && <option value="">No end date</option>}</Choose>
+        </div>
         <ClubPicker clubs={clubs.data} at={at} error={wrong("clubs")} onChange={(chosen) => setForm({ ...form, clubs: chosen })} />
-        <Section title="Permissions">
-          <p>A key cannot sell or change a membership, charge a card or give money back. Only a person who signed in can.</p>
-          <RightsPicker forKey={rights.data} every={every} chosen={permissions} session={session.data} onChange={(chosen) => setForm({ ...form, permissions: chosen })} />
-        </Section>
-        {make.error && !wrong("name") && !wrong("clubs") && !wrong("expires_at") && <Failed error={make.error} />}
+        <RightsTable forKey={rights.data} every={every} chosen={permissions} session={session.data} error={wrong("permissions")} onChange={(chosen) => setForm({ ...form, permissions: chosen })} />
+        {make.error && !wrong("name") && !wrong("clubs") && !wrong("permissions") && !wrong("expires_at") && <Failed error={make.error} />}
         <div className="actions end"><LinkButton to="/settings/keys">Cancel</LinkButton><Button type="submit" kind="main" busy={make.isPending}>Add key</Button></div>
       </form>
     </Page>

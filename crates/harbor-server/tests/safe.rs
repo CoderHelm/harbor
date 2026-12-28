@@ -463,7 +463,7 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
 async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
     let p = place(pool).await;
     let owner = common::with_key(&p.app, &["webhooks.manage"]).await;
-    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/4f9a7?key=9c1e", "events": [] });
+    let mut hook = json!({ "name": "Books", "url": "https://books.example.com/in/north-shelf?key=south-shelf", "events": [] });
     let made = owner.send("POST", "/v1/webhooks", Some(hook.clone())).await;
     assert_eq!(made.status, 201, "{}", made.body);
     let path = format!("/v1/webhooks/{}", id(&made.body["endpoint"]));
@@ -475,7 +475,7 @@ async fn a_line_says_what_happened_and_holds_no_key(pool: PgPool) {
     assert_eq!(lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["webhook.added", "webhook.switched_off"]);
     assert!(lines.iter().all(|l| l.1["url"] == "https://books.example.com"), "{lines:?}");
     let all = p.one::<String>("SELECT string_agg(a::text, ' ') FROM platform.audit_log a").await;
-    assert!(!all.contains("4f9a7") && !all.contains("9c1e") && !all.contains("hbs_"));
+    assert!(!all.contains("north-shelf") && !all.contains("south-shelf") && !all.contains("hbs_"));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

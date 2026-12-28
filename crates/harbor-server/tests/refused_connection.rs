@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 const REFUSED: &str = "The payment provider does not accept this club's key. Nobody was charged.";
+const SHORT: &str = "The payment provider does not accept this club's key.";
 
 /// A pretend Stripe. What it is asked for is kept by the key of the request, as the real one does.
 #[derive(Default)]
@@ -573,6 +574,33 @@ async fn a_payer_whose_charge_the_club_is_refused_for_is_asked_last(pool: PgPool
     assert_eq!((state.as_str(), paid_by(&books).len(), held_against_them(&w).await), ("paused", 39, 0), "everybody else was charged");
     assert_eq!(books.lock().unwrap().paid_by_then.last(), Some(&39), "the one it refuses is asked for when the last of the others has paid");
     assert!(why.unwrap().contains("Nobody else was charged"));
+    assert_eq!(seen(&w, run).await["cannot_charge"], SHORT);
+    // While somebody may still turn out to be charged, nobody is told that nobody was.
+    let were: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT p.id, p.state FROM billing.payment p JOIN billing.run_item i ON i.id = p.run_item_id WHERE i.run_id = $1 ORDER BY p.id")
+            .bind(run)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let are = async |all: Vec<(Uuid, String)>| {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+        for (id, state) in all {
+            sqlx::query("UPDATE billing.payment SET state = $2, taken_minor = CASE WHEN $2 = 'paid' THEN amount_minor END WHERE id = $1")
+                .bind(id)
+                .bind(state)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+    };
+    for (state, says) in [("unknown", SHORT), ("pending", SHORT), ("declined", REFUSED), ("missed", REFUSED)] {
+        let first = |n: usize| if n == 0 { state } else { "missed" };
+        are(were.iter().enumerate().map(|(n, p)| (p.0, first(n).to_owned())).collect()).await;
+        assert_eq!(seen(&w, run).await["cannot_charge"], says, "{state}");
+    }
+    are(were).await;
     books.lock().unwrap().says.clear();
     goes_on(&w, run).await;
     assert_eq!((run_is(&w, run).await.0.as_str(), paid_by(&books).len()), ("done", 40));
