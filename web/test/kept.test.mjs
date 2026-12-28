@@ -24,7 +24,7 @@ const WITHOUT = [
   // Refused while the first one is under way.
   "POST /v1/imports/{id}/check", "POST /v1/imports/{id}/load", "POST /v1/updates",
   // The answer holds an address that is given out once, so a repeat has to make a new one. What was begun before stays empty.
-  "POST /v1/imports", "POST /v1/content/images", "POST /v1/content/{id}/preview", "POST /v1/apps/{id}/secret",
+  "POST /v1/imports", "POST /v1/content/images", "POST /v1/content/{id}/preview",
   // Before anybody is signed in. The code in a link says who it is.
   "POST /v1/session", "POST /v1/session/begin", "POST /v1/session/return", "POST /v1/method-links/open", "POST /v1/method-links/back",
   "POST /v1/sign/code", "POST /v1/sign/code/check", "POST /v1/sign/electronic",

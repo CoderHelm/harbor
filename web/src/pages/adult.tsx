@@ -27,7 +27,7 @@ export function Say({ person: p, onClose }: { person: Who; onClose: () => void }
   const say = useKept(
     (form: FormData, key) => {
       const said = form.get("adult");
-      return sure(() => api.PUT("/v1/people/{id}/adult", { params: { path: { id: p.id } }, headers: key, body: { adult: said === "" ? null : said === "yes", how: String(form.get("how") ?? "") } }));
+      return ask(api.PUT("/v1/people/{id}/adult", { params: { path: { id: p.id } }, headers: key, body: { adult: said === "" ? null : said === "yes", how: String(form.get("how") ?? "") } }));
     },
     () => { for (const k of ["person", "people", "audit", "sign-ins"]) client.invalidateQueries({ queryKey: [k] }); toast("Saved."); onClose(); },
   );

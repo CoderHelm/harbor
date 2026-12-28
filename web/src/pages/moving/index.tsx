@@ -37,7 +37,7 @@ export function MoveOf() {
   if (!q.data) return <Page title="Move">{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
   // What was read last stays, and nobody is told that it is how things stand now.
   const lost = q.isError || q.failureCount > 1;
-  const m = q.data, to = `/move/club/${id}`, [view = "", inner] = rest.split("/");
+  const m = q.data, to = `/move/club/${id}`, [view = "", inner, one] = rest.split("/");
   const page = {
     "": <Steps move={m} onEdit={() => setEditing(true)} />, ask: <Ask move={m} />, files: inner === "app" && m.source ? <Apps move={m} source={m.source} code={one} /> : inner === "database" && m.source ? <Database move={m} source={m.source} /> : <Files move={m} />, look: <Look move={m} />, billing: <Billing move={m} />, classes: <Classes move={m} />, front: <InFront move={m} />,
     switch: inner ? <TurnView move={m} turn={inner} lost={lost} /> : <Switch move={m} lost={lost} />, after: <After move={m} />,
