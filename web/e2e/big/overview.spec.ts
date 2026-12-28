@@ -117,6 +117,14 @@ test("a region holds for the day, what waits, the balances and every report", as
   await page.getByRole("option", { name: /^Northeast/ }).click();
   await expect(page.getByText(`${own} clubs`, { exact: true })).toBeVisible();
   await expect.poll(owing).toBeLessThan(all / 5);
+  // Who has no way to pay is counted where they are at home, and the list says so.
+  const noWay = waits.getByRole("link", { name: /no payment method/ });
+  if (!(await noWay.isVisible())) await waits.getByRole("button", { name: /^Show all/ }).click();
+  const without = await noWay.locator("b").textContent();
+  await noWay.click();
+  await expect(page.getByRole("button", { name: "Region Northeast" })).toBeVisible();
+  await expect(page.locator(".how-many")).toHaveText(`${without} people`);
+  await page.goBack();
   await tile(page, "Joined").click();
   await expect(panel(page).getByRole("heading").first()).toHaveText("Northeast");
   for (const path of ["/?view=balances", "/reports/members", "/reports/attendance", "/reports/coaches"]) {
