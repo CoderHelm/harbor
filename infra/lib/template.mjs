@@ -17,6 +17,7 @@
  * bucket. The directory, reader, relay, payments, courier, helper and updater functions sit
  * outside it and cannot reach the database.
  */
+import { createHash } from "node:crypto";
 import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, signInName, sub, tags, when } from "./names.mjs";
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
@@ -333,7 +334,10 @@ export function template({ version, files, source, helper, updater, mailer }) {
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
   // Before anything that takes long, costs money or holds data, see lib/order.mjs. For another Stage the helper has another
   // name as well, and AWS itself refuses an update that names another function here.
-  custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])) }, { DependsOn: "HelperRole" });
+  // It also stops a change of the update role that the role itself would have to make, which AWS refuses and cannot put back.
+  // Not one of the Boundary: the helper's own role carries that, so it comes first. Only the updater and a person look at it.
+  const rights = createHash("sha256").update(JSON.stringify(access().DeployRole)).digest("hex");
+  custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])), Rights: [rights, ref("Hostname"), ref("HostedZone")], UpdateRole: when("UpdatesItself", sub(iam("role/harbor-update/${Stage}/")), "") }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });

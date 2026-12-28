@@ -173,6 +173,31 @@ class Helper(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stays one"):
             self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": {**made, "Hosting": "many"}, "OldResourceProperties": made})
 
+    def test_rights_that_the_update_role_cannot_change_are_refused_before_anything_begins(self):
+        made = {"Kind": "enough", "Rights": ["a" * 64, "harbor.example.com", "Z1"], "UpdateRole": "arn:aws:iam::1:role/harbor-update/prod/"}
+        cloud = mock.MagicMock()
+        self.it.boto3.client = lambda service, **_: cloud
+
+        def update(new, role, old=made, status="UPDATE_IN_PROGRESS"):
+            cloud.describe_stacks.return_value = {"Stacks": [{"StackStatus": status, **({"RoleARN": role} if role else {})}]}
+            self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": new, "OldResourceProperties": old})
+
+        own, theirs = f"{made['UpdateRole']}harbor-prod-DeployRole-X", "arn:aws:iam::1:role/company-cloudformation"
+        for rights in (["b" * 64, "harbor.example.com", "Z1"], ["a" * 64, "club.example.com", "Z1"], ["a" * 64, "harbor.example.com", "Z2"]):
+            changed = {**made, "Rights": rights}
+            with self.assertRaisesRegex(ValueError, "may not change its own rights.*Nothing was changed"):
+                update(changed, own)
+            # The way back, and somebody who came with a role of their own or none.
+            update(made, own, old=changed, status="UPDATE_ROLLBACK_IN_PROGRESS")
+            update(changed, theirs)
+            update(changed, None)
+        cloud.describe_stacks.reset_mock()
+        update(dict(made), own)
+        cloud.describe_stacks.assert_not_called()
+        # From a release that did not say it, and where another pipeline does the updates.
+        update(made, own, old={"Kind": "enough"})
+        update({**made, "Rights": [], "UpdateRole": ""}, own, old={**made, "UpdateRole": ""})
+
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
             with self.assertRaisesRegex(ValueError, "not the file"):
@@ -411,6 +436,58 @@ class Updater(unittest.TestCase):
         self.assertIn("Database", self.ask("v1.1.0")["detail"])
         self.cfn.execute_change_set.assert_not_called()
         self.cfn.delete_change_set.assert_called_once()
+
+    def test_an_update_that_needs_more_rights_waits_for_a_person(self):
+        """AWS would refuse it halfway, and could not put back what was there either."""
+        for part, kind in (("DeployRole", "AWS::IAM::Role"), ("Boundary", "AWS::IAM::ManagedPolicy")):
+            self.cfn.reset_mock()
+            self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": part, "ResourceType": kind, "Action": "Modify", "Replacement": "False"}}]
+            status = self.ask("v1.1.0")
+            self.assertEqual((status["state"], status["failed"]), ("needs_rights", "v1.1.0"), part)
+            self.assertIn("somebody with administrator rights in AWS", status["detail"])
+            self.cfn.execute_change_set.assert_not_called()
+            self.cfn.delete_change_set.assert_called_once()
+        # It is said until there is another release, and nothing tries it by itself.
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.cfn.reset_mock()
+            self.it.handler({}, None)
+            self.cfn.create_change_set.assert_not_called()
+            self.assertEqual((self.it.read_status()["state"], self.it.read_status()["detail"]), ("needs_rights", status["detail"]))
+        # The other functions' roles change with a release like anything else.
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "ApiRole", "ResourceType": "AWS::IAM::Role", "Action": "Modify", "Replacement": "False"}}]
+        self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+
+    def test_every_page_of_the_changes_is_read(self):
+        data = {"ResourceChange": {"LogicalResourceId": "Files", "ResourceType": "AWS::S3::Bucket", "Action": "Remove"}}
+        pages = {None: {"Status": "CREATE_COMPLETE", "Changes": [], "NextToken": "more"}, "more": {"Status": "CREATE_COMPLETE", "Changes": [data]}}
+        self.cfn.describe_change_set.side_effect = lambda **asked: pages[asked.get("NextToken")]
+        self.assertIn("Files", self.ask("v1.1.0")["detail"])
+        self.cfn.execute_change_set.assert_not_called()
+
+    def test_a_stack_that_aws_could_not_put_back_is_said_and_left_alone(self):
+        self.ask("v1.1.0")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_FAILED"
+        self.it.handler({}, None)
+        status = self.it.read_status()
+        self.assertEqual((status["state"], status["failed"]), ("stuck", "v1.1.0"))
+        self.assertIn("Continue update rollback", status["detail"])
+        self.cfn.create_change_set.reset_mock()
+        self.assertIn("Continue update rollback", self.ask("v1.1.0")["detail"])
+        self.cfn.create_change_set.assert_not_called()
+        # Somebody did, so the page says what holds now.
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_COMPLETE"
+        self.it.handler({}, None)
+        self.assertEqual((self.it.read_status()["state"], self.it.read_status()["detail"]), ("available", ""))
+
+    def test_a_newer_release_is_looked_at_afresh(self):
+        self.it.write_status(state="needs_rights", detail="It needs somebody.", failed="v1.0.5", latest={"version": "v1.0.5"})
+        self.it.handler({}, None)
+        self.assertEqual((self.it.read_status()["state"], self.it.read_status()["detail"]), ("available", ""))
+
+    def test_an_address_that_needs_more_rights_says_so(self):
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "DeployRole", "ResourceType": "AWS::IAM::Role", "Action": "Modify"}}]
+        self.assertIn("administrator rights in AWS", self.fix("on")["detail"])
+        self.cfn.execute_change_set.assert_not_called()
 
     def test_only_the_release_that_was_looked_at_is_applied(self):
         self.assertEqual(self.ask("v1.0.9")["state"], "available")
