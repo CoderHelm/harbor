@@ -63,7 +63,7 @@ pub struct OtherPayer {
     pub company_id: Option<Uuid>,
     pub name: String,
     /// `other_system` when the current system still charges them, `credit_waits` when credit of theirs did not come in and
-    /// nobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet.
+    /// nobody has decided about it, or `paid_there` when the current system took a payment that nobody has explained yet, or its files say that days are paid.
     pub reason: String,
 }
 
@@ -75,7 +75,9 @@ impl OtherPayer {
             ("credit_waits", _) => {
                 format!("{name} pays a part, and credit of {name} from the switch is still open. Open the last import and say what becomes of it.")
             }
-            ("paid_there", _) => format!("{name} pays a part, and the current system took a payment from {name} too. Say what that one was for."),
+            ("paid_there", _) => {
+                format!("{name} pays a part, and the current system took a payment from {name} too or says that days are paid. Say what is right.")
+            }
             (_, Some(_)) => {
                 format!("{} A company comes to Harbor only with the whole club. Until then end that part.", still_charged(name))
             }

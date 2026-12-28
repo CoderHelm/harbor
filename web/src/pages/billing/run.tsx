@@ -32,7 +32,7 @@ const odd: Record<string, string> = {
 const asks = (i: Item) => {
   const others = i.waits_for.filter((w) => w.id !== i.id).map((w) => w.payer ?? "Unknown");
   if (others.length === i.waits_for.length) return `Shares a membership with ${others.join(" and ")}`;
-  return [...i.raised.map((p) => priceWords(p, i.currency)), ...(i.odd.includes("large") ? [odd.large!] : [])].join(", ");
+  return [...(i.said_paid_to ? [`The other system says this is paid up to ${date(i.said_paid_to)}`] : []), ...i.raised.map((p) => priceWords(p, i.currency)), ...(i.odd.includes("large") ? [odd.large!] : [])].join(", ");
 };
 const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
@@ -354,6 +354,7 @@ function OnePayer({ item: i, run: r, onClose, show }: { item: Item; run: Run; on
   return (
     <SidePanel title={i.payer ?? "Unknown"} about={i.waits_for.length > 0 ? "Waits for an answer" : itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>
       {i.note && <p className="problem">{i.note}</p>}
+      {i.said_paid_to && <p>The other system says this is paid up to {date(i.said_paid_to)}. <Link className="link" to="/owed?filter=decide">See the questions</Link></p>}
       {whom.length > 0 && <p>Not billed until somebody answers for {whom.map((w, n) => <Fragment key={w.id}>{n > 0 && " and "}<button type="button" className="link" onClick={() => show(w)}>{w.payer ?? "Unknown"}</button></Fragment>)}, who shares a membership with this payer. They are billed together.</p>}
       {r.kind === "bill" && ["new", "held"].includes(i.state) && i.odd.some((o) => o === "large" || o === "raised") && <Confirm item={i} run={r} />}
       <Sum lines={[...i.lines.filter((l) => !l.to_credit).map((l): [ReactNode, ReactNode] => [<>{l.description}{(l.detail || l.from) && <small>{l.detail ?? `${date(l.from!)} to ${date(l.to!)}`}</small>}</>, money(l.net_minor, i.currency)]), ["Tax", money(i.tax_minor, i.currency)]]} total={["This month", money(i.total_minor, i.currency)]} />

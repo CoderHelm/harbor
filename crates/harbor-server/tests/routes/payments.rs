@@ -17,6 +17,8 @@ pub fn routes() -> Vec<Route> {
         ("takeOnOldPayment", May("billing.write", Its), none()),
         ("listPaidThere", May("billing.read", Its), none()),
         ("sayWhatOldPaymentWasFor", person(May("billing.write", Its)), json!({ "days": [], "reason": "x" })),
+        ("listDaysSaidPaid", May("billing.read", Its), none()),
+        ("answerDaysSaidPaid", person(Bills(Named)), json!({ "ids": [NOBODY], "harbor_is_right": true, "reason": "x" })),
         ("listOldPayments", May("billing.read", Named), none()),
         ("listOldInvoices", May("accounts.read", Its), none()),
         ("readPaymentsReady", May("billing.read", Named), none()),

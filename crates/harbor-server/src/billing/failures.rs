@@ -18,6 +18,7 @@ use super::harbor;
 use super::invoices::{reason, use_credit};
 use super::ledger::PAYER;
 use super::payments::{self, Began, Pay, Want};
+use super::said_paid::{self, SAID_PAID};
 use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
@@ -301,8 +302,11 @@ impl Earlier {
 
 /// Why a way to pay, or the usual one, is not charged now, in words for staff. None when nothing is in the way.
 pub(crate) async fn cannot_charge(db: &mut PgConnection, payer: Uuid, method: Option<Uuid>, cause: &str) -> Result<Option<&'static str>> {
-    let why: Option<String> = sqlx::query_scalar("SELECT billing.cannot_charge($1, $2, $3)").bind(payer).bind(method).bind(cause).fetch_one(db).await?;
-    Ok(why.as_deref().map(says))
+    let why: Option<String> = sqlx::query_scalar("SELECT billing.cannot_charge($1, $2, $3)").bind(payer).bind(method).bind(cause).fetch_one(&mut *db).await?;
+    match why.as_deref() {
+        Some("there") if said_paid::until(db, payer).await?.is_some() => Ok(Some(SAID_PAID)),
+        why => Ok(why.map(says)),
+    }
 }
 
 /// What `billing.cannot_charge` answers, in words for staff.

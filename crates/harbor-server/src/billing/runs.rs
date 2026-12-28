@@ -32,6 +32,7 @@ use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
 use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
 use super::refusals::{self, REFUSED};
+use super::said_paid::{self, SAID_PAID};
 use super::settings::{self, Club, Rates};
 use super::slips::{self, RaisedPrice};
 use super::{by_itself, check, debts, harbor, on_record, stops, tries};
@@ -1303,8 +1304,8 @@ impl Run<'_> {
         for i in &items {
             let why = if !may_charge(&mut tx, i.account_id).await? {
                 NOT_OURS
-            } else if payments::paid_there(&mut tx, i.account_id).await? {
-                PAID_THERE
+            } else if let Some(why) = said_paid::there(&mut tx, i.account_id).await? {
+                why
             } else {
                 continue;
             };
@@ -1390,8 +1391,13 @@ impl Run<'_> {
         for i in &items {
             let reason = i.memberships.iter().find_map(|m| left_out.get(m).copied()).or_else(|| waived.get(&i.key()).copied());
             let reason = reason.map(|(state, why)| {
-                let of_another = !not_ours.contains_key(&i.account_id) && [NOT_OURS, PAID_THERE].contains(&why);
-                (state, if of_another { PART_NOT_OURS } else { why })
+                let why = match why {
+                    _ if not_ours.contains_key(&i.account_id) => why,
+                    SAID_PAID => said_paid::SHARES,
+                    NOT_OURS | PAID_THERE => PART_NOT_OURS,
+                    _ => why,
+                };
+                (state, why)
             });
             let d = match (due.remove(&i.key()), reason) {
                 (None, Some((state, note))) => {
@@ -1492,9 +1498,9 @@ impl Run<'_> {
                     held_back = true;
                     ("declined", Some("Another payment was still on its way, so this one waits until that has ended."))
                 }
-                Began::No(PAID_THERE) => {
+                Began::No(why @ (PAID_THERE | SAID_PAID)) => {
                     held_back = true;
-                    ("declined", Some(PAID_THERE))
+                    ("declined", Some(why))
                 }
                 Began::No(UNREAD) => {
                     held_back = true;
@@ -1628,10 +1634,11 @@ pub struct RunRow {
     pub version: i32,
 }
 
-/// The groups of run `r` that wait for an answer, because an amount is far above the usual and nobody confirmed it. Whoever a later run
+/// The groups of run `r` that wait for an answer: an amount is far above the usual and nobody confirmed it, or files of another system
+/// say that it is paid. Whoever a later run
 /// of the month has billed does not wait any more.
 const WAIT: &str = "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS groups FROM billing.run_item f WHERE f.run_id = r.id AND r.kind = 'bill'
-    AND f.state IN ('new', 'held') AND f.group_no > 0 AND f.odd && '{large,raised}' AND f.confirmed_at IS NULL
+    AND f.state IN ('new', 'held') AND f.group_no > 0 AND (f.odd && '{large,raised}' AND f.confirmed_at IS NULL OR f.account_id IN (SELECT h.account_id FROM billing.held_by_question h))
     AND NOT EXISTS (SELECT 1 FROM billing.run_item l JOIN billing.run lr ON lr.id = l.run_id WHERE l.account_id = f.account_id AND l.id > f.id AND lr.club_id = r.club_id AND lr.kind = 'bill'
       AND lr.period_start = r.period_start AND l.state NOT IN ('new', 'held', 'gone'))) wait ON true";
 
@@ -2021,6 +2028,8 @@ pub struct RunItem {
     /// not wait.
     #[sqlx(json)]
     pub waits_for: Vec<WaitsFor>,
+    /// The day up to which files of another system say that this payer has paid, while they wait for that. `answerDaysSaidPaid` answers it.
+    pub said_paid_to: Option<NaiveDate>,
     /// Prices that are far above what they were or what the plan costs.
     #[sqlx(json)]
     pub raised: Vec<RaisedPrice>,
@@ -2085,7 +2094,8 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "SELECT i.id, i.account_id, a.person_id, {PAYER} AS payer, i.state, i.net_minor, i.tax_minor, i.total_minor, i.credit_minor, i.credit_used_minor, CASE WHEN i.how IN ('card', 'bank') THEN i.total_minor - i.credit_used_minor WHEN i.credit_used_minor IS NOT NULL THEN 0 END AS charged_minor, i.waits_minor, i.previous_minor, i.currency::text AS currency, i.how,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd,
            CASE WHEN {WAITS} THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'payer', w.payer) ORDER BY w.id), '[]') FROM (SELECT f.id, {PAYER} AS payer FROM billing.run_item f JOIN billing.account a ON a.id = f.account_id
-             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL) w) ELSE '[]' END AS waits_for, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
+             WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND (f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL OR f.account_id IN (SELECT h.account_id FROM billing.held_by_question h))) w) ELSE '[]' END AS waits_for,
+           CASE WHEN {WAITS} THEN billing.said_paid_to(i.account_id) END AS said_paid_to, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
          {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11"
     );
@@ -2208,7 +2218,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         return Err(Error::conflict(why));
     }
     if done == "billing_run.started" && by_itself::set_aside(tx, id).await? {
-        return Err(Error::conflict("Everybody in this run waits for an answer about their amount. Answer first, and then start it."));
+        return Err(Error::conflict("Everybody in this run waits for an answer. Answer first, and then start it."));
     }
     if few {
         let marked = sqlx::query(

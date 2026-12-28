@@ -206,6 +206,14 @@ Both take a person, never a key, and more than the club's limit is let go only w
 
 When a club moves in the middle of a month, the periods its old system billed are recorded with that system's name and its bill number. They take part in the same rule as Harbor's own, so Harbor starts on the first day after them, and recording a day that Harbor has billed is refused. A credit note does not free the days again. Change the membership, and the next run bills the difference.
 
+### Days that another system's files call paid
+
+A file can say that a membership is paid up to a later day than Harbor has billed, also after Harbor began to charge. Harbor keeps its own row, whatever the import was told about replacing rows, and bills none of those days until a signed in person has said who is right. The payer waits in the run like somebody whose amount is far above the usual one, together with everybody who shares the membership, and `said_paid_to` gives the day. The question is asked again before each charge, so a file that comes between the bill and the card still stops the card. The database refuses such days as well, for a run and for a single month.
+
+`GET /v1/billing/said-paid` lists the questions, and `POST /v1/clubs/{id}/billing/said-paid` answers them, with a reason and never with a key. Days that the files are right about are kept as billed by the other system. Otherwise Harbor bills them, and whoever waited in a run is billed there. A bill of Harbor's for the same days is listed too: `billed_too` is `open` while it can still be charged, and `closed` when it is paid. Then it may be paid twice, nobody waits for it, and nothing is given back by itself.
+
+One question is kept for each membership, system and day. The same file asks nothing again, and an answer stays until the files give another day. A last billed day before Harbor's own asks nothing, unless Harbor has not billed since: then the row is refused, because days could be billed twice.
+
 ### Who charges a club
 
 Who charges is kept in one place, by payer and club, and the guided move is the only way to change it. Memberships or stored cards that come from another system put that system on record, unless somebody has said already who charges the club, or Harbor has billed there or has a paid membership there. Until somebody confirms that it has stopped, for the whole club or for some of its people, the database refuses to save a charge or a billed day of Harbor's. The confirmation looks at how every one of these payers will be charged, in the same transaction, and refuses while something open is not accepted by name. The first run after it has to be approved by somebody else and begins with a small group. Until then every billing page says in one line that the other system charges the members of this club. How a club gets there is in [Moving payments](../moving/payments.md).

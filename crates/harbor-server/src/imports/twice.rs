@@ -19,6 +19,7 @@ use uuid::Uuid;
 use super::{Counts, Import, Links, fetch};
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::said_paid;
 use crate::change::audit;
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
@@ -457,12 +458,15 @@ impl Listed {
             .collect();
         let told = Value::Array(told);
 
-        let known: Vec<(String, Option<String>, NaiveDate)> = sqlx::query_as(
+        let known: Vec<(String, Option<String>, NaiveDate, Option<NaiveDate>, Uuid)> = sqlx::query_as(
             "SELECT * FROM (
                SELECT r.number, (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id), greatest(m.billed_through, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL),
-                 (SELECT max(period_to) FROM billing.old_invoice WHERE membership_id = m.id), (SELECT max(period_to) FROM billing.old_payment WHERE membership_id = m.id),
-                 (SELECT max(nullif(i.values ->> 'billed_through', '')::date) FROM platform.incoming_change i WHERE i.source = $2 AND i.file = 'memberships' AND i.source_key = r.number AND i.fingerprint <> $3)) AS known
+                 t.day) AS known, coalesce(greatest(t.day, h.since - 1, (SELECT max(last_day) FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by <> 'harbor')),
+                 CASE WHEN h.since IS NULL THEN m.billed_through END) AS theirs, m.id
                FROM jsonb_to_recordset($1) r(number text, id uuid, club_id uuid, payer uuid) JOIN memberships.membership m ON m.id = r.id JOIN billing.account a ON a.id = m.account_id
+                 CROSS JOIN LATERAL (SELECT greatest((SELECT max(period_to) FROM billing.old_invoice WHERE membership_id = m.id), (SELECT max(period_to) FROM billing.old_payment WHERE membership_id = m.id),
+                   (SELECT max(nullif(i.values ->> 'billed_through', '')::date) FROM platform.incoming_change i WHERE i.source = $2 AND i.file = 'memberships' AND i.source_key = r.number AND i.fingerprint <> $3)) AS day) t
+                 CROSS JOIN LATERAL (SELECT min(first_day) AS since FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') h
                WHERE platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer)) x
              WHERE known IS NOT NULL",
         )
@@ -471,9 +475,15 @@ impl Listed {
         .bind(AGREED)
         .fetch_all(&mut *db)
         .await?;
-        for (number, payer, known) in known {
+        let later: Vec<(Uuid, NaiveDate)> = known.iter().filter_map(|k| Some((k.4, self.billed(&k.0).0.filter(|s| *s > k.2)?))).collect();
+        let not_paid = if later.is_empty() { Default::default() } else { said_paid::harbor_is_right(db, source, &later).await? };
+        for (number, payer, known, theirs, id) in known {
             let (says, raised) = self.billed(&number);
-            if says.is_some_and(|s| s >= known) {
+            // Harbor has billed since, which is no news, or somebody said that nobody has paid for the later days.
+            let as_in_harbor = says.is_some_and(|s| s < known && theirs.is_some_and(|t| s >= t)) || not_paid.contains(&id);
+            if as_in_harbor {
+                found.billed.insert(number, known);
+            } else if says.is_some_and(|s| s >= known) {
                 found.billed.extend(says.filter(|_| raised).map(|s| (number, s)));
             } else if self.said.get(&number).is_some_and(|s| s.same) {
                 found.billed.insert(number, known);

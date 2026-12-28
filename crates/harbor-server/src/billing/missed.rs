@@ -20,6 +20,7 @@ use super::matching::MatchFind;
 use super::owed::{self, For, Owed, month_of};
 use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_there};
 use super::runs::{Ways, books, dues, payers};
+use super::said_paid::{self, SAID_PAID};
 use super::settings::{self, Club};
 use super::slips::{self, RaisedPrice};
 use super::{stops, tries};
@@ -137,9 +138,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
         name: Option<String>,
         ours: bool,
         paid_there: bool,
+        said_paid: bool,
     }
     let sql = format!(
-        "SELECT a.id, {PAYER} AS name, platform.may_charge(a.club_id, a.person_id) AS ours, billing.paid_there(a.id) AS paid_there FROM billing.account a WHERE a.id = ANY($1)"
+        "SELECT a.id, {PAYER} AS name, platform.may_charge(a.club_id, a.person_id) AS ours, billing.paid_there(a.id) AS paid_there, billing.said_paid_to(a.id) IS NOT NULL AS said_paid FROM billing.account a WHERE a.id = ANY($1)"
     );
     let ids: Vec<Uuid> = all.iter().flat_map(|m| m.owed.first()).map(|o| o.1.account_id).collect();
     let rows: Vec<Payer> = sqlx::query_as(fixed(sql)).bind(ids).fetch_all(&mut *db).await?;
@@ -167,7 +169,9 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
             amount_minor,
             currency: club.currency.clone(),
             run_id: m.run_id,
-            cannot_bill: payer.and_then(|p| if !p.ours { Some(NOT_OURS) } else { p.paid_there.then_some(PAID_THERE) }).map(Into::into),
+            cannot_bill: payer
+                .and_then(|p| if !p.ours { Some(NOT_OURS) } else { p.paid_there.then_some(if p.said_paid { SAID_PAID } else { PAID_THERE }) })
+                .map(Into::into),
             raised,
             large,
         });
@@ -356,6 +360,12 @@ pub async fn bill(
     let own = owed.first().map(|o| (o.account_id, o.person_id));
     let due = dues(&owed, &payers(tx, &club, &owed).await?, &books(tx, club.id).await?, &Ways::default(), &club);
     let rates = settings::rates(tx, club.id, m.month).await?;
+    // The database refuses these days as well, and says it less plainly.
+    for account in held.keys() {
+        if said_paid::until(tx, *account).await?.is_some() {
+            return Err(Error::conflict(SAID_PAID));
+        }
+    }
     settle(tx, &m, "billed", None, &actor).await?;
     let (mut made, mut n) = (Vec::new(), 0);
     for ((account, _), d) in due {

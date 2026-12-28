@@ -37,7 +37,7 @@ pub struct Waits {
     pub unanswered: i64,
     /// Payments somebody should look at.
     pub look: i64,
-    /// Payments that wait until a person decides what follows.
+    /// Payments that wait until a person decides what follows, and days that files of another system call paid.
     pub decide: i64,
     /// Of these, the ones the bank takes an answer for during less than three more days.
     pub answer_soon: i64,
@@ -110,7 +110,7 @@ fn waiting() -> String {
     let late = payments::late();
     format!(
         "SELECT c.id AS club_id, coalesce(o.n, 0) AS needs_person, coalesce(w.n, 0) AS write_offs, a.n + coalesce(r.n, 0) AS unanswered, l.n + coalesce(k.n, 0) AS look,
-           coalesce(f.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, coalesce(q.n, 0) AS stopped, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb -> c.id::text ->> 'older')::bigint, 0) AS left_over,
+           coalesce(f.n, 0) + coalesce(j.n, 0) AS decide, coalesce(f.soon, 0) AS answer_soon, coalesce(g.n, 0) AS waits_long, coalesce(x.n, 0) + e.n AS unmatched, coalesce(q.n, 0) AS stopped, b.n AS late, h.n AS to_deposit, h.kept AS to_deposit_minor, coalesce(z.left_over, 0) + coalesce(({{found}}::jsonb -> c.id::text ->> 'older')::bigint, 0) AS left_over,
            coalesce(({{found}}::jsonb -> c.id::text ->> 'months')::bigint, 0) AS not_billed
          FROM platform.club c CROSS JOIN LATERAL (SELECT platform.local(now(), c.zone_moments, c.zone_offsets)::date AS today) day
          LEFT JOIN (SELECT d.club_id, count(*) AS n FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id WHERE d.state = 'open' AND a.needs_person GROUP BY d.club_id) o ON o.club_id = c.id
@@ -122,6 +122,7 @@ fn waiting() -> String {
            JOIN billing.payment p ON p.id = o.id WHERE p.look IS NULL AND ({late} OR {COLLECTS_UNTIL} <= now()) GROUP BY p.club_id) k ON k.club_id = c.id
          LEFT JOIN (SELECT p.club_id, count(*) AS n, count(*) FILTER (WHERE f.answer_by > now() AND f.answer_by < now() + interval '3 days' AND {TO_ANSWER}) AS soon FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id
            WHERE f.lifted_at IS NULL AND f.next IN ('person', 'stop') GROUP BY p.club_id) f ON f.club_id = c.id
+         LEFT JOIN (SELECT club_id, count(*) AS n FROM billing.days_in_question GROUP BY club_id) j ON j.club_id = c.id
          LEFT JOIN (SELECT p.club_id, count(DISTINCT f.account_id) AS n FROM billing.payment_failure f JOIN billing.payment p ON p.id = f.payment_id WHERE {WAITS_LONG} GROUP BY p.club_id) g ON g.club_id = c.id
          LEFT JOIN (SELECT v.club_id, count(*) AS n FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id
            WHERE l.problem IS NOT NULL AND l.settled_by IS NULL GROUP BY v.club_id) x ON x.club_id = c.id
@@ -180,7 +181,7 @@ pub struct ClubBillingRow {
     pub unanswered: i64,
     /// Payments somebody should look at.
     pub look: i64,
-    /// Payments that wait until a person decides what follows.
+    /// Payments that wait until a person decides what follows, and days that files of another system call paid.
     pub decide: i64,
     /// Payout lines and deposits that do not match.
     pub unmatched: i64,

@@ -18,6 +18,7 @@ use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, OWING, PAYER, Post, post};
 use super::payments::{self, Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
 use super::refusals::REFUSED;
+use super::said_paid::{self, SAID_PAID};
 use super::settings::{self, Club};
 use super::{harbor, stops};
 use crate::app::App;
@@ -266,7 +267,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | REFUSED) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | SAID_PAID | NOT_SAVED | REFUSED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }
@@ -425,7 +426,7 @@ pub struct Debt {
 impl Debt {
     fn say(&mut self) {
         self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
-        self.cannot_charge = self.not_tried.as_deref().map(|why| failures::says(why).into());
+        self.cannot_charge = self.not_tried.as_deref().map(|why| if why == "there" { said_paid::EITHER } else { failures::says(why) }.into());
     }
 }
 

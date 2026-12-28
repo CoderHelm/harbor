@@ -762,6 +762,8 @@ export const REFERENCE = [
       ["settleUnseenCharges", "Settle unseen charges", "Records that the previous system charges no one at a club any more, so that no one has to compare. Needs `billing.refund`."],
       ["listNobodyCharges", "List clubs no one charges", "Lists clubs with memberships that no system charges, as far as Harbor knows."],
       ["listPaidThere", "List payers charged elsewhere", "Lists the latest 500 payers whom the previous system charged although Harbor charges them now."],
+      ["listDaysSaidPaid", "List days paid elsewhere", "Lists memberships whose files call days paid that Harbor has not billed, or has billed too. Their payers are not charged by themselves until somebody answers."],
+      ["answerDaysSaidPaid", "Say whether days are paid", "Records whether the files or Harbor are right about such days. Paid days are never billed. The others are billed, and whoever waited in a billing run is billed at once. Only a person can."],
     ] },
     { slug: "moving-cards", name: "Moving cards", object: "Proving", about: "Stored cards and bank accounts that come along, by a file between providers or by a link to the payer.", routes: [
       ["downloadCardsToMove", "Download the cards to move as CSV", "Returns the payers of a club with the reference each will have at the new provider, for whoever sends the cards."],

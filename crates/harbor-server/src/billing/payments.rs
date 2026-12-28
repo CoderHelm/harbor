@@ -30,6 +30,7 @@ use super::provider::{
     RefundOutcome, Seen, What, Whom,
 };
 use super::refusals::{self, REFUSED};
+use super::said_paid::{self, SAID_PAID};
 use super::settings::{self, Club};
 use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
@@ -160,6 +161,9 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
     if held {
         return Ok(Some(HELD.into()));
     }
+    if said_paid::until(db, account).await?.is_some() && !by_a_person(db, id).await? {
+        return Ok(Some(SAID_PAID.into()));
+    }
     if still_owed(db, id, account, amount).await? {
         return Ok(None);
     }
@@ -171,6 +175,10 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
             .await?;
     }
     Ok(Some(SETTLED.into()))
+}
+
+async fn by_a_person(db: &mut PgConnection, id: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.by_a_person(cause) FROM billing.payment WHERE id = $1").bind(id).fetch_one(db).await?)
 }
 
 /// Whether a payment that was asked for is still owed.
@@ -1227,7 +1235,11 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 return refusals::undo(tx, id, "club").await;
             }
             item_said(tx, &pay, "declined", Some(why)).await?;
-            if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED].contains(&why.as_str()) {
+            if why == SAID_PAID {
+                // It is asked for again once somebody has said that Harbor is right.
+                sqlx::query("UPDATE billing.run_item SET held_back = true WHERE id = $1").bind(pay.run_item_id).execute(&mut *tx).await?;
+            }
+            if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED, SAID_PAID].contains(&why.as_str()) {
                 // No bank said anything, so it is no debt until a person has looked.
                 let code = if *about == Whom::Kind { "kind_off" } else { "refused" };
                 failures::note(tx, &pay, failures::Heard { kind: "refused", code, answer_by: None }).await?;

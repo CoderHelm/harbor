@@ -13,6 +13,7 @@ import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { NeverBilled } from "./never-billed";
 import { SharedBills } from "./shared-bills";
+import { SaidPaid } from "./billing/said-paid";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section, TextButton } from "../ui";
@@ -174,7 +175,7 @@ export function Import() {
       {i.charged_there.length > 0 && <p className="lead">Harbor charges nobody at {i.charged_there.length > 2 ? many(i.charged_there.length, "club") : i.charged_there.join(" and ")} yet. Your current system goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
       {i.state === "done" && <LostBalances import={i} />}
-      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} /><NeverBilled import={i} /><SharedBills import={i} /></>}
+      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} />{i.state === "done" && <SaidPaid importId={i.id} />}<NeverBilled import={i} /><SharedBills import={i} /></>}
       {i.state === "done" && prices && prices.total > 0 && !prices.done && (
         <Section title="Prices for new members" aside={<Link className="link" to={prices.page}>Look at them</Link>}>
           <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>

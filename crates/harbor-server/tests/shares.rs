@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, month, send};
-use chrono::{DateTime, Days, Months, Utc};
+use chrono::{DateTime, Days, Months, NaiveDate, Utc};
 use common::{Client, actor, app, folder, with_person};
 use harbor::app::{App, Job};
 use harbor::export;
@@ -117,6 +117,11 @@ impl Move {
 
     /// Switches the club, brings the files once more and says that the other system stopped. From here on Harbor charges.
     async fn switched(&self, files: &Folder) -> String {
+        self.switched_and(files, None).await.0
+    }
+
+    /// The same, where the last files say up to which day the other system billed. Gives also what was asked about that.
+    async fn switched_and(&self, files: &Folder, paid: Option<NaiveDate>) -> (String, Value) {
         let app = &self.lead.app;
         self.answers().await;
         for gate in ["data", "billing", "payments", "staff", "back"] {
@@ -130,10 +135,10 @@ impl Move {
         let last = load(app, files).await;
         self.answers().await;
 
-        let due = self.sees(&format!("{path}/unbilled")).await;
-        let due: Vec<&Value> = due.as_array().unwrap().iter().filter(|d| d["reason"].is_null()).map(|d| &d["membership_id"]).collect();
+        let asked = self.sees(&format!("{path}/unbilled")).await;
+        let due: Vec<&Value> = asked.as_array().unwrap().iter().filter(|d| d["reason"].is_null()).map(|d| &d["membership_id"]).collect();
         if !due.is_empty() {
-            self.does("PUT", &format!("{path}/unbilled"), json!({ "memberships": due, "reason": "They stopped before the first" })).await;
+            self.does("PUT", &format!("{path}/unbilled"), json!({ "memberships": due, "through": paid, "reason": "They stopped before the first" })).await;
         }
         let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&app.pool).await.unwrap();
         let open = self.sees(&format!("/v1/clubs/{club}/moving/open?turn={turn}")).await;
@@ -150,7 +155,7 @@ impl Move {
         let made_at: DateTime<Utc> =
             sqlx::query_scalar("SELECT created_at FROM platform.import_batch WHERE id = $1").bind(last.id).fetch_one(&app.pool).await.unwrap();
         self.does("POST", &format!("{path}/confirm"), json!({ "payers": payers["payers"], "made_at": made_at })).await;
-        turn
+        (turn, asked)
     }
 
     /// Goes back, once the other system has the list of shared bills.
@@ -198,9 +203,19 @@ async fn billed_here_before(app: &App) {
 
 /// Bills the month. The first run after a switch is approved by somebody else and begins with one payer.
 async fn run(app: &App) -> Uuid {
+    run_of(app, month().0).await
+}
+
+async fn run_of(app: &App, month: NaiveDate) -> Uuid {
     let w = desk(app).await;
-    let run = w.looked(false).await;
+    let run = w.looked_at(month, false).await;
     let waits: bool = sqlx::query_scalar("SELECT needs_approval FROM billing.run WHERE id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
+    let to_bill: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM billing.run_item WHERE run_id = $1 AND total_minor > 0").bind(run).fetch_one(&w.pool).await.unwrap();
+    if waits && to_bill == 0 {
+        // The first run after a switch begins with a small group, and here there is nobody to begin with.
+        return run;
+    }
     if waits {
         let path = format!("/v1/billing/runs/{run}");
         let second = with_person(app, EVERYTHING).await;
@@ -658,4 +673,71 @@ async fn an_import_that_begins_after_the_preview_bills_nobody(pool: PgPool) {
     nobody_is_billed(&w, run).await;
     assert!(imports::load(&app, id, None).await.unwrap());
     assert_eq!(bills(&app).await, is(&[("Ada", 2_900), ("Ben", 10_000), ("Cleo", 12_900)]));
+}
+
+/// Next month is billed in the other system already. The files say so before the switch, in the last ones after it, or once Harbor charges.
+async fn next_month_is_paid_over_there(pool: PgPool, when: &str) {
+    let app = app(pool.clone());
+    let (first, last) = month();
+    let next = (first + Months::new(1), first + Months::new(2) - Days::new(1));
+    let upto = |day: NaiveDate| {
+        let mut f = files("ada", None);
+        let text = String::from_utf8(f["memberships.csv"].clone()).unwrap();
+        f.insert("memberships.csv".into(), text.replace(&(first - Days::new(1)).to_string(), &day.to_string()).into_bytes());
+        f
+    };
+    let (now, ahead) = (upto(last), upto(next.1));
+    load(&app, if when == "before" { &ahead } else { &now }).await;
+    let it = Move::of(&app).await;
+    if when != "later" {
+        it.switched_and(&ahead, Some(next.1)).await;
+        run_of(&app, next.0).await;
+        assert_eq!((asked(&pool).await, desk(&app).await.provider_took().await), (is(&[]), 0));
+        return;
+    }
+    it.switched_and(&now, None).await;
+    let w = desk(&app).await;
+    let list = format!("/v1/billing/said-paid?club_id={}", w.club);
+    assert_eq!(w.get(&list).await["count"], 0, "the files of the switch agree with Harbor");
+    // Read twice, and asked about once.
+    for source in ["later", "again"] {
+        let i = run_folder(&app, &ahead, source, false, &actor()).await.unwrap();
+        let c = i.counts.iter().find(|c| c.file == "memberships").unwrap();
+        assert_eq!((c.held, c.updated), (2, 0), "{c:?}");
+    }
+    let said = w.get(&list).await;
+    assert_eq!((&said["count"], &said["days"][0]["paid_to"], &said["days"][0]["not_billed"]), (&json!(2), &json!(next.1), &json!(true)), "{said}");
+    let run = w.looked_at(next.0, false).await;
+    let seen = w.get(&format!("/v1/billing/runs/{run}")).await;
+    assert!(seen["total_minor"] == 0 && seen["not_billed_payers"].as_i64() > Some(0), "{seen}");
+    let second = with_person(&app, EVERYTHING).await;
+    let path = format!("/v1/billing/runs/{run}");
+    assert_eq!(send(&second, "POST", &format!("{path}/approve"), json!({}), None).await.status, StatusCode::OK);
+    let no = w.ask("POST", &format!("{path}/start"), json!({ "first": 1 })).await;
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    assert_eq!((asked(&pool).await, w.provider_took().await), (is(&[]), 0));
+
+    let ids: Vec<&Value> = said["days"].as_array().unwrap().iter().map(|d| &d["id"]).collect();
+    let yes = json!({ "ids": ids, "harbor_is_right": true, "reason": "They never took it" });
+    w.done("POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), yes).await;
+    run_folder(&app, &ahead, "and again", false, &actor()).await.unwrap();
+    assert_eq!(w.get(&list).await["count"], 0, "an answer stays an answer");
+    w.done("POST", &format!("{path}/drop"), json!({})).await;
+    run_of(&app, next.0).await;
+    assert_ne!(asked(&pool).await, is(&[]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn next_month_paid_over_there_said_before_the_switch(pool: PgPool) {
+    next_month_is_paid_over_there(pool, "before").await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn next_month_paid_over_there_said_by_the_last_files(pool: PgPool) {
+    next_month_is_paid_over_there(pool, "last").await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn next_month_paid_over_there_said_once_harbor_charges(pool: PgPool) {
+    next_month_is_paid_over_there(pool, "later").await;
 }

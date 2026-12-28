@@ -148,7 +148,7 @@ At Adyen these are settings of the standard webhook, and a club has to turn them
 Choose a day right after a run of the old system, never the middle of one.
 
 1. **Stop the old system's billing.** Take out its next run, its automatic retries and its payment links. This is the one step Harbor cannot check for you.
-2. Bring in the last files, look up what changed, and compare the last run once more.
+2. Bring in the last files, look up what changed, and compare the last run once more. They have to be made after the old system's last run, because their last billed day decides where Harbor begins.
 3. Switch in the club's move. Harbor now runs the club, and still charges nobody.
 4. Go through the bills that fell due since the last import, and say for each who billed it. What the old system billed, Harbor never bills again. What it did not, Harbor bills from the first of those days.
 5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it. Here you also choose whether Harbor bills the club by itself after the first run.
@@ -170,6 +170,13 @@ Open the run and look at the check. Every membership is in one of three lists: c
 - **Harbor has not charged them:** say which days it paid for, and Harbor never bills those. If it was for something else, say so, and Harbor goes on as usual.
 - **Both have charged them:** give one of the two back, here or in the old system.
 - **It can be for several clubs:** somebody can pay at two of your clubs, and the notice does not say for which one it was. It is on the list once, with the clubs it may be for, and Harbor charges that person at none of them by itself. Say which one it was, and Harbor goes on at the others at once.
+
+**If a file says that days are paid** which Harbor has not billed, for example because the old system's last file came after you confirmed, Harbor does not bill those days. The payer is left out of the billing run and stands there under **Waits for an answer**. Say who is right, with a reason, under **Billing**, **Unpaid**, **To decide**, or on the page of the import:
+
+- **The files are right:** Harbor never bills those days.
+- **Harbor is right:** Harbor bills them, and the payer goes on in the run that left them out.
+
+If Harbor has billed the same days already, they are on this list as well, because they may be paid twice. Harbor gives nothing back by itself. Reading the same file again does not ask twice, and a file whose last billed day is earlier than Harbor's asks nothing: Harbor has simply billed since.
 
 Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.
 

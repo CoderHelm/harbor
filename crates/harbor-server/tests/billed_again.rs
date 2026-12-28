@@ -9,13 +9,14 @@ use std::collections::BTreeSet;
 
 use adyen_help::moved;
 use axum::http::StatusCode;
-use billing_help::{World, month, send, world};
+use billing_help::{World, change, month, send, world};
 use chrono::{Days, Months, NaiveDate};
 use common::{Client, actor, app, folder, with_key, with_person};
 use harbor::app::Job;
-use harbor::billing::runs;
+use harbor::billing::{runs, stops};
 use harbor::imports::{Counts, Import, run_folder, zip_up};
 use harbor_core::check::Folder;
+use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -1114,4 +1115,260 @@ async fn where_harbor_does_not_charge_the_files_are_followed_and_the_change_is_t
     let told: Vec<_> = told.as_array().unwrap().iter().filter(|p| p["old_id"] == "Ma0").collect();
     assert_eq!((told.len(), &told[0]["severity"]), (1, &json!("warning")), "{told:?}");
     assert!(told[0]["message"].as_str().unwrap().contains("the price was 129.00 USD and is 1290.00 USD now"), "{told:?}");
+}
+
+// ------------------------------------------------------------ days that files call paid, once Harbor charges
+
+fn next() -> (NaiveDate, NaiveDate) {
+    let first = month().0 + Months::new(1);
+    (first, first + Months::new(1) - Days::new(1))
+}
+
+/// What waits for somebody to say who is right.
+async fn in_question(w: &World) -> Vec<Value> {
+    let found = w.get(&format!("/v1/billing/said-paid?club_id={}", w.club)).await;
+    let days = found["days"].as_array().unwrap().clone();
+    assert_eq!(found["count"], json!(days.len()), "{found}");
+    days
+}
+
+async fn answer(w: &World, who: &Client, days: &[Value], harbor_is_right: bool) -> common::Reply {
+    let ids: Vec<&Value> = days.iter().map(|d| &d["id"]).collect();
+    let body = json!({ "ids": ids, "harbor_is_right": harbor_is_right, "reason": "Asked the other system" });
+    send(who, "POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), body, None).await
+}
+
+/// Bills next month to its end.
+async fn bills_next(w: &World) -> Uuid {
+    let run = w.looked_at(next().0, false).await;
+    let r = w.ask("POST", &format!("/v1/billing/runs/{run}/start"), json!({})).await;
+    if r.status.is_success() {
+        assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    } else {
+        assert!(r.status == StatusCode::CONFLICT && r.body.to_string().contains("waits for an answer"), "{}", r.body);
+    }
+    run
+}
+
+/// Harbor has billed this month for two payers. The files say that the other system was paid by one of them for the next one as well.
+async fn next_month_is_paid_over_there(pool: PgPool, overwrite: bool, harbor_is_right: bool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    assert_eq!(took(&w).await, 2 * MONTH);
+    let ahead = files(&[row("Ma0", next().1)], &[]);
+    let i = load(&w, &ahead, overwrite).await;
+    let c = memberships(&i);
+    assert_eq!((c.kept, c.refused, c.waiting.len(), c.updated), (0, 1, 1, 0), "the setting changes nothing here: {c:?}");
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["paid_to"], &days[0]["not_billed"], &days[0]["import_id"]), (1, &json!(next().1), &json!(true), &json!(i.id)), "{days:?}");
+
+    // The other payer is billed, and this one waits in the run with the reason.
+    let run = bills_next(&w).await;
+    assert_eq!(w.provider_took().await, 3 * MONTH);
+    let items = w.get(&format!("/v1/billing/runs/{run}/items?waits=true")).await;
+    let item = &items["items"][0];
+    assert_eq!(
+        (&items["count"], &item["account_id"], &item["state"], &item["said_paid_to"]),
+        (&json!(1), &json!(w.accounts[0]), &json!("held"), &json!(next().1)),
+        "{items}"
+    );
+    assert_eq!(item["waits_for"].as_array().unwrap().len(), 1, "{item}");
+
+    // The database refuses the days as well, whoever asks.
+    let no = sqlx::query(
+        "INSERT INTO billing.billed_days (id, membership_id, club_id, first_day, last_day, billed_by, amount_minor) SELECT gen_random_uuid(), id, club_id, $2, $3, 'harbor', 12900 FROM memberships.membership WHERE account_id = $1",
+    )
+    .bind(w.accounts[0])
+    .bind(next().0)
+    .bind(next().1)
+    .execute(&w.pool)
+    .await
+    .unwrap_err();
+    assert!(no.to_string().contains("somebody has to say first"), "{no}");
+
+    // The same file again asks nothing more.
+    load(&w, &ahead, overwrite).await;
+    assert_eq!(in_question(&w).await.len(), 1);
+    assert_eq!(answer(&w, &with_key(&w.app, ALL).await, &days, harbor_is_right).await.status, StatusCode::FORBIDDEN);
+    let who = with_person(&w.app, ALL).await;
+    let r = answer(&w, &who, &days, harbor_is_right).await;
+    assert_eq!((r.status, &r.body), (StatusCode::OK, &json!({ "answered": 1 })));
+    assert_eq!(answer(&w, &who, &days, harbor_is_right).await.status, StatusCode::CONFLICT, "it is answered");
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    let taken = if harbor_is_right { 4 * MONTH } else { 3 * MONTH };
+    assert_eq!(w.provider_took().await, taken);
+    let through: Option<NaiveDate> =
+        sqlx::query_scalar("SELECT billed_through FROM memberships.membership WHERE account_id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    assert_eq!(through, Some(next().1));
+    // An answer stays an answer.
+    let i = load(&w, &ahead, overwrite).await;
+    assert_eq!((memberships(&i).refused, in_question(&w).await.len()), (0, 0));
+    w.sound().await;
+    assert_eq!(w.provider_took().await, taken);
+    let kept = if harbor_is_right { "membership.days_not_paid" } else { "membership.days_paid_elsewhere" };
+    let told: Vec<String> = sqlx::query_scalar("SELECT concat_ws(' ', actor ->> 'kind', after ->> 'reason') FROM platform.audit_log WHERE action = $1")
+        .bind(kept)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(told, ["staff Asked the other system"]);
+}
+
+macro_rules! paid_over_there { ($($name:ident $overwrite:expr, $harbor:expr;)*) => { $(
+    #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+    async fn $name(pool: PgPool) { next_month_is_paid_over_there(pool, $overwrite, $harbor).await }
+)* } }
+paid_over_there! {
+    next_month_is_paid_and_harbor_keeps_its_rows false, false;
+    next_month_is_paid_and_the_files_replace_them true, false;
+    next_month_is_not_paid_and_harbor_keeps_its_rows false, true;
+    next_month_is_not_paid_and_the_files_replace_them true, true;
+}
+
+/// Saying yes to the file on its import has the same effect.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_at_the_import_answers_for_the_days_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    let who = with_person(&w.app, ALL).await;
+    let ahead = files(&[row("Ma0", next().1)], &[]);
+    let (id, _) = sent(&w, &who, &ahead).await;
+    loaded(&w, &who, id).await;
+    assert_eq!(in_question(&w).await.len(), 1);
+    let (id, _) = sent(&w, &who, &ahead).await;
+    yes_to_all(&w, &who, id).await;
+    loaded(&w, &who, id).await;
+    let left = in_question(&w).await;
+    assert!(left.iter().all(|d| d["not_billed"] == false), "{left:?}");
+    bills_next(&w).await;
+    assert_eq!(w.provider_took().await, MONTH);
+}
+
+/// The file comes when the bill is made and the card is not asked yet. Nobody is charged before the answer, and then once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_between_the_bill_and_the_card_holds_the_charge(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let run = w.started().await;
+    let mut n = 1;
+    while w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await == 0 {
+        assert!(stops::run(n, runs::bill(&crate::common::program(&w.app).await, run, None)).await.is_none(), "it stops before the end");
+        w.nobody_at_a_run().await;
+        n += 1;
+    }
+    assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await, 0);
+    load(&w, &files(&[row("Ma0", month().1)], &[]), false).await;
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["billed_too"], &days[0]["not_billed"]), (1, &json!("open"), &json!(false)), "{days:?}");
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    assert_eq!(w.provider_took().await, 0, "the check is at the charge too");
+    let who = with_person(&w.app, ALL).await;
+    let no = answer(&w, &who, &days, false).await;
+    assert!(no.status == StatusCode::CONFLICT && no.body.to_string().contains("still open"), "{}", no.body);
+    assert_eq!(answer(&w, &who, &days, true).await.status, StatusCode::OK);
+    let club = harbor::billing::settings::club(&mut w.pool.acquire().await.unwrap(), w.club).await.unwrap();
+    for _ in 0..2 {
+        runs::held_back(&crate::common::program(&w.app).await, &club).await.unwrap();
+        assert_eq!(w.provider_took().await, MONTH);
+    }
+    w.sound().await;
+}
+
+/// The card was charged when the file comes. Somebody sees that it may be paid twice, nothing is given back, and nobody waits for it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_after_the_charge_shows_what_may_be_paid_twice(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    let there = files(&[row("Ma0", month().1)], &[]);
+    load(&w, &there, false).await;
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["billed_too"], &days[0]["not_billed"]), (1, &json!("closed"), &json!(false)), "{days:?}");
+    assert_eq!(w.number("SELECT count(*) FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.club_id = $1").await, 0);
+    bills_next(&w).await;
+    assert_eq!(w.provider_took().await, 2 * MONTH, "the next month is no question");
+    let who = with_person(&w.app, ALL).await;
+    assert_eq!(answer(&w, &who, &days, false).await.status, StatusCode::OK);
+    load(&w, &there, false).await;
+    assert_eq!((in_question(&w).await.len(), w.provider_took().await), (0, 2 * MONTH));
+}
+
+/// Another day in a later file takes the question back, and asks its own when it is ahead too.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_newest_file_is_the_one_that_asks(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    load(&w, &files(&[row("Ma0", next().1 + Months::new(1))], &[]), false).await;
+    load(&w, &files(&[row("Ma0", next().1)], &[]), false).await;
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["paid_to"]), (1, &json!(next().1)), "{days:?}");
+    load(&w, &files(&[row("Ma0", before())], &[]), false).await;
+    assert_eq!(in_question(&w).await.len(), 0);
+    bills_next(&w).await;
+    assert_eq!(w.provider_took().await, 2 * MONTH);
+}
+
+/// Harbor billed this month, and the files know nothing of it. That is every month at every club that moved.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn five_thousand_members_after_an_ordinary_month_ask_nothing(pool: PgPool) {
+    const MANY: usize = 5_000;
+    let w = world(app(pool), &["good"]).await;
+    let all = |more: &str| {
+        let mut people = String::from("id,first_name,last_name,birth_date\n");
+        let mut rows = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency,commitment_ends_on\n");
+        let mut covered = String::from("id,membership_id,person_id\n");
+        for n in 0..MANY {
+            people += &format!("Q{n},Ada{n},Moss,1980-02-03\n");
+            rows += &format!("N{n},La,Ca,Q{n},active,{},{},129.00,USD,{more}\n", joined(), before());
+            covered += &format!("NP{n},N{n},Q{n}\n");
+        }
+        let club = "id,name,time_zone,currency,country\nCa,Tidewater a,America/New_York,USD,US\n";
+        let plans = "id,name,billing_cadence\nLa,One Club,monthly\n";
+        folder(&[("clubs", club), ("people", &people), ("plans", plans), ("memberships", &rows), ("membership_people", &covered)])
+    };
+    // They come in while the other system charges, and then Harbor does.
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    load(&w, &all(""), false).await;
+    sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO billing.billed_days (id, membership_id, club_id, first_day, last_day, billed_by, amount_minor) SELECT gen_random_uuid(), id, club_id, $2, $3, 'harbor', 12900 FROM memberships.membership WHERE club_id = $1",
+    )
+    .bind(w.club)
+    .bind(month().0)
+    .bind(month().1)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2, version = version + 1 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(month().1)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for overwrite in [false, true] {
+        // Every row says something new that is no money, so each of them is looked at.
+        let i = load(&w, &all(&(month().1 + Months::new(if overwrite { 3 } else { 2 })).to_string()), overwrite).await;
+        let c = memberships(&i);
+        assert_eq!((c.refused, c.waiting.len(), in_question(&w).await.len()), (0, 0, 0), "{overwrite}: {c:?}");
+        assert_eq!(c.updated, MANY as i64);
+    }
+    let through = "SELECT count(*) FROM memberships.membership WHERE club_id = $1 AND billed_through = (SELECT max(last_day) FROM billing.billed_days)";
+    assert_eq!(w.number(through).await, MANY as i64 + 1, "Harbor's day stays");
+}
+
+/// Somebody changed the price in Harbor, and the files bring another one. Harbor keeps its own, and says so.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_change_in_harbor_stays_and_the_import_names_what_differs(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    let plan: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&w.pool).await.unwrap();
+    let what = What::Price { plan_id: plan, amount_minor: 9_900, reason: "list_price".into(), note: None, approved_by: None, until: None };
+    change(&w, 0, next().0, what).await;
+    for overwrite in [false, true] {
+        let i = load(&w, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "139.00")]), overwrite).await;
+        let said = said(&w, &i).await;
+        assert!(said.len() == 1 && said[0].1.contains("changed in Harbor") && said[0].1.contains("139.00"), "{said:?}");
+        assert_eq!((memberships(&i).waiting.len(), memberships(&i).updated), (0, 0));
+    }
 }

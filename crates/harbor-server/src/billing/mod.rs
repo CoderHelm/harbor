@@ -28,6 +28,7 @@ pub mod payments;
 pub mod provider;
 pub mod refusals;
 pub mod runs;
+pub mod said_paid;
 pub mod settings;
 pub mod shares;
 pub mod slips;

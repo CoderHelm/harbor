@@ -1,0 +1,316 @@
+//! Files of another system that call days paid which Harbor has not billed yet, or has billed itself. Whoever pays for them is
+//! not charged before a person has said which of the two is right.
+
+use std::collections::BTreeSet;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Days, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sqlx::{FromRow, PgConnection};
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use super::fees::hold_people;
+use super::invoices::{hold, reason};
+use super::ledger::PAYER;
+use super::owed::{Before, billed_before};
+use super::payments::{PAID_THERE, paid_there};
+use super::{by_itself, harbor, slips, stops};
+use crate::app::{App, Job};
+use crate::auth::Caller;
+use crate::change::{Answer, audit, begin_change, event};
+use crate::db::{fixed, one_moment};
+use crate::error::{Error, Problem, Result, Sent};
+
+/// Why such a payer is not billed. The day stands beside it.
+pub const SAID_PAID: &str = "The files of the other system say that this is paid already. Say whether they are right before Harbor charges.";
+/// Where only one sentence can stand for a payment the other system took, and for what its files say.
+pub(super) const EITHER: &str = "The old system took a payment too, or its files say that this is paid. Say what is right before Harbor charges.";
+/// For whoever shares a membership with one.
+pub(super) const SHARES: &str = "The files of the other system say that somebody who shares a membership with this payer has paid already. Say whether they are right before Harbor charges.";
+/// The payers who wait for such an answer.
+pub(super) const ASKED: &str = "(SELECT h.account_id FROM billing.held_by_question h)";
+
+/// So many are shown, and answered at once. How many there are is told as well.
+const SHOWN: i64 = 500;
+
+/// The day up to which files say that a payer has paid, while nobody has answered.
+pub(super) async fn until(db: &mut PgConnection, account: Uuid) -> Result<Option<NaiveDate>> {
+    Ok(sqlx::query_scalar("SELECT billing.said_paid_to($1)").bind(account).fetch_one(db).await?)
+}
+
+/// Why another system is in the way of a payer.
+pub(super) async fn there(db: &mut PgConnection, account: Uuid) -> Result<Option<&'static str>> {
+    if until(db, account).await?.is_some() {
+        return Ok(Some(SAID_PAID));
+    }
+    Ok(paid_there(db, account).await?.then_some(PAID_THERE))
+}
+
+/// Keeps what files say about the last billed day of memberships that Harbor bills, where a person has to hear of it. An earlier
+/// day than Harbor's is the usual case and asks nothing. The same file read again asks nothing either.
+pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said: &[(Uuid, Option<NaiveDate>)]) -> Result<()> {
+    let (ids, days): (Vec<Uuid>, Vec<Option<NaiveDate>>) = said.iter().copied().unzip();
+    sqlx::query(
+        "UPDATE billing.said_paid s SET gone_at = now() FROM unnest($2::uuid[], $3::date[]) f(id, day)
+         WHERE s.source = $1 AND s.membership_id = f.id AND s.answered_at IS NULL AND s.gone_at IS NULL AND f.day IS DISTINCT FROM s.paid_to",
+    )
+    .bind(source)
+    .bind(&ids)
+    .bind(&days)
+    .execute(&mut *db)
+    .await?;
+    let new: Vec<(Uuid, NaiveDate, i32, Uuid)> = sqlx::query_as(
+        "WITH told AS MATERIALIZED (
+           SELECT m.id, m.club_id, a.person_id, f.day, billing.settled_to(m.id) AS settled_to, m.ends_on, m.state,
+             (SELECT max(s.paid_to) FROM billing.said_paid s WHERE s.membership_id = m.id AND s.answered_at IS NOT NULL AND s.paid_to < f.day) AS after
+           FROM unnest($2::uuid[], $3::date[]) f(id, day) JOIN memberships.membership m ON m.id = f.id JOIN billing.account a ON a.id = m.account_id WHERE f.day IS NOT NULL),
+         asks AS MATERIALIZED (
+           SELECT t.id, t.club_id, t.person_id, t.day, t.after FROM told t
+           WHERE t.settled_to < t.day AND t.state <> 'ended' AND (t.ends_on IS NULL OR t.ends_on > t.settled_to)
+               AND EXISTS (SELECT 1 FROM memberships.membership_price_line l WHERE l.membership_id = t.id AND l.amount_minor > 0 AND (l.ends_on IS NULL OR l.ends_on > t.settled_to))
+             OR billing.billed_too(t.id, t.after, t.day) IS NOT NULL)
+         INSERT INTO billing.said_paid AS s (id, membership_id, source, paid_to, after, batch_id)
+         SELECT gen_random_uuid(), a.id, $1, a.day, a.after, $4 FROM asks a WHERE platform.billed_by_harbor(a.club_id, a.person_id) AND platform.harbor_began(a.club_id, a.person_id)
+         ON CONFLICT (membership_id, source, paid_to) DO UPDATE SET gone_at = NULL, batch_id = excluded.batch_id, told_at = now() WHERE s.answered_at IS NULL AND s.gone_at IS NOT NULL
+         RETURNING s.membership_id, s.paid_to, (SELECT version FROM memberships.membership WHERE id = s.membership_id), (SELECT club_id FROM memberships.membership WHERE id = s.membership_id)",
+    )
+    .bind(source)
+    .bind(&ids)
+    .bind(&days)
+    .bind(batch)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, paid_to, version, club) in new {
+        event(db, &harbor(), "membership.days_in_question", ("membership", id), version, json!({ "club_id": club, "to": paid_to })).await?;
+    }
+    Ok(())
+}
+
+/// Of these memberships, the ones where a person said that Harbor is right about this very day.
+pub(crate) async fn harbor_is_right(db: &mut PgConnection, source: &str, said: &[(Uuid, NaiveDate)]) -> Result<BTreeSet<Uuid>> {
+    let (ids, days): (Vec<Uuid>, Vec<NaiveDate>) = said.iter().copied().unzip();
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT s.membership_id FROM unnest($2::uuid[], $3::date[]) f(id, day) JOIN billing.said_paid s ON s.membership_id = f.id AND s.source = $1 AND s.paid_to = f.day AND s.answer = 'harbor'",
+    )
+    .bind(source)
+    .bind(ids)
+    .bind(days)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
+/// Days of a membership that files call paid, while Harbor has not billed them or has billed them too.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct DaysSaidPaid {
+    pub id: Uuid,
+    pub membership_id: Uuid,
+    pub club_id: Uuid,
+    pub account_id: Uuid,
+    /// Whoever pays for the membership.
+    pub payer: Option<String>,
+    pub person_id: Option<Uuid>,
+    /// Whom it covers.
+    pub person: Option<String>,
+    pub plan: String,
+    /// The system the files come from.
+    pub source: String,
+    /// The last billed day in the files.
+    pub paid_to: NaiveDate,
+    /// The last day that is billed or decided in Harbor. Empty when none is.
+    pub settled_to: Option<NaiveDate>,
+    /// Harbor has not billed these days, and bills nobody for them until somebody answers.
+    pub not_billed: bool,
+    /// Harbor billed some of these days too, so they may be paid twice: `open` while its bill is not paid, and `closed` after that.
+    pub billed_too: Option<String>,
+    /// The import that said it last.
+    pub import_id: Option<Uuid>,
+    pub told_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SaidPaid {
+    /// How many there are. The oldest 500 are shown.
+    pub count: i64,
+    pub days: Vec<DaysSaidPaid>,
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SaidPaidFind {
+    pub club_id: Option<Uuid>,
+    /// Only what this import said.
+    pub import_id: Option<Uuid>,
+    /// Only what this payer has to do with, also as somebody who pays a part.
+    pub account_id: Option<Uuid>,
+}
+
+/// Memberships whose files say that days are paid which Harbor has not billed, or has billed itself. Their payers are not charged by
+/// themselves until somebody answers with `answerDaysSaidPaid`.
+#[utoipa::path(get, path = "/v1/billing/said-paid", operation_id = "listDaysSaidPaid", tag = "Moving payments", params(SaidPaidFind), responses((status = 200, body = SaidPaid)))]
+pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaidPaidFind>) -> Result<Json<SaidPaid>> {
+    let clubs = caller.clubs("billing.read")?;
+    let found = "FROM billing.days_in_question q JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id
+         WHERE ($1::uuid[] IS NULL OR q.club_id = ANY($1)) AND ($2::uuid IS NULL OR q.club_id = $2) AND ($3::uuid IS NULL OR q.batch_id = $3)
+           AND ($4::uuid IS NULL OR $4 IN (SELECT billing.payers_of(q.membership_id))) AND platform.billed_by_harbor(m.club_id, a.person_id)";
+    let sql = format!(
+        "SELECT q.id, q.membership_id, q.club_id, a.id AS account_id, {PAYER} AS payer, h.person_id, h.name AS person, p.name AS plan, q.source, q.paid_to,
+           nullif(q.settled_to, '-infinity') AS settled_to, q.ahead AS not_billed, q.too AS billed_too, q.batch_id AS import_id, q.told_at
+         FROM (SELECT q.id, q.membership_id, q.club_id, q.source, q.paid_to, q.settled_to, q.ahead, q.too, q.batch_id, q.told_at {found} ORDER BY q.told_at, q.id LIMIT {SHOWN}) q
+           JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id
+           LEFT JOIN LATERAL (SELECT o.person_id, x.first_name || ' ' || x.last_name AS name FROM memberships.membership_person o JOIN people.person x ON x.id = o.person_id
+             WHERE o.membership_id = m.id ORDER BY o.ends_on IS NULL DESC, o.role = 'holder' DESC, o.starts_on LIMIT 1) h ON true
+         ORDER BY q.told_at, q.id"
+    );
+    let mut db = one_moment(&app.pool).await?;
+    let days: Vec<DaysSaidPaid> = sqlx::query_as(fixed(sql)).bind(&clubs).bind(q.club_id).bind(q.import_id).bind(q.account_id).fetch_all(&mut *db).await?;
+    let mut count = days.len() as i64;
+    if count == SHOWN {
+        count = sqlx::query_scalar(fixed(format!("SELECT count(*) {found}")))
+            .bind(&clubs)
+            .bind(q.club_id)
+            .bind(q.import_id)
+            .bind(q.account_id)
+            .fetch_one(&mut *db)
+            .await?;
+    }
+    Ok(Json(SaidPaid { count, days }))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct AnswerSaidPaid {
+    /// Which ones, by their `id`, up to 500. One answer holds for all of them.
+    pub ids: Vec<Uuid>,
+    /// True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them.
+    pub harbor_is_right: bool,
+    /// How you know. It is kept in Activity with your name.
+    pub reason: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SaidPaidAnswered {
+    /// For how many of them.
+    pub answered: i64,
+}
+
+/// Say whether days that files call paid are paid. When they are, Harbor never bills them. When they are not, Harbor bills them, and
+/// whoever waited in a billing run is billed at once. Nothing is given back by itself: what was paid to both has to be given back once.
+/// Only a person who signed in within the last ten minutes can do this.
+#[utoipa::path(post, path = "/v1/clubs/{id}/billing/said-paid", operation_id = "answerDaysSaidPaid", tag = "Moving payments", params(("id" = Uuid, Path, description = "The club")),
+    request_body = AnswerSaidPaid, responses((status = 200, body = SaidPaidAnswered), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>, headers: HeaderMap, body: Sent<AnswerSaidPaid>) -> Result<Answer> {
+    for permission in caller.bills_a_club() {
+        caller.need_at(permission, club)?;
+    }
+    caller.proved_person()?;
+    let Json(body) = body?;
+    let why = reason(&body.reason)?;
+    let ids: Vec<Uuid> = body.ids.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+    if ids.is_empty() || ids.len() as i64 > SHOWN {
+        return Err(Error::invalid("ids", "Answer for one membership at least, and for 500 at most."));
+    }
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{club}/billing/said-paid"));
+    let tx = &mut change.tx;
+    // The same order as a run: the club, its runs, the payers, the people, the memberships.
+    by_itself::hold(tx, club).await?;
+    sqlx::query("SELECT id FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state IN ('done', 'running', 'paused') AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = run.id AND state = 'held') ORDER BY id FOR UPDATE")
+        .bind(club)
+        .execute(&mut **tx)
+        .await?;
+    let gone = || Error::conflict("Nobody asks about one of these any more. Look at them again.");
+    let memberships: Vec<Uuid> = sqlx::query_scalar("SELECT q.membership_id FROM billing.days_in_question q WHERE q.id = ANY($1) AND q.club_id = $2")
+        .bind(&ids)
+        .bind(club)
+        .fetch_all(&mut **tx)
+        .await?;
+    if memberships.len() != ids.len() {
+        return Err(gone());
+    }
+    let mut payers: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT p FROM unnest($1::uuid[]) m CROSS JOIN LATERAL billing.payers_of(m) p")
+        .bind(&memberships)
+        .fetch_all(&mut **tx)
+        .await?;
+    payers.sort_unstable();
+    for payer in &payers {
+        hold(tx, *payer).await?;
+    }
+    hold_people(tx, &memberships, &[]).await?;
+    sqlx::query("SELECT id FROM memberships.membership WHERE id = ANY($1) ORDER BY id FOR UPDATE").bind(&memberships).execute(&mut **tx).await?;
+    #[derive(FromRow)]
+    struct Asked {
+        id: Uuid,
+        membership_id: Uuid,
+        source: String,
+        paid_to: NaiveDate,
+        first_day: NaiveDate,
+        ahead: bool,
+        too: Option<String>,
+        person_id: Option<Uuid>,
+        name: Option<String>,
+    }
+    let sql = format!(
+        "SELECT q.id, q.membership_id, q.source, q.paid_to, CASE WHEN q.settled_to >= m.starts_on THEN q.settled_to + 1 ELSE m.starts_on END AS first_day, q.ahead, q.too, a.person_id, {PAYER} AS name
+         FROM billing.days_in_question q JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id WHERE q.id = ANY($1) ORDER BY q.membership_id, q.id"
+    );
+    let asked: Vec<Asked> = sqlx::query_as(fixed(sql)).bind(&ids).fetch_all(&mut **tx).await?;
+    if asked.len() != ids.len() {
+        return Err(gone());
+    }
+    let actor = caller.actor();
+    for a in asked {
+        if !body.harbor_is_right && a.too.as_deref() == Some("open") {
+            let who = a.name.as_deref().unwrap_or("this payer");
+            return Err(Error::conflict(format!(
+                "Harbor has billed {who} for some of these days, and that bill is still open. Take it off with a credit note first, or say that Harbor is right."
+            )));
+        }
+        sqlx::query("UPDATE billing.said_paid SET answer = $2, answered_by = $3, answered_at = now(), reason = $4 WHERE id = $1")
+            .bind(a.id)
+            .bind(if body.harbor_is_right { "harbor" } else { "files" })
+            .bind(&actor)
+            .bind(why)
+            .execute(&mut **tx)
+            .await?;
+        // Two systems may both have said it, and the days are closed once.
+        if !body.harbor_is_right && a.ahead && a.first_day <= a.paid_to {
+            let closed: Option<NaiveDate> =
+                sqlx::query_scalar("SELECT nullif(billing.settled_to($1), '-infinity')").bind(a.membership_id).fetch_one(&mut **tx).await?;
+            let from = closed.and_then(|c| c.checked_add_days(Days::new(1))).map_or(a.first_day, |d| d.max(a.first_day));
+            if from <= a.paid_to {
+                billed_before(tx, Before { membership_id: a.membership_id, from, to: a.paid_to, billed_by: &a.source, reference: None, amount_minor: None })
+                    .await?;
+            }
+        }
+        let done = if body.harbor_is_right { "membership.days_not_paid" } else { "membership.days_paid_elsewhere" };
+        let about = json!({ "club_id": club, "source": a.source, "from": a.first_day, "to": a.paid_to, "with_id": a.id, "reason": why });
+        audit(tx, &actor, done, ("membership", a.membership_id), a.person_id, None, Some(about)).await?;
+        let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(a.membership_id).fetch_one(&mut **tx).await?;
+        event(tx, &actor, done, ("membership", a.membership_id), version, json!({ "club_id": club, "to": a.paid_to })).await?;
+        stops::here().await;
+    }
+    let runs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT r.id FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id WHERE r.club_id = $1 AND r.kind = 'bill' AND r.state IN ('done', 'running', 'paused') AND i.state = 'held' AND i.account_id = ANY($2) AND i.note = $3
+           AND NOT EXISTS (SELECT 1 FROM billing.run n WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.state <> 'dropped' AND n.period_start > r.period_start) ORDER BY 1",
+    )
+    .bind(club)
+    .bind(&payers)
+    .bind(SAID_PAID)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut goes_on = Vec::new();
+    for run in runs {
+        if slips::go_on(tx, club, run, &actor).await? {
+            goes_on.push(run);
+        }
+    }
+    let answer = Answer::unversioned(StatusCode::OK, &SaidPaidAnswered { answered: ids.len() as i64 })?;
+    let answer = change.finish(&app, answer).await?;
+    for run in goes_on {
+        app.start(Job::Bill(run)).await?;
+    }
+    Ok(answer)
+}

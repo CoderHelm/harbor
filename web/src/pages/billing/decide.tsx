@@ -4,6 +4,7 @@ import api, { ask, sure, type Schemas } from "../../api";
 import { date, dayOf, many, moment, money } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
 import { PaymentPanel } from "./payment";
+import { SaidPaid } from "./said-paid";
 import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type PaymentFailure = Schemas["Failure"];
@@ -53,6 +54,7 @@ export function ToDecide({ club }: { club?: string }) {
           ]} />
         </Section>
       )}
+      <SaidPaid club={club} />
       {there.error ? <Failed error={there.error} again={() => there.refetch()} /> : there.data && there.data.length > 0 && (
         <Section title="Charged by the old system too">
           <p className="quiet">The old system charged these people although Harbor charges them now. Harbor charges them nothing by itself until you say what it was for, or it is given back.</p>

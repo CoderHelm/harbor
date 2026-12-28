@@ -37,7 +37,7 @@ macro_rules! approved {
    WHERE r.kind = 'bill' AND r.state = 'ready' AND (r.approved_by IS NOT NULL OR NOT r.needs_approval) AND i.state = 'new' AND i.how IN ('card', 'bank') AND t.amount > 0
      AND s.today BETWEEN d.day - $2::int AND d.day - 1
      AND (NOT r.by_itself OR EXISTS (SELECT 1 FROM billing.by_itself b WHERE b.club_id = r.club_id AND b.bills AND b.paused_at IS NULL))
-     AND (i.group_no = 0 OR NOT EXISTS (SELECT 1 FROM billing.run_item o WHERE o.run_id = r.id AND o.group_no = i.group_no AND o.odd && '{large,raised}' AND o.confirmed_at IS NULL))
+     AND (i.group_no = 0 OR NOT EXISTS (SELECT 1 FROM billing.run_item o WHERE o.run_id = r.id AND o.group_no = i.group_no AND (o.odd && '{large,raised}' AND o.confirmed_at IS NULL OR o.account_id IN (SELECT h.account_id FROM billing.held_by_question h))))
              AND NOT EXISTS (SELECT 1 FROM messages.reminded m JOIN billing.run_item o ON o.id = m.subject_id JOIN billing.run q ON q.id = o.run_id WHERE m.kind IN ('payment_coming', 'payment_differs')
                AND q.club_id = r.club_id AND q.period_start = r.period_start AND m.due = d.day::text AND o.account_id = i.account_id AND o.id <> i.id AND o.total_minor - coalesce(o.credit_used_minor, 0) = i.total_minor - coalesce(i.credit_used_minor, 0))"
     };

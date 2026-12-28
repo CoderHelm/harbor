@@ -18,6 +18,7 @@ use super::by_itself;
 use super::fees::Fee;
 use super::owed::{For, Owed};
 use super::runs;
+use super::said_paid;
 use super::settings::{self, Club};
 use crate::app::{App, Job};
 use crate::auth::Caller;
@@ -690,8 +691,8 @@ async fn hold(tx: &mut PgConnection, run: Uuid) -> Result<Option<Uuid>> {
     Ok(club)
 }
 
-/// Lets those go on in a run whose amounts a person has all said yes to. True when the run has to go on for them.
-async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> Result<bool> {
+/// Lets those go on in a run about whom a person has answered everything. True when the run has to go on for them.
+pub(super) async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> Result<bool> {
     sqlx::query(
         "UPDATE billing.run_item i SET confirmed_by = $3, confirmed_at = now(), updated_at = now() WHERE i.run_id = $1 AND i.confirmed_at IS NULL AND i.state IN ('new', 'held') AND i.odd && '{large,raised}'
            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(i.raised) x WHERE NOT EXISTS (SELECT 1 FROM billing.confirmed k WHERE k.club_id = $2 AND k.is_right
@@ -729,10 +730,11 @@ async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> R
     // Payers who share a membership are billed together.
     let free = sqlx::query(
         "UPDATE billing.run_item SET state = CASE WHEN $3::text IS NULL THEN 'new' ELSE state END, note = $3, updated_at = now() WHERE run_id = $1 AND state = 'held' AND note = ANY($2)
-           AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)",
+           AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND (odd && '{large,raised}' AND confirmed_at IS NULL
+             OR account_id IN (SELECT h.account_id FROM billing.held_by_question h)))",
     )
     .bind(run)
-    .bind([NOTE, SHARES, WRONG, WRONG_FEE, AFTER, NEXT].as_slice())
+    .bind([NOTE, SHARES, WRONG, WRONG_FEE, AFTER, NEXT, said_paid::SAID_PAID, said_paid::SHARES].as_slice())
     .bind(note)
     .execute(&mut *tx)
     .await?

@@ -123,6 +123,7 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.proof_run", "next_run"),
     ("billing.provider_look", "created_at listed_to read_to updated_at worked_at"),
     ("billing.run", "due_at period_end period_start"),
+    ("billing.said_paid", "after answered_at gone_at paid_to told_at"),
     ("billing.split", "ends_on starts_on"),
     ("billing.tax_rate", "ends_on starts_on"),
 ];

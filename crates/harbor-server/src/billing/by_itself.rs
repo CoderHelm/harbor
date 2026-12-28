@@ -22,6 +22,7 @@ use super::owed::month_of;
 use super::payments::{may_charge, paid_there};
 use super::refusals;
 use super::runs::{self, NewItem, NewMonth, NewPayers, Planned};
+use super::said_paid::{self, ASKED, SAID_PAID};
 use super::settings::{self, Club};
 use super::slips::{NOTE, SHARES, SLIPS};
 use super::{harbor, on_record};
@@ -462,7 +463,7 @@ const NOT_WORKED_OUT: &str =
     "This month could not be worked out, so nobody is billed yet. Harbor tries again every hour. If it goes on, look at the log of the worker.";
 const APPROVE: &str = "This billing run waits until somebody approves it. Open it under Billing runs.";
 const LEFT_OUT: &str = "A billing run left out some payers. Open Billing runs, and look at them under Needs attention.";
-const ASKS: &str = "A price or a bill in the next billing run is far above the usual. Open it under Billing runs, and say whether it is right. Until then nobody is charged for it.";
+const ASKS: &str = "A price or a bill in the next billing run is far above the usual, or the files of the other system say that days are paid. Open it under Billing runs, and say what is right. Until then nobody is charged for it.";
 const BELOW: &str = "This billing run came to far less than the month before. Open it under Billing runs, and see whether anybody is missing.";
 const FIRST: &str = "The first billing run after the move is not made yet, so nobody at this club is billed. Open Billing runs, work the month out and bill a small group first.";
 const ONLY_LOOKED: &str = "Harbor looked by itself whether anybody has to pay this month. A person makes the first run of this club.";
@@ -489,7 +490,7 @@ pub async fn look(app: &App) -> Result<()> {
     // What is far above the usual is asked about as soon as it is worked out, so that it is answered before the hour.
     let asks: Vec<(Uuid, String, NaiveDate, i64)> = sqlx::query_as(
         "UPDATE billing.run r SET asked_at = now() FROM platform.club c, LATERAL (SELECT r2.id, count(*) AS n FROM billing.run r2 JOIN billing.run_item i ON i.run_id = r2.id
-             WHERE r2.club_id = c.id AND r2.by_itself AND r2.state = 'ready' AND r2.asked_at IS NULL AND r2.due_at > now() AND i.odd && '{large,raised}' AND i.confirmed_at IS NULL GROUP BY 1) f
+             WHERE r2.club_id = c.id AND r2.by_itself AND r2.state = 'ready' AND r2.asked_at IS NULL AND r2.due_at > now() AND i.group_no > 0 AND (i.odd && '{large,raised}' AND i.confirmed_at IS NULL OR i.account_id IN (SELECT h.account_id FROM billing.held_by_question h)) GROUP BY 1) f
          WHERE r.id = f.id AND r.asked_at IS NULL RETURNING r.id, c.name, r.period_start, f.n",
     )
     .fetch_all(&app.pool)
@@ -501,11 +502,11 @@ pub async fn look(app: &App) -> Result<()> {
     let sql = format!(
         "WITH found AS (
            SELECT r.id, c.name, o.n FROM billing.run r JOIN platform.club c ON c.id = r.club_id
-           CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND (i.tries > 0 AND (i.state = 'held' OR i.held_back) OR i.state = 'held' AND i.odd && {SLIPS})) o
+           CROSS JOIN LATERAL (SELECT count(*) AS n FROM billing.run_item i WHERE i.run_id = r.id AND (i.tries > 0 AND (i.state = 'held' OR i.held_back) OR i.state = 'held' AND (i.odd && {SLIPS} OR i.note = $1))) o
            WHERE r.by_itself AND r.told_at IS NULL AND (r.state = 'paused' AND r.failure IS NOT NULL AND NOT r.refused OR r.state = 'done' AND r.rest_of IS NULL AND r.finished_at > now() - interval '2 days' AND o.n > 0))
          UPDATE billing.run r SET told_at = now() FROM found f WHERE r.id = f.id AND r.told_at IS NULL RETURNING r.id, f.name, r.period_start, r.state, f.n"
     );
-    let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(crate::db::fixed(sql)).fetch_all(&app.pool).await?;
+    let told: Vec<(Uuid, String, NaiveDate, String, i64)> = sqlx::query_as(crate::db::fixed(sql)).bind(SAID_PAID).fetch_all(&app.pool).await?;
     for (run, club, month, state, left_out) in told {
         if state == "paused" {
             Say::new("billing_stopped", &club, month, Some(run), PAUSED).out(app);
@@ -915,13 +916,15 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
     Ok(Does { job: Some(Job::Bill(run.id)), say })
 }
 
-/// Nobody has answered for what is far above the usual, so those payers wait, and the others are billed. Neither a start nor an
+/// Nobody has answered for what is far above the usual, or for days that files call paid, so those payers wait, and the others are billed. Neither a start nor an
 /// approval by a person is an answer. True when somebody waits and nobody is left to bill.
 pub(super) async fn set_aside(tx: &mut PgConnection, run: Uuid) -> Result<bool> {
     let sql = format!(
-        "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} THEN $2 ELSE $3 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND state = 'new' AND {ASIDE}"
+        "UPDATE billing.run_item SET state = 'held', note = CASE WHEN odd && {SLIPS} AND confirmed_at IS NULL THEN $2 WHEN account_id IN {ASKED} THEN $4
+           WHEN group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && {SLIPS} AND confirmed_at IS NULL) THEN $3 ELSE $5 END, credit_used_minor = 0, updated_at = now() WHERE run_id = $1 AND state = 'new' AND {ASIDE}"
     );
-    let wait = sqlx::query(crate::db::fixed(sql)).bind(run).bind(NOTE).bind(SHARES).execute(&mut *tx).await?.rows_affected();
+    let wait =
+        sqlx::query(crate::db::fixed(sql)).bind(run).bind(NOTE).bind(SHARES).bind(SAID_PAID).bind(said_paid::SHARES).execute(&mut *tx).await?.rows_affected();
     let nobody: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND state = 'new' AND total_minor > 0)")
         .bind(run)
         .fetch_one(tx)
@@ -1005,9 +1008,8 @@ struct Sums {
     by_reason: Vec<(String, i64)>,
 }
 
-/// The payers of run $1 whose amount is far above the usual, with everybody who shares a membership with them.
-const ASIDE: &str =
-    "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)";
+/// The payers of run $1 whose amount is far above the usual, or who paid already as files say, with everybody who shares a membership with them.
+const ASIDE: &str = "group_no > 0 AND group_no IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND (odd && '{large,raised}' AND confirmed_at IS NULL OR account_id IN (SELECT h.account_id FROM billing.held_by_question h)))";
 
 async fn sums(db: &mut PgConnection, club: &Club, run: Uuid) -> Result<Sums> {
     // Whoever is set aside does not count.

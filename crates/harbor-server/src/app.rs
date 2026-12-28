@@ -822,6 +822,8 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(moving_payments::history::take_on))
         .routes(routes!(moving_payments::history::paid_there))
         .routes(routes!(moving_payments::history::what_for))
+        .routes(routes!(billing::said_paid::list))
+        .routes(routes!(billing::said_paid::answer))
         .routes(routes!(moving_payments::links::list, moving_payments::links::create))
         .routes(routes!(moving_payments::links::read))
         .routes(routes!(moving_payments::links::open))

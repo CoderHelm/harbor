@@ -70,10 +70,15 @@ const failures: Schemas["Failure"][] = [
   { ...payer(3), payment_id: id(911), club_id: id(1), amount_minor: 12_900, currency: "USD", kind: "returned", code: "R10", cause: "no_permission", next: "stop", happened_at: "2030-02-04T09:00:00Z", to_answer: false, held: true, waits_long: false, to_say: "The bank took the payment back.", method: "Bank account ending 6789" },
 ];
 
+const saidPaid: Schemas["SaidPaid"] = { count: 2, days: [
+  { id: id(921), membership_id: id(922), club_id: id(1), account_id: id(923), payer: "Priya Nolan", person_id: id(924), person: "Priya Nolan", plan: "One Club", source: "tidewater", paid_to: "2030-02-28", settled_to: "2030-01-31", not_billed: true, billed_too: null, import_id: id(925), told_at: "2030-02-02T09:00:00Z" },
+  { id: id(931), membership_id: id(932), club_id: id(1), account_id: id(933), payer: "Omar Reyes", person_id: id(934), person: "Sam Reyes", plan: "One Club", source: "tidewater", paid_to: "2030-01-31", settled_to: "2030-01-31", not_billed: false, billed_too: "closed", import_id: id(925), told_at: "2030-02-02T09:00:00Z" },
+] };
+
 /** What Harbor answers, by the end of the address. No club in the demo has all of this at once. */
 const answers: [path: string, json: unknown][] = [
   ["**/v1/run-by?*", [runBy]], ["**/moving/ready*", ready], ["**/proving", proving], ["**/proving/methods?*", methods], ["**/moving/last-run", lastRun], ["**/moving/open?*", open], ["**/moving/exceptions", exceptions],
-  ["**/moving/payments?*", oldPayments], ["**/clubs/*/method-links", links], ["**/v1/billing/unseen*", unseen], ["**/v1/billing/paid-there*", paidThere], ["**/v1/billing/failures?*", failures],
+  ["**/moving/payments?*", oldPayments], ["**/clubs/*/method-links", links], ["**/v1/billing/unseen*", unseen], ["**/v1/billing/paid-there*", paidThere], ["**/v1/billing/said-paid*", saidPaid], ["**/v1/billing/failures?*", failures],
 ];
 
 async function told(page: Page, change: [path: string, json: unknown][] = []) {
