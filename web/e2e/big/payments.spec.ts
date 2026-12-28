@@ -83,7 +83,14 @@ test("money that came twice says so, and is given back or kept as credit", async
   await expect(panel(page).getByRole("button", { name: "Give it back" })).toBeVisible();
   await expect(panel(page).getByRole("button", { name: "Looked at" })).toHaveCount(0);
   await panel(page).getByRole("button", { name: "Keep it as credit" }).click();
-  await expect(page.getByRole("dialog").getByRole("button", { name: "Keep as credit" })).toBeDisabled();
+  const dialog = page.getByRole("dialog"), keep = dialog.getByRole("button", { name: "Keep as credit" });
+  await expect(keep).toBeDisabled();
+  const detail = "The card or bank account is being charged for this bill right now, so nothing was changed. Try again in a minute.";
+  await page.route("**/v1/payments/*/keep-credit", (route) => route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "being_asked", status: 409, detail }) }));
+  await dialog.getByLabel("Reason").fill("They want it for next month");
+  await keep.click();
+  await expect(dialog.getByText(detail)).toBeVisible();
+  await expect(keep).toBeEnabled();
   expect(await problems(page)).toEqual([]);
 });
 
