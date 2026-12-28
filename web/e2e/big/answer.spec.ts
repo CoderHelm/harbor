@@ -195,8 +195,9 @@ test("the card of the one before opens in the middle of a slow scan, and takes n
     await scan(page, "10000001");
     await page.keyboard.type("10000002".slice(0, cut), { delay: 60 });
     answer();
-    await expect(page.getByRole("article", { name: someone(1).name }), `cut after ${cut}`).toBeAttached();
-    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    // The answer is there once it is heard. The card may have taken the focus by itself.
+    await expect.poll(() => page.evaluate(() => window.heard), `cut after ${cut}`).toEqual(YES);
+    await page.evaluate(() => { (document.activeElement as HTMLElement).blur(); window.heard = []; });
     await page.keyboard.type("10000002".slice(cut), { delay });
     await page.keyboard.press("Enter");
     await scan(page, "10000004");
@@ -204,6 +205,7 @@ test("the card of the one before opens in the middle of a slow scan, and takes n
     expect(sent, `cut after ${cut}, ${delay} ms between the rest`).toEqual(["10000001", "10000002", "10000004"]);
     await expect(search(page)).toHaveValue("");
     await page.keyboard.press("Escape");
+    await expect.poll(() => heard(page)).toEqual([]);
   }
   // The number of a card that is nobody's stands in the search. The next card does not go on behind it.
   sent.length = 0;
