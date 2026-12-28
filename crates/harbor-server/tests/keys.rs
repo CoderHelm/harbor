@@ -74,7 +74,15 @@ const FREE: &[&str] = &[
     "PUT /v1/moves/{id}/staff",
     "POST /v1/moves/{id}/turns/{turn}/stop",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "POST /v1/moves/{id}/who-pays",
     "PUT /v1/feeds/{source}",
+    "POST /v1/feeds/{source}/key",
+    "PUT /v1/connections/address",
+    "DELETE /v1/feeds/{source}/connection",
+    "POST /v1/feeds/{source}/connection",
+    "PUT /v1/feeds/{source}/connection",
+    "POST /v1/imports/{id}/never-billed",
+    "POST /v1/imports/{id}/nobody-shares",
     // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
     "POST /v1/billing/provider-accounts/{id}/test",
     "POST /v1/clubs/{id}/method-links",
@@ -117,6 +125,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/content/{id}/draft",
     "POST /v1/content/{id}/draft",
     "POST /v1/content/{id}/publish",
+    "POST /v1/prices-for-new-members/publish",
     "POST /v1/content/{id}/restore",
     // No money.
     "DELETE /v1/apps/{id}",
@@ -470,6 +479,7 @@ fn a_secret_in_an_answer_is_marked() {
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
     let shown_once = [
         "ContentSending.url",
+        "DeliveryKey.key",
         "GiftCard.code",
         "LinkPage.url",
         "MadeAdapter.secret",

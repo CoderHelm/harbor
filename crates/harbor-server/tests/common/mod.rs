@@ -18,6 +18,7 @@ use harbor::asking::Asking;
 use harbor::developer::{open, parts};
 use harbor::directory::{Accounts, Directory, Keep};
 use harbor::files::Files;
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
@@ -29,6 +30,7 @@ use tower::ServiceExt;
 pub fn app(pool: PgPool) -> App {
     let dir = tempfile::tempdir().unwrap().keep();
     let directory = Directory::new(Keep::Folder(dir.join("secrets")), Accounts::None, None, true).unwrap();
+    let reader = Outside::new(Keep::Folder(dir.join("secrets/connections")), dir.join("reading/work"), true);
     App {
         pool,
         files: Files::Folder(dir),
@@ -36,6 +38,8 @@ pub fn app(pool: PgPool) -> App {
         secure_cookie: false,
         sign_in: Arc::new(Install { links: true, ..Install::default() }),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader)),
+        reads_from: None,
         may_call: Arc::default(),
         address: None,
         asking: Asking::default(),
@@ -137,6 +141,16 @@ pub fn folder(files: &[(&str, &str)]) -> Folder {
         f.insert(format!("{name}.csv"), text.as_bytes().to_vec());
     }
     f
+}
+
+/// Puts the payments of every club in the hands of another system, or gives them back to Harbor.
+pub async fn charged_elsewhere(pool: &PgPool, elsewhere: bool) {
+    let sql = if elsewhere {
+        "INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'payments', 'there' FROM platform.club ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM platform.run_by WHERE area = 'payments'"
+    };
+    sqlx::query(sql).execute(pool).await.unwrap();
 }
 
 /// An id that nothing has.
@@ -262,6 +276,20 @@ pub async fn a_key(pool: &sqlx::PgPool, permissions: &[&str]) -> String {
 /// A caller with a key that can do these things.
 pub async fn with_key(app: &App, permissions: &[&str]) -> Client {
     Client::new(app).with("x-api-key", &a_key(&app.pool, permissions).await)
+}
+
+/// Somebody who signed in a moment ago and may do these things.
+pub async fn someone(app: &App, permissions: &[&str]) -> Client {
+    // Whoever comes in first becomes the administrator, who may do everything.
+    harbor::auth::sign_in_link(&app.pool, "administrator@example.com", "Administrator").await.unwrap();
+    let name = format!("p{}", uuid::Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ($1, $2)").bind(&name).bind(permissions).execute(&app.pool).await.unwrap();
+    let browser = Browser::staff(app, &format!("{name}@example.com"), &[(name.as_str(), None)]).await;
+    Client::new(app)
+        .with("cookie", &format!("harbor={}", browser.token()))
+        .with("x-harbor-request", "1")
+        .with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605")
+        .with("idempotency-key", A_NEW_KEY)
 }
 
 /// A person who just signed in and may do these things at every club. Each call is somebody else.

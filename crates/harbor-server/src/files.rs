@@ -53,6 +53,10 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "directory/requests",
     "directory/answers",
     "directory/public",
+    "reading/requests",
+    "reading/answers",
+    "reading/public",
+    "incoming",
     KEPT,
 ];
 pub(crate) const KEPT: &str = "kept";
@@ -740,9 +744,13 @@ mod tests {
         assert!(b.get("imports/../a/1/0").await.is_err());
         assert!(b.get("exports./../a/1").await.is_err());
         let team = Files::Within { files: Box::new(whole.clone()), place: "t".into(), kinds: TEAM_KINDS };
-        for (its, whole_key) in
-            [("directory/public.json", "directory/public/t.json"), ("directory/requests/1.json", "directory/requests/t/1.json"), ("events/2/1", "events/t/2/1")]
-        {
+        for (its, whole_key) in [
+            ("directory/public.json", "directory/public/t.json"),
+            ("directory/requests/1.json", "directory/requests/t/1.json"),
+            ("events/2/1", "events/t/2/1"),
+            ("reading/public.json", "reading/public/t.json"),
+            ("incoming/old/1/ready.json", "incoming/t/old/1/ready.json"),
+        ] {
             team.put(its, vec![1]).await.unwrap();
             assert_eq!(whole.get(whole_key).await.unwrap(), Some(vec![1]), "{its}");
         }

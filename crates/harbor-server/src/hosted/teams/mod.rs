@@ -230,11 +230,13 @@ impl Teams {
     pub async fn app(&self, team: Arc<Team>) -> Result<App> {
         let (pool, files) = self.pool(&team).await?;
         let directory = self.parts.directory.as_ref().map(|d| Arc::new(d.of_team(team.id)));
+        let reader = self.parts.main.reader.as_ref().map(|r| Arc::new(r.of_team(team.id)));
         Ok(App {
             pool,
             files,
             sign_in: Arc::new(team.sign_in.clone()),
             directory,
+            reader,
             address: Some(team.origin.as_str().into()),
             place: None,
             team: Some(team),
