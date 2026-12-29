@@ -61,7 +61,7 @@ A notice Harbor does not know is kept. It is listed under **Billing**, **Unpaid*
 
    On your own machine, put the same in a file and name it in `HARBOR_PAYMENT_KEYS`.
 2. In **Settings**, **Billing setup**, **Payment provider**, add Adyen. Type the name you chose, the merchant account, and which ways to pay it takes. Do it once more if bank debits have an account of their own.
-3. Press **Try the connection**. Harbor asks Adyen for the stored methods of a payer who does not exist. That charges nothing, and shows that the key, the role and the merchant account fit together.
+3. Press **Test the connection**. Harbor asks Adyen for the stored methods of a payer who does not exist. That charges nothing, and shows that the key, the role and the merchant account fit together.
 4. In Adyen, send both webhooks to the address the settings page shows: `https://<your address>/v1/payments/notices/<id>`. Each merchant account has its own.
 
 | Setting | What it is |

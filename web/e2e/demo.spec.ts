@@ -213,9 +213,9 @@ test("what the invented clubs sell and say is there with its pictures", async ()
 
 test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
   await page.goto("/payments");
-  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor charges none of them.");
+  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor doesn't charge them.");
   await expect(said).toBeVisible();
-  await expect(page.getByText(/^Nobody has said who charges/)).toHaveCount(0);
+  await expect(page.getByText(/^Who charges members at/)).toHaveCount(0);
   await page.locator(".who-charges").filter({ has: said }).getByRole("link", { name: "Go to the move" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Tidewater North Shore" })).toBeVisible();
   await works("not-moved");
