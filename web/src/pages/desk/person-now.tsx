@@ -117,7 +117,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
       >
         {(refused || (allowed && !entry) || (inside && first && books)) && <>
           {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
-          {faceless && (alone ? <><Key k="K" kind="main" busy={write.busy} onClick={skip}>Skip for today</Key><Button onClick={() => setWithParent(true)}>A parent is here</Button></>
+          {faceless && (alone ? <><Key k="K" kind="main" busy={write.busy} onClick={skip}>Check in without a photo</Key><Button onClick={() => setWithParent(true)}>A parent is here</Button></>
             : <><Key k="T" kind="main" onClick={() => onOpen("photo")}>Take a photo</Key><Key k="K" busy={write.busy} onClick={skip}>Skip for today</Key><Button onClick={() => setAsking("photo")}>{declines}</Button></>)}
           {papers && settle.sign(true)}
           {owing && pays}

@@ -82,7 +82,7 @@ When everything else is fine and Harbor has no photo, the desk says **Photo need
 
 Nobody has to give a reason. The place of the photo then says **No photo, by choice**, and the answer stays green. To ask them again, open the member, then **Visits**, and press **Ask again at the next visit**. Adding a photo there does the same.
 
-A parent decides for a child. The button then says **Their parent doesn’t want a photo**, and at each visit you ask for the birth date that stands there. When a child comes alone, take no photo. Press **Skip for today**, and ask a parent next time. If a parent is there after all, press **A parent is here**. At 18, they are asked themselves.
+A parent decides for a child. The button then says **Their parent doesn’t want a photo**, and at each visit you ask for the birth date that stands there. When a child comes alone, take no photo. Press **Check in without a photo**, and ask a parent next time. If a parent is there after all, press **A parent is here**. At 18, they are asked themselves.
 
 Faces change. When the photo of a child is older than a year, or that of an adult older than five, the desk says when it was added. Press **Take a new one**.
 
