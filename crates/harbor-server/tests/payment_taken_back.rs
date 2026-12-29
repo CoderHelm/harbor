@@ -7,8 +7,8 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{World, dispute, paid};
 use common::app;
-use harbor::billing::payments;
 use harbor::billing::provider::{About, Outcome, RefundOutcome};
+use harbor::billing::{debts, payments};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -388,6 +388,46 @@ async fn a_dispute_does_not_hide_that_money_came_twice(pool: PgPool) {
         assert_eq!(still_twice(&w).await, left, "{end}");
         w.sound().await;
     }
+}
+
+async fn towels(w: &World) {
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] })).await;
+}
+
+const CREDIT_LINES: &str = "SELECT count(*) FROM platform.audit_log WHERE action = 'credit.used' AND after ->> 'club_id' = $1::text";
+
+/// The bank takes back a part of a payment that came twice. Nobody has to decide about the rest any more, so it pays.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_bank_leaves_of_money_that_came_twice_pays_what_is_owed(pool: PgPool) {
+    let (w, payment) = came_twice(&pool, "left").await;
+    towels(&w).await;
+    told(&w, named(payment, "D1", 5_000, "open")).await;
+    assert_eq!((stand(&w).await, still_twice(&w).await), ((2_000, PRICE), Some(PRICE)), "while it is disputed it waits");
+    // The same news twice pays once.
+    for _ in 0..2 {
+        told(&w, named(payment, "D1", 5_000, "lost")).await;
+        assert_eq!((stand(&w).await, still_twice(&w).await), ((0, PRICE - 7_000), None));
+        assert_eq!(w.number(CREDIT_LINES).await, 2, "the towels, and what the bank took back");
+    }
+    assert_eq!(w.number("SELECT count(*) FROM billing.debt_case WHERE club_id = $1 AND state = 'open'").await, 0);
+    w.sound().await;
+}
+
+/// News is written down also while a charge has no answer. The credit waits for the regular work then.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_bank_leaves_waits_while_a_charge_is_on_its_way(pool: PgPool) {
+    let (w, payment) = came_twice(&pool, "beside").await;
+    towels(&w).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 2_000, "how": "stored" })).await;
+    let (second, state, _) = w.last(0).await;
+    assert!(second != payment && state != "paid", "it has no answer");
+    told(&w, named(payment, "D1", 5_000, "lost")).await;
+    assert_eq!((stand(&w).await, w.number(CREDIT_LINES).await), ((7_000, PRICE), 0));
+    told(&w, paid(second, 2_000)).await;
+    assert_eq!(stand(&w).await, (5_000, PRICE), "the card paid the towels");
+    debts::daily(&common::program(&w.app).await, w.club).await.unwrap();
+    assert_eq!(stand(&w).await, (0, PRICE - 5_000));
+    w.sound().await;
 }
 
 /// Money the member never agreed to pay is theirs, so it waits for somebody in the same way.
