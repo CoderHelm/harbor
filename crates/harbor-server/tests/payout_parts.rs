@@ -4,7 +4,7 @@
 mod billing_help;
 mod common;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Query, State};
@@ -161,7 +161,7 @@ async fn three(w: &World) -> Vec<Payout> {
 }
 
 const PARTS: &str = "SELECT count(*) FROM billing.payout_part";
-const READ_TO: &str = "SELECT count(*) FROM billing.provider_account WHERE payouts_to IS NOT NULL";
+const READ_TO: &str = "SELECT count(*) FROM billing.provider_account WHERE club_id = $1 AND payouts_to IS NOT NULL";
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn parts_come_to_the_same_as_the_whole_wherever_reading_stops(pool: PgPool) {
@@ -173,13 +173,13 @@ async fn parts_come_to_the_same_as_the_whole_wherever_reading_stops(pool: PgPool
 
     let sent = three(&w).await;
     let mut bank = Bank::new(&w, sent.clone()).await;
-    let mut stopped = 0;
+    let (mut stopped, mut known) = (0, HashSet::new());
     bank.asks(&w).await;
     for hour in 0.. {
         assert!(hour < 200, "it never ends");
         let asks = bank.questions().await;
         if asks.is_empty() {
-            if count(&w, READ_TO).await == 1 {
+            if w.number(READ_TO).await == 1 {
                 break;
             }
             // The question was lost with the program, and the regular work asks again.
@@ -189,8 +189,9 @@ async fn parts_come_to_the_same_as_the_whole_wherever_reading_stops(pool: PgPool
         }
         assert_eq!(asks.len(), 1, "one question at a time");
         let answer = bank.leave(&asks[0], bank.says(&asks[0].what)).await;
-        // Each time it gets one step further than the time before, and begins again.
-        let mut stop = 1;
+        // Each time it gets one step further than the time before, and begins again. When the next question was lost that way, this
+        // one comes once more, and then nothing stops it.
+        let mut stop = if known.insert(serde_json::to_string(&asks[0].what).unwrap()) { 1 } else { usize::MAX };
         while stops::run(stop, heard_file(&bank.app, answer, None)).await.is_none() {
             w.nobody_at_a_run().await;
             stop += 1;
@@ -200,7 +201,7 @@ async fn parts_come_to_the_same_as_the_whole_wherever_reading_stops(pool: PgPool
                 assert_eq!((lines as usize, net), (p.lines.len(), p.net_minor), "{name} is in the books, and not whole");
             }
             if !in_books(&w).await.len().eq(&3) {
-                assert_eq!(count(&w, READ_TO).await, 0, "not everything was read, and the club is told so");
+                assert_eq!(w.number(READ_TO).await, 0, "hour {hour}, stop {}: not everything was read, and the club is told so", stop - 1);
             }
         }
     }
@@ -310,7 +311,7 @@ async fn clubs_with_one_key_are_read_once(pool: PgPool) {
             .unwrap();
     assert_eq!(waits.iter().map(|l| (l.0.as_str(), l.2)).collect::<Vec<_>>(), [("txn_150", 700), ("txn_151", -1_000), ("txn_250", 700), ("txn_251", -1_000)]);
     assert_eq!(parts.0 + parts.1 + 2 * (700 - 345 - 1_000), sent.net_minor);
-    assert_eq!(count(&a, READ_TO).await, 2);
+    assert_eq!((a.number(READ_TO).await, b.number(READ_TO).await), (1, 1));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
