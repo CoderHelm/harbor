@@ -34,8 +34,8 @@ use crate::{
 };
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
-    list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports,
-    schedule, setup, staff, staff_find, staff_passkeys, updates, views, watch, web,
+    list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, passkeys, people, people_find, plan_find, plans, providers, ready, regions,
+    reports, schedule, setup, staff, staff_find, staff_passkeys, updates, views, watch, web,
 };
 
 #[derive(Clone)]
@@ -504,8 +504,8 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
         .routes(routes!(staff_passkeys::ask))
-        .routes(routes!(staff_passkeys::add))
-        .routes(routes!(staff_passkeys::prove))
+        .routes(routes!(staff_passkeys::add).layer(DefaultBodyLimit::max(passkeys::MOST_BYTES)))
+        .routes(routes!(staff_passkeys::prove).layer(DefaultBodyLimit::max(passkeys::MOST_BYTES)))
         .routes(routes!(staff_passkeys::remove_own))
         .routes(routes!(signin::settings, signin::save_settings))
         .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))

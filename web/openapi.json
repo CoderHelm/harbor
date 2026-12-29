@@ -48566,7 +48566,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasskeyAnswer"
+                "$ref": "#/components/schemas/NewPasskey"
               }
             }
           },
@@ -48724,7 +48724,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasskeyAnswer"
+                "$ref": "#/components/schemas/UsedPasskey"
               }
             }
           },
@@ -75805,6 +75805,27 @@
           }
         }
       },
+      "NewPasskey": {
+        "type": "object",
+        "required": [
+          "answer",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "answer": {
+            "type": "object",
+            "description": "What the browser gave back for the new passkey, with its bytes in base64url.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "NewPattern": {
         "type": "object",
         "required": [
@@ -79209,23 +79230,6 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
-          }
-        }
-      },
-      "PasskeyAnswer": {
-        "type": "object",
-        "required": [
-          "answer",
-          "address"
-        ],
-        "properties": {
-          "address": {
-            "type": "string",
-            "description": "The address Harbor is open at."
-          },
-          "answer": {
-            "type": "string",
-            "description": "What the browser gave back, as JSON with its bytes in base64url."
           }
         }
       },
@@ -93637,6 +93641,27 @@
               "null"
             ],
             "description": "Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in."
+          }
+        }
+      },
+      "UsedPasskey": {
+        "type": "object",
+        "required": [
+          "answer",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "answer": {
+            "type": "object",
+            "description": "What the browser gave back when the passkey was used, with its bytes in base64url.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

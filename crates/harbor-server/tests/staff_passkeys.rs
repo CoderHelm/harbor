@@ -62,7 +62,7 @@ async fn options(b: &Browser, purpose: &str) -> Value {
     r.body["options"].clone()
 }
 
-async fn answer(b: &Browser, path: &str, said: String) -> Reply {
+async fn answer(b: &Browser, path: &str, said: Value) -> Reply {
     b.post(path, json!({ "answer": said, "address": HOME })).await
 }
 const ADD: &str = "/v1/session/passkeys";
@@ -220,8 +220,6 @@ async fn a_false_answer_is_refused_and_a_question_is_answered_once(pool: PgPool)
         phone.create(&options(&p.grace, "add").await, HOME, "example.org", SEEN),
         phone.create(&options(&p.grace, "add").await, HOME, HOST, TOUCHED),
         phone.create(&old, HOME, HOST, SEEN),
-        "{}".into(),
-        String::new(),
     ];
     for bad in made {
         assert_eq!(answer(&p.grace, ADD, bad.clone()).await.status, 403, "{bad}");
@@ -235,11 +233,11 @@ async fn a_false_answer_is_refused_and_a_question_is_answered_once(pool: PgPool)
     let thief = Phone::new();
     add(&p.ada, &thief).await;
     let theirs = options(&p.ada, "prove").await;
-    let mut borrowed: Value = serde_json::from_str(&thief.get(&options(&p.grace, "prove").await, HOME, HOST, SEEN)).unwrap();
-    let used = serde_json::from_str::<Value>(&phone.get(&theirs, HOME, HOST, SEEN)).unwrap();
+    let mut borrowed: Value = thief.get(&options(&p.grace, "prove").await, HOME, HOST, SEEN);
+    let used = phone.get(&theirs, HOME, HOST, SEEN);
     borrowed["id"] = used["id"].clone();
     borrowed["rawId"] = used["rawId"].clone();
-    for (what, bad) in [("another person's question", phone.get(&theirs, HOME, HOST, SEEN)), ("another key with the same id", borrowed.to_string())] {
+    for (what, bad) in [("another person's question", phone.get(&theirs, HOME, HOST, SEEN)), ("another key with the same id", borrowed)] {
         assert_eq!(answer(&p.grace, PROVE, bad).await.status, 403, "{what}");
     }
     for (what, by, origin, host, flags) in [
@@ -252,9 +250,6 @@ async fn a_false_answer_is_refused_and_a_question_is_answered_once(pool: PgPool)
         assert_eq!(answer(&p.grace, PROVE, bad).await.status, 403, "{what}");
         // The question is used up, so the right answer to it comes too late.
     }
-    let question = options(&p.grace, "prove").await;
-    assert_eq!(answer(&p.grace, PROVE, "{}".into()).await.status, 403);
-    assert_eq!(answer(&p.grace, PROVE, phone.get(&question, HOME, HOST, SEEN)).await.status, 403);
     // An answer to the question for a new one, and one that is too late.
     let question = options(&p.grace, "add").await;
     assert_eq!(answer(&p.grace, PROVE, phone.get(&question, HOME, HOST, SEEN)).await.status, 403);
@@ -274,6 +269,51 @@ async fn a_false_answer_is_refused_and_a_question_is_answered_once(pool: PgPool)
     phone.count.store(100, Ordering::SeqCst);
     assert_eq!(p.grace.post("/v1/session/lock", json!({})).await.status, 204);
     assert_eq!(ask(&p.grace, "prove").await.body["type"], "locked");
+}
+
+/// It is refused in the same words as any other, says nothing about how Harbor reads it, and uses up the question.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_answer_that_cannot_be_read_is_a_wrong_answer(pool: PgPool) {
+    let p = Place::new(pool).await;
+    let phone = Phone::new();
+    add(&p.grace, &phone).await;
+    p.run("UPDATE platform.staff_passkey SET counts_from = now()").await;
+    for (purpose, path) in [("add", ADD), ("prove", PROVE)] {
+        let good = async |b: &Browser| {
+            let asked = options(b, purpose).await;
+            if purpose == "add" { Phone::new().create(&asked, HOME, HOST, SEEN) } else { phone.get(&asked, HOME, HOST, SEEN) }
+        };
+        // Without it nobody with a passkey is asked to add another one.
+        p.run("UPDATE platform.staff_session SET proved_at = now()").await;
+        let whole = json!({ "answer": good(&p.grace).await, "address": HOME });
+        let with = |name: &str, value: Value| {
+            let mut body = whole.clone();
+            body["answer"][name] = value;
+            body
+        };
+        for (what, bad) in [
+            ("nothing in it", json!({ "answer": {}, "address": HOME })),
+            ("a text, as it was sent before", json!({ "answer": whole["answer"].to_string(), "address": HOME })),
+            ("no answer", json!({ "address": HOME })),
+            ("no address", json!({ "answer": whole["answer"] })),
+            ("a list", json!([])),
+            ("not base64", with("rawId", json!("***"))),
+            ("too long", with("more", json!("a".repeat(20_000)))),
+        ] {
+            let right = good(&p.grace).await;
+            let r = p.grace.post(path, bad).await;
+            assert_eq!(
+                (r.status.as_u16(), &r.body["type"], &r.body["detail"]),
+                (403, &json!("refused"), &json!("That passkey didn't work. Try again.")),
+                "{path}: {what}"
+            );
+            // The right answer to that question comes too late.
+            assert_eq!(answer(&p.grace, path, right).await.status, 403, "{path}: after {what}");
+        }
+        // A whole one is taken, so nothing above was refused for another reason.
+        let right = good(&p.grace).await;
+        assert!(answer(&p.grace, path, right).await.status.is_success(), "{path}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

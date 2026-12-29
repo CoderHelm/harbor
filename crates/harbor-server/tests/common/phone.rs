@@ -36,12 +36,12 @@ impl Phone {
         [&Sha256::digest(host)[..], &[flags], &self.count.fetch_add(1, Ordering::SeqCst).to_be_bytes()].concat()
     }
 
-    fn sent(&self, response: Value) -> String {
-        json!({ "id": B64.encode(self.id), "rawId": B64.encode(self.id), "type": "public-key", "extensions": {}, "response": response }).to_string()
+    fn sent(&self, response: Value) -> Value {
+        json!({ "id": B64.encode(self.id), "rawId": B64.encode(self.id), "type": "public-key", "extensions": {}, "response": response })
     }
 
     /// A new passkey, on a page at this origin and for this host.
-    pub fn create(&self, ask: &Value, origin: &str, host: &str, flags: u8) -> String {
+    pub fn create(&self, ask: &Value, origin: &str, host: &str, flags: u8) -> Value {
         let point = self.pair.public_key().as_ref();
         let key = [&[0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32][..], &point[1..33], &[0x22, 0x58, 32], &point[33..65]].concat();
         let data = [&self.head(host, flags | 0x40)[..], &[0; 16], &[0, 32], &self.id, &key].concat();
@@ -51,7 +51,7 @@ impl Phone {
     }
 
     /// Uses it.
-    pub fn get(&self, ask: &Value, origin: &str, host: &str, flags: u8) -> String {
+    pub fn get(&self, ask: &Value, origin: &str, host: &str, flags: u8) -> Value {
         let (client, data) = (Self::client("webauthn.get", ask, origin), self.head(host, flags));
         let mark = self.pair.sign(&SystemRandom::new(), &[&data[..], &Sha256::digest(&client)].concat()).unwrap();
         self.sent(json!({ "clientDataJSON": B64.encode(client), "authenticatorData": B64.encode(data), "signature": B64.encode(mark), "userHandle": null }))

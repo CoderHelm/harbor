@@ -13,13 +13,13 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
-use webauthn_rs::prelude::Passkey;
+use webauthn_rs::prelude::{Passkey, PublicKeyCredential, RegisterPublicKeyCredential};
 
 use crate::app::App;
 use crate::auth::{Caller, Cookie, Someone};
 use crate::change::{self, Answer, Begin, audit};
 use crate::developer::limits;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::{passkeys, signin, staff};
 
 /// How long a passkey waits that was added without showing who it is. Until then the person and the administrators read about it.
@@ -52,9 +52,19 @@ pub struct PasskeyQuestion {
 }
 
 #[derive(Deserialize, ToSchema)]
-pub struct PasskeyAnswer {
-    /// What the browser gave back, as JSON with its bytes in base64url.
-    pub answer: String,
+pub struct NewPasskey {
+    /// What the browser gave back for the new passkey, with its bytes in base64url.
+    #[schema(value_type = std::collections::HashMap<String, Value>)]
+    pub answer: RegisterPublicKeyCredential,
+    /// The address Harbor is open at.
+    pub address: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UsedPasskey {
+    /// What the browser gave back when the passkey was used, with its bytes in base64url.
+    #[schema(value_type = std::collections::HashMap<String, Value>)]
+    pub answer: PublicKeyCredential,
     /// The address Harbor is open at.
     pub address: String,
 }
@@ -177,6 +187,15 @@ fn did_not_work() -> Error {
     Error::because(403, "refused", "That passkey didn't work. Try again.")
 }
 
+/// What was sent. One that can't be read is a wrong answer like any other, so its question is used up too.
+async fn readable<T>(app: &App, session: Uuid, sent: Sent<T>) -> Result<T> {
+    let Ok(Json(body)) = sent else {
+        taken(app, session).await?;
+        return Err(did_not_work());
+    };
+    Ok(body)
+}
+
 /// Ask the browser for a passkey: to add one, or to show who you are.
 #[utoipa::path(post, path = "/v1/session/passkeys/ask", operation_id = "askForPasskey", tag = "Session", request_body = AskPasskey,
     responses((status = 200, body = PasskeyQuestion), (status = 404, body = Problem), (status = 409, body = Problem), (status = 429, body = Problem)))]
@@ -212,11 +231,12 @@ pub async fn ask(State(app): State<App>, Someone(caller): Someone, Json(body): J
 }
 
 /// Add a passkey. It counts at once after a real sign in from the last ten minutes, and otherwise a day later.
-#[utoipa::path(post, path = "/v1/session/passkeys", operation_id = "addPasskey", tag = "Session", request_body = PasskeyAnswer,
+#[utoipa::path(post, path = "/v1/session/passkeys", operation_id = "addPasskey", tag = "Session", request_body = NewPasskey,
     responses((status = 201, body = StaffPasskey), (status = 409, body = Problem)))]
-pub async fn add(State(app): State<App>, Someone(caller): Someone, headers: HeaderMap, Json(body): Json<PasskeyAnswer>) -> Result<Response> {
+pub async fn add(State(app): State<App>, Someone(caller): Someone, headers: HeaderMap, body: Sent<NewPasskey>) -> Result<Response> {
     let staff = caller.person()?;
     let Caller::Staff { session, .. } = &caller else { return Err(Error::signed_out()) };
+    let body = readable(&app, *session, body).await?;
     let address = signin::own_origin(&app, &body.address)?;
     let made = passkeys::read_new(&address, taken(&app, *session).await?, &body.answer)?.ok_or_else(did_not_work)?;
     let mut tx = app.pool.begin().await?;
@@ -247,11 +267,12 @@ pub async fn add(State(app): State<App>, Someone(caller): Someone, headers: Head
 }
 
 /// Show who you are with a passkey. The most serious actions are open for ten minutes after it.
-#[utoipa::path(post, path = "/v1/session/passkeys/prove", operation_id = "proveWithPasskey", tag = "Session", request_body = PasskeyAnswer,
+#[utoipa::path(post, path = "/v1/session/passkeys/prove", operation_id = "proveWithPasskey", tag = "Session", request_body = UsedPasskey,
     responses((status = 204), (status = 403, body = Problem)))]
-pub async fn prove(State(app): State<App>, Someone(caller): Someone, Json(body): Json<PasskeyAnswer>) -> Result<Response> {
+pub async fn prove(State(app): State<App>, Someone(caller): Someone, body: Sent<UsedPasskey>) -> Result<Response> {
     let staff = caller.person()?;
     let Caller::Staff { session, .. } = &caller else { return Err(Error::signed_out()) };
+    let body = readable(&app, *session, body).await?;
     let address = signin::own_origin(&app, &body.address)?;
     let used = passkeys::read_use(&address, taken(&app, *session).await?, &body.answer)?.ok_or_else(did_not_work)?;
     let mut tx = app.pool.begin().await?;

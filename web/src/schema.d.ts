@@ -17406,6 +17406,14 @@ export interface components {
             /** @description Such as "Claim about a fall in the pool". */
             why: string;
         };
+        NewPasskey: {
+            /** @description The address Harbor is open at. */
+            address: string;
+            /** @description What the browser gave back for the new passkey, with its bytes in base64url. */
+            answer: {
+                [key: string]: unknown;
+            };
+        };
         NewPattern: {
             /** Format: uuid */
             activity_id: string;
@@ -18582,12 +18590,6 @@ export interface components {
             note?: string | null;
             /** Format: uuid */
             person_id: string;
-        };
-        PasskeyAnswer: {
-            /** @description The address Harbor is open at. */
-            address: string;
-            /** @description What the browser gave back, as JSON with its bytes in base64url. */
-            answer: string;
         };
         /** @enum {string} */
         PasskeyFor: "add" | "prove";
@@ -23644,6 +23646,14 @@ export interface components {
             more_than_owed?: boolean;
             /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
             open_reason?: string | null;
+        };
+        UsedPasskey: {
+            /** @description The address Harbor is open at. */
+            address: string;
+            /** @description What the browser gave back when the passkey was used, with its bytes in base64url. */
+            answer: {
+                [key: string]: unknown;
+            };
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -55884,7 +55894,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PasskeyAnswer"];
+                "application/json": components["schemas"]["NewPasskey"];
             };
         };
         responses: {
@@ -56004,7 +56014,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PasskeyAnswer"];
+                "application/json": components["schemas"]["UsedPasskey"];
             };
         };
         responses: {

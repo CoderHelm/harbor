@@ -18,7 +18,7 @@ export const hasPasskeys = () => "PublicKeyCredential" in window && !/^[\d.]+$|^
 
 /** What the browser gives back, in the way the server reads it. */
 const sent = (found: PublicKeyCredential, response: Record<string, unknown>) =>
-  ({ address: window.location.origin, answer: JSON.stringify({ id: found.id, rawId: write(found.rawId), type: found.type, extensions: {}, response: { clientDataJSON: write(found.response.clientDataJSON), ...response } }) });
+  ({ address: window.location.origin, answer: { id: found.id, rawId: write(found.rawId), type: found.type, extensions: {}, response: { clientDataJSON: write(found.response.clientDataJSON), ...response } } });
 
 /** Whoever can show who they are does that before they add one, and then it counts at once. */
 async function question(purpose: "add" | "prove") {
