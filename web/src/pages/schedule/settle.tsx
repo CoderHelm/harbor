@@ -66,7 +66,7 @@ export function undoAll(its: { name: string; undo: NonNullable<ReturnType<typeof
       partly(`${count(its.length - left.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. ${e instanceof Error ? e.message : ""}`, go);
       return;
     } finally { then(); }
-    if (refused.length) partly(`${count(its.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. Changed by someone else and left as before: ${refused.slice(0, 3).join(", ")}${refused.length > 3 ? ` and ${count(refused.length - 3)} more` : ""}.`);
+    if (refused.length) partly(`${count(its.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. Something has changed since for ${refused.slice(0, 3).join(", ")}${refused.length > 3 ? ` and ${count(refused.length - 3)} more` : ""}.`);
   };
   return go;
 }

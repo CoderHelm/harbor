@@ -267,8 +267,8 @@ test("a coach who covers is replaced by the new one, and not kept beside them", 
   expect(sent[0]!.body.staff).toEqual([expect.objectContaining({ role: "lead" })]);
 });
 
-test("taking back many classes is one set, and what got no answer can be sent again", async ({ page }) => {
-  const sent = await start(page, "/schedule?view=day");
+test("taking back many classes is one set, and what got no answer can be sent again, also on a phone", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day", phone);
   const day = await page.evaluate(async () => (await (await fetch("/v1/schedule/uncovered?club_id=00000000-0000-4000-8000-000000000001&from=2027-01-13&to=2027-01-13")).json()) as { classes: Record<string, unknown>[]; total: number });
   const classes = day.classes.map((c) => ({ ...c, cover_id: null }));
   await page.route("**/v1/schedule/uncovered?**", (route) => route.fulfill({ json: { ...day, classes } }));
@@ -287,7 +287,7 @@ test("taking back many classes is one set, and what got no answer can be sent ag
   const said = page.getByRole("status").filter({ hasText: "undone" });
   await expect(said).toContainText("1 of 5 classes are undone. Harbor could not be reached.");
   await page.getByRole("button", { name: "Undo the rest" }).click();
-  await expect(said).toContainText("4 of 5 classes are undone. Changed by someone else and left as before: ");
+  await expect(said).toContainText("4 of 5 classes are undone. Something has changed since for ");
   await expect(page.getByRole("button", { name: "Undo the rest" })).toHaveCount(0);
   expect(sent.filter((x) => x.method === "PATCH")).toHaveLength(4);
   expect(tries[3]).toEqual(tries[2]);
