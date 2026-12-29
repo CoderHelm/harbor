@@ -366,8 +366,9 @@ async fn only_a_person_decides_and_only_where_harbor_charges(pool: PgPool) {
 /// Harbor has billed these payers up to four months ago, and no run took the month after that. They left at its end.
 async fn left(w: &World, who: std::ops::Range<usize>) -> NaiveDate {
     for n in who {
-        through(w, n, Some(end_of(ago(4)))).await;
+        through(w, n, Some(end_of(ago(5)))).await;
         billed_once(w, n, ago(4)).await;
+        through(w, n, Some(end_of(ago(4)))).await;
         ends(w, n, end_of(ago(3))).await;
     }
     ago(3)
