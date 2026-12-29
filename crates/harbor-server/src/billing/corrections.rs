@@ -25,7 +25,7 @@ use super::stops;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::{Known, known};
 
 /// The first day of each membership that a correction may look at. Every place that asks which billed
@@ -159,6 +159,8 @@ pub struct Unsettled {
 pub struct Corrections {
     pub fixes: Vec<Fix>,
     pub unsettled: Vec<Unsettled>,
+    /// Billed days that a bill asks more for now, with only the lines of a price they were not billed at, and how much more it is.
+    pub(super) dearer: Vec<(Owed, i64)>,
 }
 
 /// What is to be corrected for the memberships a club has billed. `only` narrows it to some of them.
@@ -176,6 +178,7 @@ pub async fn work_out(db: &mut PgConnection, club: &Club, only: Option<&[Uuid]>)
         let found = of(db, club, &all).await?;
         out.fixes.extend(found.fixes);
         out.unsettled.extend(found.unsettled);
+        out.dearer.extend(found.dearer);
     }
     Ok(out)
 }
@@ -282,7 +285,30 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     }
     let found = paid_for(db, found, &billed, &mut out).await?;
     against_credit(db, club, found, &billed, &mut out).await?;
+    let mut more: HashMap<Uuid, i64> = HashMap::new();
+    for f in out.fixes.iter().filter(|f| f.given.is_none()) {
+        *more.entry(f.days).or_default() += f.amount;
+    }
+    for (d, mut o) in days.iter().zip(now) {
+        if let Some(more) = more.get(&d.id).copied().filter(|m| *m > 0) {
+            o.lines.retain(|l| dearer(l, &d.made_of));
+            out.dearer.push((o, more));
+        }
+    }
     Ok(out)
+}
+
+/// Whether a line has days at a price, or at the fee of a freeze, that is above what they were billed at.
+fn dearer(l: &harbor_core::membership::Line, was: &[Made]) -> bool {
+    let what = match l.item {
+        Item::Free => return false,
+        Item::Frozen => Is::Frozen,
+        _ => Is::Priced,
+    };
+    let turns = was.iter().flat_map(|m| [Some(m.from), m.to.succ_opt()]).flatten().filter(|t| *t > l.from && *t <= l.to);
+    let billed =
+        |day: NaiveDate| was.iter().any(|m| m.what == what && m.plan_id == l.plan_id && m.from <= day && day <= m.to && m.whole_minor >= l.whole_minor);
+    std::iter::once(l.from).chain(turns).any(|day| !billed(day))
 }
 
 /// Leaves out memberships whose payment for the same days is disputed, was taken back or has no answer yet.
@@ -440,8 +466,8 @@ struct Credit {
 const CREDITS: &str = "WITH off AS (
     SELECT n.id, n.account_id, n.credits_id AS invoice_id, n.total_minor, n.issued_on AS given_on, n.created_at, n.reason FROM billing.invoice n WHERE n.kind = 'credit_note' AND n.credits_id IS NOT NULL AND n.account_id = ANY($1)
     UNION ALL
-    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, (min(s.created_at) AT TIME ZONE c.time_zone)::date, min(s.created_at), w.reason
-    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.time_zone
+    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, platform.local(min(s.created_at), c.zone_moments, c.zone_offsets)::date, min(s.created_at), w.reason
+    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.id HAVING sum(s.amount_minor) > 0
   ), gone AS (
     SELECT invoice_id, sum(total_minor) AS gone FROM off GROUP BY 1
   ), on_it AS (
@@ -570,11 +596,13 @@ pub struct CreditAbout {
 }
 
 /// Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-/// A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+/// A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/credits/{id}", operation_id = "sayWhatCreditWasFor", tag = "Billing", params(("id" = Uuid, Path)), request_body = CreditAbout,
     responses((status = 200, body = CreditAbout), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CreditAbout>) -> Result<Answer> {
+pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CreditAbout>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/credits/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar(

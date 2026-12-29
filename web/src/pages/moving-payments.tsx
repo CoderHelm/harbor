@@ -1,13 +1,14 @@
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useDeferredValue, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { type ReactNode, useDeferredValue, useMemo, useRef, useState } from "react";
+import { Link, Navigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, type Key, type Schemas, sure } from "../api";
 import { useKept } from "../kept";
 import { useClub } from "../club";
+import { useFile } from "../file";
 import { ago, count, date, dayIn, many, money, month } from "../format";
+import { useClubAsked } from "../scope";
 import { useMay } from "../session";
-import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Search, Section, TextButton, Tick, toast, Views } from "../ui";
-import { ChooseClub } from "./choose-club";
+import { Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, More, Now, Page, Problem, Rows, Search, Section, TextButton, Tick, toast, Views } from "../ui";
 import { Tools } from "./provider-tools";
 import "./moving-payments.css";
 
@@ -53,8 +54,9 @@ export function MovingPayments() {
   const { view = "" } = useParams();
   const { clubs, club } = useClub();
   const only = club ?? (clubs.length === 1 ? clubs[0] : undefined);
-  const title = "Moving payments";
-  if (!only) return <Page title={title}><ChooseClub>Payments move one club at a time.</ChooseClub></Page>;
+  const title = "Moving payments", asked = useClubAsked();
+  if (asked) return <Navigate to={at(view)} replace />;
+  if (!only) return <Page title={title}><Moves clubs={clubs} /></Page>;
   const Its = { cards: Cards, "last-run": LastRun, open: OpenOnes, "new-cards": NewCards, payments: OldPayments, provider: Provider }[view] ?? Overview;
   return (
     <Page title={title} about={`From the system ${only.name} used before, without charging anybody twice.`}>
@@ -62,6 +64,25 @@ export function MovingPayments() {
       <Its key={only.id} club={only} />
     </Page>
   );
+}
+
+type Moving = { id: string; name: string; state: "there" | "asks" | "here"; since: string };
+const charges: Record<Moving["state"], string> = { there: "The old system", asks: "Nobody", here: "Harbor" };
+const moves: Col<Moving>[] = [
+  { key: "state", name: "Who charges", width: 180, sort: "state", cell: (m) => (m.state === "asks" ? <Problem>Nobody</Problem> : m.state === "here" ? <span className="quiet">Harbor</span> : charges[m.state]), phone: "right" },
+  { key: "next", name: "What is next", width: 380, cell: (m) => (m.state === "asks" ? "Confirm that the old system has stopped" : m.state === "there" ? "See what is left before the switch" : null), phone: "below" },
+  { key: "since", name: "Since", width: 140, sort: "since", cell: (m) => date(m.since.slice(0, 10)) },
+];
+const order = { name: (m: Moving) => m.name, state: (m: Moving) => ["asks", "there", "here"].indexOf(m.state), since: (m: Moving) => m.since };
+
+/** With all clubs chosen: those whose payments came or are to come from another system, first where nobody charges. */
+function Moves({ clubs }: { clubs: Club[] }) {
+  const q = useQuery({ queryKey: ["run-by", "payments"], queryFn: () => ask(api.GET("/v1/run-by")) });
+  const rows = useMemo(() => (q.data ?? []).filter((r) => r.area === "payments" && !r.activity_id).flatMap((r): Moving[] => { const c = clubs.find((x) => x.id === r.club_id); return c ? [{ id: c.id, name: c.name, state: r.runner === "there" ? "there" : r.waits_to_charge ? "asks" : "here", since: r.since }] : []; }), [q.data, clubs]);
+  if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
+  if (!q.data) return <Loading rows={6} />;
+  if (!rows.length) return <Empty title="Harbor charges every club">Nothing was brought in from another system. When memberships or cards are, the clubs stand here with what is left to do.</Empty>;
+  return <Rows<Moving> name="moving-payments" label="Clubs that move their payments" rows={rows} first={{ name: "Club", width: 260, sort: "name", cell: (m) => m.name }} columns={moves} by={order} sort="state" to={(m) => `/moving-payments?club=${m.id}`} hint="Name of a club" words={(m) => `${m.name} ${charges[m.state]}`} />;
 }
 
 /** Everything here is read again after a change, since one thing settles another. */
@@ -144,6 +165,7 @@ function Cards({ club }: { club: Club }) {
     queryFn: ({ pageParam }) => ask(api.GET("/v1/clubs/{id}/proving/methods", { params: { ...path, query: { finding: only || undefined, search: search || undefined, offset: pageParam, limit: LIMIT } } })),
     getNextPageParam: (last, all) => (last.length === LIMIT ? all.length * LIMIT : undefined),
   });
+  const file = useFile(() => api.GET("/v1/clubs/{id}/proving/methods.csv", { params: { ...path, query: { finding: only || undefined } }, parseAs: "blob" }), "stored-methods.csv");
   const act = useAct((body: Schemas["ProvingAction"], key) => ask(api.POST("/v1/clubs/{id}/proving", { params: path, headers: key, body })), () => setAsking(false));
   const fix = useAct((fixes: Schemas["Fix"][], key) => sure(() => api.POST("/v1/clubs/{id}/proving/fix", { params: path, headers: key, body: { fixes } })), (r) => { setChoosing(undefined); toast(`${many(r.fixed, "reference")} replaced.${r.left.length ? ` ${count(r.left.length)} could not be, because the card is on file for somebody else.` : ""}`); });
   if (state.error) return <Failed error={state.error} again={() => state.refetch()} />;
@@ -163,7 +185,7 @@ function Cards({ club }: { club: Club }) {
           : <p>{last?.failure ?? "Harbor asks the provider what it holds for each payer. That charges nothing."}</p>}
       </Now>
       {act.error && !asking && <Failed error={act.error} />}
-      <Section title="What was found" aside={<a href={`/v1/clubs/${club.id}/proving/methods.csv${only ? `?finding=${only}` : ""}`} download>Download as a spreadsheet</a>}>
+      <Section title="What was found" aside={<TextButton disabled={file.isPending} onClick={() => file.mutate()}>Download as a spreadsheet</TextButton>}>
         {fits > 0 && !running && writes && <p className="note">{many(fits, "number is", "numbers are")} only the old system's own, and the provider holds exactly one card that fits. <TextButton disabled={fix.isPending} onClick={() => fix.mutate([])}>Use the provider's</TextButton></p>}
         {fix.error && !choosing && <Failed error={fix.error} />}
         <Search label="Search cards on file" hint="Name of the payer" value={text} onChange={setText}>
@@ -387,12 +409,13 @@ function Made({ links, onClose }: { links: Schemas["MethodLinkMade"][]; onClose:
   );
 }
 
-const ToSend = ({ club }: { club: Club }) => (
-  <Section title="Cards at another processor">
+function ToSend({ club }: { club: Club }) {
+  const file = useFile(() => api.GET("/v1/clubs/{id}/moving/to-send.csv", { params: { path: { id: club.id } }, parseAs: "blob" }), "cards-to-move.csv");
+  return <Section title="Cards at another processor">
     <p>Your old processor sends the cards to the new one, encrypted, and never through Harbor. Give them this list, so that each card finds its payer again. It has references, and no names or card numbers.</p>
-    <a className="button plain" href={`/v1/clubs/${club.id}/moving/to-send.csv`} download>Download the list to send</a>
-  </Section>
-);
+    <Button kind="plain" busy={file.isPending} onClick={() => file.mutate()}>Download the list to send</Button>
+  </Section>;
+}
 
 function FromFile({ club }: { club: Club }) {
   const picker = useRef<HTMLInputElement>(null);

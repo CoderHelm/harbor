@@ -134,7 +134,8 @@ pub async fn list_items(State(app): State<App>, caller: Caller, Query(q): Query<
         if !overlaps(&allowed, &clubs) || q.club_id.is_some_and(|c| !clubs.is_empty() && !clubs.contains(&c)) {
             continue;
         }
-        let Some(kind) = kinds.get(&r.kind) else { continue };
+        // What is only kept to read is shown when it is asked for.
+        let Some(kind) = kinds.get(&r.kind).filter(|k| !k.ended || q.kind.as_ref() == Some(&k.code)) else { continue };
         let draft = waiting.get(&r.id).copied();
         let gone = !r.live && r.next_on.is_none() && draft.is_none();
         if !gone {
@@ -331,13 +332,10 @@ type Approver = (Uuid, String, Option<Vec<Uuid>>);
 
 async fn approvers(db: &mut PgConnection) -> Result<Vec<Approver>> {
     Ok(sqlx::query_as(
-        "WITH held AS (
-           SELECT staff_user_id, role_id, clubs FROM platform.role_grant
-           UNION ALL
-           SELECT i.staff_user_id, g.role_id, g.clubs FROM platform.staff_identity i JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
-           JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups))
-         SELECT u.id, u.name, h.clubs FROM held h JOIN platform.role r ON r.id = h.role_id JOIN platform.staff_user u ON u.id = h.staff_user_id
-         WHERE u.disabled_at IS NULL AND (r.everything OR 'content.publish' = ANY(r.permissions)) ORDER BY lower(u.name), u.id",
+        "SELECT u.id, u.name, h.clubs FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id JOIN platform.staff_user u ON u.id = h.staff_user_id
+         WHERE u.disabled_at IS NULL AND (NOT r.needs_directory OR EXISTS (SELECT 1 FROM platform.staff_identity i
+           JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL WHERE i.staff_user_id = u.id))
+           AND (r.everything OR 'content.publish' = ANY(r.permissions)) ORDER BY lower(u.name), u.id",
     )
     .fetch_all(db)
     .await?)
@@ -508,9 +506,9 @@ pub(super) async fn item(db: &mut PgConnection, caller: &Caller, id: Uuid) -> Re
     let values = draft.as_ref().map(|d| d.body.clone()).or(newest).ok_or_else(|| Error::not_found("record"))?;
     let clubs = content::clubs(&values);
     let may = May {
-        write: places.iter().all(|at| covers(caller, "content.write", at).is_ok()),
-        publish: places.iter().all(|at| covers(caller, "content.publish", at).is_ok()),
-        not_approve: draft.as_ref().and_then(|d| cannot_answer(caller, d)),
+        write: !kind.ended && places.iter().all(|at| covers(caller, "content.write", at).is_ok()),
+        publish: !kind.ended && places.iter().all(|at| covers(caller, "content.publish", at).is_ok()),
+        not_approve: if kind.ended { Some("This is kept to read.".into()) } else { draft.as_ref().and_then(|d| cannot_answer(caller, d)) },
     };
     let known = names(db, &ids_in(&values)).await?;
     let (related, missing) = around(db, caller, &kinds, kind, id, &clubs, &allowed).await?;
@@ -564,7 +562,7 @@ async fn around(
     let written = live.iter().map(|v| &v.values).chain(later.iter().map(|v| &v.body)).chain(drafts.iter().map(|d| &d.body));
     let known = names(db, &written.flat_map(ids_in).collect::<Vec<_>>()).await?;
     let mut look = |item: Uuid, code: &str, values: &Values, is_live: bool| {
-        let Some(k) = kinds.get(code).filter(|_| overlaps(allowed, &content::clubs(values))) else { return };
+        let Some(k) = kinds.get(code).filter(|k| !k.ended && overlaps(allowed, &content::clubs(values))) else { return };
         let Some((field, ..)) = content::links(k, values).into_iter().find(|(_, _, to)| *to == id) else { return };
         if related.iter().any(|r| r.id == item) {
             return;
@@ -682,6 +680,9 @@ pub async fn reviews(State(app): State<App>, caller: Caller) -> Result<Json<Vec<
             continue;
         }
         let kind = kind_of(&kinds, &d.kind)?;
+        if kind.ended {
+            continue;
+        }
         let known = names(&mut db, &ids_in(&d.body)).await?;
         out.push(Waiting {
             id: d.item_id,

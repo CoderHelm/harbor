@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema, Clone, Debug)]
 pub struct Pattern {
@@ -64,7 +64,7 @@ pub struct Gap {
 const PATTERN: &str = "SELECT p.id, p.activity_id, a.group_id, coalesce(o.name, a.name) AS name, p.club_id, p.space_id, sp.name AS space, p.offering_id, p.part_id, p.weekdays,
      to_char(p.at_time, 'HH24:MI') AS at_time, p.minutes, p.capacity, p.starts_on, p.ends_on, p.weeks_ahead, p.publishes, p.makes, p.made_through, p.version,
      (a.kind NOT IN ('league', 'open_time') OR a.qualification_id IS NOT NULL) AS needs_coach,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason) ORDER BY s.role = 'assistant', i.name)
+     coalesce((SELECT jsonb_agg(jsonb_build_object('instructor_id', i.id, 'name', i.name, 'role', s.role, 'reason', s.reason, 'away', false) ORDER BY s.role = 'assistant', i.name)
        FROM bookings.pattern_staff s JOIN bookings.instructor i ON i.id = s.instructor_id WHERE s.pattern_id = p.id AND s.live), '[]') AS staff,
      coalesce((SELECT jsonb_agg(jsonb_build_object('on_date', g.on_date, 'why', g.why) ORDER BY g.on_date) FROM bookings.pattern_gap g
        WHERE g.pattern_id = p.id AND g.on_date >= platform.today(p.club_id) AND (p.ends_on IS NULL OR g.on_date <= p.ends_on)
@@ -261,8 +261,9 @@ pub async fn extend(tx: &mut PgConnection, actor: &By, site: &Site, id: Uuid) ->
         let ends = starts + chrono::Duration::minutes(p.minutes.into());
         let mut without = None;
         // The session matters more than who was meant to teach it. It is made, and shows up as needing someone.
+        // Whoever is away stays on it, so that it is theirs again when they come back sooner.
         for a in &staff {
-            let busy = sessions::instructor_busy(tx, site, a.instructor_id, starts, ends, Uuid::nil()).await?;
+            let busy = sessions::instructor_busy(tx, site, a.instructor_id, (starts, ends), Uuid::nil(), true).await?;
             let unfit = match &a.reason {
                 Some(_) => None,
                 None => instructors::not_qualified(tx, a.instructor_id, p.activity_id, site.id, date).await?,
@@ -330,7 +331,9 @@ pub async fn extend_all(app: &App, deadline: Option<Instant>) -> Result<bool> {
 /// Add a weekly pattern and its first sessions. With `dry_run` nothing is saved.
 #[utoipa::path(post, path = "/v1/schedule/patterns", operation_id = "addPattern", tag = "Schedule", request_body = NewPattern,
     responses((status = 200, description = "What it would do", body = PatternResult), (status = 201, body = PatternResult), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, mut headers: HeaderMap, Json(body): Json<NewPattern>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, mut headers: HeaderMap, body: Sent<NewPattern>) -> Result<Answer> {
+    caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     caller.need_at("schedule.write", body.club_id)?;
     if body.dry_run {
         headers.remove("idempotency-key");
@@ -387,8 +390,9 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
 /// Change a pattern and the sessions it made from a day on. Needs `If-Match`. Everyone booked is told. Nothing changes if any session cannot move.
 #[utoipa::path(patch, path = "/v1/schedule/patterns/{id}", operation_id = "changePattern", tag = "Schedule", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = PatternChange,
     responses((status = 200, body = PatternResult), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, body: Sent<PatternChange>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     if body.dry_run {
         headers.remove("idempotency-key");
@@ -491,8 +495,9 @@ pub struct PatternEnd {
 /// End a pattern. Its sessions after the last day are cancelled.
 #[utoipa::path(post, path = "/v1/schedule/patterns/{id}/end", operation_id = "endPattern", tag = "Schedule", params(("id" = Uuid, Path)), request_body = PatternEnd,
     responses((status = 200, body = PatternResult), (status = 422, body = Problem)))]
-pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, Json(body): Json<PatternEnd>) -> Result<Answer> {
+pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, mut headers: HeaderMap, body: Sent<PatternEnd>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let reason = filled("reason", &body.reason)?;
     if body.dry_run {
         headers.remove("idempotency-key");

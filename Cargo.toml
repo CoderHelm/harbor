@@ -1,7 +1,7 @@
 [workspace]
-members = ["crates/harbor-core", "crates/harbor-server", "crates/harbor-proof"]
+members = ["crates/harbor-core", "crates/harbor-desk", "crates/harbor-server", "crates/harbor-proof"]
 # The proof has a job of its own in CI, because it needs a database with a moved clock.
-default-members = ["crates/harbor-core", "crates/harbor-server"]
+default-members = ["crates/harbor-core", "crates/harbor-desk", "crates/harbor-server"]
 resolver = "3"
 
 [workspace.package]
@@ -23,3 +23,27 @@ unwrap_used = "warn"
 [profile.release]
 lto = "thin"
 strip = "symbols"
+
+# Laying out a page is slow without this, and the demo writes hundreds of signed papers when it starts.
+[profile.dev.package.krilla]
+opt-level = 3
+[profile.dev.package.rustybuzz]
+opt-level = 3
+[profile.dev.package.ttf-parser]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.font-types]
+opt-level = 3
+[profile.dev.package.subsetter]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.pdf-writer]
+opt-level = 3

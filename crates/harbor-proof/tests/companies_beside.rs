@@ -23,7 +23,7 @@ async fn going_back_waits_for_a_company(method: &str, answers: Vec<Next>) -> Res
     let company = w.company_pays(0, PRICE, method).await?;
     april_is_billed(&mut w, company, answers).await?;
     w.going_back_waits_for(company).await?;
-    if method == "ach" {
+    if method == "sepadirectdebit" {
         w.bank(Event::Settle { payment: w.last_taken(company).await? }).await?;
     }
     w.deliver().await?;
@@ -34,7 +34,7 @@ async fn going_back_waits_for_a_company(method: &str, answers: Vec<Next>) -> Res
 
 #[tokio::test]
 async fn a_club_goes_back_after_the_debit_of_a_company_arrived() -> Result<()> {
-    going_back_waits_for_a_company("ach", vec![]).await
+    going_back_waits_for_a_company("sepadirectdebit", vec![]).await
 }
 
 #[tokio::test]
@@ -99,7 +99,6 @@ async fn a_few_members_do_not_move_without_their_company() -> Result<()> {
 
 /// A company begins to pay for somebody who moved some time ago, while the rest of the club did not.
 /// Harbor may refuse that. When it does not, the month is billed to the company or a list names it.
-/// This is red as long as Harbor lets the company begin and then bills nobody.
 #[tokio::test]
 async fn a_company_that_begins_to_pay_for_a_moved_member_is_refused_or_billed() -> Result<()> {
     let mut w = World::open_beside(vec![Member::card(); 2]).await?;
@@ -119,7 +118,7 @@ async fn a_company_that_begins_to_pay_for_a_moved_member_is_refused_or_billed() 
 /// A parent and a child came to Harbor one after the other, and only the child goes back. The parent
 /// pays a part for the child, so the child has to wait for the parent's money.
 async fn a_child_waits_for_a_parent(parent: Member, answers: Vec<Next>) -> Result<()> {
-    let debit = parent.method == "ach";
+    let debit = parent.method == "sepadirectdebit";
     let mut w = World::open_beside(vec![Member::card(), parent]).await?;
     w.hand_over(Some(&[1]), Stop::Really).await?;
     w.hand_over(Some(&[0]), Stop::Really).await?;

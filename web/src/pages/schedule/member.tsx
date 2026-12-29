@@ -49,10 +49,10 @@ export function MemberBookings({ person }: { person: { id: string; first_name: s
     const zone = clubs.find((c) => c.name === b.club)?.time_zone;
     return b.state !== "waiting" && !b.enrolment_id && zone && `Free to cancel until ${clubMoment(b.free_until, zone)}`;
   };
-  if (!upcoming.length && !past.length && !packs.length && !levels.length) return <><Empty title="Nothing booked yet" action={books && <Button onClick={() => setTiming(true)}>Book time with a coach</Button>}>To book {person.first_name} into a class, open it in the <Link className="link" to="/schedule">timetable</Link>.</Empty>{book}</>;
+  if (!upcoming.length && !past.length && !packs.length && !levels.length) return <><Empty title="Nothing booked yet" action={books && <Button onClick={() => setTiming(true)}>Book time with a coach</Button>}>To book {person.first_name} into a class, open it in the <Link className="link" to="/schedule">calendar</Link>.</Empty>{book}</>;
   return (
     <>
-      <Section title="Coming up" aside={<>{books && <TextButton onClick={() => setTiming(true)}>Book time with a coach</TextButton>}<Link to="/schedule">Timetable</Link></>}>
+      <Section title="Coming up" aside={<>{books && <TextButton onClick={() => setTiming(true)}>Book time with a coach</TextButton>}<Link to="/schedule">Calendar</Link></>}>
         {upcoming.length ? <List label="Coming up" first="Class" rows={upcoming} id={(b) => b.id} name={(b) => b.name} to={to} sub={(b) => <>{moment(b)}{[b.instructor, b.space, b.club].filter(Boolean).join(", ")}<span className="on-phone">{[place(b), until(b)].filter(Boolean).join(". ")}</span></>} columns={[
           { name: "When", cell: when },
           { name: "Place", cell: (b) => <>{place(b)}{until(b) && <small>{until(b)}</small>}</> },

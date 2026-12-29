@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -21,11 +21,12 @@ use super::ledger::{self, PAYER, Post, post};
 use super::payments::{self, ByHand, by_hand, question, send};
 use super::provider::{About, Ask, Notice, StorePage, What};
 use super::{agreements, settings};
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, Secret, audit, begin_change, event, expected_version};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -117,6 +118,8 @@ pub struct BillingAccount {
     /// What they owe. Below zero when they have paid ahead.
     pub owes_minor: i64,
     pub credit_minor: i64,
+    /// What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself.
+    pub still_owed_minor: i64,
     pub methods: Vec<Method>,
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
@@ -139,7 +142,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
     let methods: Vec<Method> = sqlx::query_as(
-        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < (now() AT TIME ZONE c.time_zone)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished,
+        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished,
            EXISTS (SELECT 1 FROM billing.payment_method o WHERE o.provider = m.provider AND o.token_ref = m.token_ref AND o.id <> m.id AND o.ended_at IS NULL) AS also_elsewhere
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
@@ -170,6 +173,11 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         Some(_) => "none_chosen",
         None => "none_stored",
     };
+    let mut debt = debts::of(db, id).await?;
+    if let Some(d) = &mut debt {
+        d.news = !payments::news_waits(db, &[id]).await?.is_empty();
+    }
+    let owes_minor = ledger::owes(db, id).await?;
     Ok(BillingAccount {
         id: b.id,
         club_id: b.club_id,
@@ -182,13 +190,14 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         terms_days: b.terms_days,
         po_number: b.po_number,
         blocked_since: b.blocked_since,
-        owes_minor: ledger::owes(db, id).await?,
+        owes_minor,
         credit_minor: ledger::credit(db, id).await?,
+        still_owed_minor: (owes_minor - ledger::free_credit(db, id).await?.max(0)).max(0),
         way_to_pay: way_to_pay.into(),
         methods,
         splits,
         booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
-        debt: debts::of(db, id).await?,
+        debt,
         entries,
         provider: b.provider,
         version: b.version,
@@ -243,7 +252,9 @@ pub struct NewAccount {
 
 /// Open an account for somebody who has not paid anything here yet. Gives back the one there is.
 #[utoipa::path(post, path = "/v1/billing/accounts", operation_id = "openAccount", tag = "Billing", request_body = NewAccount, responses((status = 201, body = BillingAccount), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewAccount>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewAccount>) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     caller.need_at("billing.write", body.club_id)?;
     if body.person_id.is_some() == body.company_id.is_some() {
         return Err(Error::invalid("person_id", "Choose a person or a company."));
@@ -330,11 +341,13 @@ pub struct AccountChange {
     pub po_number: Option<String>,
 }
 
-/// Change how an account is collected. Needs `If-Match` with the version you read.
+/// Change how an account is collected. Needs `If-Match` with the version you read. Only a person can, because it says whether a card is charged.
 #[utoipa::path(patch, path = "/v1/billing/accounts/{id}", operation_id = "changeAccount", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AccountChange,
     responses((status = 200, body = BillingAccount), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AccountChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AccountChange>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     if !["charge", "invoice"].contains(&body.collect.as_str()) {
         return Err(Error::invalid("collect", "Choose to charge at once or to send an invoice."));
@@ -387,9 +400,10 @@ pub struct PayingCompany {
     pub version: i32,
 }
 
-const COMPANIES: &str = "SELECT c.id, c.name, c.address, c.tax_number, c.bill_email, c.contact_email, c.version,
-    (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)
-       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) x) AS members,
+const COMPANIES: &str = "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+  SELECT c.id, c.name, c.address, c.tax_number, c.bill_email, c.contact_email, c.version,
+    (SELECT count(*) FROM (SELECT s.membership_id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.company_id = c.id AND ($1::uuid[] IS NULL OR m.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)
+       UNION SELECT s.membership_id FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN day ON day.id = a.club_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) x) AS members,
     (SELECT coalesce(sum(e.amount_minor), 0)::bigint FROM billing.ledger_entry e JOIN billing.account a ON a.id = e.account_id WHERE a.company_id = c.id AND ($1::uuid[] IS NULL OR a.club_id = ANY($1)) AND e.ledger_code = 'receivable') AS owes_minor,
     (SELECT min(currency)::text FROM billing.account WHERE company_id = c.id AND ($1::uuid[] IS NULL OR club_id = ANY($1))) AS currency
   FROM people.company c";
@@ -411,14 +425,9 @@ pub struct CompanyBilling {
 /// Change what a company's bills say and where they go. Needs `If-Match` with the company's version.
 #[utoipa::path(put, path = "/v1/companies/{id}/billing", operation_id = "changeCompanyBilling", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = CompanyBilling,
     responses((status = 200, body = PayingCompany), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn company_billing(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<CompanyBilling>,
-) -> Result<Answer> {
+pub async fn company_billing(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CompanyBilling>) -> Result<Answer> {
     caller.need("billing.write")?;
+    let Json(body) = body?;
     let kept = |t: &Option<String>| t.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from);
     let email = kept(&body.bill_email)
         .map(|e| harbor_core::check::email(&e).ok_or_else(|| Error::invalid("bill_email", "This is not an email address.")))
@@ -476,8 +485,13 @@ pub struct NewMethod {
 /// Ask the club's provider for a page where a card or bank account can be stored.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/methods", operation_id = "storePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = NewMethod,
     responses((status = 201, body = StoreSetup), (status = 409, body = Problem)))]
-pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewMethod>) -> Result<Answer> {
+pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, from: Address, headers: HeaderMap, body: Sent<NewMethod>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
+    // What a payer agrees to at the desk, somebody there has seen. A program sends them a link.
+    if body.kind == "bank" || body.agreed.is_some() {
+        caller.person()?;
+    }
     if !["card", "bank"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose a card or a bank account."));
     }
@@ -489,7 +503,7 @@ pub async fn store(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let (setup, ask) = begin_store(tx, &payer, &body.kind, |setup| format!("{origin}/billing/stored/{setup}")).await?;
     match body.agreed.as_deref() {
         Some(version) => {
-            let by = agreements::Given { version, how: "desk", headers: &headers, by: caller.actor() };
+            let by = agreements::Given { version, how: "desk", from: &from, headers: &headers, by: caller.actor() };
             agreements::keep(tx, &payer, setup, &body.kind, by).await?;
         }
         None if body.kind == "bank" => {
@@ -583,8 +597,9 @@ pub struct Pretend {
 /// Finish the demo provider's pretend page. It sends the same signed notice a real provider would.
 #[utoipa::path(post, path = "/v1/billing/setups/{id}/pretend", operation_id = "pretendToStore", tag = "Billing", params(("id" = Uuid, Path)), request_body = Pretend,
     responses((status = 200, body = StoreSetup), (status = 409, body = Problem)))]
-pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(body): Json<Pretend>) -> Result<Json<StoreSetup>> {
+pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<Pretend>) -> Result<Json<StoreSetup>> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if !["good", "declined", "stolen", "timeout"].contains(&body.behaves.as_str()) {
         return Err(Error::invalid("behaves", "Choose good, declined, stolen or timeout."));
     }
@@ -645,11 +660,13 @@ async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&s
     event(tx, actor, "payment_method.chosen", ("account", payer.id), 1, json!({ "payment_method_id": id })).await
 }
 
-/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen.
+/// Make a way to pay the usual one, or remove it. After removing the usual one, `way_to_pay` says whether another is chosen. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/methods/{id}", operation_id = "changePaymentMethod", tag = "Billing", params(("id" = Uuid, Path)), request_body = MethodAction,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<MethodAction>) -> Result<Answer> {
+pub async fn method(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<MethodAction>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/methods/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM billing.payment_method WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
@@ -730,12 +747,14 @@ pub struct GiveCredit {
     pub something_else: bool,
 }
 
-/// Give somebody account credit. It pays what they owe first, and then the next bills.
+/// Give somebody account credit. It pays what they owe first, and then the next bills. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/credit", operation_id = "giveCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = GiveCredit,
     responses((status = 200, body = BillingAccount), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<GiveCredit>) -> Result<Answer> {
-    caller.need_any(&[caller.gives_back()])?;
+pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<GiveCredit>) -> Result<Answer> {
+    caller.person()?;
+    caller.need_any(&["billing.write"])?;
     caller.just_proved()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -743,7 +762,7 @@ pub async fn credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/accounts/{id}/credit"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
-    caller.need_of(caller.gives_back(), payer.club_id, "account")?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
     limit(&caller, &club, body.amount_minor)?;
     let (source, actor) = (Uuid::now_v7(), caller.actor());
@@ -798,14 +817,14 @@ pub struct GiftCard {
 const GIFT_CARDS: &str = "SELECT g.id, g.ends_with, (SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.gift_card_move WHERE gift_card_id = g.id) AS left_minor, g.currency::text AS currency,
     coalesce((SELECT open_minor <= 0 FROM billing.invoice_standing WHERE id = g.invoice_id), true) AS usable, g.created_at FROM billing.gift_card g";
 
-/// Sell or give a gift card. Its code is shown once.
+/// Sell or give a gift card. Its code is shown once. Only a person can give one as a present.
 #[utoipa::path(post, path = "/v1/billing/gift-cards", operation_id = "sellGiftCard", tag = "Billing", request_body = NewGiftCard,
     responses((status = 201, body = GiftCard), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewGiftCard>) -> Result<Answer> {
-    let may = if body.how == "given" { caller.gives_back() } else { "billing.write" };
-    caller.need_any(&[may])?;
+pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewGiftCard>) -> Result<Answer> {
+    caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     if body.how == "given" {
-        caller.just_proved()?;
+        caller.proved_person()?;
     }
     if body.amount_minor <= 0 || body.amount_minor > 1_000_000_000 {
         return Err(Error::invalid("amount_minor", "Choose an amount above zero."));
@@ -816,7 +835,14 @@ pub async fn sell_gift_card(State(app): State<App>, caller: Caller, headers: Hea
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/gift-cards");
     let tx = &mut change.tx;
     let payer = hold(tx, body.account_id).await?;
-    caller.need_of(may, payer.club_id, "account")?;
+    caller.need_of("billing.write", payer.club_id, "account")?;
+    if body.how == "bill" {
+        invoices::may_bill(&caller, &payer)?;
+    }
+    // Credit pays for it before anything else does, and whoever makes the card gets its code.
+    if caller.is_key() && invoices::paid_ahead(tx, payer.id).await? + ledger::credit(tx, payer.id).await? > 0 {
+        return Err(Error::forbidden("This account has credit, which would pay for the gift card. A person has to sell it."));
+    }
     let club = settings::club(tx, payer.club_id).await?;
     let (id, actor) = (Uuid::now_v7(), caller.actor());
     let mut invoice = None;
@@ -907,84 +933,176 @@ fn plain_code(code: &str) -> String {
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct UseGiftCard {
     pub code: String,
-    /// All that is on it when empty. What is more than they owe becomes account credit.
+    /// What they owe now when empty, at most what is on the card. The rest stays on it. With `more_than_owed` all that is on the card.
     pub amount_minor: Option<i64>,
+    /// Use more than they owe. The rest becomes account credit. Without it, more than they owe is refused with `422`, and so is any use while they owe nothing.
+    #[serde(default)]
+    pub more_than_owed: bool,
     /// Use the same amount although it was used for them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
-    /// Use it although a card or bank payment has no answer yet, so both may be taken.
+    /// Use it although a card or bank payment has no answer yet, so both may be taken. Not while Harbor is asking for it at this moment.
     #[serde(default)]
     pub even_if_open: bool,
+    /// Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in.
+    pub open_reason: Option<String>,
 }
 
-/// Pay with a gift card.
+#[derive(Serialize, ToSchema)]
+pub struct GiftCardUsed {
+    #[serde(flatten)]
+    pub account: BillingAccount,
+    /// How much of the gift card was used.
+    pub used_minor: i64,
+    /// What is still on the gift card.
+    pub left_minor: i64,
+}
+
+/// A gift card that is about to pay, found by its code. It stays held, so nothing else takes from it meanwhile.
+pub(crate) async fn card_to_use(tx: &mut PgConnection, club: Uuid, currency: &str, code: &str) -> Result<GiftCard> {
+    let card: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+        "SELECT g.id, g.club_id, c.name FROM billing.gift_card g JOIN platform.club c ON c.id = g.club_id WHERE g.code_hash = $1 FOR UPDATE OF g",
+    )
+    .bind(crate::auth::hash(&plain_code(code)))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (id, at, name) = card.ok_or_else(|| Error::invalid("code", "No gift card has this code."))?;
+    if at != club {
+        return Err(Error::invalid("code", format!("This gift card can only be used at {name}.")));
+    }
+    let card: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(id).fetch_one(tx).await?;
+    if !card.usable {
+        return Err(Error::conflict("This gift card has not been paid for yet."));
+    }
+    if card.left_minor == 0 {
+        return Err(Error::conflict("Nothing is left on this gift card."));
+    }
+    if card.currency != currency {
+        return Err(Error::conflict("This gift card is in another currency."));
+    }
+    Ok(card)
+}
+
+/// Holds several cards in one order, so two sales with the same cards never wait for each other.
+pub(crate) async fn hold_cards(tx: &mut PgConnection, codes: &[&str], ids: &[Uuid]) -> Result<()> {
+    let codes: Vec<String> = codes.iter().map(|c| crate::auth::hash(&plain_code(c))).collect();
+    sqlx::query("SELECT id FROM billing.gift_card WHERE code_hash = ANY($1) OR id = ANY($2) ORDER BY id FOR UPDATE").bind(codes).bind(ids).execute(tx).await?;
+    Ok(())
+}
+
+/// Refuses the same amount of a card for the same account within ten minutes: two people may have pressed at once.
+pub(crate) async fn not_just_used(tx: &mut PgConnection, card: &GiftCard, account: Uuid, amount: i64) -> Result<()> {
+    let before: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT to_char(platform.local(m.created_at, c.zone_moments, c.zone_offsets), 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
+         WHERE g.id = $1 AND m.account_id = $2 AND m.kind = 'used' AND m.amount_minor = -$3::bigint AND m.created_at > now() - interval '10 minutes' ORDER BY m.id DESC LIMIT 1",
+    )
+    .bind(card.id)
+    .bind(account)
+    .bind(amount)
+    .fetch_optional(tx)
+    .await?;
+    let Some((at, by)) = before else { return Ok(()) };
+    let used = format!("{} {}", harbor_core::money::format(amount, &card.currency), card.currency);
+    let by = by.unwrap_or_else(|| "Harbor".into());
+    Err(Error::invalid("again", format!("{used} of this gift card was used for them at {at} by {by}. Nothing was used now.")))
+}
+
+/// Writes down what goes off a card, or onto it. The card is held.
+pub(crate) async fn move_card(tx: &mut PgConnection, card: Uuid, amount: i64, kind: &str, account: Option<Uuid>, actor: &Value) -> Result<Uuid> {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, $4, $5, $6)")
+        .bind(id)
+        .bind(card)
+        .bind(amount)
+        .bind(kind)
+        .bind(account)
+        .bind(actor)
+        .execute(tx)
+        .await?;
+    Ok(id)
+}
+
+/// Puts what a card paid against what they owe. `source` is what went off the card.
+pub(crate) async fn card_paid(tx: &mut PgConnection, club: &settings::Club, payer: &Payer, source: Uuid, amount: i64, actor: &Value) -> Result<()> {
+    let left = put(tx, payer.id, amount, "gift_card", source, None).await?;
+    let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor };
+    post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(payer.id), left - amount), ("credit", Some(payer.id), -left)]).await?;
+    debts::look(tx, club, payer.id).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct CardAtDesk {
+    pub club_id: Uuid,
+    /// The code on the gift card.
+    pub code: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CardSeen {
+    /// The last four signs of its code.
+    pub ends_with: String,
+    pub left_minor: i64,
+    pub currency: String,
+}
+
+/// What is left on a gift card, before it pays at the desk. Nothing is taken from it. Only a person can do this.
+#[utoipa::path(post, path = "/v1/desk/gift-cards/look", operation_id = "lookAtGiftCard", tag = "Desk sales", request_body = CardAtDesk,
+    responses((status = 200, body = CardSeen), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn look_at_card(State(app): State<App>, caller: Caller, body: Sent<CardAtDesk>) -> Result<Json<CardSeen>> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("desk.use", body.club_id)?;
+    let mut tx = app.pool.begin().await?;
+    let club = settings::club(&mut tx, body.club_id).await?;
+    let card = card_to_use(&mut tx, club.id, &club.currency, &body.code).await?;
+    Ok(Json(CardSeen { ends_with: card.ends_with, left_minor: card.left_minor, currency: card.currency }))
+}
+
+/// Pay with a gift card. It pays what they owe now, and what is left stays on the card. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/accounts/{id}/gift-card", operation_id = "useGiftCard", tag = "Billing", params(("id" = Uuid, Path)), request_body = UseGiftCard,
-    responses((status = 200, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<UseGiftCard>) -> Result<Answer> {
+    responses((status = 200, body = GiftCardUsed), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<UseGiftCard>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
-    payments::close_page(&app, &caller, id).await?;
+    let Json(body) = body?;
+    let beside = payments::before_other_money(&app, &caller, id, body.even_if_open, body.open_reason.as_deref()).await?;
     // The code is left out of what is kept for a repeat.
-    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "again": body.again });
+    let kept = json!({ "code": crate::auth::hash(&plain_code(&body.code)), "amount_minor": body.amount_minor, "even_if_open": body.even_if_open, "open_reason": body.open_reason, "again": body.again, "more_than_owed": body.more_than_owed });
     let mut change = begin_change!(app, caller, headers, kept, &format!("POST /v1/billing/accounts/{id}/gift-card"));
     let tx = &mut change.tx;
     let payer = hold(tx, id).await?;
     caller.need_of("billing.write", payer.club_id, "account")?;
     let club = settings::club(tx, payer.club_id).await?;
-    payments::none_open(tx, &payer, body.even_if_open).await?;
-    let card: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.gift_card WHERE code_hash = $1 AND club_id = $2 FOR UPDATE")
-        .bind(crate::auth::hash(&plain_code(&body.code)))
-        .bind(club.id)
-        .fetch_optional(&mut **tx)
-        .await?;
-    let card = card.ok_or_else(|| Error::invalid("code", "No gift card at this club has that code."))?;
-    let now: GiftCard = sqlx::query_as(fixed(format!("{GIFT_CARDS} WHERE g.id = $1"))).bind(card).fetch_one(&mut **tx).await?;
-    if !now.usable {
-        return Err(Error::conflict("This gift card has not been paid for yet."));
+    let open = payments::none_open(tx, &payer, &beside).await?;
+    let now = card_to_use(tx, club.id, &payer.currency, &body.code).await?;
+    let card = now.id;
+    let actor = caller.actor();
+    let owes = payments::owed_now(tx, &club, &payer, &actor).await?;
+    let most = if body.more_than_owed { now.left_minor } else { now.left_minor.min(owes.owed) };
+    if body.amount_minor.is_none() && most == 0 {
+        return Err(owes.less(&payer));
     }
-    if now.left_minor == 0 {
-        return Err(Error::conflict("Nothing is left on this gift card."));
-    }
-    if now.currency != payer.currency {
-        return Err(Error::conflict("This gift card is in another currency."));
-    }
-    let amount = body.amount_minor.unwrap_or(now.left_minor);
+    let amount = body.amount_minor.unwrap_or(most);
     if amount <= 0 || amount > now.left_minor {
         return Err(Error::invalid(
             "amount_minor",
             format!("Choose an amount above zero and up to {} {}.", harbor_core::money::format(now.left_minor, &now.currency), now.currency),
         ));
     }
-    let before: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT to_char(m.created_at AT TIME ZONE c.time_zone, 'FMHH12:MI AM'), m.actor ->> 'name' FROM billing.gift_card_move m JOIN billing.gift_card g ON g.id = m.gift_card_id JOIN platform.club c ON c.id = g.club_id
-         WHERE g.id = $1 AND m.account_id = $2 AND m.kind = 'used' AND m.amount_minor = -$3::bigint AND m.created_at > now() - interval '10 minutes' ORDER BY m.id DESC LIMIT 1",
-    )
-    .bind(card)
-    .bind(id)
-    .bind(amount)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if let Some((at, by)) = before.filter(|_| !body.again) {
-        let used = format!("{} {}", harbor_core::money::format(amount, &payer.currency), payer.currency);
-        let by = by.unwrap_or_else(|| "Harbor".into());
-        return Err(Error::invalid("again", format!("{used} of this gift card was used for them at {at} by {by}. Nothing was used now.")));
+    if !body.again {
+        not_just_used(tx, &now, id, amount).await?;
     }
-    let (source, actor) = (Uuid::now_v7(), caller.actor());
-    sqlx::query("INSERT INTO billing.gift_card_move (id, gift_card_id, amount_minor, kind, account_id, actor) VALUES ($1, $2, $3, 'used', $4, $5)")
-        .bind(source)
-        .bind(card)
-        .bind(-amount)
-        .bind(id)
-        .bind(&actor)
-        .execute(&mut **tx)
-        .await?;
-    let left = put(tx, id, amount, "gift_card", source, None).await?;
-    let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor: &actor };
-    post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(id), left - amount), ("credit", Some(id), -left)]).await?;
-    debts::look(tx, &club, id).await?;
+    if amount > owes.owed && !body.more_than_owed {
+        return Err(owes.less(&payer));
+    }
+    let source = move_card(tx, card, -amount, "used", Some(id), &actor).await?;
+    card_paid(tx, &club, &payer, source, amount, &actor).await?;
+    payments::go_on(tx, &payer, &beside, open, ("account", id, amount), &actor).await?;
     audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;
-    let account = one(tx, id).await?;
-    let answer = Answer::new(StatusCode::OK, account.version, &account)?;
+    let done = GiftCardUsed { account: one(tx, id).await?, used_minor: amount, left_minor: now.left_minor - amount };
+    let answer = Answer::new(StatusCode::OK, done.account.version, &done)?;
     change.finish(&app, answer).await
 }
 

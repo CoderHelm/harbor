@@ -124,6 +124,7 @@ impl Demo<'_> {
                 }
                 let fee = if sign > 0 { harbor_core::tax::part(kept.amount_minor, 26, 1000) + 10 } else { 0 };
                 days.entry((arrives, kept.currency.clone())).or_default().push(PayoutLine {
+                    what: None,
                     line_ref: kept.provider_ref.clone(),
                     kind: kind.into(),
                     provider_ref: Some(kept.provider_ref),
@@ -222,9 +223,9 @@ impl Provider for Demo<'_> {
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
         let sent = headers.get("x-demo-signature").map(String::as_str).unwrap_or_default();
         if self.key.is_empty() || !same(sent.as_bytes(), sign(self.key, body).as_bytes()) {
-            return Answer::Refused { why: "The signature is not right.".into() };
+            return Answer::refused("The signature is not right.");
         }
-        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::Refused { why: "The notice could not be read.".into() } };
+        let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::refused("The notice could not be read.") };
         match serde_json::from_value::<Notice>(v.clone()) {
             Ok(notice) => Answer::Notices(vec![notice]),
             Err(_) => Answer::Notices(vec![Notice {

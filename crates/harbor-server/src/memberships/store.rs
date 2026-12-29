@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, State, Term, What, build, within};
+use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, Share, State, Term, What, build, within};
+use harbor_core::zone::Zone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::types::Json;
@@ -73,8 +74,9 @@ pub struct Record {
     now_known_as: Arc<HashMap<Uuid, Uuid>>,
 }
 
+/// The day it is at a club with this zone.
 pub fn today_in(zone: &str, now: DateTime<Utc>) -> NaiveDate {
-    zone.parse::<chrono_tz::Tz>().map_or(now.date_naive(), |z| now.with_timezone(&z).date_naive())
+    now.with_timezone(&Zone::of_club(zone)).date_naive()
 }
 
 pub async fn club_today(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
@@ -179,6 +181,7 @@ struct Brought {
     freezes: Vec<Freeze>,
     undated: Option<NaiveDate>,
     people: Vec<Cover>,
+    shares: Vec<Share>,
 }
 
 /// The condition, for a membership `m` and its club, under which Harbor may change it. While another
@@ -210,7 +213,7 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     for (id, from, to, amount_minor, dated) in prices {
         let brought = out.entry(id).or_default();
         let reason = if dated { "set_before" } else { "imported" }.into();
-        let price = Price { from, to, amount_minor, reason, note: None, approved_by: None };
+        let price = Price { from, to, amount_minor, reason, note: None, approved_by: None, versions: vec![] };
         if dated { &mut brought.dated } else { &mut brought.prices }.push(price);
     }
     let freezes: Vec<FreezeRow> = sqlx::query_as(
@@ -236,6 +239,17 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     .await?;
     for (id, from, to, person_id, role) in people {
         out.entry(id).or_default().people.push(Cover { person_id, role, from, to });
+    }
+    type ShareRow = (Uuid, NaiveDate, Option<NaiveDate>, Uuid, Uuid, String, i32);
+    let shares: Vec<ShareRow> = sqlx::query_as(
+        "SELECT s.membership_id, s.starts_on, s.ends_on, s.agreement_id, s.company_id, c.name, s.basis_points FROM memberships.membership_share s
+         JOIN people.company c ON c.id = s.company_id WHERE s.membership_id = ANY($1) ORDER BY s.starts_on",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to, agreement_id, company_id, company, basis_points) in shares {
+        out.entry(id).or_default().shares.push(Share { from, to, agreement_id, company_id, company, basis_points: basis_points as u32 });
     }
     Ok(out)
 }
@@ -281,7 +295,7 @@ fn first_life(row: &Row, mut b: Brought, harbor_from: Option<NaiveDate>, today: 
         freezes: b.freezes,
         people: b.people,
         addons: vec![],
-        shares: vec![],
+        shares: b.shares,
         charges: vec![],
         free: vec![],
     };

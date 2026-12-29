@@ -6,6 +6,7 @@
 # each may take.
 # PROOF_SHOW prints what a story said also when it passed.
 # PROOF_SKIP leaves stories out that have these words in their names, for a group that is told in parts.
+# PROOF_SHARE=2/3 tells every third story of a file, beginning with the second, for a file that takes too long at once.
 # PROOF_BEFORE is a built Harbor from before the update that tests/updated.rs tells of.
 # PROOF_PATH=aws runs them through Harbor's functions, with a stand-in for the services of AWS.
 set -eu
@@ -13,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cargo=${CARGO:-cargo}
 story=${1:-}
-parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places slow worlds beside companies_beside people links letting_go left_out settlement stopped one_bill steps billed_again teams updated}
+parts=${PROOF_PARTS:-functions stories readers months companies waiting changed crossed places parts slow worlds beside companies_beside people links while_asked by_itself by_itself_stopped by_itself_waits by_itself_mended letting_go left_out settlement stopped one_bill steps billed_again teams updated files unbilled disk}
 target=${PROOF_TARGET:-$root/target}
 mkdir -p "$target"
 work=$(mktemp -d "$target/proof.XXXXXX")
@@ -40,15 +41,18 @@ fi
 # An update begins with the program from before. It knows Stripe only, under one address and with a
 # certificate that has to be right, and a Mac trusts no other than those in its keychain. So these
 # stories are told on Linux.
-case " $parts " in *" updated "*) updated=yes ;; *) updated= ;; esac
-if [ "${PROOF_PATH:-}" = aws ] || ! grep -q "$story" "$here/tests/updated.rs"; then updated=; fi
+# On AWS the functions of that release are told of too, by the part rights.
+if [ "${PROOF_PATH:-}" = aws ]; then with=rights; else with=updated; fi
+case " $parts " in *" $with "*) updated=yes ;; *) updated= ;; esac
+if ! grep -q "$story" "$here/tests/$with.rs"; then updated=; fi
 if [ -n "$updated" ] && [ "$(uname)" != Linux ]; then
   echo "The stories of an update are told on Linux only, and are left out here."
   updated=
 fi
 if [ -n "$updated" ] && [ -z "${PROOF_BEFORE:-}" ]; then
   "$here/before.sh" "$work/before"
-  (cd "$work/before" && CARGO_TARGET_DIR="$target/before" "$cargo" build --locked -p harbor-server --bin harbor)
+  if [ "$with" = rights ]; then set -- --features aws; else set --; fi
+  (cd "$work/before" && CARGO_TARGET_DIR="$target/before" "$cargo" build --locked -p harbor-server "$@" --bin harbor)
   PROOF_BEFORE=$target/before/debug/harbor
 fi
 
@@ -58,7 +62,7 @@ else
   cc -O2 -Wall -Wextra -Werror -shared -fPIC -o "$work/shift" "$here/clock/shift.c"
 fi
 mkdir "$work/clock"
-head -c 8 /dev/zero > "$work/clock/shift"
+head -c 16 /dev/zero > "$work/clock/shift"
 chmod 755 "$work" "$work/clock"
 chmod 644 "$work/clock/shift"
 
@@ -77,7 +81,10 @@ chmod 644 "$work/clock/shift"
 chmod 644 "$work/clock/server.key"
 
 docker build -q -t harbor-proof-clock "$here/clock" > /dev/null
-docker run -d --name "$name" -p 127.0.0.1::5432 -v "$work/clock:/clock:ro" harbor-proof-clock > /dev/null
+# A Mac shows a changed file late to a program that has it open there, so the clock is read anew all the time.
+follow=
+[ "$(uname)" = Linux ] || follow=yes
+docker run -d --name "$name" -e PROOF_FOLLOW="$follow" -p 127.0.0.1::5432 -v "$work/clock:/clock:ro" harbor-proof-clock > /dev/null
 port=$(docker port "$name" 5432 | head -1 | sed 's/.*://')
 tries=0
 until docker exec "$name" pg_isready -q -h 127.0.0.1 -U harbor; do
@@ -106,7 +113,20 @@ prove() {
   # One that does not compile is no story that failed.
   if ! "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" --no-run; then
     said="$said $part: DID NOT START."
-  elif ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- "$story" ${PROOF_SHOW:+--show-output} "$@"; then
+    return 0
+  fi
+  names=$story
+  if [ -n "${PROOF_SHARE:-}" ]; then
+    names=$("$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- --list --format terse "$story" "$@" | sed -n 's/: test$//p' | sort | awk -v share="$PROOF_SHARE" 'BEGIN { split(share, s, "/") } NR % s[2] == s[1] % s[2]')
+    if [ -z "$names" ]; then
+      said="$said $part: NOTHING IN THIS SHARE."
+      return 0
+    fi
+    set -- --exact
+  fi
+  # The names are words of their own.
+  # shellcheck disable=SC2086
+  if ${PROOF_LIMIT:+timeout -k 30 "$PROOF_LIMIT"} "$cargo" test --locked -p harbor-proof --features stories,beside,people,links,teams,updated --test "$part" -- $names ${PROOF_SHOW:+--show-output} "$@"; then
     said="$said $part: passed."
   else
     said="$said $part: FAILED."
@@ -115,10 +135,10 @@ prove() {
 if [ "${PROOF_PATH:-}" = aws ]; then
   # The power goes at a statement by way of the relay, and the functions are not behind it. A run
   # does not wait there between two payers, so a card cannot be changed in the middle of it.
-  # The way to Stripe leads through a proxy that only a server is told of.
+  # The way to Stripe leads through a proxy that only a server is told of. Everything in parts goes there.
   # A server of several teams has another way in there, for which there is no stand-in, and the program
-  # from before is only told of as a server. tally.py knows the same names.
-  set -- --skip power_was_cut --skip the_preview_did_not_show --skip at_stripe --skip server_is_stopped
+  # from before is only told of as a server. Files are in a bucket there and not on a disk. tally.py knows the same names.
+  set -- --skip power_was_cut --skip the_preview_did_not_show --skip at_stripe --skip server_is_stopped --skip on_a_disk
   # Nothing waits on its way to a provider where the server asks by itself.
   prove stopped
   prove functions
@@ -127,10 +147,12 @@ else
   if [ "$(uname)" != Linux ]; then
     echo "The stories that go to Stripe are told on Linux only, and are left out here."
     set -- --skip at_stripe
+  else
+    prove parts
   fi
   prove teams
 fi
-if [ -n "$updated" ]; then prove updated; fi
+if [ -n "$updated" ]; then prove "$with"; fi
 for word in ${PROOF_SKIP:-}; do set -- "$@" --skip "$word"; done
 prove stories "$@"
 prove readers "$@"
@@ -142,9 +164,17 @@ prove crossed "$@"
 prove places "$@"
 prove slow "$@"
 prove settlement "$@"
-# Only told when it is named. tally.py says why.
 prove files "$@"
 prove written_off "$@"
+prove while_asked "$@"
+prove refused "$@"
+prove disk "$@"
+prove unbilled "$@"
+prove by_itself "$@"
+prove by_itself_stopped "$@"
+prove by_itself_waits "$@"
+prove by_itself_mended "$@"
+prove unheard "$@"
 prove worlds "$@"
 prove beside "$@"
 prove companies_beside "$@"
@@ -159,4 +189,4 @@ prove billed_again "$@"
 docker logs "$name" 2>&1 | "$here/waits.py"
 "$here/errors.py" "$PROOF_ERRORS" "$PROOF_CAUSED" || said="$said errors: FAILED."
 echo "==$said"
-case "$said" in *FAILED* | *"DID NOT START"*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac
+case "$said" in *FAILED* | *"DID NOT START"* | *NOTHING*) exit 1 ;; '') echo "There is no such part: $parts"; exit 1 ;; esac

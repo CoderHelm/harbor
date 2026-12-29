@@ -12,7 +12,7 @@ use crate::bank::{Back, Book, Charge, Event, Next, OfDebits, State};
 use crate::person::Press;
 use crate::reader::{AtReader, READER};
 use crate::relay::Cut;
-use crate::world::{FINANCE, MERCHANT, Member, PRICE, World, list, number, says, string, token};
+use crate::world::{FINANCE, MERCHANT, Member, NO_WORD, PRICE, REFUSED, World, list, number, says, string, token};
 
 const DESK: &str = "V400m-100000001";
 /// Whom the steps are about: a card, a card and a spare one, a bank account, a card, and a company
@@ -162,16 +162,22 @@ fn charged_beside(book: &Book, payment: &str, name: &str, shopper: &str, since: 
 impl World {
     /// Lives through some steps and holds the books against each other at the end.
     pub async fn live(steps: &[Step]) -> Result<()> {
+        Self::lived(steps).await?.proven().await
+    }
+
+    /// The same up to the day on which nothing waits any more.
+    pub async fn lived(steps: &[Step]) -> Result<Self> {
         let mut w = Self::open(vec![Member::card(), Member::with_a_spare_card(), Member::debit(), Member::card()]).await?;
         w.company_pays(3, PRICE - 2_900, "visa").await?;
         // Many worlds are lived through to make one shorter, and a broken rule says by itself what was paid.
         w.told_all.store(true, std::sync::atomic::Ordering::Relaxed);
+        (w.looked_after, w.grumbles) = (true, &[REFUSED, NO_WORD]);
         let mut m =
             Memory { reader: w.add_reader(DESK).await?, forgiven: HashSet::new(), by_invoice: HashSet::new(), removed: HashSet::new(), done: HashSet::new() };
         for (at, step) in steps.iter().enumerate() {
             w.step(&mut m, *step).await.with_context(|| format!("step {at}, {step:?}"))?;
         }
-        if w.month_is_open()? {
+        if w.may_bill().await? {
             w.bill().await?;
         }
         // Whoever still holds a reader puts the card away, and nobody presses anything any more.
@@ -184,11 +190,34 @@ impl World {
             if w.charges_without_an_answer().await?.is_empty() {
                 break;
             }
+            w.goes_on().await?;
             w.holds().await?;
             w.live_on(1, true).await?;
         }
+        w.goes_on().await?;
         w.a_person_ends_the_others().await?;
-        w.proven().await
+        w.goes_on().await?;
+        Ok(w)
+    }
+
+    /// Whether this month still has to be billed and a run can begin. First somebody looks after a run that waits for the provider.
+    async fn may_bill(&mut self) -> Result<bool> {
+        Ok((!self.looked_after || self.somebody_says_it_works().await?) && self.month_is_open()?)
+    }
+
+    /// The provider refuses a club for less than a day here. After that nothing may stand still any more.
+    async fn goes_on(&mut self) -> Result<()> {
+        for _ in 0..3 {
+            if self.somebody_says_it_works().await? {
+                if !self.month_is_open()? {
+                    return Ok(());
+                }
+                self.bill().await?;
+            } else {
+                self.live_on(1, true).await?;
+            }
+        }
+        bail!("somebody said on three days that the provider accepts the club, and Harbor still charges nobody")
     }
 
     /// Charges of stored cards and accounts that Harbor asked for and has heard nothing about, with their
@@ -309,7 +338,7 @@ impl World {
     /// From one day to the next, and no month goes by without its bills.
     pub async fn live_on(&mut self, days: u32, notices: bool) -> Result<()> {
         for _ in 0..days {
-            if self.month_is_open()? {
+            if self.may_bill().await? {
                 self.bill().await?;
             }
             if notices {
@@ -326,7 +355,7 @@ impl World {
             Step::DebitsSay(what) => self.bank(Event::DebitsSay(what)).await?,
             Step::Days(days) => self.live_on(days, true).await?,
             Step::NightsWithoutNotices(nights) => self.live_on(nights, false).await?,
-            Step::Bill(_) if !self.month_is_open()? => {}
+            Step::Bill(_) if !self.may_bill().await? => {}
             Step::Bill(None) => drop(self.bill().await?),
             // The functions are not behind the relay, so the one that bills is stopped after some time.
             Step::Bill(Some(at)) if self.rented.is_some() => {
@@ -354,7 +383,7 @@ impl World {
                 }
             }
             Step::ForgetsAndIsRefused(at, nights) => {
-                while !self.month_is_open()? {
+                while !self.may_bill().await? {
                     self.live_on(1, true).await?;
                 }
                 self.bank(Event::KeysRefusedAfterNext { hours: MOST_OF_A_DAY }).await?;
@@ -577,7 +606,7 @@ mod tests {
             token: token.into(),
             amount: 12_900,
             currency: "USD".into(),
-            method: "ach".into(),
+            method: "sepadirectdebit".into(),
             state: State::Pending,
             asked_by: "harbor-key".into(),
             at: since + chrono::TimeDelta::milliseconds(1),

@@ -4,7 +4,10 @@
 
 use anyhow::{Context, Result};
 use harbor_proof::asks::Asks;
-use harbor_proof::world::{Account, Member, World};
+use harbor_proof::world::{Account, Member, World, causes_between};
+
+/// What Harbor logs when it took a payment and has heard nothing from the provider for three days.
+const NO_WORD: &str = "news that never came";
 
 async fn is_asked_after_a_change(mut w: World, refund: bool, to: Account) -> Result<()> {
     let asks = Asks::next(&mut w, refund).await?;
@@ -26,12 +29,23 @@ async fn is_asked_after_a_change(mut w: World, refund: bool, to: Account) -> Res
 }
 
 async fn at_adyen(refund: bool, to: Account) -> Result<()> {
-    is_asked_after_a_change(World::open(vec![Member::card()]).await?, refund, to).await.with_context(|| format!("{to:?}"))
+    let mut w = World::open(vec![Member::card()]).await?;
+    // With the others the account is another one afterwards, and it has taken nothing yet.
+    if !refund && matches!(to, Account::OtherMerchant) {
+        causes_between(NO_WORD, 1, 80)?;
+        w.grumbles = &[NO_WORD];
+    }
+    is_asked_after_a_change(w, refund, to).await.with_context(|| format!("{to:?}"))
 }
 
 async fn at_stripe(refund: bool) -> Result<()> {
+    if !refund {
+        causes_between(NO_WORD, 1, 80)?;
+    }
     for to in [Account::OtherCompany, Account::OtherEnvironment] {
-        is_asked_after_a_change(World::open_with_stripe(vec![Member::card()]).await?, refund, to).await.with_context(|| format!("{to:?}"))?;
+        let mut w = World::open_with_stripe(vec![Member::card()]).await?;
+        w.grumbles = if refund { &[] } else { &[NO_WORD] };
+        is_asked_after_a_change(w, refund, to).await.with_context(|| format!("{to:?}"))?;
     }
     Ok(())
 }

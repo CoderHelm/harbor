@@ -3,6 +3,7 @@ import { useState } from "react";
 import api, { ask, Failure, type Schemas } from "../api";
 import { useKept } from "../kept";
 import { ago } from "../format";
+import { lastNotice, looked, lookedWord } from "./billing/shared";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, List, Loading, Problem, Section, TextButton, toast } from "../ui";
 
 type Account = Schemas["ProviderAccount"];
@@ -40,7 +41,7 @@ export function Tools({ club }: { club: Schemas["Club"] }) {
           <Section key={p.id} title={p.name ?? kinds.find((k) => k.code === p.provider)?.name ?? p.provider}>
             <Facts rows={[
               ["Status", p.state === "on" ? "On" : "Off"], ["Takes", takes(p.kinds)], ["Merchant account", its.merchant_account], ["Environment", p.provider === "adyen" && (its.environment === "live" ? "Live" : "Test")], ["Connection", <TryConnection key={p.id} account={p.id} />],
-              ["Last notice", p.last_notice_at ? ago(p.last_notice_at) : p.provider === "demo" ? null : <Problem>None yet</Problem>], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
+              ["Last notice", lastNotice(p)], [lookedWord(p.provider), looked(p)], ["Send notices to", p.provider !== "demo" && <code>{`${window.location.origin}/v1/payments/notices/${p.id}`}</code>],
             ]} />
           </Section>
         );

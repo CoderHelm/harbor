@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { date, money, phone } from "../../format";
 import { find } from "../../lists";
-import { useScope } from "../../scope";
+import { useClubAsked, useScope } from "../../scope";
 import { useMay } from "../../session";
 import { type Bulk, Button, type Chosen, type Col, type FilterField, LinkButton, ListPage, Panel, type View } from "../../ui";
 import { Balances } from "../billing/balance";
@@ -40,6 +40,8 @@ const views: View[] = [
 ];
 /** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
 const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));
+/** What is missing, without what is about money. */
+const missing: View = { id: "missing", name: "Something missing", where: ["needs:any:guardian,nobody_covered,no_end"], later: true };
 /** What the lines of the Overview, and links from before, ask for. */
 const standings: Record<string, string> = {
   owes: "view=owing", frozen: "view=frozen", ending_soon: "view=leaving", no_guardian: "own=1&where=needs:any:guardian", no_payment_method: "own=1&where=needs:any:way_to_pay", nobody_covered: "own=1&where=needs:any:nobody_covered",
@@ -54,9 +56,10 @@ function useBills() {
 
 /** Every member. People come to find one of them, or all of a kind. */
 export function Members() {
-  const [params] = useSearchParams(), { choose } = useScope(), at = params.get("club");
-  useEffect(() => { if (at) choose("club", at); }, [at, choose]);
-  const bills = useBills(), asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
+  const [params] = useSearchParams(), at = useClubAsked(), bills = useBills();
+  const asked = params.get("standing"), standing = asked && (bills || !aboutMoney(asked)) ? asked : undefined, search = !params.has("own") && params.get("search");
+  // What is filtered stays, once the club is chosen.
+  if (at && params.has("own")) { const rest = new URLSearchParams(params); rest.delete("club"); return <Navigate to={`/members?${rest}`} replace />; }
   if (at || asked || search) return <Navigate to={`/members?${standing ? standings[standing] ?? "" : search ? new URLSearchParams({ own: "1", search }) : ""}`.replace(/\?$/, "")} replace />;
   return <Everyone />;
 }
@@ -68,11 +71,12 @@ function Everyone() {
   const fields: FilterField[] = [
     club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, ...(bills ? [{ key: "owes", name: `Owes, in ${currency}`, kind: "money" as const, currency, say: (m: number) => money(m, currency) }] : []), { key: "needs", name: "Missing", kind: "choice", options: options(needs).filter((o) => bills || o.value !== "way_to_pay") },
     { key: "joined", name: "Joined", kind: "day" }, { key: "age", name: "Age", kind: "number" }, ...(bills || keeps ? [{ key: "company_id", name: "Company", kind: "pick" as const, find: find("companies") }] : []),
+    ...(bills && scope.regions.length ? [{ key: "region_id", name: "Region", kind: "pick" as const, find: find("regions") }] : []),
   ];
   return (
     <>
       <ListPage<Person>
-        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.filter((v) => v.id !== "owing")} fields={fields} to={(r) => `/members/${r.id}`}
+        jump list="people" title="Members" noun={["person", "people"]} hint="Name, number, phone or email" sort="name" first={{ ...first, width: 270 }} columns={columns} views={bills ? views : views.flatMap((v) => (v.id === "owing" ? [] : v.id === "missing" ? [missing] : [v]))} fields={fields} to={(r) => `/members/${r.id}`}
         actions={<>{sells && <LinkButton to="/members/join">Sell a membership</LinkButton>}{adds && <Button kind="main" onClick={() => setAdding(true)}>Add a member</Button>}</>} bulk={bulk}
         empty={{ title: "No members yet", children: "Bring them from your old system, or add one by hand.", action: <LinkButton to="/move">Move your data in</LinkButton> }}
         panel={(r, close) => <Beside key={r.id} row={r} onClose={close} />}
@@ -88,7 +92,7 @@ function Beside({ row: r, onClose }: { row: Person; onClose: () => void }) {
   const reads = useMay("accounts.read");
   return (
     <Panel title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}`} follows onClose={onClose}>
-      {reads && r.owes_minor !== 0 && <Balances person={r.id} />}
+      {reads && r.owes_minor !== 0 && <Balances of={r.id} />}
       <Contact row={r} more={[["Status", statuses[r.status]], ["Club", r.club], ["Age", r.age], ["Company", r.company], ["Joined", r.joined && date(r.joined)], ["Missing", r.needs && needs[r.needs]]]} />
     </Panel>
   );

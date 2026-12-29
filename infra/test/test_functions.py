@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+import ssl
 import sys
 import types
 import unittest
@@ -133,7 +134,8 @@ class Helper(unittest.TestCase):
             self.fitted(free=free, own=60 if there else 0)
             if not there:
                 self.it.functions.get_function_concurrency.side_effect = Gone()
-            self.it.act({"RequestType": kind, "ResourceProperties": {"Kind": "enough", "Hosting": hosting}})
+            same = {"Kind": "enough", "Hosting": hosting}
+            self.it.act({"RequestType": kind, "ResourceProperties": same, "OldResourceProperties": same})
 
         with self.assertRaisesRegex(ValueError, "needs 60"):
             begin(150)
@@ -141,6 +143,35 @@ class Helper(unittest.TestCase):
         begin(10, there=True)
         begin(10, kind="Update")
         begin(10, hosting="one")
+
+    def test_what_an_install_is_made_with_stays(self):
+        made = {"Kind": "enough", "Stage": "prod", "AccountInNames": "off", "Hosting": "one", "RestoreFromSnapshot": ""}
+        cloud = mock.MagicMock()
+        self.it.boto3.client = lambda service, **_: cloud
+
+        def update(old, new, status="UPDATE_IN_PROGRESS"):
+            cloud.describe_stacks.return_value = {"Stacks": [{"StackStatus": status}]}
+            self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": new, "OldResourceProperties": old})
+
+        for name, value, said in (("Stage", "club", "stays prod"), ("AccountInNames", "on", "stays off"), ("Hosting", "many", "stays one"), ("RestoreFromSnapshot", "a-snapshot", "stays empty")):
+            changed = {**made, name: value}
+            with self.assertRaisesRegex(ValueError, f"^{name} is chosen when Harbor is installed and {said}. Nothing was replaced"):
+                update(made, changed)
+            # AWS then calls again with the two swapped.
+            update(changed, made, "UPDATE_ROLLBACK_IN_PROGRESS")
+        cloud.describe_stacks.assert_called_with(StackName="arn:stack")
+        with self.assertRaisesRegex(ValueError, "^RestoreFromSnapshot .* stays a-snapshot"):
+            update({**made, "RestoreFromSnapshot": "a-snapshot"}, made)
+
+        # An ordinary update asks nobody, and neither does the first one that says all four.
+        cloud.describe_stacks.reset_mock()
+        update(made, dict(made))
+        update({"Kind": "enough", "Hosting": "one"}, made)
+        cloud.describe_stacks.assert_not_called()
+        # Where AWS does not say, the data stays where it is.
+        cloud.describe_stacks.side_effect = RuntimeError("AccessDenied")
+        with self.assertRaisesRegex(ValueError, "stays one"):
+            self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": {**made, "Hosting": "many"}, "OldResourceProperties": made})
 
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
@@ -241,7 +272,7 @@ class Updater(unittest.TestCase):
     template = b'{"new": "template"}'
 
     def setUp(self):
-        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1")
+        self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1", NAME="harbor-test", HOST="harbor.example.com", ALERTS="arn:aws:sns:harbor-alerts", TARGET="d1.cloudfront.net")
         self.cfn = self.aws["cloudformation"]
         self.cfn.describe_stacks.return_value = {"Stacks": [{"StackStatus": "UPDATE_COMPLETE", "Parameters": [{"ParameterKey": "AdminEmail"}], "Outputs": [{"OutputKey": "FailingAlarm", "OutputValue": "arn:alarm"}]}]}
         self.cfn.get_template_summary.return_value = {"Parameters": [{"ParameterKey": "AdminEmail"}, {"ParameterKey": "NewOne"}]}
@@ -250,9 +281,83 @@ class Updater(unittest.TestCase):
         fetch = mock.patch.object(self.it, "fetch", side_effect=lambda url, _: json.dumps(self.latest).encode() if url.endswith("latest.json") else self.template)
         fetch.start()
         self.addCleanup(fetch.stop)
+        self.line = mock.MagicMock()
+        self.line.sock.getpeercert.return_value = {"notAfter": "Jan 31 00:00:00 2030 GMT"}
+        self.line.getresponse.return_value = types.SimpleNamespace(status=200, read=lambda *_: b'{"version": "v1.0.0"}')
+        line = mock.patch.object(self.it.http.client, "HTTPSConnection", return_value=self.line)
+        line.start()
+        self.addCleanup(line.stop)
+        self.subscribed = ["arn:aws:sns:one", "PendingConfirmation", "Deleted"]
+        sns, rds = mock.MagicMock(), mock.MagicMock()
+        sns.get_paginator.return_value.paginate.side_effect = lambda **_: [{"Subscriptions": [{"SubscriptionArn": s} for s in self.subscribed]}]
+        moment = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
+        rds.describe_db_clusters.return_value = {"DBClusters": [{"EarliestRestorableTime": moment, "LatestRestorableTime": moment, "BackupRetentionPeriod": 35}]}
+        self.aws.update(sns=sns, rds=rds)
+
+    def installed(self):
+        return json.loads(self.aws["s3"].files[("files", "updates/install.json")])
+
+    def test_what_aws_knows_about_the_install_is_written_down(self):
+        self.it.handler({}, None)
+        found = self.installed()
+        self.assertEqual(found["address"], {"problem": None, "host": "harbor.example.com", "target": "d1.cloudfront.net", "answers": True, "certificate_until": "2030-01-31T00:00:00+00:00"})
+        self.assertEqual(found["alarms"], {"problem": None, "topic": "harbor-alerts", "confirmed": 1, "waiting": 1})
+        self.assertEqual(found["backups"], {"problem": None, "oldest": "2030-01-06T08:07:00+00:00", "newest": "2030-01-06T08:07:00+00:00", "days": 35})
+        self.assertNotIn("@", json.dumps(found))
+
+    def test_one_thing_that_is_not_known_hides_nothing_else(self):
+        self.aws["sns"].get_paginator.side_effect = Missing("AccessDenied")
+        self.line.connect.side_effect = ssl.SSLCertVerificationError("certificate has expired")
+        self.it.handler({}, None)
+        found = self.installed()
+        self.assertEqual(found["alarms"], {"problem": "AccessDenied", "since": found["checked_at"]})
+        self.assertFalse(found["address"]["answers"])
+        self.assertIn("expired", found["address"]["problem"])
+        self.assertEqual(found["backups"]["days"], 35)
+        self.assertEqual(self.it.read_status()["state"], "available")
+
+    def test_how_long_a_step_waits_is_kept_until_it_is_done(self):
+        self.subscribed = ["PendingConfirmation"]
+        long_ago = "2020-01-01T00:00:00+00:00"
+        self.it.handler({}, None)
+        self.assertEqual(self.installed()["alarms"]["since"], self.installed()["checked_at"])
+        self.aws["s3"].files[("files", "updates/install.json")] = json.dumps({"alarms": {"since": long_ago}}).encode()
+        self.it.handler({}, None)
+        self.assertEqual(self.installed()["alarms"]["since"], long_ago)
+        self.subscribed = ["arn:aws:sns:one"]
+        self.it.handler({}, None)
+        self.assertNotIn("since", self.installed()["alarms"])
+
+    def test_an_address_that_belongs_to_something_else_is_not_harbor(self):
+        self.line.getresponse.return_value = types.SimpleNamespace(status=200, read=lambda *_: b"<html>")
+        self.it.handler({}, None)
+        self.assertFalse(self.installed()["address"]["answers"])
+
+    def test_asking_for_a_look_never_starts_an_update(self):
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.request({"look": True})
+        self.assertEqual(self.installed()["alarms"]["confirmed"], 1)
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_a_look_that_cannot_be_written_down_never_stops_an_update(self):
+        put = self.aws["s3"].put_object
+
+        def refuse(**kw):
+            if kw["Key"] == "updates/install.json":
+                raise Missing("SlowDown")
+            return put(**kw)
+
+        with mock.patch.object(self.it.s3, "put_object", side_effect=refuse):
+            status = self.ask("v1.1.0")
+        self.assertNotIn(("files", "updates/install.json"), self.aws["s3"].files)
+        self.assertEqual(status["state"], "updating")
+        self.cfn.execute_change_set.assert_called_once()
 
     def ask(self, version):
-        self.aws["s3"].files[("files", "updates/requests/1.json")] = json.dumps({"version": version, "by": "Ada"}).encode()
+        return self.request({"version": version, "by": "Ada"})
+
+    def request(self, body):
+        self.aws["s3"].files[("files", "updates/requests/1.json")] = json.dumps(body).encode()
         note = {"Records": [{"s3": {"object": {"key": "updates/requests/1.json"}}}]}
         self.it.handler({"Records": [{"body": json.dumps(note)}]}, None)
         return self.it.read_status()
@@ -269,6 +374,30 @@ class Updater(unittest.TestCase):
         self.assertEqual(made["RoleARN"], "arn:role")
         self.assertEqual(made["RollbackConfiguration"]["MonitoringTimeInMinutes"], 10)
         self.cfn.execute_change_set.assert_called_once()
+
+    def fix(self, want):
+        self.aws["s3"].files[("files", "updates/requests/2.json")] = json.dumps({"reader_address": want, "by": "Ada"}).encode()
+        note = {"Records": [{"s3": {"object": {"key": "updates/requests/2.json"}}}]}
+        self.it.handler({"Records": [{"body": json.dumps(note)}]}, None)
+        return self.it.read_status()["reader_address"]
+
+    def test_the_address_of_the_reader_changes_that_one_setting_and_nothing_else(self):
+        current = self.cfn.describe_stacks.return_value["Stacks"][0]
+        current["Parameters"].append({"ParameterKey": "ReaderAddress", "ParameterValue": "off"})
+        self.assertEqual((self.fix("on")["want"], self.fix("on")["detail"]), ("on", ""))
+        made = self.cfn.create_change_set.call_args.kwargs
+        self.assertEqual(made["Parameters"], [{"ParameterKey": "AdminEmail", "UsePreviousValue": True}, {"ParameterKey": "ReaderAddress", "ParameterValue": "on"}])
+        self.assertTrue(made["UsePreviousTemplate"])
+        self.assertNotIn("TemplateURL", made)
+        # Not there after AWS was done, so it was taken back.
+        self.it.handler({}, None)
+        self.assertIn("AWS did not go through", self.it.read_status()["reader_address"]["detail"])
+        self.cfn.create_change_set.reset_mock()
+        current["Parameters"][1]["ParameterValue"] = "on"
+        self.assertEqual(self.fix("on")["detail"], "")
+        self.cfn.create_change_set.assert_not_called()
+        current["StackStatus"] = "UPDATE_IN_PROGRESS"
+        self.assertIn("already changing", self.fix("off")["detail"])
 
     def test_a_changed_template_is_refused(self):
         self.latest["sha256"] = "0" * 64
@@ -302,6 +431,7 @@ class Updater(unittest.TestCase):
         with mock.patch.dict(os.environ, DEPLOY_ROLE="", AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
             self.it.handler({}, None)
             self.assertIn("people who run it", self.ask("v1.1.0")["detail"])
+            self.assertIn("Ask them for the address", self.fix("on")["detail"])
         self.assertEqual(self.cfn.mock_calls, [])
 
     def test_the_window_is_in_the_clubs_own_time(self):

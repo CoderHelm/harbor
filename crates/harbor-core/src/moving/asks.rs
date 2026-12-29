@@ -56,11 +56,19 @@ pub const ASKS: &[Ask] = &[
     needed(ask_for(
         "memberships",
         "Memberships and contracts",
-        "Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed.",
+        "Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.",
         "The price each member pays often differs from the price list. The last day already billed is what keeps anybody from being charged twice.",
         "Agreement report, active memberships, contract export, subscriptions",
         &["memberships"],
     )),
+    ask_for(
+        "shares",
+        "Who shares a bill",
+        "Membership number, the member number or the company of everybody who pays a part, the amount or the percent each pays, and from when to when. If no bill is shared, please say so in writing.",
+        "Every payer gets a bill for their own part. When this is missing, the whole price goes to one of them.",
+        "Split billing, sponsored memberships, company accounts",
+        &["membership_payers"],
+    ),
     ask_for(
         "freezes",
         "Freezes, with their dates",

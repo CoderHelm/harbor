@@ -20,7 +20,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { aws, awsInTerminal } from "../installer/lib/aws.mjs";
-import { missing, namesOf, output, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
+import { missing, namesOf, output, partOf, settle, signedIn, stackOf, why, withTemplate } from "../installer/lib/commands.mjs";
 import { fetchRelease } from "../installer/lib/release.mjs";
 import { mayDeploy } from "./lib/needs.mjs";
 import { answers, sayer, version } from "./lib/quiet.mjs";
@@ -77,14 +77,14 @@ export async function deploy(o, io) {
   // first. It is taken only when it is exactly the file the template names.
   const put = async () => {
     if (!release.program) return true;
-    const { StackResources: parts } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", name], { region: REGION });
-    const bucket = parts.find((p) => p.LogicalResourceId === "ReleaseBucket" && /_COMPLETE$/.test(p.ResourceStatus))?.PhysicalResourceId;
+    const part = await partOf(io, name, "ReleaseBucket", REGION);
+    const bucket = /_COMPLETE$/.test(part?.ResourceStatus) && part.PhysicalResourceId;
     if (!bucket) return false;
     await io.aws(["s3api", "put-object", "--bucket", bucket, "--key", `${release.version}/harbor.zip`, "--body", release.program, "--expected-bucket-owner", account], { region: REGION });
     return true;
   };
   return withTemplate(io, { account, region: REGION, template: release.template }, async (url) => {
-    if (there) await put();
+    if (there && !(await put())) throw new Error(`${name} has no bucket for the program. Nothing was changed.`);
     await io.aws(["cloudformation", there ? "update-stack" : "create-stack", "--stack-name", name, "--template-url", url, "--capabilities", "CAPABILITY_NAMED_IAM", ...(o.role ? ["--role-arn", o.role] : []), "--parameters", JSON.stringify([...given, ...kept])], { region: REGION });
     io.say(there ? "Updating. This usually takes 5 to 10 minutes." : "Installing. This usually takes 20 to 30 minutes.");
     // A new stack makes the bucket in its first minute and asks for the program only after the database is up.

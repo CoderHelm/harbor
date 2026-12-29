@@ -3,21 +3,25 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use harbor::app::{App, Job, Work, openapi, router};
+use harbor::address::Address;
+use harbor::app::{App, Job, Work, openapi, router, router_with};
 use harbor::asking::{Asking, ENDS_WITHIN};
+use harbor::developer::sample::Sample;
 use harbor::directory::{Accounts, Directory, Keep, Question};
 use harbor::files::Files;
-use harbor::hosted::front::{self, Address, Demo};
+use harbor::hosted::front::{self, Demo};
 use harbor::hosted::teams::address::Base;
 use harbor::hosted::teams::front::Hostname;
 use harbor::hosted::teams::operator::Ask;
 use harbor::hosted::teams::{self, Login, Parts, Teams};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
-use harbor::{auth, db, demo, export};
+use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
+use harbor_core::shares::billed;
 use serde_json::json;
 
 #[derive(Parser)]
@@ -45,6 +49,12 @@ enum Command {
         store: Store,
         #[arg(long, env = "HARBOR_LISTEN", default_value = "127.0.0.1:4600")]
         listen: String,
+        /// Let webhooks reach private addresses, such as a program you are building on this machine.
+        #[arg(long)]
+        allow_private_webhooks: bool,
+        /// Answer a club's website with invented classes, prices and bills. For building a website, never for a club.
+        #[arg(long, conflicts_with = "demo")]
+        sample_parts: bool,
         /// The address people open Harbor at, such as https://harbor.example.com. Links are built from it.
         #[arg(long, env = "HARBOR_URL")]
         url: Option<String>,
@@ -52,6 +62,9 @@ enum Command {
         /// Refused when the database holds a real club.
         #[arg(long)]
         demo: bool,
+        /// Give the clubs of the demo half a year of billing. Making them takes some minutes longer.
+        #[arg(long, requires = "demo")]
+        past: bool,
         /// Hold many teams, each with a database of its own, below this address: teams.localhost:4600.
         #[arg(long, value_name = "ADDRESS", conflicts_with = "demo")]
         teams: Option<String>,
@@ -103,18 +116,22 @@ enum Command {
         #[arg(long, env = "HARBOR_URL", default_value = "http://127.0.0.1:4600")]
         url: String,
     },
-    /// Make a key another program can use. It is shown once.
+    /// Make a key another program can use. It is shown once. One that can change something or see something sensitive works for a year.
     ApiKey {
         #[command(flatten)]
         store: Store,
         name: String,
-        /// One or more of people.read, people.write, imports.run, export.read, audit.read, accounts.read, billing.read, billing.write, billing.refund
+        /// One or more of people.read, people.write, imports.run, export.read, audit.read, accounts.read, billing.read, billing.write
         #[arg(required = true)]
         permissions: Vec<String>,
     },
     /// Move data in from another system.
     #[command(subcommand)]
     Import(Import),
+    /// Read another system's database and hand what is there to Harbor. Reads only.
+    Bring(Box<harbor::reader::bring::Bring>),
+    /// Look at the tables of another system's database and write a first recipe for it.
+    Recipe(Box<harbor::reader::bring::Look>),
     /// Write everything out to a new folder, in the import format.
     Export {
         #[command(flatten)]
@@ -123,6 +140,11 @@ enum Command {
     },
     /// Print the API description.
     Openapi,
+    /// Look at the whole audit log for a row that was changed, added late or taken away.
+    CheckAudit {
+        #[command(flatten)]
+        store: Store,
+    },
     /// Remove old uploads, answers and sessions.
     Tidy {
         #[command(flatten)]
@@ -192,7 +214,7 @@ enum Import {
         /// The folder holds only what changed since the delivery before.
         #[arg(long)]
         changes: bool,
-        /// When the export was made, such as 2030-01-15T14:00:00Z. Now when left out.
+        /// When the export was made, such as 2030-01-15T14:00:00Z. Leave it out when you do not know.
         #[arg(long)]
         taken_at: Option<chrono::DateTime<chrono::Utc>>,
     },
@@ -202,6 +224,11 @@ enum Import {
         store: Store,
         folder: PathBuf,
     },
+}
+
+/// Reads other systems. `local` lets it reach a database on this machine or in its network.
+fn reader_of(store: &Store, local: bool) -> Outside {
+    Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), local)
 }
 
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
@@ -216,6 +243,8 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader_of(store, true))),
+        reads_from: None,
         may_call: Arc::default(),
         address: None,
         asking: Asking::default(),
@@ -255,26 +284,24 @@ fn start() -> anyhow::Result<()> {
 
 async fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Serve { store, listen, url, demo, teams, sign_up } => {
+        Command::Serve { store, listen, allow_private_webhooks, sample_parts, url, demo, past, teams, sign_up } => {
+            harbor::outside::ALLOW_PRIVATE.store(allow_private_webhooks, std::sync::atomic::Ordering::Relaxed);
             let mut app = open(&store, Work::Here).await?;
             app.address = url.map(|u| Arc::from(u.trim_end_matches('/'))).filter(|u: &Arc<str>| !u.is_empty());
             db::migrate(&app.pool).await?;
+            harbor::messages::setup::note_address(&app).await?;
             if demo {
-                return serve_demo(app, &listen).await;
+                return serve_demo(app, &listen, past).await;
             }
             if let Some(base) = teams {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
             // A load cut off by a stop carries on where it was.
-            let left: Vec<(uuid::Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
-            for (id, state) in left {
-                app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
-            }
-            let turns: Vec<uuid::Uuid> =
-                sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
-            for id in turns {
-                app.start(Job::Turn(id)).await?;
+            harbor::imports::take_up(&app, std::time::Duration::ZERO).await?;
+            harbor::moves::again::take_up(&app, true).await?;
+            tokio::spawn(app.clone().keep_sending());
+            if let Some(reader) = &app.reader {
+                reader.clean()?;
             }
             let follow = app.clone();
             tokio::spawn(async move {
@@ -284,16 +311,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     if let Err(e) = follow.run(Job::Follow, None).await {
                         tracing::error!(error = %e, "looking for deliveries failed");
                     }
-                }
-            });
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
-            let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
             });
             harbor::moving_payments::proving::carry_on(&app).await?;
@@ -322,10 +339,24 @@ async fn run(command: Command) -> anyhow::Result<()> {
             for (id,) in increases {
                 app.start(Job::PriceIncrease(id)).await?;
             }
+            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            let keep = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = keep.start(Job::Schedule).await {
+                        tracing::error!(error = %e, "the schedule could not be carried on");
+                    }
+                    if let Err(e) = keep.start(Job::Remind).await {
+                        tracing::error!(error = %e, "nobody was reminded");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                }
+            });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             let asking = app.asking.clone();
-            axum::serve(listener, router(app)).with_graceful_shutdown(told_to_stop()).await?;
+            let service = if sample_parts { router_with(app, Arc::new(Sample::default())) } else { router(app) };
+            axum::serve(listener, service.into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(told_to_stop()).await?;
             end(asking).await;
         }
         Command::Teams { store, base, what } => {
@@ -382,6 +413,16 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Keep this key somewhere safe. It is not shown again.\n{}", auth::create_key(&app.pool, &name, &permissions).await?);
         }
         Command::Import(import) => run_import(import).await?,
+        Command::Bring(args) => {
+            if !harbor::reader::bring::run(*args).await {
+                std::process::exit(1);
+            }
+        }
+        Command::Recipe(args) => {
+            if !harbor::reader::bring::look(*args).await {
+                std::process::exit(1);
+            }
+        }
         Command::Export { store, folder } => {
             let app = open(&store, Work::Caller).await?;
             let (files, rows) = export::folder(&app.pool).await?;
@@ -389,6 +430,14 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Wrote {rows} rows to {}.", folder.display());
         }
         Command::Openapi => println!("{}", serde_json::to_string_pretty(&openapi())?),
+        Command::CheckAudit { store } => {
+            let broken = seal::check_all(&open(&store, Work::Caller).await?).await?;
+            for s in &broken {
+                println!("Something between {} and {} is not as it was written.", s.since, s.until);
+            }
+            anyhow::ensure!(broken.is_empty(), "the audit log does not fit {} of its seals", broken.len());
+            println!("The audit log fits all its seals.");
+        }
         Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
     }
     Ok(())
@@ -425,8 +474,8 @@ async fn end(asking: Asking) {
     }
 }
 
-async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
-    let limits = Limits::default();
+async fn serve_demo(app: App, listen: &str, past: bool) -> anyhow::Result<()> {
+    let limits = Limits { past, ..Limits::default() };
     keeper::keep(&app, &limits, true).await?;
     let asking = app.asking.clone();
     let demo = Demo::new(app.clone(), limits.clone(), 4, 8);
@@ -440,21 +489,15 @@ async fn serve_demo(app: App, listen: &str) -> anyhow::Result<()> {
     });
     let listener = tokio::net::TcpListener::bind(listen).await.with_context(|| format!("could not listen on {listen}"))?;
     tracing::info!("The demo is running at http://{}", listener.local_addr()?);
-    let routes = front::router(demo).layer(axum::middleware::from_fn(
-        |axum::extract::ConnectInfo(from): axum::extract::ConnectInfo<std::net::SocketAddr>,
-         mut request: axum::extract::Request,
-         next: axum::middleware::Next| async move {
-            request.extensions_mut().insert(Address(from.ip().to_string()));
-            next.run(request).await
-        },
-    ));
-    let service = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    let service = front::router(demo).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, service).with_graceful_shutdown(told_to_stop()).await?;
     end(asking).await;
     Ok(())
 }
 
-fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+fn teams_of(mut app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+    // Whoever makes a team may not reach what is on this machine or in its network.
+    app.reader = Some(Arc::new(reader_of(store, false)));
     // What the passwords of the teams' database users are worked out from. Only this server can read it.
     let (folder, kept) = (store.files.join("secrets"), store.files.join("secrets/team-logins"));
     if !kept.exists() {
@@ -484,6 +527,7 @@ fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyho
 }
 
 async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>, listen: &str) -> anyhow::Result<()> {
+    reader_of(store, false).clean()?;
     let asking = app.asking.clone();
     let teams = teams_of(app, store, base, terms)?;
     teams.update_all(&db::MIGRATIONS, None, true).await?;
@@ -515,7 +559,7 @@ async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>,
          next: axum::middleware::Next| async move {
             let host = request.headers().get("host").and_then(|h| h.to_str().ok()).unwrap_or_default().to_string();
             request.extensions_mut().insert(Hostname(host));
-            request.extensions_mut().insert(Address(from.ip().to_string()));
+            request.extensions_mut().insert(Address::at(from.ip()));
             next.run(request).await
         },
     ));
@@ -538,7 +582,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Check { folder } => {
             let (files, told) = imports::read_own(&folder)?;
-            let checked = check::check(&files, &Known::new())?;
+            let mut known = Known::new();
+            billed::made_on(&mut known, chrono::Local::now().date_naive());
+            let checked = check::check(&files, &known)?;
             show_problems(&checked, &told);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {
@@ -563,7 +609,6 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
-            let taken_at = taken_at.unwrap_or_else(chrono::Utc::now);
             let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
             println!("Delivered as {name}. Move data shows what became of it.");
         }
@@ -623,12 +668,17 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     for m in &proof.money {
         let write = |n| harbor_core::money::format(n, &m.currency);
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
-        println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+        let whose = m.payer.as_ref().unwrap_or(&m.club);
+        println!("{:<18}{whose:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, write(m.files_minor), write(m.harbor_minor), m.currency);
     }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
     }
-    println!("Every row is accounted for and all money agrees.");
+    if proof.files.iter().any(|f| f.refused > 0) {
+        println!("Every row that came in is accounted for, and its money agrees. The refused rows are in no sum.");
+    } else {
+        println!("Every row is accounted for and all money agrees.");
+    }
     Ok(())
 }
 

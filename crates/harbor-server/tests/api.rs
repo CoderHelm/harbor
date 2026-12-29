@@ -3,47 +3,54 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, actor, app, day, folder, with_key, with_person};
+use common::{Browser, Client, actor, app, day, described, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::{auth, demo, imports};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const ALL: &[&str] = auth::PERMISSIONS;
 
+/// A thread has 2 MB. Whoever asks for the routes needs some of it too.
+#[test]
+fn the_routes_leave_most_of_the_stack_alone() {
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    assert!(small.spawn(|| harbor::app::openapi().paths.paths.len()).unwrap().join().unwrap() > 200);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_open_without_signing_in(pool: PgPool) {
     let app = app(pool);
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        let path =
-            path.replace("{id}", "0190a000-0000-7000-8000-000000000000").replace("{rule}", "0190a000-0000-7000-8000-000000000000").replace("{width}", "320");
-        for method in methods.as_object().unwrap().keys() {
-            // Images a website shows are open, and only once something published shows them.
-            let open = matches!(
-                (method.as_str(), path.as_str()),
-                ("get", "/v1/health" | "/v1/ready" | "/v1/session/options")
-                    | (
-                        "post",
-                        "/v1/session"
-                            | "/v1/session/begin"
-                            | "/v1/session/return"
-                            | "/v1/method-links/read"
-                            | "/v1/method-links/open"
-                            | "/v1/method-links/back"
-                    )
-                    | ("delete", "/v1/session")
-            ) || path.starts_with("/v1/published/images/");
-            if open {
-                continue;
-            }
-            let reply = Client::new(&app).send(&method.to_uppercase(), &path, Some(json!({}))).await;
-            assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{method} {path}");
-            asked += 1;
-        }
+    // The table in tests/routes holds the same open ones, and tests/roles.rs compares the two.
+    for route in described().into_iter().filter(|r| !r.open) {
+        let reply = Client::new(&app).send(&route.method, &route.path, Some(json!({}))).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{} {}", route.method, route.path);
+        asked += 1;
     }
-    assert!(asked > 15);
+    assert!(asked > 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_answer_to_the_app_says_its_version(pool: PgPool) {
+    let app = app(pool);
+    let guest = Client::new(&app);
+    let version = harbor::version();
+    for (method, path, status) in [("GET", "/v1/health", 200), ("GET", "/v1/people", 401), ("POST", "/v1/session", 403)] {
+        let reply = guest.send(method, path, Some(json!({ "token": "none" }))).await;
+        assert_eq!((reply.status.as_u16(), reply.headers["x-harbor-version"].to_str().unwrap()), (status, version.as_str()), "{method} {path}");
+    }
+    // Read by other websites, and kept by caches between them and Harbor. Where nothing is found, nothing is told.
+    for path in [
+        "/v1/nothing-here",
+        "/v1/published",
+        "/v1/published/images/0190a000-0000-7000-8000-000000000000/320",
+        "/v1/public/schedule",
+        "/v1/me",
+        "/v1/oauth/token",
+    ] {
+        assert!(!guest.send("GET", path, None).await.headers.contains_key("x-harbor-version"), "{path}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -161,7 +168,7 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     // They hold ways to pay, so a program may bring them and only a person loads them.
     assert_eq!(me.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 403);
     let person = with_person(&app, ALL).await.with("idempotency-key", "load");
-    assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({}))).await.status, 202);
+    assert_eq!(person.send("POST", &format!("/v1/imports/{id}/load"), Some(json!({ "files_sum": ready["files_sum"] }))).await.status, 202);
     crate::common::program(&app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));
@@ -185,10 +192,20 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
         let overview = me.get(&format!("/v1/overview?{at}")).await.body;
         let attention = overview["attention"].as_array().unwrap();
         assert!(!at.is_empty() || !attention.is_empty());
+        if !at.is_empty() {
+            let scoped = me.get(&format!("/v1/overview?{}", at.replace("club_id=", "scope=club:"))).await.body;
+            assert_eq!(scoped["attention"], overview["attention"], "{at}");
+            assert_eq!(scoped["totals"]["active"], scoped["clubs"][0]["active"], "{at}");
+        }
         for code in needs {
-            let list = me.get(&format!("/v1/people?standing={code}&{at}")).await.body;
-            let counted = attention.iter().find(|a| a["code"] == code).map_or(0, |a| a["count"].as_i64().unwrap());
-            assert_eq!(list["count"].as_i64(), Some(counted), "{code} {at}");
+            assert!(attention.iter().filter(|a| a["code"] == code).count() < 2, "{code} {at}");
+        }
+        // Every line leads to the list with its filter on, and nothing that is all right has a line.
+        for line in attention {
+            let filters: String = line["filters"].as_array().unwrap().iter().map(|f| format!("where={}&", f.as_str().unwrap())).collect();
+            let list = me.get(&format!("/v1/{}/page?{filters}{}", line["list"].as_str().unwrap(), at.replace("club_id=", "scope=club:"))).await.body;
+            assert_eq!(list["total"], json!({ "count": line["count"], "exact": true }), "{line} {at}");
+            assert!(line["count"].as_i64().unwrap() > 0, "{line} {at}");
         }
     }
     let person = me.get("/v1/people?standing=owes").await.body;
@@ -292,4 +309,44 @@ async fn a_question_for_a_page_stops_when_nobody_waits_any_more(pool: PgPool) {
     assert!(!reply.body["detail"].as_str().unwrap().contains("changed"), "{}", reply.body);
     held.rollback().await.unwrap();
     assert_eq!(staff.get("/v1/people").await.status, 200);
+}
+
+/// A program takes the copy of every night by itself. A person at a screen shows who they are first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_of_everything_is_fetched_with_a_fresh_sign_in_or_a_key_and_every_fetch_is_known(pool: PgPool) {
+    let app = common::app(pool);
+    let boss = Browser::staff(&app, "boss@example.com", &[("Administrator", None)]).await;
+    let made = boss
+        .post(
+            "/v1/keys",
+            json!({ "name": "Warehouse", "permissions": ["export.read"], "clubs": null, "expires_at": chrono::Utc::now() + chrono::Duration::days(30) }),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let key = Client::new(&app).with("x-api-key", made.body["key"].as_str().unwrap());
+    let copy = key.send("POST", "/v1/exports", None).await.body["id"].as_str().unwrap().to_string();
+    common::program(&app).await.run(Job::Export(copy.parse().unwrap()), None).await.unwrap();
+    let last = async || boss.get("/v1/keys").await.body[0]["last_copy_at"].clone();
+    assert_eq!(last().await, Value::Null, "one that was made and never fetched");
+    let (file, link) = (format!("/v1/exports/{copy}/file"), format!("/v1/exports/{copy}/link"));
+    assert_eq!(key.get(&file).await.status, 200);
+    let with_the_key = last().await;
+    assert!(with_the_key.is_string());
+
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&app.pool).await.unwrap();
+    for path in [&file, &link] {
+        let r = boss.get(path).await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")), "{path}");
+    }
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now()").execute(&app.pool).await.unwrap();
+    let url = boss.get(&link).await.body["url"].as_str().unwrap().to_string();
+    assert_eq!(boss.get(&url).await.status, 200);
+    assert_eq!(last().await, with_the_key, "a person who fetches it is not the key");
+    let known: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, actor ->> 'name' FROM platform.audit_log WHERE action LIKE 'export.%' ORDER BY occurred_at, id")
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    let known: Vec<(&str, &str)> = known.iter().map(|(a, n)| (a.as_str(), n.as_str())).collect();
+    assert_eq!(known, [("export.started", "Warehouse"), ("export.fetched", "Warehouse"), ("export.fetched", "boss")]);
 }

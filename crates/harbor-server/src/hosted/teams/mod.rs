@@ -230,11 +230,13 @@ impl Teams {
     pub async fn app(&self, team: Arc<Team>) -> Result<App> {
         let (pool, files) = self.pool(&team).await?;
         let directory = self.parts.directory.as_ref().map(|d| Arc::new(d.of_team(team.id)));
+        let reader = self.parts.main.reader.as_ref().map(|r| Arc::new(r.of_team(team.id)));
         Ok(App {
             pool,
             files,
             sign_in: Arc::new(team.sign_in.clone()),
             directory,
+            reader,
             address: Some(team.origin.as_str().into()),
             place: None,
             team: Some(team),
@@ -321,6 +323,7 @@ fn checked(options: sqlx::postgres::PgPoolOptions, database: &str) -> sqlx::post
             let database = first.clone();
             Box::pin(async move {
                 if is_its_own(connection, &database).await? {
+                    crate::zones::take_newer(connection).await;
                     return Ok(());
                 }
                 tracing::error!(alarm = "wrong_database", "a connection led to the wrong database and was closed");

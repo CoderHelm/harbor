@@ -18,6 +18,8 @@ pub enum Saving {
     Paid,
     /// Why a payment failed.
     Cause,
+    /// What a person decided about a month that nobody was billed for.
+    Decision,
 }
 
 impl Saving {
@@ -27,6 +29,7 @@ impl Saving {
             Saving::Charge => "billing.payment",
             Saving::Paid => "billing.settlement",
             Saving::Cause => "billing.payment_failure",
+            Saving::Decision => "billing.missed_days",
         }
     }
 }
@@ -51,6 +54,7 @@ impl World {
             Saving::Charge => "LOCK TABLE billing.payment IN SHARE MODE",
             Saving::Paid => "LOCK TABLE billing.settlement IN SHARE MODE",
             Saving::Cause => "LOCK TABLE billing.payment_failure IN SHARE MODE",
+            Saving::Decision => "LOCK TABLE billing.missed_days IN SHARE MODE",
         };
         sqlx::query(lock).execute(&mut *held).await?;
         Ok(Held(held))
@@ -74,9 +78,11 @@ impl World {
     }
 
     /// The database hangs up on them. Harbor itself goes on.
-    pub async fn hang_up(&self, on: &[i32]) -> Result<()> {
-        sqlx::query("SELECT pg_terminate_backend(pid) FROM unnest($1::int[]) pid").bind(on).execute(&self.pool).await?;
-        Ok(())
+    pub async fn hang_up(&self, on: &[i32]) -> Result<usize> {
+        let sql = "SELECT count(*) FILTER (WHERE pg_terminate_backend(pid)) FROM unnest($1::int[]) pid";
+        let (gone,): (i64,) = sqlx::query_as(sql).bind(on).fetch_one(&self.pool).await?;
+        ensure!(gone > 0, "no connection was ended, so this story shows nothing");
+        Ok(usize::try_from(gone)?)
     }
 
     /// Staff press Go back while Harbor is held up, and it goes on once they went or were told no. Gives whether they went.
