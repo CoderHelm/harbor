@@ -13,7 +13,7 @@ use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 use crate::memberships::today_in;
-use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
+use crate::{billing, content, demo_desk, demo_faces, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
 pub const SOURCE: &str = "tidewater-old";
