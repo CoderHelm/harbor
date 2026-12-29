@@ -346,6 +346,7 @@ export const REFERENCE = [
       ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this."],
       ["scanAtScreen", "Scan at a screen", "Reads a code or a card for a screen that stands apart from the desk, and returns one word with only what everyone near that screen may know. The visit is written down as at the desk, and whoever is not checked in is on the list there. Only a person can do this."],
       ["readScreen", "Get what a screen needs", "Returns what a screen that stands apart from the desk has to know before the first scan."],
+      ["readScreenLogo", "Get the logo of a screen", "Returns the logo a club shows while its screens wait for a scan."],
       ["readScreenPhoto", "Get the photo of an answer", "Returns the photo of an adult who has just checked in, for two minutes. It is found by the check-in and never by the person."],
       ["readScreenEntry", "Get what happened after a scan", "Returns whether someone who was not checked in at the screen has been checked in at the desk since, and their first name."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away. Only a person can do this."],
@@ -402,6 +403,11 @@ export const REFERENCE = [
     ] },
   ] },
   { name: "Access", resources: [
+    { slug: "check-in-screens", name: "Check-in screens", object: "CheckInScreensOf", about: "The words, colors, photos and sounds of the front desk and the scan screens, for all clubs or for one.", routes: [
+      ["readCheckInScreens", "Get check-in screens", "Returns the settings of a club, or those for all clubs. A club without its own follows those for all."],
+      ["saveCheckInScreens", "Update check-in screens", "Changes the settings of a club, or those for all clubs. Send the version you read, or 0 if there was none. Only a person can do this."],
+      ["followCheckInScreens", "Follow the settings for all clubs", "Removes the settings a club has of its own. Only a person can do this."],
+    ] },
     { slug: "entry-rules", name: "Entry rules", object: "EntryRule", about: "What a club decided about coming in, and what each plan opens.", routes: [
       ["readEntryRules", "Get entry rules", "Returns what a club decided about coming in."],
       ["changeEntryRules", "Update entry rules", "Changes the entry rules of a club. Send the version you read, or 0 if it never set any. Only a person can do this."],
@@ -1082,7 +1088,7 @@ export const SAMPLES = {
 
   // The front desk: a sale of one can of tennis balls for 5.00 with 8 percent tax on top
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
-  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8],
+  "ScreenScan.text": "TB-3001", "ScreenScan.again": false, "ScreenAnswer.answer": "yes", "ScreenAnswer.first_name": "June", "ScreenAnswer.photo_missing": false, "LetInSince.first_name": "June", "LetInSince.let_in": true, "ScreenRule.card_lengths": [8], "CheckInScreensOf.own": true, "CheckInScreens.photo": true, "CheckInScreens.first_name": true, "CheckInScreens.amount": true, "CheckInScreens.answers": "soft", "CheckInScreens.background": "dark", "CheckInScreens.accent": "blue", "CheckInScreens.no_photo": "ask", "CheckInScreens.photo_years_child": 1, "CheckInScreens.photo_years_adult": 5, "ScreenWords.checked_in": "Checked in", "ScreenWords.not_yet": "Not checked in yet", "ScreenWords.cannot": "Can’t check in", "ScreenWords.again": "Scan again", "ScreenWords.waiting": "Scan your card or phone", "ScreenWords.welcome": "Good to see you, {first name}", "ScreenWords.see_desk": "Please see the front desk", "ScreenWords.see_desk_more": "It is on your right", "ScreenWords.scan_again": "Scan again", "ScreenSounds.yes": "soft", "ScreenSounds.no": "soft", "ScreenSounds.again": "none",
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
   "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.photo_declined": false, "DeskCard.child": false, "DeskCard.born": null, "PhotoChoice.photo": null, "PhotoChoice.declined": true, "PhotoChoice.by_parent": false, "PhotoChoice.said_at": "2030-01-08T17:05:00Z", "PhotoChoice.said_to": "Ola Fenn", "NewPhotoChoice.declined": true, "NewDeskEntry.photo": "skipped", "DeskCard.guests_left": 2,

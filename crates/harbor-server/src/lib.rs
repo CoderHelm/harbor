@@ -18,6 +18,7 @@ pub mod blocks;
 pub mod bulk;
 pub mod catalog;
 pub mod change;
+pub mod check_in_screens;
 pub mod club_find;
 pub mod club_page;
 pub mod club_sets;

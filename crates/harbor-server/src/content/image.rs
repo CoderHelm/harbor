@@ -336,7 +336,7 @@ pub async fn change_image(State(app): State<App>, caller: Caller, Path(id): Path
 }
 
 /// The kept size that is at least this wide, or the widest.
-async fn picture(app: &App, id: Uuid, width: u32, keep: &'static str) -> Result<Response> {
+pub(crate) async fn picture(app: &App, id: Uuid, width: u32, keep: &'static str) -> Result<Response> {
     let sizes: Option<Value> =
         sqlx::query_scalar("SELECT sizes FROM catalog.image WHERE id = $1 AND state = 'ready'").bind(id).fetch_optional(&app.pool).await?;
     let sizes: Vec<Size> = serde_json::from_value(sizes.ok_or_else(|| Error::not_found("image"))?)?;

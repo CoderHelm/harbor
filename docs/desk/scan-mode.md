@@ -17,7 +17,7 @@ After each scan the whole screen shows one answer, with a sound. It can be read 
 
 This computer keeps the choice. The next time, scan mode begins at once. **Change** leads back to it.
 
-![The screen after a scan: a large photo, the word Welcome and a first name on dark green](../images/scan-mode-wide-light.webp)
+![The screen after a scan: a large photo, the word Welcome and a first name on green](../images/scan-mode-wide-light.webp)
 
 ## What the screen says
 
@@ -25,7 +25,7 @@ This computer keeps the choice. The next time, scan mode begins at once. **Chang
 | --- | --- |
 | **Welcome** and the first name, green | They are checked in. |
 | **Please see the front desk**, blue grey | They are not checked in. The desk knows why. |
-| **Scan again**, light grey | The card could not be read, or the code has expired. |
+| **Scan again**, grey | The card could not be read, or the code has expired. |
 
 Two short rising notes mean checked in, one soft low pair means please see the front desk, and one dull click means scan again.
 
@@ -64,5 +64,6 @@ This computer stays signed in as you, and one press leads to the front desk. Whe
 
 ## Next steps
 
+- [Change the words, colors and sounds](check-in-screens.md)
 - [Check somebody in](let-somebody-in.md)
 - [Scan with a camera](scan-with-a-camera.md)

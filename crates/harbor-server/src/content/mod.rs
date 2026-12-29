@@ -9,7 +9,7 @@ pub mod demo;
 mod draft;
 pub(crate) mod find;
 mod history;
-mod image;
+pub(crate) mod image;
 mod new_members;
 mod photos;
 mod preview;

@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { date, month } from "../../format";
 import { Button, TextButton } from "../../ui";
+import type { Screens } from "../screens/look";
 import { Face, todayThere } from "./common";
 
 type Of = { person_id: string; age?: number | null; photo?: number | null; photo_from?: string | null; photo_declined?: boolean; child?: boolean; born?: string | null };
 
-/** A face changes: after a year for a child, after five for an adult. */
-export const isOldPhoto = ({ age, photo, photo_from: from }: Of, zone: string) => {
-  if (!photo || !from) return false;
+/** A face changes, sooner for a child. After how long, the club says. */
+export const isOldPhoto = ({ age, photo, photo_from: from }: Of, zone: string, screens: Screens) => {
+  const years = age != null && age < 18 ? screens.photo_years_child : screens.photo_years_adult;
+  if (!photo || !from || !years) return false;
   const [year, ...rest] = todayThere(zone).split("-");
-  return from < [Number(year) - (age != null && age < 18 ? 1 : 5), ...rest].join("-");
+  return from < [Number(year) - years, ...rest].join("-");
 };
 
 /** The face to compare, always at the same place beside the answer. Without a photo the place asks for one until it is put off, and asks again at the next visit. */
@@ -25,4 +27,4 @@ export function Portrait({ of, name, onTake }: { of: Of; name: string; /** Not g
   );
 }
 
-export const OldPhoto = ({ of, zone, onTake }: { of: Of; zone: string; onTake: () => void }) => (isOldPhoto(of, zone) ? <p className="old-photo">Photo added {month(of.photo_from!, true)} <TextButton onClick={onTake}>Take a new one</TextButton></p> : null);
+export const OldPhoto = ({ of, zone, screens, onTake }: { of: Of; zone: string; screens: Screens; onTake: () => void }) => (isOldPhoto(of, zone, screens) ? <p className="old-photo">Photo added {month(of.photo_from!, true)} <TextButton onClick={onTake}>Take a new one</TextButton></p> : null);

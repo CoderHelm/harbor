@@ -3237,6 +3237,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/access/screens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readCheckInScreens"];
+        put: operations["saveCheckInScreens"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access/screens/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["followCheckInScreens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/screen": {
         parameters: {
             query?: never;
@@ -10999,6 +11031,80 @@ export interface components {
             number: number;
         };
         /** @description Somebody who came in today, once however often they came. */
+        /** @description How the front desk and the scan screens answer. Words that are left out are Harbor's own. */
+        CheckInScreens: {
+            words: components["schemas"]["ScreenWords"];
+            /**
+             * Format: uuid
+             * @description An image of the library, shown while a scan screen waits.
+             */
+            logo?: string | null;
+            accent: components["schemas"]["ScreenAccent"];
+            background: components["schemas"]["ScreenBackground"];
+            answers: components["schemas"]["ScreenColors"];
+            /** @description A scan screen shows the photo of an adult who checked in. */
+            photo: boolean;
+            /** @description A scan screen welcomes them by their first name. */
+            first_name: boolean;
+            /** @description The front desk says how much is overdue beside the answer. */
+            amount: boolean;
+            no_photo: components["schemas"]["NoPhoto"];
+            /**
+             * Format: int32
+             * @description After so many years the front desk asks for a new photo of a child. 0 never does.
+             */
+            photo_years_child: number;
+            /** Format: int32 */
+            photo_years_adult: number;
+            sounds: components["schemas"]["ScreenSounds"];
+        };
+        ScreenWords: {
+            checked_in?: string | null;
+            not_yet?: string | null;
+            cannot?: string | null;
+            again?: string | null;
+            waiting?: string | null;
+            /** @description Can hold {first name}. */
+            welcome?: string | null;
+            see_desk?: string | null;
+            see_desk_more?: string | null;
+            scan_again?: string | null;
+        };
+        ScreenSounds: {
+            yes: components["schemas"]["ScreenSound"];
+            no: components["schemas"]["ScreenSound"];
+            again: components["schemas"]["ScreenSound"];
+        };
+        /** @enum {string} */
+        ScreenSound: "soft" | "clear" | "none";
+        /** @enum {string} */
+        ScreenAccent: "none" | "green" | "teal" | "blue" | "violet" | "red" | "orange";
+        /** @enum {string} */
+        ScreenBackground: "light" | "dark" | "computer";
+        /** @enum {string} */
+        ScreenColors: "soft" | "strong";
+        /** @enum {string} */
+        NoPhoto: "ask" | "remind" | "off";
+        SaveCheckInScreens: {
+            /** Format: uuid */
+            club_id?: string | null;
+            settings: components["schemas"]["CheckInScreens"];
+            /** Format: int32 */
+            version: number;
+        };
+        FollowCheckInScreens: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        CheckInScreensOf: {
+            /** @description This club has settings of its own. */
+            own: boolean;
+            settings: components["schemas"]["CheckInScreens"];
+            /** Format: int32 */
+            version: number;
+        };
         CameIn: {
             /** @description The class they are booked into, nearest to when they came. */
             class?: string | null;
@@ -21396,6 +21502,7 @@ export interface components {
             photo_missing: boolean;
         };
         ScreenRule: {
+            screens: components["schemas"]["CheckInScreens"];
             /** @description How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for. */
             card_lengths: number[];
         };
@@ -35295,6 +35402,184 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readCheckInScreens: {
+        parameters: {
+            query: {
+                club_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckInScreensOf"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    saveCheckInScreens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCheckInScreens"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckInScreensOf"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    followCheckInScreens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowCheckInScreens"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CheckInScreensOf"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

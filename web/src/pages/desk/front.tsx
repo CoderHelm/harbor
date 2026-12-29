@@ -9,6 +9,8 @@ import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
 import { applyTheme, theme } from "../../theme";
 import { Button, Dialog, Failed, Icon, IconButton, Loading, Menu, toast } from "../../ui";
+import { say } from "../screens/look";
+import { useScreens } from "../screens/use";
 import { AnswerBand } from "./answer";
 import { hasCamera, ScanWithCamera } from "./camera";
 import { ChangeNow } from "./change";
@@ -398,10 +400,11 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
 /** Between two people: who is expected, and what is on next. */
 function Ready({ club, unread, onGuest, onAddGuest, onNext, onSample }: { club: Club; /** The last scan told nothing about the person who holds the card. */ unread?: Answer; onGuest: (g: Schemas["Guest"]) => void; onAddGuest: () => void; onNext?: () => void; onSample?: () => void }) {
   const guests = useQuery({ queryKey: ["guests", club.id], queryFn: () => ask(api.GET("/v1/desk/guests", { params: { query: { club_id: club.id } } })) });
+  const { words } = useScreens(club.id).screens;
   const expected = guests.data?.filter((g) => !g.used_at && !g.cancelled_at) ?? [];
   return (
     <div className="desk-ready">
-      {unread ? <AnswerBand key={unread.scan} look="again" word="Scan again" why={unread.words} /> : <h2>Ready to scan</h2>}
+      {unread ? <AnswerBand key={unread.scan} look="again" word={say(words, "again")} why={unread.words} /> : <h2>Ready to scan</h2>}
       <div className="desk-acts">{onSample && <Button kind="main" onClick={onSample}>Scan a sample card</Button>}{onNext && <Button kind={onSample ? undefined : "main"} onClick={onNext}>Next in line</Button>}<Button onClick={onAddGuest}>Add a guest</Button></div>
       <NextClasses club={club} most={8} onFresh={() => undefined} />
       <NotLetIn club={club.id} />

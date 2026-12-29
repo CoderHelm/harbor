@@ -15,6 +15,7 @@ use crate::access::{Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
+use crate::check_in_screens::{self, NoPhoto};
 use crate::desk::{Guest, Loan, day_start, guests_of, photo_first, without_photo};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::machines::{self, NotWorking};
@@ -183,7 +184,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
             (w.reason, w.words) = (d.reason, d.words);
         }
     }
-    let came_in = sqlx::query_as(
+    let reminds = check_in_screens::of(&mut db, club.id).await?.no_photo != NoPhoto::Off;
+    let mut came_in: Vec<CameIn> = sqlx::query_as(
         "WITH today AS (SELECT e.*, coalesce(e.person_id, e.guest_pass_id) AS who FROM access.entry e WHERE e.club_id = $1 AND e.let_in AND e.happened_at >= $2
            AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
          last AS (SELECT DISTINCT ON (who) *, count(*) OVER (PARTITION BY who) AS times FROM today ORDER BY who, happened_at DESC, id DESC),
@@ -203,6 +205,7 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     .bind(start)
     .fetch_all(&mut *db)
     .await?;
+    came_in.iter_mut().for_each(|c| c.photo_needed &= reminds);
     let in_today = sqlx::query_scalar(
         "SELECT count(DISTINCT coalesce(person_id, guest_pass_id)) FROM access.entry e WHERE club_id = $1 AND let_in AND happened_at >= $2
            AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",

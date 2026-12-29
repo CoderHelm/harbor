@@ -15,6 +15,8 @@ import { NextClasses } from "./classes";
 import { LastEntries } from "./last-entries";
 import { clockThere, dayThere, Face, type Here, todayThere, useChange } from "./common";
 import { DeskPayment } from "./pay";
+import { say, type Screens } from "../screens/look";
+import { useScreens } from "../screens/use";
 import { OldPhoto, Portrait } from "./portrait";
 import { Reasons } from "./reasons";
 import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
@@ -49,20 +51,20 @@ const Key = ({ k, children, ...rest }: React.ComponentProps<typeof Button> & { k
 const line = (at: string, ...rest: (string | false | null | undefined)[]) => { const more = rest.filter(Boolean).join(" "); return more ? `${at}. ${more}` : at; };
 
 /** The answer in a few words, and under it the reason with what speaks for them. The person and the next in line can read it too. */
-function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string, currency: string, /** A child nobody came with. */ alone: boolean): [word: string, why: ReactNode, look: Look] {
+function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string, currency: string, /** A child nobody came with. */ alone: boolean, { words: own, amount }: Screens): [word: string, why: ReactNode, look: Look] {
   const { allowed, reason, plan, words } = card.decision, soon = card.classes.find((c) => c.state !== "waiting"), last = card.last_in;
   const today = last && dayThere(last, zone) === todayThere(zone) && (!entry || last < entry.happened_at) ? clockThere(last, zone) : undefined;
   const place = reason === "booked" ? inWords(words) : soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
   if (entry?.let_in) {
     const at = clockThere(entry.happened_at, zone);
-    return ["Checked in", line(again ? `Already checked in at ${at}` : at, today && `Earlier today at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place), "yes"];
+    return [say(own, "checked_in"), line(again ? `Already checked in at ${at}` : at, today && `Earlier today at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place), "yes"];
   }
   if (allowed) return ["Ready to check in", [today && `Last check-in at ${today}.`, words !== plan && inWords(words)].filter(Boolean).join(" "), "yes"];
   if (reason === "photo") return ["Photo needed", alone ? "Ask a parent for a photo next time." : "Take a photo to finish checking in.", "yet"];
-  if (isForManager(reason)) return ["Can’t check in", <ForManager why={inWords(words)} />, "no"];
-  const why = longWhy(card, currency), speaks = soon && `Booked for ${soon.name} at ${clockOf(soon.starts_local)}.`;
+  if (isForManager(reason)) return [say(own, "cannot"), <ForManager why={inWords(words)} />, "no"];
+  const why = longWhy(card, currency, amount), speaks = soon && `Booked for ${soon.name} at ${clockOf(soon.starts_local)}.`;
   const said = [why, speaks].filter(Boolean).join(" ");
-  return isSettled(reason) ? ["Not checked in yet", said, "yet"] : ["Can’t check in", said, "no"];
+  return isSettled(reason) ? [say(own, "not_yet"), said, "yet"] : [say(own, "cannot"), said, "no"];
 }
 
 /** Why somebody is blocked is between them and the club, so it is read only once it is asked for, and closes with the next scan. */
@@ -73,6 +75,7 @@ function ForManager({ why }: { why: string }) {
 
 function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAgain: reread, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
+  const { screens } = useScreens(club.id);
   const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend" | "photo">();
@@ -98,7 +101,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
 
   // The parent decides about a photo of a child. Whoever of the household came in today is taken to be there, and staff can say so too.
   const [withParent, setWithParent] = useState(false), alone = card.child && !withParent && !card.household.some((h) => h.inside && h.age != null && h.age >= 18);
-  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency, alone);
+  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency, alone, screens);
   const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
   const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
   const faceless = refused && reason === "photo", declines = `${card.child ? "Their parent doesn’t" : "Doesn’t"} want a photo`, skip = () => write.go({ let_in: true, photo: "skipped" });
@@ -112,8 +115,8 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
         key={`${answer.scan} ${entry?.id}`} look={look} word={word}
         why={owing && owing.declined_on ? <>{why} The last payment was declined on {date(owing.declined_on)}.</> : why}
         aside={entry?.let_in && Date.now() - Date.parse(entry.happened_at) < UNDO && <TextButton disabled={takeBack.busy} onClick={() => takeBack.go(entry)}>Undo</TextButton>}
-        face={<Portrait of={card} name={name} onTake={faceless ? undefined : () => onOpen("photo")} />}
-        who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} onTake={() => onOpen("photo")} /></>}
+        face={<Portrait of={card} name={name} onTake={faceless || screens.no_photo === "off" ? undefined : () => onOpen("photo")} />}
+        who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} screens={screens} onTake={() => onOpen("photo")} /></>}
       >
         {(refused || (allowed && !entry) || (inside && first && books)) && <>
           {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
@@ -211,6 +214,7 @@ function useSettle(card: Card, club: Club, atDesk: Here, onPaid: () => void) {
 function GuestNow({ guest: g, answer, club, atDesk, selling, onNext, onDone, onClear }: Its & { guest: Schemas["Guest"] }) {
   const open = useOpen();
   const title = useRef<HTMLHeadingElement>(null);
+  const { words } = useScreens(club.id).screens;
   const inside = answer.entry?.let_in, over = g.cancelled_at ?? (g.used_at && !answer.entry);
   const enter = useChange(async (_: null, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), guest_pass_id: g.id, let_in: true } })), { done: (entry) => { onDone({ ...answer, entry }); toast(`${g.name} is checked in.`); } });
   const cancel = useChange((_: null, key) => ask(api.POST("/v1/desk/guests/{id}/cancel", { params: { path: { id: g.id } }, headers: key })), { fresh: ["guests"], done: () => { if (open()) onClear(); } });
@@ -218,7 +222,7 @@ function GuestNow({ guest: g, answer, club, atDesk, selling, onNext, onDone, onC
   return (
     <article className="desk-person" aria-label={g.name}>
       <AnswerBand
-        key={`${answer.scan} ${answer.entry?.id}`} look={over ? "no" : "yes"} word={over ? "Can’t check in" : inside ? "Checked in" : "Ready to check in"}
+        key={`${answer.scan} ${answer.entry?.id}`} look={over ? "no" : "yes"} word={over ? say(words, "cannot") : inside ? say(words, "checked_in") : "Ready to check in"}
         why={g.cancelled_at ? "This guest pass was cancelled." : over ? `This guest pass was already used at ${clockThere(g.used_at!, club.time_zone)}.` : inside ? line(clockThere(answer.entry!.happened_at, club.time_zone), answer.words) : answer.words}
         face={<Face id={g.id} name={g.name} large />} who={<><h2 ref={title} tabIndex={-1}>{g.name}</h2><p>{g.host ? `Guest of ${g.host}` : "Guest"}</p></>}
       >
