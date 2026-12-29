@@ -358,9 +358,9 @@ async fn view(db: &mut PgConnection, caller: &Caller, clubs: Option<&[Uuid]>) ->
         let source = source(&paid, &pair.currency);
         let Some(d) = found.iter().find(|d| Some(d.item_id) == pair.item_id) else {
             let why = match (&source, pair.thrown_away()) {
-                (_, true) => "Somebody threw its draft away, or took its price away.".into(),
-                (None, _) => format!("No member pays for it in {}, so there was no number to take.", pair.currency),
-                _ => "It had no members when data was last brought in.".into(),
+                (_, true) => "Someone discarded its draft or removed its price.".into(),
+                (None, _) => format!("No member pays for it in {}, so there is no price to suggest.", pair.currency),
+                _ => "It had no members at the last import.".into(),
             };
             no_draft.push(NoPriceYet {
                 plan_id: pair.plan_id,
@@ -414,13 +414,13 @@ async fn view(db: &mut PgConnection, caller: &Caller, clubs: Option<&[Uuid]>) ->
 /// Why the caller cannot publish this draft with one press, which is also their approval of it.
 fn cannot_publish(caller: &Caller, d: &Stored) -> Option<String> {
     if d.release_id.is_some() {
-        return Some("It is in a release and goes out with that.".into());
+        return Some("It is part of a release and will be published with it.".into());
     }
     if d.status() == Status::Approved {
         return covers(caller, "content.publish", &d.clubs()).err().map(|e| e.to_string());
     }
     if d.status() == Status::SentBack {
-        return Some("Somebody sent it back. Change it first.".into());
+        return Some("It was sent back. Change it first.".into());
     }
     cannot_answer(caller, d)
 }

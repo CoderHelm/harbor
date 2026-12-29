@@ -91,7 +91,7 @@ pub async fn save_approval(State(app): State<App>, caller: Caller, headers: Head
     if body.second_person {
         let may: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.staff_who_may('documents.write', NULL)").fetch_one(&mut **tx).await?;
         if may < 2 {
-            return Err(Error::conflict("Nobody else here may write papers at every club, so nobody could approve one. Give somebody that access first."));
+            return Err(Error::conflict("Nobody else can edit documents at every club, so nobody could approve this. Give someone that access first."));
         }
     }
     let before = rule(tx).await?;
@@ -177,13 +177,13 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let expected = expected_version(&headers)?;
     let note = note(&body.note)?;
     if !body.approved && note.is_none() {
-        return Err(Error::invalid("note", "Say what should change."));
+        return Err(Error::invalid("note", "Describe what should change."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/document-templates/{id}/answer {expected}"));
     let tx = &mut change.tx;
     let (was, version, number) = held(tx, id, expected).await?;
     if was.review.is_some_and(|r| r.writers.contains(&json!(me))) {
-        return Err(Error::forbidden("You wrote part of this, so somebody else has to read it."));
+        return Err(Error::forbidden("You wrote part of this, so someone else has to approve it."));
     }
     let actor = caller.actor();
     sqlx::query("INSERT INTO documents.text_approval (id, version_id, approved, title, body, questions, note, by) SELECT $1, id, $3, title, body, questions, $4, $5 FROM documents.template_version WHERE id = $2")

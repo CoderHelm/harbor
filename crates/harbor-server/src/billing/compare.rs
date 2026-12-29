@@ -91,7 +91,7 @@ fn column(headings: &csv::StringRecord, asked: Option<&str>, known: &[&str], fie
         Some(asked) => headings.iter().position(|h| plain(h) == plain(asked)),
         None => known.iter().find_map(|k| headings.iter().position(|h| plain(h) == *k)),
     };
-    found.ok_or_else(|| Error::invalid(field, format!("Harbor cannot tell which column has the {what}. Name it.")))
+    found.ok_or_else(|| Error::invalid(field, format!("Harbor can't tell which column has the {what}. Choose the column.")))
 }
 
 /// Reads an amount the way another system may write it: with or without a currency sign and thousands.
@@ -125,7 +125,7 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         caller.need_of(permission, club, "billing run")?;
     }
     if state == "previewing" || state == "failed" {
-        return Err(Error::conflict("The month has not been worked out yet."));
+        return Err(Error::conflict("The month has not been calculated yet."));
     }
 
     if let Some(place) = &app.place {
@@ -218,8 +218,8 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let billed: Vec<Uuid> = who.iter().copied().filter(|p| by_person.contains_key(p)).collect();
         let person = match (billed.as_slice(), who) {
             ([one], _) | ([], [one]) => Ok(*one),
-            ([], []) => Err("Harbor knows nobody by this.".to_string()),
-            _ => Err("This fits more than one person.".to_string()),
+            ([], []) => Err("No match in Harbor.".to_string()),
+            _ => Err("This matches more than one person.".to_string()),
         };
         match (person, minor) {
             (Ok(person), Ok(minor)) => {

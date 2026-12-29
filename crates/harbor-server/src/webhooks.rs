@@ -300,7 +300,7 @@ pub async fn resend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .execute(&mut **tx)
     .await?;
     if done.rows_affected() == 0 {
-        return Err(Error::conflict("This webhook is switched off."));
+        return Err(Error::conflict("This webhook is turned off."));
     }
     let actor = caller.actor();
     audit(tx, &actor, "webhook.sent_again", ("webhook_delivery", made), None, None, Some(json!({ "with_id": id }))).await?;
@@ -319,7 +319,7 @@ pub async fn test(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/webhooks/{id}/test"));
     let tx = &mut change.tx;
     if endpoint(tx, id).await?.switched_off_at.is_some() {
-        return Err(Error::conflict("This webhook is switched off."));
+        return Err(Error::conflict("This webhook is turned off."));
     }
     let (made, event_id) = (Uuid::now_v7(), Uuid::now_v7());
     let body = json!({ "id": event_id, "type": "webhook.test", "version": 1, "occurred_at": Utc::now(), "subject": { "type": "webhook", "id": id }, "sequence": 1, "data": {} });

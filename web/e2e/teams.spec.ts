@@ -181,7 +181,7 @@ test("a team is made, and whoever made it is in it", async () => {
   await expect(page.getByText("This address is free.")).toBeVisible();
   await expect(page.getByLabel("Country")).toHaveValue("GB");
   await page.getByLabel("Address").fill("admin");
-  await expect(page.getByLabel("Address")).toHaveAccessibleDescription(/Harbor keeps that one/);
+  await expect(page.getByLabel("Address")).toHaveAccessibleDescription(/That address is reserved/);
   await page.getByLabel("Address").fill("tidewater");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByLabel("Your name")).toHaveAccessibleDescription("Give your name.");

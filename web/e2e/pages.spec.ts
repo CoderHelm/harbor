@@ -70,7 +70,7 @@ const afterMove = {
     draft(2, { plan: "Junior Swim Team", amount_minor: 14500, members: 38, source: { amount_minor: 14500, from: "most", members: 38, of: 38 } }),
     draft(3, { plan: "Off Peak", amount_minor: 8500, members: 57, version: 2, source: { amount_minor: 7900, from: "most", members: 55, of: 57 }, others: [{ amount_minor: 7900, currency: "USD", members: 55 }, { amount_minor: 7500, currency: "USD", members: 2 }], pay_else: 57, changed_by: "Kofi Mensah", not_publish: "You wrote part of this, so somebody else has to look at it." }),
   ],
-  no_draft: [{ plan_id: "00000004-0000-7000-8000-00000000000b", plan: "Founders", club_id: "00000000-0000-7000-8000-00000000000c", club: "Tidewater Harbour", members: 6, why: "Somebody threw its draft away, or took its price away." }],
+  no_draft: [{ plan_id: "00000004-0000-7000-8000-00000000000b", plan: "Founders", club_id: "00000000-0000-7000-8000-00000000000c", club: "Tidewater Harbour", members: 6, why: "Someone discarded its draft or removed its price." }],
   no_members: ["Summer Trial"],
 };
 /** Codes are pasted into names, from a till or an old system. */

@@ -114,7 +114,7 @@ pub fn ends_it(e: &Error) -> bool {
 impl Held {
     /// Whoever asked for it, with the rights they have now.
     pub async fn caller(&self, db: &mut PgConnection) -> Result<Caller> {
-        auth::away(db, self.asked_by, self.identity_id).await?.ok_or_else(|| went_wrong("Whoever asked for this can no longer sign in."))
+        auth::away(db, self.asked_by, self.identity_id).await?.ok_or_else(|| went_wrong("The person who asked for this can no longer sign in."))
     }
 
     /// Writes down how far it is. False when somebody else has taken it over.
@@ -133,7 +133,7 @@ const TAKEN_OVER: &str = "taken_over";
 
 /// Somebody else goes on with this job.
 pub fn taken_over() -> Error {
-    Error::because(409, TAKEN_OVER, "Somebody else goes on with this.")
+    Error::because(409, TAKEN_OVER, "Another part of Harbor is continuing this.")
 }
 pub fn lost(e: &Error) -> bool {
     matches!(e, Error::Told(p) if p.kind == TAKEN_OVER)
@@ -150,7 +150,7 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<()> {
     .await?;
     let Some(held) = held else { return Ok(()) };
     let done = if held.tries > TRIES {
-        Err(went_wrong("Harbor was interrupted several times. Ask for it again."))
+        Err(went_wrong("Harbor was interrupted several times. Start it again."))
     } else if held.kind == "bulk" {
         Box::pin(bulk::work(app, &held, deadline)).await
     } else {
@@ -168,7 +168,7 @@ pub async fn run(app: &App, id: Uuid, deadline: Option<Instant>) -> Result<()> {
         Err(Error::Told(p)) => p.detail,
         Err(e) => {
             tracing::error!(error = %e, job = %id, "longer work failed");
-            "Something went wrong in Harbor. Ask for it again.".into()
+            "Something went wrong in Harbor. Start it again.".into()
         }
     };
     sqlx::query("UPDATE platform.long_job SET state = 'failed', problem = $3, finished_at = now() WHERE id = $1 AND tries = $2 AND state = 'running'")
@@ -246,7 +246,7 @@ async fn theirs(app: &App, caller: &Caller, id: Uuid) -> Result<(String, String)
     let kind = kind(&ask.list)?;
     let sees = kind.mine(caller).is_ok_and(|mine| all_of(mine.as_deref(), clubs.as_deref()));
     if !sees || !rights.iter().all(|right| covers(caller, right, clubs.as_deref())) {
-        return Err(Error::forbidden("Your role no longer covers all that is in this file."));
+        return Err(Error::forbidden("Your role no longer covers everything in this file."));
     }
     if kind.personal {
         caller.proved_person()?;
@@ -328,7 +328,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, headers: HeaderMap, 
             .await?;
     let (state, name, key) = was.ok_or_else(|| Error::not_found("job"))?;
     if state == "waiting" || state == "running" {
-        return Err(Error::conflict("This is still going on. Wait until it is done."));
+        return Err(Error::conflict("This is still running. Wait until it is finished."));
     }
     if let Some(key) = &key {
         app.files.remove(key).await?;

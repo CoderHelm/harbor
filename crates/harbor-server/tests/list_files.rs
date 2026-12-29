@@ -227,7 +227,7 @@ async fn what_was_cut_off_is_begun_again_and_done_once(pool: PgPool) {
     set("UPDATE platform.long_job SET state = 'running', tries = 3, started_at = now(), beat_at = now() - interval '6 minutes' WHERE state = 'waiting'").await;
     run(&t, asked).await;
     let its = job(&t.boss, asked).await;
-    assert_eq!((&its["state"], &its["problem"]), (&json!("failed"), &json!("Harbor was interrupted several times. Ask for it again.")));
+    assert_eq!((&its["state"], &its["problem"]), (&json!("failed"), &json!("Harbor was interrupted several times. Start it again.")));
 
     let asked = export(&t, &t.boss, json!({ "list": "people", "search": "ada moss" })).await;
     let logged: Value = sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'list.exported' AND subject_id = $1")

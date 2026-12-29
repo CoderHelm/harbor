@@ -120,7 +120,7 @@ async fn what_was_looked_at_is_done_once(pool: PgPool) {
     t.run(went.body["job_id"].as_str().unwrap().parse().unwrap()).await;
     assert_eq!(t.done().await, (3, 3));
     let again = t.look(&t.boss, &ask).await;
-    assert_eq!((reasons(&again), &again["mark"]), (vec![("Already so".into(), 3)], &Value::Null));
+    assert_eq!((reasons(&again), &again["mark"]), (vec![("No change needed".into(), 3)], &Value::Null));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -173,7 +173,7 @@ async fn rights_count_at_each_row(pool: PgPool) {
     let one = Browser::staff(&t.app, "one@example.com", &[("Hours", Some(vec![t.clubs[0]])), ("Writes", None)]).await;
     let ask = t.ask(&t.clubs);
     let look = t.look(&one, &ask).await;
-    assert_eq!((&look["can"], reasons(&look)), (&json!(1), vec![("Not there any more, or your role does not cover it".into(), 2)]));
+    assert_eq!((&look["can"], reasons(&look)), (&json!(1), vec![("No longer exists, or your role doesn't cover it".into(), 2)]));
     assert!(!look.to_string().contains("Tidewater 002"));
     assert_eq!(one.get("/v1/bulk").await.body, json!(["club-hours.day"]));
     let writes = Browser::staff(&t.app, "writes@example.com", &[("Writes", None)]).await;
@@ -229,7 +229,7 @@ async fn whoever_lost_the_right_stops_what_waits(pool: PgPool) {
     t.run(went.body["job_id"].as_str().unwrap().parse().unwrap()).await;
     assert_eq!(t.done().await, (0, 0));
     let its: (String, i64, Option<String>) = sqlx::query_as("SELECT state, failed, problem FROM platform.long_job").fetch_one(&t.app.pool).await.unwrap();
-    assert_eq!(its, ("failed".into(), 0, Some("Whoever asked for this can no longer sign in.".into())));
+    assert_eq!(its, ("failed".into(), 0, Some("The person who asked for this can no longer sign in.".into())));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

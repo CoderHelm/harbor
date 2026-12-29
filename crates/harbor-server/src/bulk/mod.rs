@@ -162,7 +162,7 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, action: &Action, choice
         was: None,
         value: None,
         note: None,
-        cannot: Some(("gone".into(), "Not there any more, or your role does not cover it".into())),
+        cannot: Some(("gone".into(), "No longer exists, or your role doesn't cover it".into())),
     };
     Ok(Looked { rows: ids.iter().map(|id| known.remove(id).unwrap_or_else(|| gone(*id))).collect(), effect: looked.effect })
 }

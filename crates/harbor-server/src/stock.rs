@@ -194,7 +194,7 @@ fn check(terms: &ItemTerms) -> Result<(String, Option<String>, Vec<String>)> {
         return Err(Error::invalid("rates", "Use at most 100 prices for members."));
     }
     if rates.iter().any(|r| r.price_minor < 0 || r.price_minor >= terms.price_minor) {
-        return Err(Error::invalid("rates", "A price for members has to be lower than the usual one."));
+        return Err(Error::invalid("rates", "A member price has to be lower than the regular price."));
     }
     if rates.iter().enumerate().any(|(n, r)| rates[..n].iter().any(|o| o.plan_id == r.plan_id)) {
         return Err(Error::invalid("rates", "Give each plan one price."));
@@ -314,7 +314,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             .await?;
         if elsewhere {
             return Err(Error::forbidden(
-                "Other clubs sell this too. Only someone who works for all of them can change its name, kind or barcodes. The price here is yours to change.",
+                "Other clubs sell this too. Only someone with access to all of them can change its name, category or barcodes. You can change the price at this club.",
             ));
         }
     }
@@ -331,7 +331,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Some(rates) => set_rates(tx, id, club.id, rates).await?,
         // The ones that stay have to be lower than the price of now.
         None if before.rates.iter().any(|r| r.price_minor >= body.price_minor) => {
-            return Err(Error::invalid("price_minor", "Members would no longer pay less. Change what they pay as well."));
+            return Err(Error::invalid("price_minor", "The member price would no longer be lower. Change it too."));
         }
         None => {}
     }
@@ -473,7 +473,7 @@ pub async fn add_movement(State(app): State<App>, caller: Caller, Path(id): Path
         let to = body.to_club_id.filter(|c| *c != body.club_id).ok_or_else(|| Error::invalid("to_club_id", "Choose the club it goes to."))?;
         let to = Club::read(tx, to).await?;
         if before.on_hand < body.quantity {
-            return Err(Error::invalid("quantity", format!("There are {} here.", before.on_hand)));
+            return Err(Error::invalid("quantity", format!("Only {} are here.", before.on_hand)));
         }
         // The other club may never have sold it. It starts there at the same prices, in the same currency.
         let known: Option<(Uuid,)> =
