@@ -18,6 +18,8 @@ pub fn routes() -> Vec<Route> {
         ("readProfile", SignedIn, none()),
         ("lockSession", SignedIn, none()),
         ("endSession", SignedIn, none()),
+        ("readOwnLanguage", SignedIn, none()),
+        ("changeOwnLanguage", SignedIn, json!({ "language": "es" })),
         ("listClubs", AnyRole, none()),
         ("pageClubs", AnyRole, none()),
         ("markClubs", AnyRole, none()),

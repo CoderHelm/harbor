@@ -409,7 +409,8 @@ pub enum About {
         amount_minor: i64,
         /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
         /// `lost_again` when it had come back before it was lost, or `ended` when only the time to
-        /// answer is over.
+        /// answer is over. `answered` when the bank has the answer and has not decided. Without an
+        /// amount that opens no dispute.
         state: String,
         reason: Option<String>,
         #[serde(default)]
@@ -882,6 +883,8 @@ pub(super) struct Asked {
     pub answers: Vec<Uuid>,
     /// It is being asked for, or the question that may have moved the money can still come back.
     pub open: bool,
+    /// The last question about it was less than five minutes ago.
+    pub lately: bool,
     /// Somebody may be asking for it at this moment, so more can leave without another look at the mark that stops it.
     pub now: bool,
     /// It was asked for at some time and did not get a clear answer then.
@@ -889,7 +892,7 @@ pub(super) struct Asked {
 }
 
 pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> anyhow::Result<Asked> {
-    let mut found = Asked { answers: Vec::new(), open: false, now: false, ever: false };
+    let mut found = Asked { answers: Vec::new(), open: false, lately: false, now: false, ever: false };
     for asking in files.list(&format!("payments/asking/{of}")).await? {
         let Some(names) = files.get(&asking).await? else { continue };
         found.ever = true;
@@ -903,6 +906,7 @@ pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> an
             continue;
         }
         let Some(at) = files.stored_at(&asking).await? else { continue };
+        found.lately |= now - at < SURELY_OVER;
         found.open |= now - at < if is_there { COMES_BACK } else { SURELY_OVER };
         // Whoever stopped halfway sends nothing any more, and a question that comes back reads the mark that stops it.
         found.now |= !over && now - at < SURELY_OVER;

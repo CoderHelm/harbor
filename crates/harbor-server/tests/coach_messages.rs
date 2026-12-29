@@ -1,0 +1,289 @@
+//! What coaches are told when a class goes from one to another, and that nobody hears of it when the tick is off.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+mod town;
+
+use chrono::Duration;
+use common::{Browser, Client, with_key, with_person};
+use harbor::app::Job;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use town::{Town, at, id, today};
+use uuid::Uuid;
+
+const SETTLE: &str = "/v1/schedule/uncovered";
+
+/// Links every coach to a sign in with an address of their own, and lets Harbor send to an outbox.
+async fn begin(t: &Town) -> Client {
+    for (n, name) in ["Maya Reed", "Omar Vance", "Ines Marsh"].iter().enumerate() {
+        t.sql(&format!(
+            "WITH u AS (INSERT INTO platform.staff_user (id, name, email) VALUES (gen_random_uuid(), '{name}', 'coach{n}@example.com') RETURNING id)
+             UPDATE bookings.instructor SET staff_user_id = (SELECT id FROM u) WHERE id = '{}'",
+            t.coaches[n]
+        ))
+        .await
+        .unwrap();
+    }
+    let writer = with_person(&t.app, &["messages.send", "settings.manage", "webhooks.manage"]).await;
+    let setup = json!({ "address": "https://harbor.example.com", "links": {}, "language": "en", "version": 1 });
+    assert_eq!(writer.send("PUT", "/v1/message-setup", Some(setup)).await.status, 200);
+    writer
+}
+fn by(coach: &str) -> Value {
+    json!([{ "instructor_id": coach }])
+}
+async fn maya_is_ill(t: &Town, days: i64) {
+    let day = |n| (today() + Duration::days(n)).to_string();
+    t.made(&format!("/v1/instructors/{}/away", t.coaches[0]), json!({ "first_day": day(1), "last_day": day(days), "reason": "Broken wrist" })).await;
+}
+/// Kind, reader, state and subject of all that was written since the last look.
+async fn told(t: &Town) -> Vec<(String, String, String, String)> {
+    t.app.run(Job::Route, None).await.unwrap();
+    let new = sqlx::query_as("SELECT kind, address, state, subject FROM messages.message WHERE NOT test ORDER BY kind, address")
+        .fetch_all(&t.app.pool)
+        .await
+        .unwrap();
+    t.sql("UPDATE messages.message SET test = true").await.unwrap();
+    new
+}
+async fn texts(t: &Town) -> String {
+    let all: Vec<String> = sqlx::query_scalar("SELECT subject || ' ' || preview || ' ' || body || ' ' || coalesce(html, '') FROM messages.message")
+        .fetch_all(&t.app.pool)
+        .await
+        .unwrap();
+    all.join("\n")
+}
+fn who(all: &[(String, String, String, String)]) -> Vec<(&str, &str)> {
+    all.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_hears_of_what_was_done_without_telling(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let writer = begin(&t).await;
+    let hook = json!({ "name": "Books", "url": "https://books.invalid/hook", "events": ["session.covered", "cover.asked"] });
+    assert_eq!(writer.send("POST", "/v1/webhooks", Some(hook)).await.status, 201);
+    let maya = by(&t.coaches[0]);
+    let (a, b) = (t.add(&at(3, "09:00"), json!({ "staff": maya })).await, t.add(&at(3, "14:00"), json!({ "staff": maya })).await);
+    maya_is_ill(&t, 5).await;
+    // One that is given away and one that is asked for, both without the tick.
+    let classes = json!([
+        { "session_id": id(&a), "version": a["version"], "action": "assign", "instructor_id": t.coaches[1] },
+        { "session_id": id(&b), "version": b["version"], "action": "ask", "ask": [t.coaches[1], t.coaches[2]] },
+    ]);
+    t.made(SETTLE, json!({ "classes": classes })).await;
+    assert_eq!(t.events("session.covered").await.len() + t.events("cover.asked").await.len(), 2, "what happened is written down all the same");
+    assert_eq!(told(&t).await, []);
+    let handed: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.webhook_delivery").fetch_one(&t.app.pool).await.unwrap();
+    assert_eq!(handed, 2, "a program that listens hears of both");
+
+    // An event that says nothing about telling is sent as ever, and one that says no is not, whatever it is about.
+    for (tell, wanted) in [(json!({}), 1), (json!({ "tell": true }), 1), (json!({ "tell": false }), 0)] {
+        let mut data = json!({ "club_id": t.club, "session_id": id(&a), "instructor_id": t.coaches[1], "instead_of": [] });
+        data.as_object_mut().unwrap().extend(tell.as_object().unwrap().clone());
+        let mut tx = t.app.pool.begin().await.unwrap();
+        harbor::change::event(&mut tx, &common::actor(), "session.covered", ("session", id(&a).parse().unwrap()), 1, data).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(told(&t).await.len(), wanted, "{tell}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_coach_who_was_asked_takes_it_and_the_others_hear_who_teaches(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let s = t.add(&at(3, "16:30"), json!({ "staff": by(&t.coaches[0]) })).await;
+    maya_is_ill(&t, 5).await;
+    let ask = json!({ "session_id": id(&s), "version": s["version"], "action": "ask", "ask": [t.coaches[1], t.coaches[2]], "tell_coaches": true });
+    let done = t.made(SETTLE, json!({ "classes": [ask] })).await;
+    assert_eq!(done["classes"][0]["told_coaches"], 2);
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_asked", "coach1@example.com"), ("cover_asked", "coach2@example.com")]);
+    assert!(now.iter().all(|m| m.2 == "sent" && m.3.starts_with("You are asked to cover Row on ") && m.3.ends_with(" at 4:30 PM")), "{now:?}");
+    let said = texts(&t).await;
+    assert!(said.contains("https://harbor.example.com/my-day") && said.contains("Take it"), "{said}");
+
+    Browser::staff(&t.app, "boss@example.com", &[]).await;
+    let omar = Browser::staff(&t.app, "coach1@example.com", &[("Coach", None)]).await;
+    let day = omar.get("/v1/my-day").await.body;
+    assert_eq!((day["covers"].as_array().unwrap().len(), &day["news"]), (1, &json!([])), "what they are asked stands under what they could take");
+    let taken = omar.post(&format!("/v1/cover/{}/take", id(&day["covers"][0])), json!({ "instructor_id": t.coaches[1] })).await;
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_taken", "coach0@example.com"), ("cover_taken", "coach2@example.com")], "and not whoever took it");
+    assert!(now.iter().all(|m| m.3.starts_with("Omar teaches Row on ")), "{now:?}");
+    let said = texts(&t).await.to_lowercase();
+    assert!(!said.contains("wrist") && !said.contains("away") && !said.contains(" ill") && !said.contains("maya cannot"), "{said}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn many_classes_settled_at_once_are_one_message_to_each(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let mut classes = Vec::new();
+    for hour in 9..14 {
+        let s = t.add(&at(3, &format!("{hour:02}:00")), json!({ "staff": by(&t.coaches[0]) })).await;
+        let (to, tell) = (if hour < 12 { 1 } else { 2 }, hour != 13);
+        classes.push(json!({ "session_id": id(&s), "version": s["version"], "action": "assign", "instructor_id": t.coaches[to], "tell_coaches": tell }));
+    }
+    maya_is_ill(&t, 5).await;
+    t.made(SETTLE, json!({ "classes": classes })).await;
+    let now = told(&t).await;
+    let wanted = [
+        ("cover_given", "coach1@example.com", "You are teaching 3 classes"),
+        ("cover_given", "coach2@example.com", "You are teaching Row on "),
+        ("cover_lost", "coach0@example.com", "4 classes: given to Omar and Ines"),
+    ];
+    assert_eq!(now.len(), 3, "{now:?}");
+    for (m, w) in now.iter().zip(wanted) {
+        assert!((m.0.as_str(), m.1.as_str()) == (w.0, w.1) && m.3.starts_with(w.2), "{m:?}");
+    }
+    let lost: String = sqlx::query_scalar("SELECT body FROM messages.message WHERE kind = 'cover_lost'").fetch_one(&t.app.pool).await.unwrap();
+    assert_eq!((lost.matches("now Omar").count(), lost.matches("now Ines").count()), (3, 1), "each class with who teaches it: {lost}");
+    assert!(!lost.contains("1:00 PM"), "the one that was settled without telling: {lost}");
+    t.app.run(Job::Route, None).await.unwrap();
+    assert_eq!(told(&t).await, [], "once is enough");
+}
+
+/// Maya's classes on one day, each given to Omar.
+async fn given_to_omar(t: &Town, hours: std::ops::Range<i32>) -> Vec<Value> {
+    let mut classes = Vec::new();
+    for hour in hours {
+        let s = t.add(&at(3, &format!("{hour:02}:00")), json!({ "staff": by(&t.coaches[0]) })).await;
+        classes.push(json!({ "session_id": id(&s), "version": s["version"], "action": "assign", "instructor_id": t.coaches[1], "tell_coaches": true }));
+    }
+    maya_is_ill(t, 5).await;
+    classes
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn classes_settled_in_parts_are_one_message_after_the_last(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let classes = given_to_omar(&t, 9..15).await;
+    let set = Uuid::now_v7();
+    for (n, part) in classes.chunks(2).enumerate() {
+        let r = t.made(SETTLE, json!({ "classes": part, "set": { "id": set, "more": n < 2 } })).await;
+        assert_eq!(r["done"], 2);
+        if n < 2 {
+            assert_eq!(told(&t).await, [], "nobody hears of a part");
+        }
+    }
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_lost", "coach0@example.com")]);
+    assert!(now.iter().all(|m| m.3.contains("6 classes")), "{now:?}");
+    assert_eq!(told(&t).await, []);
+    assert_eq!(t.events("cover.settled").await.len(), 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_page_closed_halfway_leaves_what_is_done_and_coaches_hear_of_that(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let classes = given_to_omar(&t, 9..14).await;
+    let part = |n: usize, more: bool, set: Uuid| json!({ "classes": classes[n..n + 1], "set": { "id": set, "more": more } });
+    let set = Uuid::now_v7();
+    t.made(SETTLE, part(0, true, set)).await;
+    t.made(SETTLE, part(1, true, set)).await;
+    assert_eq!(t.get(&format!("{SETTLE}?club_id={}", t.club)).await["total"], 3, "the list has the rest");
+    assert_eq!(told(&t).await, []);
+    let late = "UPDATE bookings.settling SET touched_at = touched_at - interval '5 minutes'";
+    t.sql(late).await.unwrap();
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_lost", "coach0@example.com")]);
+    assert!(now.iter().all(|m| m.3.contains("2 classes")), "{now:?}");
+
+    // What comes for the same set later is told too, and nobody hears twice of a class.
+    t.made(SETTLE, part(2, true, set)).await;
+    t.made(SETTLE, part(3, false, set)).await;
+    let now = told(&t).await;
+    assert!(now.len() == 2 && now.iter().all(|m| m.3.contains("2 classes")), "{now:?}");
+
+    // Of a set in which nothing could be settled nobody hears.
+    let mut stale = classes[4].clone();
+    stale["version"] = json!(99);
+    assert_eq!(t.made(SETTLE, json!({ "classes": [stale], "set": { "id": Uuid::now_v7(), "more": true } })).await["refused"], 1);
+    t.sql(late).await.unwrap();
+    assert_eq!(told(&t).await, []);
+    assert_eq!(t.number("SELECT count(*) FROM bookings.settling WHERE ended_at IS NULL").await, 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_coach_reads_it_in_their_language_and_on_their_own_day(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let writer = begin(&t).await;
+    // The club wrote this message in Spanish.
+    let text = json!({ "subject": "Vas a dar {{what}}", "preview": "", "blocks": [{ "type": "text", "text": "{{classes}}" }], "sms": "" });
+    t.sql(&format!(
+        "INSERT INTO messages.text_version (id, kind, language, number, text, published_at) VALUES (gen_random_uuid(), 'cover_given', 'es', 1, '{text}', now())"
+    ))
+    .await
+    .unwrap();
+    drop(writer);
+    Browser::staff(&t.app, "boss@example.com", &[]).await;
+    let omar = Browser::staff(&t.app, "coach1@example.com", &[("Coach", None)]).await;
+    assert_eq!(omar.get("/v1/session/language").await.body["language"], Value::Null);
+    assert_eq!(omar.send("PUT", "/v1/session/language", None, Some(json!({ "language": "es" }))).await.status, 200);
+    assert_eq!(omar.get("/v1/session/language").await.body["language"], "es");
+    assert_eq!(omar.send("PUT", "/v1/session/language", None, Some(json!({ "language": "Spanish" }))).await.status, 422);
+    assert_eq!(with_key(&t.app, &["schedule.own"]).await.get("/v1/session/language").await.status, 403, "a key is nobody");
+
+    let s = t.add(&at(3, "09:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+    let give = async |s: &Value, to: usize| {
+        let now = t.read(s).await;
+        let body = json!({ "staff": by(&t.coaches[to]), "tell_coaches": true });
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(s)), &now["version"], body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        t.app.run(Job::Route, None).await.unwrap();
+    };
+    give(&s, 1).await;
+    let news = async || omar.get("/v1/my-day").await.body["news"].clone();
+    let seen = news().await;
+    assert_eq!((seen.as_array().unwrap().len(), &seen[0]["kind"]), (1, &json!("cover_given")));
+    assert!(seen[0]["text"].as_str().unwrap().starts_with("Vas a dar Row"), "{seen}");
+    // It is overtaken when the class goes on to somebody else, and what is true now stands there.
+    give(&s, 2).await;
+    let seen = news().await;
+    assert_eq!(
+        (seen.as_array().unwrap().len(), &seen[0]["kind"], &seen[0]["text"].as_str().unwrap().contains("given to Ines")),
+        (1, &json!("cover_lost"), &true),
+        "{seen}"
+    );
+    // Nobody reads it on the day of somebody else, and it goes when the class is over.
+    let other = t.get(&format!("/v1/my-day?instructor_id={}", t.coaches[1])).await;
+    assert_eq!(other["news"], json!([]));
+    t.sql("UPDATE bookings.session SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour'").await.unwrap();
+    assert_eq!(news().await, json!([]));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_overtaken_before_it_goes_out_is_not_sent(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let s = t.add(&at(3, "09:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+    let ask = json!({ "session_id": id(&s), "version": s["version"], "action": "ask", "ask": [t.coaches[1], t.coaches[2]], "tell_coaches": true });
+    maya_is_ill(&t, 5).await;
+    t.made(SETTLE, json!({ "classes": [ask] })).await;
+    t.app.run(Job::Route, None).await.unwrap();
+    // As if they still waited to be sent while the class was cancelled.
+    t.sql("UPDATE messages.message SET state = 'waiting', due_at = now(), sent_at = NULL").await.unwrap();
+    t.sql("UPDATE bookings.session SET state = 'cancelled', cancel_reason = 'No coach'").await.unwrap();
+    t.app.run(Job::Send, None).await.unwrap();
+    let states: Vec<String> = sqlx::query_scalar("SELECT DISTINCT state FROM messages.message").fetch_all(&t.app.pool).await.unwrap();
+    assert_eq!(states, ["not_sent"]);
+    // Whoever cannot sign in any more is not written to.
+    Browser::staff(&t.app, "boss@example.com", &[]).await;
+    let of: Uuid = t.coaches[1].parse().unwrap();
+    sqlx::query("UPDATE platform.staff_user SET disabled_at = now() WHERE id = (SELECT staff_user_id FROM bookings.instructor WHERE id = $1)")
+        .bind(of)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    let s = t.add(&at(4, "09:00"), json!({})).await;
+    let ask = json!({ "session_id": id(&s), "version": s["version"], "action": "ask", "ask": [t.coaches[1], t.coaches[2]], "tell_coaches": true });
+    let done = t.made(SETTLE, json!({ "classes": [ask] })).await;
+    assert_eq!(done["classes"][0]["told_coaches"], 1);
+    t.sql("DELETE FROM messages.message").await.unwrap();
+    assert_eq!(who(&told(&t).await), [("cover_asked", "coach2@example.com")]);
+}

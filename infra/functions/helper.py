@@ -30,24 +30,39 @@ def fetch(url, limit=150_000_000, seconds=240):
     return b"".join(parts)
 
 
+def is_there(key, expected):
+    """A file in the release bucket is taken only when it is exactly the right one, whoever put it there."""
+    try:
+        return hashlib.sha256(s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()).hexdigest() == expected
+    except s3.exceptions.ClientError:
+        return False
+
+
 def release(props):
     """Fetches the release's files and refuses any that is not exactly the one this template names."""
+    # An account that cannot reach the release has this long to put the file there by hand. CloudFormation waits 890 seconds.
+    end, told = time.monotonic() + 600, False
     for file in props["Files"]:
         name, expected = file["name"], file["sha256"]
         if not re.fullmatch(r"[a-z0-9.-]+", name) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("The template names a file it should not.")
         key = f"{props['Version']}/{name}"
-        try:
-            # An update from Harbor puts it there first. So does whoever installs where GitHub can't be reached. Checked all the same.
-            body = s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()
-        except s3.exceptions.ClientError:
-            body = b""
-        if hashlib.sha256(body).hexdigest() == expected:
-            continue
-        body = fetch(f"{props['Source']}/{name}")
-        if hashlib.sha256(body).hexdigest() != expected:
-            raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
-        s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
+        # An update from Harbor puts it there first, and so may a person where GitHub can't be reached.
+        while not is_there(key, expected):
+            try:
+                # What is still on its way when the ten minutes are over has four more.
+                body = fetch(f"{props['Source']}/{name}", seconds=min(240, end + 240 - time.monotonic()))
+            except OSError as error:
+                if not told:
+                    print(json.dumps({"waits": f"{name} could not be downloaded: {error}. Put it in the bucket {os.environ['RELEASE']} as {key} within ten minutes."}))
+                    told = True
+                if time.monotonic() > end:
+                    raise RuntimeError(f"{name} could not be downloaded: {error}. It was not put in the release bucket by hand either.") from error
+                time.sleep(10)
+                continue
+            if hashlib.sha256(body).hexdigest() != expected:
+                raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
+            s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
 
 
 USERS = """
