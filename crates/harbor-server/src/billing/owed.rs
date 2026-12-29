@@ -488,20 +488,7 @@ pub async fn billed(tx: &mut PgConnection, o: &Owed, club: &Club, rates: &Rates)
     .execute(&mut *tx)
     .await?;
     for m in &o.missed {
-        // Whether the days of a membership that was brought over were billed before is only known when something says so.
-        sqlx::query(
-            "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day) SELECT $1, $2, $3, $4, $5, $6
-             WHERE $7 OR NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = $2 AND file = 'memberships') ON CONFLICT DO NOTHING",
-        )
-        .bind(Uuid::now_v7())
-        .bind(o.membership_id)
-        .bind(m.addon_id)
-        .bind(m.club_id)
-        .bind(m.from)
-        .bind(m.to)
-        .bind(m.known)
-        .execute(&mut *tx)
-        .await?;
+        miss(tx, o.membership_id, m).await?;
     }
     // While another club still has to bill the days before these, the membership is not billed up to here.
     if o.what == For::Plan && !o.waits {
@@ -584,5 +571,68 @@ async fn through(tx: &mut PgConnection, membership: Uuid, day: NaiveDate) -> Res
         .bind(day)
         .execute(tx)
         .await?;
+    Ok(())
+}
+
+/// Keeps days that nobody was billed for until a person decides. Days that are kept already stay as they are.
+async fn miss(tx: &mut PgConnection, membership: Uuid, m: &Missed) -> Result<()> {
+    // Whether the days of a membership that was brought over were billed before is only known when something says so.
+    sqlx::query(
+        "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day) SELECT $1, $2, $3, $4, $5, $6
+         WHERE $7 OR NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = $2 AND file = 'memberships') ON CONFLICT DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(membership)
+    .bind(m.addon_id)
+    .bind(m.club_id)
+    .bind(m.from)
+    .bind(m.to)
+    .bind(m.known)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Keeps what memberships owe for months that no run bills any more, when they ended before `floor`, the first day the next run
+/// looks at. The bill after it does the same for one that goes on. These have no such bill.
+pub(super) async fn passed_by(db: &mut PgConnection, club: Uuid, months: &[NaiveDate], floor: NaiveDate) -> Result<()> {
+    let (Some(first), Some(last)) = (months.iter().min(), months.iter().max()) else { return Ok(()) };
+    let sql = format!(
+        "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.ends_on < $2 AND m.ends_on >= $3 AND m.starts_on <= $4
+           AND (m.billed_through IS NULL OR m.billed_through < m.ends_on OR EXISTS (SELECT 1 FROM memberships.membership_addon a WHERE a.membership_id = m.id)) ORDER BY m.id"
+    );
+    let ids: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sql)).bind(club).bind(floor).bind(*first).bind(month_of(*last).1).fetch_all(&mut *db).await?;
+    for some in ids.chunks(500) {
+        let all = known(db, some).await?;
+        let (mut billed, done) = behind(db, &all).await?;
+        let kept: Vec<(Uuid, Option<Uuid>, NaiveDate, NaiveDate)> = sqlx::query_as(
+            "SELECT membership_id, addon_id, first_day, last_day FROM billing.missed_days WHERE membership_id = ANY($1) AND settled_at IS NULL AND change_id IS NULL",
+        )
+        .bind(some)
+        .fetch_all(&mut *db)
+        .await?;
+        let from_day = harbor_from(db, some).await?;
+        for k in &all {
+            let id = k.membership_id;
+            let harbor_from = from_day.get(&id).copied();
+            let mut closed = billed.remove(&id).unwrap_or_default();
+            let known = harbor_from.is_some() || closed.iter().any(|b| b.addon_id.is_none());
+            closed.extend(kept.iter().filter(|d| d.0 == id).map(|d| Billed { addon_id: d.1, from: d.2, to: d.3 }));
+            let mut out = Vec::new();
+            for month in months {
+                of(k, club, month_of(*month), Since::LastBilled, &closed, harbor_from, &done, &HashMap::new(), &mut out);
+            }
+            for o in out.into_iter().filter(|o| o.amount() != 0) {
+                let addon_id = match o.what {
+                    For::Plan => None,
+                    For::Extra(id) => Some(id),
+                    // The next run bills it, however long ago that was.
+                    For::Once(_) => continue,
+                };
+                let to = if o.cadence == Cadence::Once { o.from } else { o.to };
+                miss(db, id, &Missed { addon_id, club_id: club, from: o.from, to, known }).await?;
+            }
+        }
+    }
     Ok(())
 }

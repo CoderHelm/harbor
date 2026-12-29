@@ -96,6 +96,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     };
     for club in clubs {
         left.extend(part(app, "asking again about payments", Some(club), || payments::loose_ends(app, club, None)).await);
+        left.extend(part(app, "months that no run billed", Some(club), || missed::look(app, club)).await);
         left.extend(part(app, "installments", Some(club), || debts::installments(app, club)).await);
         left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
         left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);

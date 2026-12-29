@@ -202,7 +202,11 @@ A run that leaves a payer out does not lose the month. `GET /v1/billing/unbilled
 - **Somebody decides not to bill it**, with `POST /v1/billing/unbilled/{membership_id}/{month}/let-go` and a reason. Activity keeps the name and the reason. It cannot be taken back.
 - **It costs nothing any more**, for example because a freeze was entered afterwards.
 
-Both take a person, never a key, and more than the club's limit is let go only with `billing.refund`. The table `billing.missed_days` keeps each day once, and the database refuses a bill of a run for days that were settled there. A later change of the membership does not correct these days. Days that another system billed are never listed, and neither is a gap that may be one of its bills. Whoever another system charges now stays on the list and cannot be billed.
+**Members who left** have no later bill that would find a missed month. So Harbor checks every hour for memberships that ended and still owe something for a month without a billing run, and adds them to the list. A last day in the past that is entered later is found the same way. At a club that Harbor bills by itself, these are the months no billing run took while that was turned on. At any other club, they are the months between its first billing run and its last. Harbor never bills these members by itself. The page has one line for each month, such as "September 2026: 12 members who left, $1,140.00". Open the line to see their names.
+
+**Several at once.** Tick the members in one month, then bill them, or decide not to and give one reason for all. Each payer gets an invoice, each member gets a line in Activity, and no one is charged. If a high price still needs an answer, that member is left out. Open their line to decide. A program can do the same for a person who signed in, with [work on many rows](../developers/long-lists.md#do-one-thing-to-many-rows).
+
+Both take a person, never a key. Letting go more than the club's limit needs `billing.refund`. The limit covers everything one person lets go at a club in a day, so many small amounts count like one large one. The table `billing.missed_days` keeps each day once, and the database refuses a bill of a run for days that were settled there. A later change of the membership does not correct these days. Days that another system billed are never listed, and neither is a gap that may be one of its bills. Whoever another system charges now stays on the list and cannot be billed.
 
 ### Days billed by the old system
 

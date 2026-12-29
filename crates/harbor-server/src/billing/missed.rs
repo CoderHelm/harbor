@@ -5,18 +5,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::NaiveDate;
+use chrono::{Months, NaiveDate};
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::fees::hold_people;
 use super::invoices::{self, Invoice, Line, New, hold, limit, reason};
 use super::ledger::PAYER;
-use super::matching::MatchFind;
 use super::owed::{self, For, Owed, month_of};
 use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_there};
 use super::runs::{Ways, books, dues, payers};
@@ -25,12 +24,37 @@ use super::slips::{self, RaisedPrice};
 use super::{stops, tries};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::{Choice, Looked, Part, Seen};
 use crate::change::{Answer, audit, begin_change, event};
-use crate::db::{fixed, one_moment};
+use crate::db::{fixed, lock_key, one_moment};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// So many are shown. How many there are is told as well.
 const SHOWN: usize = 500;
+/// So many of one month.
+const OF_A_MONTH: usize = 5_000;
+
+/// Looks for what no run bills any more: months that passed without one, of memberships that have ended since. Nobody is billed for
+/// them by itself. They are listed until a person decides. It keeps no mark, since a day in the past can be typed as the last one later on.
+pub async fn look(app: &App, club: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let this = month_of(crate::db::today(&mut *tx, Some(club)).await?).0;
+    // A run takes in the month before its own. A club that starts its runs by hand has missed a month when it billed one before and one after.
+    let months: Vec<NaiveDate> = sqlx::query_scalar(
+        "WITH run AS (SELECT period_start AS month FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND rest_of IS NULL AND started_at IS NOT NULL AND state IN ('running', 'paused', 'done'))
+         SELECT DISTINCT g::date FROM (SELECT from_month AS first, least((until_month - interval '1 month')::date, $2) AS last FROM billing.by_itself_time WHERE club_id = $1
+             UNION ALL SELECT min(month), least(max(month), $2) FROM run HAVING count(*) > 0) x
+           LEFT JOIN platform.run_by b ON b.club_id = $1 AND b.area = 'payments' AND b.activity_id IS NULL
+           CROSS JOIN LATERAL generate_series(greatest(x.first, date_trunc('month', b.charge_day)::date)::timestamp, x.last::timestamp, interval '1 month') g
+         WHERE NOT EXISTS (SELECT 1 FROM run WHERE month IN (g::date, (g + interval '1 month')::date)) ORDER BY 1",
+    )
+    .bind(club)
+    .bind(this - Months::new(2))
+    .fetch_all(&mut *tx)
+    .await?;
+    owed::passed_by(&mut tx, club, &months, this - Months::new(1)).await?;
+    Ok(tx.commit().await?)
+}
 
 /// What a membership owes for one month and nobody was billed for.
 struct Month {
@@ -96,6 +120,8 @@ pub struct UnbilledMonth {
     /// Whoever holds it.
     pub person: Option<String>,
     pub plan: String,
+    /// The last day of the membership, when it is over.
+    pub ended_on: Option<NaiveDate>,
     /// The days nobody was billed for. A year is owed whole from its first day.
     pub from: NaiveDate,
     pub to: NaiveDate,
@@ -115,22 +141,66 @@ pub struct UnbilledMonth {
 
 #[derive(Serialize, ToSchema)]
 pub struct UnbilledMonths {
-    /// How many there are. The oldest 500 are shown.
+    /// How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for.
     pub count: i64,
     pub months: Vec<UnbilledMonth>,
+    /// What each month comes to, also what is not shown.
+    pub in_months: Vec<UnbilledIn>,
+}
+
+/// All of one month that nobody was billed for.
+#[derive(Serialize, ToSchema)]
+pub struct UnbilledIn {
+    /// The first day of the month.
+    pub month: NaiveDate,
+    pub count: i64,
+    pub amount_minor: i64,
+    /// How many of these memberships are over.
+    pub ended: i64,
+    pub ended_minor: i64,
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct UnbilledFind {
+    pub club_id: Uuid,
+    /// Only this month, by any of its days.
+    pub month: Option<NaiveDate>,
 }
 
 /// The months nobody was billed for at a club, the oldest first. Each stays here until it is billed, costs nothing any more, or a
 /// person decides not to bill it. Days that another system billed are never here.
-#[utoipa::path(get, path = "/v1/billing/unbilled", operation_id = "listUnbilledMonths", tag = "Billing", params(MatchFind),
+#[utoipa::path(get, path = "/v1/billing/unbilled", operation_id = "listUnbilledMonths", tag = "Billing", params(UnbilledFind),
     responses((status = 200, body = UnbilledMonths), (status = 404, body = Problem)))]
-pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchFind>) -> Result<Json<UnbilledMonths>> {
+pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<UnbilledFind>) -> Result<Json<UnbilledMonths>> {
     caller.need_at("billing.read", q.club_id)?;
     let mut db = one_moment(&app.pool).await?;
     let club = settings::as_it_is(&mut db, q.club_id).await?;
     let all = Box::pin(find(&mut db, Some(&[club.id]), None)).await?;
+    let ended: HashMap<Uuid, NaiveDate> =
+        sqlx::query_as("SELECT id, ends_on FROM memberships.membership WHERE id = ANY($1) AND ends_on < $2 AND state <> 'cancelled'")
+            .bind(all.iter().map(|m| m.membership_id).collect::<Vec<_>>())
+            .bind(club.today)
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
+    let mut in_months: Vec<UnbilledIn> = Vec::new();
+    for m in &all {
+        if in_months.last().is_none_or(|i| i.month != m.month) {
+            in_months.push(UnbilledIn { month: m.month, count: 0, amount_minor: 0, ended: 0, ended_minor: 0 });
+        }
+        let (Some(i), amount) = (in_months.last_mut(), m.amount()) else { continue };
+        i.count += 1;
+        i.amount_minor += amount;
+        if ended.contains_key(&m.membership_id) {
+            i.ended += 1;
+            i.ended_minor += amount;
+        }
+    }
+    let only = q.month.map(|m| month_of(m).0);
+    let all: Vec<Month> = all.into_iter().filter(|m| only.is_none_or(|o| o == m.month)).collect();
     let count = all.len() as i64;
-    let all: Vec<Month> = all.into_iter().take(SHOWN).collect();
+    let all: Vec<Month> = all.into_iter().take(if only.is_some() { OF_A_MONTH } else { SHOWN }).collect();
     #[derive(FromRow)]
     struct Payer {
         id: Uuid,
@@ -162,6 +232,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
             person_id: first.person_id,
             person: first.person,
             plan: first.plan,
+            ended_on: ended.get(&m.membership_id).copied(),
             from,
             to,
             amount_minor,
@@ -172,7 +243,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
             large,
         });
     }
-    Ok(Json(UnbilledMonths { count, months }))
+    Ok(Json(UnbilledMonths { count, months, in_months }))
 }
 
 /// Looks up the month again and holds everybody it is about: the payers, the people, the membership.
@@ -318,38 +389,10 @@ fn by_hand(mut line: Line, rows: &HashMap<Uuid, Uuid>, n: usize) -> Line {
     line
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
-pub struct BillMonth {
-    /// What `listUnbilledMonths` said it comes to. Another amount is refused, so nobody is billed something else than was seen.
-    pub amount_minor: i64,
-}
-
-#[derive(Serialize, ToSchema)]
-pub struct BilledMonth {
-    /// One for each payer.
-    pub invoices: Vec<Invoice>,
-}
-
-/// Bill a month that nobody was billed for, once. It makes an invoice for each payer and charges nobody. Only a person can.
-#[utoipa::path(post, path = "/v1/billing/unbilled/{membership_id}/{month}/bill", operation_id = "billUnbilledMonth", tag = "Billing",
-    params(("membership_id" = Uuid, Path), ("month" = NaiveDate, Path, description = "A day of the month")), request_body = BillMonth,
-    responses((status = 201, body = BilledMonth), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
-pub async fn bill(
-    State(app): State<App>,
-    caller: Caller,
-    Path((id, month)): Path<(Uuid, NaiveDate)>,
-    headers: HeaderMap,
-    body: Sent<BillMonth>,
-) -> Result<Answer> {
-    // Whoever decides has seen the list.
-    caller.need_any(&["billing.read"])?;
-    caller.need_any(&["billing.write"])?;
-    caller.proved_person()?;
-    let Json(body) = body?;
-    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/unbilled/{id}/{month}/bill"));
-    let tx = &mut change.tx;
-    let (club, m, held) = Box::pin(self::held(tx, &caller, id, month)).await?;
-    same(&club, &m, body.amount_minor)?;
+/// Bills one month. Another amount than `told` is refused. Gives back the invoices and the version of the membership.
+async fn bill_one(tx: &mut PgConnection, caller: &Caller, id: Uuid, month: NaiveDate, told: i64, part: Option<Part>) -> Result<(Vec<Uuid>, i32)> {
+    let (club, m, held) = Box::pin(self::held(tx, caller, id, month)).await?;
+    same(&club, &m, told)?;
     let actor = caller.actor();
     let owed: Vec<Owed> = m.owed.iter().map(|o| o.1.clone()).collect();
     let rows: HashMap<Uuid, Uuid> = m.owed.iter().filter_map(|(row, o)| Some((o.id, (*row)?))).collect();
@@ -382,10 +425,97 @@ pub async fn bill(
     if made.is_empty() {
         return Err(Error::conflict("This month comes to nothing, so there is nothing to bill."));
     }
-    let about = json!({ "club_id": club.id, "month": m.month, "amount_minor": body.amount_minor, "currency": club.currency, "invoices": made });
+    let about = json!({ "club_id": club.id, "month": m.month, "amount_minor": told, "currency": club.currency, "invoices": made });
+    let about = with_part(about, part);
     audit(tx, &actor, "membership.month_billed", ("membership", id), own.and_then(|o| o.1), None, Some(about)).await?;
-    let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
+    let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     event(tx, &actor, "membership.month_billed", ("membership", id), version, json!({ "club_id": club.id, "month": m.month, "invoice_ids": made })).await?;
+    Ok((made, version))
+}
+
+/// Decides that one month is not billed. Gives back its first day and the version of the membership.
+async fn let_one_go(
+    tx: &mut PgConnection,
+    caller: &Caller,
+    id: Uuid,
+    month: NaiveDate,
+    (told, why): (i64, &str),
+    part: Option<Part>,
+) -> Result<(NaiveDate, i32)> {
+    one_at_a_time(tx, caller).await?;
+    let (club, m, _) = Box::pin(held(tx, caller, id, month)).await?;
+    same(&club, &m, told)?;
+    limit(caller, &club, told + gone_today(tx, caller, club.id).await?)?;
+    let actor = caller.actor();
+    settle(tx, &m, "let_go", Some(why), &actor).await?;
+    let person = m.owed.first().and_then(|o| o.1.person_id);
+    let about = json!({ "club_id": club.id, "month": m.month, "amount_minor": told, "currency": club.currency, "reason": why });
+    let about = with_part(about, part);
+    audit(tx, &actor, "membership.month_not_billed", ("membership", id), person, None, Some(about)).await?;
+    let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+    event(tx, &actor, "membership.month_not_billed", ("membership", id), version, json!({ "club_id": club.id, "month": m.month })).await?;
+    Ok((m.month, version))
+}
+
+/// Two decisions of one person in the same moment would not see each other's amount. This comes before anybody else is held.
+async fn one_at_a_time(tx: &mut PgConnection, caller: &Caller) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key(&format!("let go {}", caller.person()?))).execute(tx).await?;
+    Ok(())
+}
+
+/// What this person has let go at the club today. The limit is for all of it, or a large amount would go in small pieces.
+async fn gone_today(tx: &mut PgConnection, caller: &Caller, club: Uuid) -> Result<i64> {
+    let actor = caller.actor();
+    let who = actor["id"].as_str().unwrap_or_default();
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(sum((l.after ->> 'amount_minor')::bigint), 0)::bigint FROM platform.audit_log l JOIN platform.club c ON c.id = $1
+         WHERE l.occurred_at >= platform.moment(platform.today(c.id)::timestamp, c.zone_moments, c.zone_offsets)
+           AND l.action = 'membership.month_not_billed' AND l.actor ->> 'id' = $2 AND l.after ->> 'club_id' = c.id::text",
+    )
+    .bind(club)
+    .bind(who)
+    .fetch_one(tx)
+    .await?)
+}
+
+fn with_part(mut about: Value, part: Option<Part>) -> Value {
+    if let Some(part) = part {
+        (about["part_of"], about["count"]) = (json!(part.of), json!(part.count));
+    }
+    about
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct BillMonth {
+    /// What `listUnbilledMonths` said it comes to. Another amount is refused, so nobody is billed something else than was seen.
+    pub amount_minor: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BilledMonth {
+    /// One for each payer.
+    pub invoices: Vec<Invoice>,
+}
+
+/// Bill a month that nobody was billed for, once. It makes an invoice for each payer and charges nobody. Only a person can.
+#[utoipa::path(post, path = "/v1/billing/unbilled/{membership_id}/{month}/bill", operation_id = "billUnbilledMonth", tag = "Billing",
+    params(("membership_id" = Uuid, Path), ("month" = NaiveDate, Path, description = "A day of the month")), request_body = BillMonth,
+    responses((status = 201, body = BilledMonth), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn bill(
+    State(app): State<App>,
+    caller: Caller,
+    Path((id, month)): Path<(Uuid, NaiveDate)>,
+    headers: HeaderMap,
+    body: Sent<BillMonth>,
+) -> Result<Answer> {
+    // Whoever decides has seen the list.
+    caller.need_any(&["billing.read"])?;
+    caller.need_any(&["billing.write"])?;
+    caller.proved_person()?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/unbilled/{id}/{month}/bill"));
+    let tx = &mut change.tx;
+    let (made, version) = Box::pin(bill_one(tx, &caller, id, month, body.amount_minor, None)).await?;
     stops::here().await;
     let mut invoices = Vec::with_capacity(made.len());
     for invoice in made {
@@ -410,8 +540,8 @@ pub struct MonthLetGo {
     pub amount_minor: i64,
 }
 
-/// Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more
-/// than the club's limit needs `billing.refund`.
+/// Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can. What
+/// one person lets go at a club in a day is counted together, and more than the club's limit needs `billing.refund`.
 #[utoipa::path(post, path = "/v1/billing/unbilled/{membership_id}/{month}/let-go", operation_id = "letUnbilledMonthGo", tag = "Billing",
     params(("membership_id" = Uuid, Path), ("month" = NaiveDate, Path, description = "A day of the month")), request_body = LetMonthGo,
     responses((status = 200, body = MonthLetGo), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -430,17 +560,144 @@ pub async fn let_go(
     let why = reason(&body.reason)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/unbilled/{id}/{month}/let-go"));
     let tx = &mut change.tx;
-    let (club, m, _) = Box::pin(held(tx, &caller, id, month)).await?;
-    same(&club, &m, body.amount_minor)?;
-    limit(&caller, &club, body.amount_minor)?;
-    let actor = caller.actor();
-    settle(tx, &m, "let_go", Some(why), &actor).await?;
-    let person = m.owed.first().and_then(|o| o.1.person_id);
-    let about = json!({ "club_id": club.id, "month": m.month, "amount_minor": body.amount_minor, "currency": club.currency, "reason": why });
-    audit(tx, &actor, "membership.month_not_billed", ("membership", id), person, None, Some(about)).await?;
-    let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&mut **tx).await?;
-    event(tx, &actor, "membership.month_not_billed", ("membership", id), version, json!({ "club_id": club.id, "month": m.month })).await?;
+    let (month, version) = Box::pin(let_one_go(tx, &caller, id, month, (body.amount_minor, why), None)).await?;
     stops::here().await;
-    let answer = Answer::new(StatusCode::OK, version, &MonthLetGo { membership_id: id, month: m.month, amount_minor: body.amount_minor })?;
+    let answer = Answer::new(StatusCode::OK, version, &MonthLetGo { membership_id: id, month, amount_minor: body.amount_minor })?;
     change.finish(&app, answer).await
+}
+
+/// What is asked for many memberships at once: one month of a club, with what each of them was said to come to.
+#[derive(Deserialize)]
+struct Many {
+    club_id: Uuid,
+    month: NaiveDate,
+    amounts: HashMap<Uuid, i64>,
+    reason: Option<String>,
+}
+
+impl Many {
+    fn read(set: &Value) -> Result<Self> {
+        let mut many: Many = serde_json::from_value(set.clone())
+            .map_err(|_| Error::invalid("set", "Send club_id, month, and amounts with the amount of each membership as listUnbilledMonths says it."))?;
+        many.month = month_of(many.month).0;
+        Ok(many)
+    }
+
+    /// What is still open of the chosen ones, for somebody who may decide about it.
+    async fn open(&self, db: &mut PgConnection, caller: &Caller, chosen: &[Uuid]) -> Result<Vec<Month>> {
+        for right in ["billing.read", "billing.write"] {
+            caller.need_at(right, self.club_id)?;
+        }
+        let chosen: HashSet<&Uuid> = chosen.iter().collect();
+        let all = Box::pin(find(db, Some(&[self.club_id]), None)).await?;
+        Ok(all.into_iter().filter(|m| m.month == self.month && chosen.contains(&m.membership_id)).collect())
+    }
+
+    fn told(&self, m: &Month) -> bool {
+        self.amounts.get(&m.membership_id) == Some(&m.amount())
+    }
+}
+
+async fn look_at(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>, billing: bool) -> Result<Looked> {
+    let many = Many::read(choice.set)?;
+    if !billing {
+        reason(many.reason.as_deref().unwrap_or_default())?;
+    }
+    let open = many.open(db, caller, choice.chosen).await?;
+    let club = settings::as_it_is(db, many.club_id).await?;
+    let names: HashMap<Uuid, (Option<String>, bool, bool)> = sqlx::query_as::<_, (Uuid, Option<String>, bool, bool)>(fixed(format!(
+        "SELECT a.id, {PAYER}, platform.may_charge(a.club_id, a.person_id), billing.paid_there(a.id) FROM billing.account a WHERE a.id = ANY($1)"
+    )))
+    .bind(open.iter().filter_map(|m| m.owed.first()).map(|o| o.1.account_id).collect::<Vec<_>>())
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .map(|(id, name, ours, there)| (id, (name, ours, there)))
+    .collect();
+    let asked: Vec<(Uuid, NaiveDate)> = open.iter().map(|m| (m.membership_id, m.month)).collect();
+    let waits = slips::waits(db, club.id, &asked).await?;
+    // Many small amounts together are one large one.
+    let all: i64 = open.iter().filter(|m| many.told(m)).map(Month::amount).sum();
+    let too_much = if billing { None } else { limit(caller, &club, all + gone_today(db, caller, club.id).await?).err() };
+    let too_much = too_much.map(|e| if let Error::Told(p) = e { p.detail } else { "This is more than you can let go here.".into() });
+    let money = |minor| format!("{} {}", money::format(minor, &club.currency), club.currency);
+    let (mut rows, mut sum) = (Vec::new(), 0);
+    let ids: HashSet<&Uuid> = choice.ids.iter().collect();
+    for m in open.iter().filter(|m| ids.contains(&m.membership_id)) {
+        let Some((_, first)) = m.owed.first() else { continue };
+        let payer = names.get(&first.account_id);
+        let question = waits.get(&(m.membership_id, m.month)).is_some_and(|(raised, large)| !raised.is_empty() || *large);
+        let why = if !many.told(m) {
+            Some(("changed", "The amount has changed".to_string()))
+        } else if let Some(why) = &too_much {
+            Some(("limit", why.clone()))
+        } else if !billing {
+            None
+        } else if payer.is_none_or(|p| !p.1) {
+            Some(("not_ours", NOT_OURS.into()))
+        } else if payer.is_some_and(|p| p.2) {
+            Some(("paid_there", PAID_THERE.into()))
+        } else if question {
+            Some(("price", "The price is far above usual. Open each of these and decide".into()))
+        } else {
+            None
+        };
+        if why.is_none() {
+            sum += m.amount();
+        }
+        let name = first.person.clone().or_else(|| payer.and_then(|p| p.0.clone())).unwrap_or_else(|| "Unknown".into());
+        let detail = payer.and_then(|p| p.0.clone()).filter(|p| *p != name).map_or(first.plan.clone(), |p| format!("{}, paid by {p}", first.plan));
+        let cannot = why.map(|(key, why)| (key.to_string(), why));
+        rows.push(Seen { id: m.membership_id, name, detail: Some(detail), was: None, value: Some(money(m.amount())), note: None, cannot });
+    }
+    let mut effect = vec![("Comes to", money(sum))];
+    if billing {
+        effect.push(("What happens", "Each payer gets an invoice. No one is charged now".into()));
+    }
+    Ok(Looked { rows, effect })
+}
+
+pub async fn look_to_bill(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>) -> Result<Looked> {
+    look_at(db, caller, choice, true).await
+}
+
+pub async fn look_to_let_go(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>) -> Result<Looked> {
+    look_at(db, caller, choice, false).await
+}
+
+/// Holds the payers of all of them in one order, as everything does that holds several.
+async fn hold_all(tx: &mut PgConnection, caller: &Caller, many: &Many, ids: &[Uuid]) -> Result<()> {
+    let club = settings::to_bill(tx, many.club_id).await?;
+    let mut payers = Vec::new();
+    for m in many.open(tx, caller, ids).await? {
+        payers.extend(who(tx, &club, &m).await?);
+    }
+    payers.sort_unstable();
+    payers.dedup();
+    for account in payers {
+        hold(tx, account).await?;
+    }
+    Ok(())
+}
+
+pub async fn bill_many(tx: &mut PgConnection, caller: &Caller, choice: Choice<'_>, part: Part) -> Result<()> {
+    let many = Many::read(choice.set)?;
+    hold_all(tx, caller, &many, choice.ids).await?;
+    for id in choice.ids {
+        let told = many.amounts.get(id).copied().unwrap_or_default();
+        Box::pin(bill_one(tx, caller, *id, many.month, told, Some(part))).await?;
+    }
+    Ok(())
+}
+
+pub async fn let_many_go(tx: &mut PgConnection, caller: &Caller, choice: Choice<'_>, part: Part) -> Result<()> {
+    let many = Many::read(choice.set)?;
+    let why = reason(many.reason.as_deref().unwrap_or_default())?;
+    one_at_a_time(tx, caller).await?;
+    hold_all(tx, caller, &many, choice.ids).await?;
+    for id in choice.ids {
+        let told = many.amounts.get(id).copied().unwrap_or_default();
+        Box::pin(let_one_go(tx, caller, *id, many.month, (told, why), Some(part))).await?;
+    }
+    Ok(())
 }

@@ -5,9 +5,9 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, change, club, membership, month, world};
+use billing_help::{World, change, club, membership, month, send, world};
 use chrono::{Days, Months, NaiveDate};
-use common::{A_NEW_KEY, Browser, Client, app, list_file, with_key, with_person};
+use common::{A_NEW_KEY, Browser, Client, app, list_file, program, with_key, with_person};
 use harbor::billing::owed::{Before, billed_before};
 use harbor::db::migrate;
 use harbor_core::membership::{Cadence, What};
@@ -361,4 +361,245 @@ async fn only_a_person_decides_and_only_where_harbor_charges(pool: PgPool) {
     let r = w.ask("POST", &address(&w, 0, then, "bill").await, body).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert_eq!(w.number("SELECT count(*) FROM billing.missed_days WHERE club_id = $1 AND settled_at IS NOT NULL").await, 0);
+}
+
+/// Harbor has billed these payers up to four months ago, and no run took the month after that. They left at its end.
+async fn left(w: &World, who: std::ops::Range<usize>) -> NaiveDate {
+    for n in who {
+        through(w, n, Some(end_of(ago(4)))).await;
+        billed_once(w, n, ago(4)).await;
+        ends(w, n, end_of(ago(3))).await;
+    }
+    ago(3)
+}
+
+/// Harbor's own bill of a month, as far as the days go.
+async fn billed_once(w: &World, n: usize, month: NaiveDate) {
+    sqlx::query(
+        "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, club_id, amount_minor, tax_rates, prices_include_tax, made_of) VALUES (gen_random_uuid(), $1, $2, $3, 'harbor', $4, 12900, '{}', false, '[]')",
+    )
+    .bind(membership(w, n).await)
+    .bind(month)
+    .bind(end_of(month))
+    .bind(w.club)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+}
+
+async fn ends(w: &World, n: usize, day: NaiveDate) {
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2, state = 'ended' WHERE account_id = $1")
+        .bind(w.accounts[n])
+        .bind(day)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+}
+
+/// A run that was done for each of these months, and left nobody out.
+async fn runs(w: &World, months: &[u32]) {
+    for m in months {
+        sqlx::query(
+            "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_at, finished_at, created_at) VALUES (gen_random_uuid(), $1, $2, $3, 'done', '{}', $2, $2, $2)",
+        )
+        .bind(w.club)
+        .bind(ago(*m))
+        .bind(end_of(ago(*m)))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    }
+}
+
+async fn at_night(w: &World) {
+    let left = harbor::billing::daily(&program(&w.app).await).await;
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Asks for one thing for many, and gives back the look.
+async fn looked(who: &Client, act: &str, ids: &[Uuid], set: &Value) -> Value {
+    let r = send(who, "POST", &format!("/v1/bulk/{act}"), json!({ "select": { "ids": ids }, "set": set, "dry_run": true }), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+async fn done_to_many(who: &Client, act: &str, ids: &[Uuid], set: &Value, mark: &Value) -> common::Reply {
+    send(who, "POST", &format!("/v1/bulk/{act}"), json!({ "select": { "ids": ids }, "set": set, "mark": mark }), None).await
+}
+
+async fn chosen(w: &World, who: std::ops::Range<usize>, month: NaiveDate) -> (Vec<Uuid>, Value) {
+    let mut ids = Vec::new();
+    for n in who {
+        ids.push(membership(w, n).await);
+    }
+    let amounts: serde_json::Map<String, Value> = ids.iter().map(|id| (id.to_string(), json!(PRICE))).collect();
+    (ids, json!({ "club_id": w.club, "month": month, "amounts": amounts, "reason": "They were told it is free" }))
+}
+
+fn why_not(look: &Value) -> Vec<(String, i64)> {
+    look["cannot"].as_array().unwrap().iter().map(|c| (c["key"].as_str().unwrap().into(), c["count"].as_i64().unwrap())).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_no_run_took_is_found_for_whoever_left(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    let then = left(&w, 0..1).await;
+    // One left before the first run, one goes on, and one is said to have left only later.
+    through(&w, 1, None).await;
+    ends(&w, 1, end_of(ago(5))).await;
+    for n in 2..4 {
+        through(&w, n, Some(end_of(ago(4)))).await;
+        billed_once(&w, n, ago(4)).await;
+    }
+    runs(&w, &[4, 1]).await;
+    for _ in 0..2 {
+        at_night(&w).await;
+        assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)], "once, however often it is looked for");
+    }
+    ends(&w, 3, then + Days::new(9)).await;
+    at_night(&w).await;
+    assert_eq!(listed(&w).await.len(), 2);
+    // The last day is moved again, and only the days between are added.
+    ends(&w, 3, end_of(then)).await;
+    at_night(&w).await;
+    let both = listed(&w).await;
+    assert_eq!(both.iter().map(|l| (l.0, l.2)).collect::<Vec<_>>(), [(then, PRICE), (then, PRICE)]);
+    let page = w.get(&format!("/v1/billing/unbilled?club_id={}&month={then}", w.club)).await;
+    assert_eq!(page["in_months"], json!([{ "month": then, "count": 2, "amount_minor": 2 * PRICE, "ended": 2, "ended_minor": 2 * PRICE }]));
+    assert!(page["months"].as_array().unwrap().iter().all(|m| m["ended_on"] == json!(end_of(then))), "{page}");
+    assert_eq!(w.get(&format!("/v1/billing/unbilled?club_id={}&month={}", w.club, ago(2))).await["count"], 0);
+    // Nobody is billed for it by itself.
+    assert_eq!((w.owes(0).await, w.owes(3).await), (0, 0));
+
+    // The next bill of the one that goes on finds its days. The look at night adds nothing to them.
+    w.billed().await;
+    let before = listed(&w).await;
+    assert_eq!(before.iter().filter(|l| l.1 == w.accounts[2]).map(|l| (l.0, l.2)).collect::<Vec<_>>(), [(then, PRICE), (ago(2), PRICE)]);
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, before);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_passes_when_the_runs_that_start_by_themselves_were_off(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let then = left(&w, 0..1).await;
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, [], "nothing says that Harbor was to bill it");
+    sqlx::query("INSERT INTO billing.by_itself_time (club_id, from_month) VALUES ($1, $2)").bind(w.club).bind(ago(2)).execute(&w.pool).await.unwrap();
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, [], "it began after that month");
+    sqlx::query("UPDATE billing.by_itself_time SET from_month = $2 WHERE club_id = $1").bind(w.club).bind(then).execute(&w.pool).await.unwrap();
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)]);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn many_are_billed_for_a_month_at_once(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let then = left(&w, 0..3).await;
+    runs(&w, &[4, 1]).await;
+    at_night(&w).await;
+    let took = w.provider_took().await;
+    let (ids, mut set) = chosen(&w, 0..3, then).await;
+    let look = looked(&w.desk, "unbilled.bill", &ids, &set).await;
+    assert_eq!((&look["can"], &look["cannot"], &look["effect"][0]["value"]), (&json!(3), &json!([]), &json!("387.00 USD")), "{look}");
+    assert_eq!(w.owes(0).await, 0, "a look bills nobody");
+    // An amount that is not what it comes to is left out.
+    set["amounts"][ids[2].to_string()] = json!(PRICE - 1);
+    let look = looked(&w.desk, "unbilled.bill", &ids, &set).await;
+    assert_eq!((&look["can"], why_not(&look)), (&json!(2), vec![("changed".into(), 1)]));
+
+    // Two people press at once. Each of the two is billed once.
+    let other = with_person(&w.app, &["billing.read", "billing.write"]).await;
+    let second = looked(&other, "unbilled.bill", &ids, &set).await;
+    let (a, b) =
+        tokio::join!(done_to_many(&w.desk, "unbilled.bill", &ids, &set, &look["mark"]), done_to_many(&other, "unbilled.bill", &ids, &set, &second["mark"]));
+    assert!([&a, &b].iter().all(|r| [StatusCode::ACCEPTED, StatusCode::CONFLICT].contains(&r.status)), "{} {}", a.body, b.body);
+    assert_eq!((w.owes(0).await, w.owes(1).await, w.owes(2).await), (PRICE, PRICE, 0));
+    let bills = "SELECT count(*) FROM billing.invoice i WHERE i.club_id = $1 AND EXISTS (SELECT 1 FROM billing.invoice_line WHERE invoice_id = i.id AND once_key LIKE 'missed:%')";
+    assert_eq!((w.number(bills).await, w.provider_took().await), (2, took), "an invoice for each, and nobody is charged");
+    let lines = "SELECT DISTINCT after ->> 'count' || ' ' || (after ->> 'part_of' IS NOT NULL) FROM platform.audit_log WHERE action = 'membership.month_billed' AND after ->> 'club_id' = $1::text";
+    assert_eq!(w.text(lines).await, ["2 true"]);
+    assert_eq!(listed(&w).await, [(then, w.accounts[2], PRICE)]);
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, [(then, w.accounts[2], PRICE)], "what was billed does not come back");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_a_person_lets_go_in_a_day_counts_together(pool: PgPool) {
+    let w = world(app(pool), &["good"; 12]).await;
+    let then = left(&w, 0..12).await;
+    runs(&w, &[4, 1]).await;
+    at_night(&w).await;
+    w.set(json!({ "refund_limit_minor": 2 * PRICE })).await;
+    let small = with_person(&w.app, &["billing.read", "billing.write"]).await;
+    let body = json!({ "amount_minor": PRICE, "reason": "On us" });
+
+    // All together are above the limit, so none of them is let go.
+    let (ids, set) = chosen(&w, 0..3, then).await;
+    let look = looked(&small, "unbilled.let-go", &ids, &set).await;
+    assert_eq!((&look["can"], why_not(&look), &look["mark"]), (&json!(0), vec![("limit".into(), 3)], &Value::Null));
+    let mut none = set.clone();
+    none["reason"] = json!(" ");
+    let r = send(&small, "POST", "/v1/bulk/unbilled.let-go", json!({ "select": { "ids": ids }, "set": none, "dry_run": true }), None).await;
+    assert_eq!((r.status, r.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some("reason")));
+
+    // Ten small pieces, one after another.
+    let mut went = 0;
+    for n in 0..10 {
+        let r = send(&small, "POST", &address(&w, n, then, "let-go").await, body.clone(), None).await;
+        assert_eq!(r.status, if n < 2 { StatusCode::OK } else { StatusCode::FORBIDDEN }, "{n}: {}", r.body);
+        went += i64::from(r.status == StatusCode::OK);
+    }
+    assert_eq!((went, listed(&w).await.len()), (2, 10));
+    let (ids, set) = chosen(&w, 2..3, then).await;
+    assert_eq!(why_not(&looked(&small, "unbilled.let-go", &ids, &set).await), [("limit".into(), 1)], "a choice of one counts what went before");
+
+    // Another person has a limit of their own. Pressing twice in the same moment does not get past it.
+    let other = with_person(&w.app, &["billing.read", "billing.write"]).await;
+    assert_eq!(send(&other, "POST", &address(&w, 2, then, "let-go").await, body.clone(), None).await.status, StatusCode::OK);
+    let (one, two) = (address(&w, 3, then, "let-go").await, address(&w, 4, then, "let-go").await);
+    let (a, b) = tokio::join!(send(&other, "POST", &one, body.clone(), None), send(&other, "POST", &two, body.clone(), None));
+    let mut said = [a.status, b.status];
+    said.sort();
+    assert_eq!(said, [StatusCode::OK, StatusCode::FORBIDDEN], "{} {}", a.body, b.body);
+
+    // Whoever may give back more lets the rest go at once, and nobody is ever billed for it.
+    let rest: Vec<Uuid> = listed(&w).await.into_iter().map(|l| l.1).collect();
+    let (mut ids, mut amounts) = (Vec::new(), serde_json::Map::new());
+    for n in 0..12 {
+        if rest.contains(&w.accounts[n]) {
+            ids.push(membership(&w, n).await);
+            amounts.insert(ids[ids.len() - 1].to_string(), json!(PRICE));
+        }
+    }
+    let set = json!({ "club_id": w.club, "month": then, "amounts": amounts, "reason": "The pool was closed" });
+    let look = looked(&w.desk, "unbilled.let-go", &ids, &set).await;
+    assert_eq!(look["can"], json!(8), "{look}");
+    let r = done_to_many(&w.desk, "unbilled.let-go", &ids, &set, &look["mark"]).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, []);
+    assert_eq!(w.number("SELECT count(*) FROM platform.audit_log WHERE action = 'membership.month_not_billed' AND after ->> 'club_id' = $1::text").await, 12);
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 0);
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_key_decides_about_many(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let then = left(&w, 0..1).await;
+    runs(&w, &[4, 1]).await;
+    at_night(&w).await;
+    let (ids, set) = chosen(&w, 0..1, then).await;
+    let (key, reads) = (with_key(&w.app, &["billing.read", "billing.write"]).await, with_person(&w.app, &["billing.read"]).await);
+    for act in ["unbilled.bill", "unbilled.let-go"] {
+        for who in [&key, &reads] {
+            let r = send(who, "POST", &format!("/v1/bulk/{act}"), json!({ "select": { "ids": ids }, "set": set, "dry_run": true }), None).await;
+            assert_eq!(r.status, StatusCode::FORBIDDEN, "{act}: {}", r.body);
+        }
+    }
+    assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)]);
 }
