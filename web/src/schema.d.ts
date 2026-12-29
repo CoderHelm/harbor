@@ -21578,6 +21578,7 @@ export interface components {
             /** Format: int32 */
             minutes?: number | null;
             note?: string | null;
+            set?: components["schemas"]["SettleSet"] | null;
             space_id?: string | null;
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;

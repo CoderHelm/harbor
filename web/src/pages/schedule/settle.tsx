@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import api, { Failure, type Schemas } from "../../api";
+import api, { Failure, once, type Schemas } from "../../api";
 import { count, many } from "../../format";
 import { useKeptEach } from "../../kept";
 import { among, type Find } from "../../lists";
+import { partly } from "../../ui";
 import { qualified } from "./calendar/plans";
 import { ask, changeSession, fresh, type Instructor, type Key, type Setup } from "./data";
 import { minutesOf } from "./plan";
@@ -46,7 +47,29 @@ export async function give(r: Row, to: { id: string; name: string }, tell: boole
 }
 /** Coaches who were told of the change are told that it is taken back. */
 const undoOf = (r: Row, version: number | null | undefined, tell: boolean) => (r.cover_id || version == null ? undefined
-  : async () => { await changeSession({ id: r.session_id, version }, { staff: [...r.present, ...r.absent].map((x) => ({ instructor_id: x.id, role: x.role })), tell_coaches: tell }); });
+  : async (key?: Key, set?: Schemas["SettleSet"]) => { await changeSession({ id: r.session_id, version }, { staff: [...r.present, ...r.absent].map((x) => ({ instructor_id: x.id, role: x.role })), tell_coaches: tell, set }, key); });
+
+/** Puts many classes back, one after another and as one set, so that each coach gets one message. What was refused is named. What got no answer can be sent again. */
+export function undoAll(its: { name: string; undo: NonNullable<ReturnType<typeof undoOf>> }[], then: () => void) {
+  const id = crypto.randomUUID(), refused: string[] = [];
+  let left = its.map(({ name, undo }, n) => { const key = once(); return { name, undo: () => undo(key, its.length > 1 ? { id, more: n < its.length - 1 } : undefined) }; });
+  const go = async () => {
+    try {
+      for (let one = left[0]; one; one = left[0]) {
+        try { await one.undo(); } catch (e) {
+          if (!(e instanceof Failure && [403, 404, 409, 412, 422].includes(e.status))) throw e;
+          refused.push(one.name);
+        }
+        left = left.slice(1);
+      }
+    } catch (e) {
+      partly(`${count(its.length - left.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. ${e instanceof Error ? e.message : ""}`, go);
+      return;
+    } finally { then(); }
+    if (refused.length) partly(`${count(its.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. Changed by someone else and left as before: ${refused.slice(0, 3).join(", ")}${refused.length > 3 ? ` and ${count(refused.length - 3)} more` : ""}.`);
+  };
+  return go;
+}
 
 /** Many classes that need somebody else: what is to happen with each, and saving them in parts. */
 export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tells = true) {
@@ -86,7 +109,7 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
       const id = crypto.randomUUID(), parts = Array.from({ length: Math.ceil(all.length / PART) }, (_, n) => all.slice(n * PART, (n + 1) * PART));
       waits.current = parts.map((part, n) => ({ its: part, classes: part.map(body), set: parts.length > 1 ? { id, more: n < parts.length - 1 } : undefined }));
     }
-    const done: Row[] = [], back: (() => Promise<void>)[] = [], bad = new Map(again ? failed : []);
+    const done: Row[] = [], back: Parameters<typeof undoAll>[0] = [], bad = new Map(again ? failed : []);
     let whole = true, sure = true;
     setError(undefined); setSaved({ n: 0, of: total });
     try {
@@ -97,7 +120,7 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
           if (!m?.done) { bad.set(r.session_id, m?.why ?? "It could not be changed."); continue; }
           done.push(r);
           const undo = part.classes[n]!.action === "assign" ? undoOf(r, m.version, tellCoaches) : undefined;
-          if (undo) back.push(undo); else whole = false;
+          if (undo) back.push({ name: r.name, undo }); else whole = false;
         }
         waits.current.shift();
         setSaved({ n: total - waits.current.reduce((n, p) => n + p.its.length, 0), of: total });
@@ -110,7 +133,7 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
     setSaved(undefined);
     setFailed(bad);
     fresh(client);
-    return { done, all: sure && !bad.size, undo: whole && done.length ? async () => { for (const undo of back) await undo(); fresh(client); } : undefined };
+    return { done, all: sure && !bad.size, undo: whole && done.length ? undoAll(back, () => fresh(client)) : undefined };
   };
   const words = saved && `${count(saved.n)} of ${count(saved.of)} done`;
   return { choice, choose, twice, going, save, tell, setTell, tellCoaches, setTellCoaches, heard, reason, setReason, words, busy: saved !== undefined, error, failed, /** Something was sent and has no answer, so nothing else can be chosen before that. */ stuck };

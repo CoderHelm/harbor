@@ -23,7 +23,7 @@ pub const SETTLED: &str = "cover.settled";
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct CoachNews {
     pub id: Uuid,
-    /// `cover_given`, `cover_lost` or `cover_taken`.
+    /// `cover_given`, `cover_lost`, `cover_off` or `cover_taken`.
     pub kind: String,
     /// In the language of the coach.
     pub text: String,
@@ -35,7 +35,7 @@ pub struct CoachNews {
 pub async fn news(db: &mut PgConnection, staff: Uuid) -> Result<Vec<CoachNews>> {
     Ok(sqlx::query_as(
         "SELECT id, kind, subject AS text, created_at AS said_at FROM messages.message
-         WHERE staff_id = $1 AND kind IN ('cover_given', 'cover_lost', 'cover_taken') AND NOT test AND created_at > now() - interval '60 days' AND messages.coach_holds(holds)
+         WHERE staff_id = $1 AND kind IN ('cover_given', 'cover_lost', 'cover_off', 'cover_taken') AND NOT test AND created_at > now() - interval '60 days' AND messages.coach_holds(holds)
          ORDER BY id DESC LIMIT 10",
     )
     .bind(staff)
@@ -94,6 +94,8 @@ async fn asked_before(db: &mut PgConnection, session: Uuid) -> Result<Vec<Uuid>>
 /// Writes one kind of message to every coach it concerns. Answers how many it made.
 pub async fn tell(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<usize> {
     let (part, all) = together(tx, kind, e).await?;
+    // Taken off a class that nobody new was put on. Such a coach hears in the same message of what went to others with it.
+    let off: BTreeSet<Uuid> = all.iter().filter(|one| one.id_in("instructor_id").is_none()).flat_map(|one| ids(&one.data["instead_of"])).collect();
     let mut readers: BTreeMap<Uuid, Vec<Said>> = BTreeMap::new();
     for one in &all {
         let Some(session) = one.id_in("session_id") else { continue };
@@ -101,7 +103,9 @@ pub async fn tell(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<us
         let who: Vec<Uuid> = match kind.key.as_str() {
             "cover_asked" => ids(&one.data["offered_to"]),
             "cover_given" => by.into_iter().collect(),
-            "cover_lost" => instead,
+            "cover_lost" => instead.into_iter().filter(|w| !off.contains(w)).collect(),
+            "cover_off" => instead.into_iter().filter(|w| off.contains(w)).collect(),
+            _ if by.is_none() => vec![],
             _ => {
                 let took_it = one.data["took_it"] == true;
                 let asked = asked_before(tx, session).await?.into_iter().filter(|w| !instead.contains(w)).collect::<Vec<_>>();
@@ -148,7 +152,7 @@ pub async fn tell(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<us
         let several_clubs = theirs.iter().any(|(c, _)| c.club_id != first.club_id);
         let line = |(c, s): &(&Class, &Said)| {
             let club = clubs.get(&c.club_id).filter(|_| several_clubs).map(|club| tame(&club.name));
-            let now = name(s).filter(|_| by.len() > 1).map(|n| format!("now {n}"));
+            let now = name(s).filter(|_| by.len() > 1 || kind.key == "cover_off").map(|n| format!("now {n}"));
             let parts = [Some(tame(&c.name)), Some(when(c)), c.room.as_deref().map(tame), club, now];
             format!("- {}", parts.into_iter().flatten().collect::<Vec<_>>().join(", "))
         };

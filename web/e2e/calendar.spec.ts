@@ -251,6 +251,52 @@ for (const tell of [true, false]) test(`a new coach on one class ${tell ? "is to
   expect(sent.map((x) => x.body.tell_coaches)).toEqual([tell]);
 });
 
+test("a coach who covers is replaced by the new one, and not kept beside them", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const its = page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last(), id = await its.getAttribute("data-id");
+  const now = await page.evaluate(async (at) => (await (await fetch(at)).json()) as { staff: object[] }, `/v1/schedule/sessions/${id}`);
+  await page.route(`**/v1/schedule/sessions/${id}`, (route) => (route.request().method() === "GET" ? route.fulfill({ json: { ...now, staff: now.staff.map((x) => ({ ...x, role: "cover" })) } }) : route.fallback()));
+  await its.click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const look = page.getByRole("dialog", { name: /^Change / });
+  await look.getByLabel("Coach", { exact: true }).click();
+  await page.getByRole("option").first().click();
+  await expect(look.getByLabel(/^Tell the coaches/)).toHaveAccessibleName(/ and .+ see it under My day/);
+  await look.getByRole("button", { name: "Save changes" }).click();
+  await expect(look).toBeHidden();
+  expect(sent[0]!.body.staff).toEqual([expect.objectContaining({ role: "lead" })]);
+});
+
+test("taking back many classes is one set, and what got no answer can be sent again", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const day = await page.evaluate(async () => (await (await fetch("/v1/schedule/uncovered?club_id=00000000-0000-4000-8000-000000000001&from=2027-01-13&to=2027-01-13")).json()) as { classes: Record<string, unknown>[]; total: number });
+  const classes = day.classes.map((c) => ({ ...c, cover_id: null }));
+  await page.route("**/v1/schedule/uncovered?**", (route) => route.fulfill({ json: { ...day, classes } }));
+  const tries: { key: string; id: string; set: { id: string; more: boolean }; tell: boolean }[] = [];
+  await page.route("**/v1/schedule/sessions/*", (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const body = route.request().postDataJSON() as { set: { id: string; more: boolean }; tell_coaches: boolean };
+    tries.push({ key: route.request().headers()["idempotency-key"]!, id: route.request().url().split("/").at(-1)!, set: body.set, tell: body.tell_coaches });
+    if (tries.length === 2) return route.fulfill({ status: 412, json: { detail: "Someone changed this." } });
+    return tries.length === 3 ? route.abort() : route.fallback();
+  });
+  await page.goto("/schedule?view=day&cover=yes");
+  await page.getByRole("button", { name: "Give all 5 to the first suggestion" }).click();
+  await page.getByRole("button", { name: "Give 5 classes" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const said = page.getByRole("status").filter({ hasText: "undone" });
+  await expect(said).toContainText("1 of 5 classes are undone. Harbor could not be reached.");
+  await page.getByRole("button", { name: "Undo the rest" }).click();
+  await expect(said).toContainText("4 of 5 classes are undone. Changed by someone else and left as before: ");
+  await expect(page.getByRole("button", { name: "Undo the rest" })).toHaveCount(0);
+  expect(sent.filter((x) => x.method === "PATCH")).toHaveLength(4);
+  expect(tries[3]).toEqual(tries[2]);
+  expect(new Set(tries.map((x) => x.id)).size).toBe(5);
+  expect(new Set(tries.map((x) => x.set.id)).size).toBe(1);
+  expect(tries.map((x) => x.set.more)).toEqual([true, true, true, true, true, false]);
+  expect(tries.every((x) => x.tell)).toBe(true);
+});
+
 test("no tick stands where no coach can be told", async ({ page }) => {
   await start(page, "/schedule?view=day");
   const coaches = await page.evaluate(async () => (await (await fetch("/v1/instructors")).json()) as object[]);
