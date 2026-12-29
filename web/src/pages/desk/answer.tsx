@@ -11,7 +11,7 @@ export function AnswerBand({ look, word, why, aside, face, who, children }: { lo
     <div className={face ? `answer ${look} faced` : `answer ${look}`}>
       {face}
       <div className="answer-top">
-        {look !== "wait" && <svg viewBox="0 0 56 56" fill="none" strokeWidth={6} aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d={shapes[look]} /></svg>}
+        {look !== "wait" && <svg viewBox="0 0 56 56" fill="none" strokeWidth={6} overflow="visible" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d={shapes[look]} /></svg>}
         <div className="answer-said" role="status"><strong>{word}</strong>{why && <span>{why}</span>}</div>
         {aside}
       </div>
