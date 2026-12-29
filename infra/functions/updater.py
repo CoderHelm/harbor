@@ -47,10 +47,11 @@ def latest():
     found = json.loads(fetch(LATEST, 20_000))
     if not number(found.get("version")) or not re.fullmatch(r"[0-9a-f]{64}", found.get("sha256", "")):
         raise ValueError("The list of releases could not be read.")
-    # What the longest steps take, of every release that is not here yet.
+    # Releases that were skipped count too: their steps and their restart come with this one.
     running = number(os.environ["VERSION"]) or (0, 0, 0)
     minutes = sum(m for v, m in (found.get("minutes") or {}).items() if (number(v) or running) > running and type(m) is int)
-    return {"version": found["version"], "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000]}
+    restarts = [s for v, s in (found.get("restarts") or {}).items() if (number(v) or running) > running and type(s) is int]
+    return {"version": found["version"], "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000], "restart_seconds": max(restarts, default=None)}
 
 
 def read_status():

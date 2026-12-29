@@ -508,6 +508,12 @@ class Updater(unittest.TestCase):
             self.assertEqual(status["state"], "taken_back")
             self.assertIn("went back to v1.0.0", status["detail"])
 
+    def test_a_restart_of_the_database_is_told_also_when_releases_were_skipped(self):
+        for restarts, told in (({"v0.9.0": 50, "v1.0.0": 40}, None), ({"v1.0.1": 30, "v1.1.0": 10}, 30), ({"v1.1.0": 10}, 10), (None, None), ({"v1.1.0": "soon"}, None)):
+            self.latest["restarts"] = restarts
+            self.it.handler({}, None)
+            self.assertEqual(self.it.read_status()["latest"]["restart_seconds"], told)
+
     def test_a_changed_template_is_refused(self):
         self.latest["sha256"] = "0" * 64
         status = self.ask("v1.1.0")

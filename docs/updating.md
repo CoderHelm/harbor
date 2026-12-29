@@ -11,6 +11,8 @@ Before you press it for the first time, [make a snapshot of the database](backup
 
 Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
 
+Harbor keeps running while it updates. Sometimes a release changes the database settings, and the database restarts. The page says so above the button, and how long Harbor won't respond.
+
 ## Prices that were planned before
 
 If a price change was planned before your club began to send messages about prices, Harbor writes to nobody about it by itself. **Messages** says how many of these messages wait for you, and they go only after somebody presses **Send them**.
@@ -38,7 +40,7 @@ After the update, **Billing runs** also names months that lie between two bills 
 
 ## Automatic updates
 
-Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. A release that was taken back once is not tried again by itself.
+Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. Updates start in this hour, and so do database restarts, so choose an hour when the clubs are closed. If a release was undone once, Harbor doesn't try it again automatically.
 
 ## Update from a terminal
 

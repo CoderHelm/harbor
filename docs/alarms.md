@@ -16,7 +16,7 @@ To see whether alarms reach anybody:
 npx -y github:CoderHelm/harbor status
 ```
 
-It lists every address, says which ones have not confirmed, and names each alarm that is ringing. To add an address, open the topic `harbor-<name>-alerts` in the Amazon SNS console and choose **Create subscription**. If you change `AdminEmail` on a running install, the new address has to confirm too.
+It lists every address, shows which ones haven't confirmed, and names each alarm that is on. To add an address, open the topic `harbor-<name>-alerts` in the Amazon SNS console and choose **Create subscription**. If you change `AdminEmail` on a running install, the new address has to confirm too. An earlier address that never confirmed can stay on the list for a while. It gets no alarms.
 
 Each email has one or two sentences on what to do and a link to a part of this page. When it is over, another email says so. No alarm comes from a single request that failed, and an install that nobody uses sends none.
 
