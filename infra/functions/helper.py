@@ -16,6 +16,20 @@ data = boto3.client("rds-data")
 functions = boto3.client("lambda", config=Config(read_timeout=895, retries={"max_attempts": 0}))
 
 
+def fetch(url, limit=150_000_000, seconds=240):
+    """The whole file, or an error once `seconds` are over. In parts, because the timeout only counts from one byte to the next."""
+    until, parts, size = time.monotonic() + seconds, [], 0
+    with urllib.request.urlopen(url, timeout=30) as reply:
+        while part := reply.read1(1 << 20):
+            size += len(part)
+            if size > limit:
+                raise ValueError("The file is larger than it should be. Nothing was installed.")
+            if time.monotonic() > until:
+                raise TimeoutError("GitHub took too long to answer. Nothing was installed.")
+            parts.append(part)
+    return b"".join(parts)
+
+
 def release(props):
     """Fetches the release's files and refuses any that is not exactly the one this template names."""
     for file in props["Files"]:
@@ -24,14 +38,13 @@ def release(props):
             raise ValueError("The template names a file it should not.")
         key = f"{props['Version']}/{name}"
         try:
-            # Put there by hand for an account that cannot reach the release. Checked all the same.
+            # An update from Harbor puts it there first. So does whoever installs where GitHub can't be reached. Checked all the same.
             body = s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()
         except s3.exceptions.ClientError:
             body = b""
         if hashlib.sha256(body).hexdigest() == expected:
             continue
-        with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=120) as reply:
-            body = reply.read()
+        body = fetch(f"{props['Source']}/{name}")
         if hashlib.sha256(body).hexdigest() != expected:
             raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
         s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)

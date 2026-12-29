@@ -22,6 +22,9 @@ pub struct Release {
     /// How long the database answers nothing while this release goes in. Missing when it does not restart.
     #[serde(default)]
     pub restart_seconds: Option<i32>,
+    /// The day this release was signed, such as `2030-01-31`.
+    #[serde(default)]
+    pub signed: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize, ToSchema)]

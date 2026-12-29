@@ -12,6 +12,7 @@ name: Release
 # The build and check jobs run the project's code and may change nothing. The sign and publish jobs run none of it.
 #
 # Only a pushed tag may start this. A signature names this file, so whoever could call it from elsewhere could sign as Harbor.
+# Each job with "id-token: write" can sign as Harbor, whatever it has it for: sign, publish and template.
 on:
   push:
     tags: ["v*"]
@@ -19,7 +20,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One release at a time, so that each one is compared with the one before it.
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$GITHUB_REF_NAME is not a version like v1.2.3"; exit 1; }
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] || { echo "::error::$GITHUB_REF_NAME is not a version like v1.2.3"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::The tag is not on main"; exit 1; }
           object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | select(.type == "tag") | .sha')
           [ -n "$object" ] || { echo "::error::The tag is not an annotated tag"; exit 1; }
@@ -147,6 +149,27 @@ jobs:
           path: dist
       - run: sha256sum --check --strict SHA256SUMS
         working-directory: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # The job before ran the project's code. So the files are looked at again here, and nothing goes out that the list doesn't name.
+      - name: The files are the signed ones, and no others
+        working-directory: dist
+        run: |
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" --certificate-github-workflow-ref "refs/tags/$GITHUB_REF_NAME" --certificate-github-workflow-trigger push SHA256SUMS
+          find . -mindepth 1 | sed 's|^\./||' | grep -vxE 'SHA256SUMS(\.sigstore\.json)?' | sort > "$RUNNER_TEMP/there"
+          cut -c67- SHA256SUMS | sort | diff - "$RUNNER_TEMP/there" || { echo "::error::The files are not those on the signed list"; exit 1; }
+      - name: No newer release came out meanwhile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1); then
+            [ "$out" != "$GITHUB_REF_NAME" ] && [ "$(printf '%s\n' "$out" "$GITHUB_REF_NAME" | sort -V | tail -n 1)" = "$GITHUB_REF_NAME" ] \
+              || { echo "::error::$GITHUB_REF_NAME is not newer than $out, which is out"; exit 1; }
+          else
+            [[ "$out" == *"HTTP 404"* ]] || { echo "::error::$out"; exit 1; }
+          fi
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*

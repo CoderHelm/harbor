@@ -27,6 +27,8 @@ s3 = boto3.client("s3")
 stacks = boto3.client("cloudformation")
 STATUS = "updates/status.json"
 INSTALL = "updates/install.json"
+# The newest release Harbor ever saw signed. Apart from the status, so that a damaged status forgets nothing.
+SEEN = "updates/seen.json"
 LATEST = "https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"
 FROM = "https://github.com/CoderHelm/harbor/releases/download/"
 BUSY = "_IN_PROGRESS"
@@ -51,7 +53,7 @@ AUTHORITIES = [bytes.fromhex(
 
 
 def number(version):
-    found = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", version if isinstance(version, str) else "")
+    found = re.fullmatch(r"v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", version if isinstance(version, str) else "")
     return tuple(int(n) for n in found.groups()) if found else None
 
 
@@ -89,14 +91,14 @@ def fetch(url, limit, seconds=60):
 
 def signed_release(version, body=None):
     """What latest.json says about a release, once the list of files that its own workflow signed was found to name it."""
-    files = signed_files(version)
+    files, day = signed_files(version)
     body = body or fetch(f"{FROM}{version}/latest.json", 20_000)
     if files.get("latest.json") != hashlib.sha256(body).hexdigest():
         raise ValueError(f"The list of releases isn't the one that was signed with {version}, so Harbor didn't use it.")
     found = json.loads(body)
     if found["version"] != version:
         raise ValueError(f"The files of {version} are of another release, so Harbor didn't use them.")
-    return {**found, "sha256": files.get("harbor.json")}
+    return {**found, "sha256": files.get("harbor.json"), "program": files.get("harbor.zip"), "signed": day}
 
 
 def leading_to(shown, known):
@@ -127,12 +129,12 @@ def latest(seen=None):
         raise ValueError("Harbor couldn't read the list of releases.")
     # An old release is signed as well. Somebody could show it again to keep Harbor on it, or to hide a newer one.
     known = max("v0.0.0", seen, os.environ["VERSION"], key=lambda v: number(v) or (0, 0, 0))
-    more = ""
+    leads = False
     try:
         found = signed_release(version, body)
     except UnknownSignature:
         found = leading_to(shown, known)
-        more = "\n\nHarbor couldn't check the newest release yet. It looks again within an hour after this update."
+        leads = True
     version = found["version"]
     if number(version) < number(known):
         raise ValueError(f"GitHub shows {version} as the newest release, but Harbor already knows {known}. Harbor never goes back to an older release.")
@@ -140,7 +142,8 @@ def latest(seen=None):
     running = number(os.environ["VERSION"]) or (0, 0, 0)
     minutes = sum(m for v, m in (found.get("minutes") or {}).items() if (number(v) or running) > running and type(m) is int)
     restarts = [s for v, s in (found.get("restarts") or {}).items() if (number(v) or running) > running and type(s) is int]
-    return {"version": version, "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000] + more, "restart_seconds": max(restarts, default=None)}
+    more = "\n\nHarbor couldn't check the newest release yet. It looks again within an hour after this update." if leads else ""
+    return {"version": version, "signed": found["signed"], "minutes": minutes, "sha256": found["sha256"], "program": found["program"], "notes": str(found.get("notes", ""))[:4000] + more, "restart_seconds": max(restarts, default=None), "leads": leads}
 
 
 class Curve:
@@ -293,12 +296,19 @@ def signed_by_release(sums, bundle, version):
         return False
 
 
+def day_signed(bundle):
+    """The day the certificate begins, which lives for ten minutes. Only asked once the signature was checked."""
+    leaf = base64.b64decode(json.loads(bundle)["verificationMaterial"]["certificate"]["rawBytes"])
+    kind, text, _ = inside(inside(inside(leaf)[0][2])[4][2])[0]
+    return datetime.datetime.strptime(text.decode(), "%y%m%d%H%M%SZ" if kind == 0x17 else "%Y%m%d%H%M%SZ").date().isoformat()
+
+
 class UnknownSignature(ValueError):
     """Not signed by the release workflow, or with a key that came after this program."""
 
 
 def signed_files(version):
-    """The hash of each file of a release, from the list that its own workflow signed."""
+    """The hash of each file of a release, from the list that its own workflow signed, and the day it did."""
     at = f"{FROM}{version}"
     try:
         sums, bundle = fetch(f"{at}/SHA256SUMS", 20_000), fetch(f"{at}/SHA256SUMS.sigstore.json", 100_000)
@@ -308,14 +318,34 @@ def signed_files(version):
         raise ValueError(f"{version} is not signed. Nothing was changed.") from error
     if not signed_by_release(sums, bundle, version):
         raise UnknownSignature
-    return {name: hashed for hashed, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", sums.decode(), re.M)}
+    return {name: hashed for hashed, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", sums.decode(), re.M)}, day_signed(bundle)
+
+
+class StorageTrouble(RuntimeError):
+    """What Harbor wrote down before is not known now, so nothing is written over it."""
+
+
+def read(key):
+    """What was written there. Nothing, when there is no such file or it is damaged."""
+    try:
+        body = s3.get_object(Bucket=os.environ["FILES"], Key=key)["Body"].read()
+    except Exception as error:
+        if getattr(error, "response", {}).get("Error", {}).get("Code") == "NoSuchKey":
+            return {}
+        raise StorageTrouble(f"{key} could not be read: {error}") from error
+    try:
+        found = json.loads(body)
+    except (ValueError, RecursionError):
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def read_status():
-    try:
-        return json.loads(s3.get_object(Bucket=os.environ["FILES"], Key=STATUS)["Body"].read())
-    except s3.exceptions.ClientError:
-        return {}
+    return read(STATUS)
+
+
+def seen_before(status):
+    return max("v0.0.0", read(SEEN).get("version"), status.get("seen"), key=lambda v: number(v) or (0, 0, 0))
 
 
 # AWS takes no update of a stack in this state.
@@ -358,6 +388,11 @@ def apply(release, by):
     body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
     if hashlib.sha256(body).hexdigest() != release["sha256"]:
         raise ValueError("The downloaded release isn't the one that was signed. Nothing was changed.")
+    # The program too, before the stack changes. The template takes it from there, and a wrong one would only be found halfway.
+    program = fetch(f"{FROM}{release['version']}/harbor.zip", 150_000_000, seconds=120)
+    if hashlib.sha256(program).hexdigest() != release["program"]:
+        raise ValueError("The downloaded program isn't the one that was signed. Nothing was changed.")
+    s3.put_object(Bucket=os.environ["RELEASE"], Key=f"{release['version']}/harbor.zip", Body=program)
     key = f"{release['version']}/harbor.json"
     s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
     url = f"https://{os.environ['RELEASE']}.s3.{os.environ['AWS_REGION']}.amazonaws.com/{key}"
@@ -522,16 +557,19 @@ def backups():
     return {"oldest": first and first.isoformat(), "newest": last and last.isoformat(), "days": cluster["BackupRetentionPeriod"]}
 
 
-def read_install():
+def again(release, status):
+    """Whether an update that AWS took back is tried once more by itself, once the stack has rested. A newer release may mend what was wrong with one, but the one that brings a new key has no newer one."""
+    if not release["leads"] or status.get("state") in ("needs_rights", "stuck", "updating"):
+        return False
     try:
-        return json.loads(s3.get_object(Bucket=os.environ["FILES"], Key=INSTALL)["Body"].read())
-    except (s3.exceptions.ClientError, ValueError):
-        return {}
+        return now() - datetime.datetime.fromisoformat(status["finished_at"]) > datetime.timedelta(days=3)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def look():
     """Each part on its own, so that one AWS does not answer hides nothing else. What is not known is said as a problem."""
-    found, before = {"checked_at": now().isoformat(timespec="seconds")}, read_install()
+    found, before = {"checked_at": now().isoformat(timespec="seconds")}, read(INSTALL)
     for name, ask, good in (("address", address, "answers"), ("alarms", alarms, "confirmed"), ("backups", backups, "newest")):
         try:
             found[name] = {"problem": None, **ask()}
@@ -576,17 +614,20 @@ def handler(event, _context):
     try:
         settle_address(read_status())
         status = settle(read_status())
-        release = latest(status.get("seen"))
+        seen = seen_before(status)
+        release = latest(seen)
+        if release["version"] != seen:
+            s3.put_object(Bucket=os.environ["FILES"], Key=SEEN, Body=json.dumps({"version": release["version"]}).encode(), ContentType="application/json")
         waits = status.get("state") == "needs_rights"
         stays = status.get("state") in ("updating", "taken_back", "stuck") or (waits and newer(release) and status.get("failed") == release["version"])
-        status = write_status(latest=release, seen=release["version"], state=status["state"] if stays else ("available" if newer(release) else "current"), look_failed=False, **({"detail": ""} if not stays and (waits or status.get("look_failed")) else {}))
+        status = write_status(latest=release, seen=release["version"], state=status["state"] if stays else ("available" if newer(release) else "current"), look_failed=False, **({"detail": ""} if not stays and (waits or status.get("look_failed") or status.get("state") == "busy") else {}))
         if status["state"] == "updating" or not newer(release):
             return
         wanted = next((a for a in asked if a.get("version") == release["version"]), None)
         if wanted:
             changing = True
             apply(release, str(wanted.get("by", "An admin"))[:200])
-        elif not asked and os.environ["AUTO"] == "on" and window_is_open() and status.get("failed") != release["version"]:
+        elif not asked and os.environ["AUTO"] == "on" and window_is_open() and (status.get("failed") != release["version"] or again(release, status)):
             changing = True
             apply(release, "Automatic")
         elif asked:
@@ -594,6 +635,9 @@ def handler(event, _context):
     except NeedsRights as error:
         # Marked as failed, so that it is not tried again by itself. It stays on the page.
         write_status(state="needs_rights", failed=release["version"], detail=str(error))
+    except StorageTrouble:
+        # The run ends here and shows as failed. AWS starts it once more, and an update that began is found in progress then.
+        raise
     except Exception as error:
         print(json.dumps({"failed": "update", "why": str(error)}))
         # Seen on the page. Not raised, so a request is never tried twice.

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api, { ask } from "../api";
-import { ago } from "../format";
+import { ago, date } from "../format";
 import { Button, Facts, Failed, Loading, Now, Page, Section } from "../ui";
 
 const FEW = 5;
@@ -31,7 +31,7 @@ export function Updates() {
             : u.detail ? <Now problem title={u.look_failed ? "Harbor couldn't check for a new release" : "The last update didn't work"}><p role="status">{u.detail}</p></Now> : null}
           {!!u.time_zones?.unsure.length && <Now problem title="The clock is not certain everywhere"><p role="status">Harbor and its database do not agree on the time at {some(u.time_zones.unsure)}. Nothing is billed there until they do. Install the newest update. If there is none, <a href="https://github.com/CoderHelm/harbor/issues">open an issue</a>.</p></Now>}
           <Section title="Version">
-            <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["Time zones", u.time_zones && `Rules of ${u.time_zones.release}`], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
+            <Facts rows={[["Running", u.running], ["Newest release", u.can_update && u.latest?.signed && `${u.latest.version}, signed on ${date(u.latest.signed)}`], ["Last checked", u.checked_at && ago(u.checked_at)], ["Time zones", u.time_zones && `Rules of ${u.time_zones.release}`], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
           </Section>
           {newer && u.state !== "updating" && (
             <Section title={`New in ${newer.version}`}>

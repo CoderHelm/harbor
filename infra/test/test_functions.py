@@ -23,7 +23,11 @@ HERE = pathlib.Path(__file__).resolve().parent.parent / "functions"
 
 
 class Missing(Exception):
-    pass
+    """What boto3 raises for a file that is not there, unless a test names another reason."""
+
+    def __init__(self, why="", code="NoSuchKey"):
+        super().__init__(why)
+        self.response = {"Error": {"Code": code}}
 
 
 class Bucket:
@@ -60,7 +64,7 @@ def load(name, **environment):
 
 
 def reply(body):
-    return mock.MagicMock(__enter__=lambda s: types.SimpleNamespace(read=lambda *_: body), __exit__=lambda *_: False)
+    return mock.MagicMock(__enter__=lambda s: types.SimpleNamespace(read=lambda *_: body, read1=io.BytesIO(body).read), __exit__=lambda *_: False)
 
 
 class Helper(unittest.TestCase):
@@ -238,6 +242,16 @@ class Helper(unittest.TestCase):
         with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=AssertionError("fetched")):
             self.it.release(self.props)
 
+    def test_a_release_file_that_is_too_large_or_never_ends_is_given_up(self):
+        with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=lambda *_, **__: reply(b"12345")):
+            self.assertEqual(self.it.fetch("https://example.com", limit=5), b"12345")
+            with self.assertRaisesRegex(ValueError, "larger than it should be"):
+                self.it.fetch("https://example.com", limit=4)
+        drip = types.SimpleNamespace(read1=lambda _: time.sleep(0.01) or b".")
+        with mock.patch.object(self.it.urllib.request, "urlopen", return_value=mock.MagicMock(__enter__=lambda _: drip, __exit__=lambda *_: False)):
+            with self.assertRaisesRegex(TimeoutError, "took too long"):
+                self.it.fetch("https://example.com", seconds=0.2)
+
     def test_only_the_demo_may_make_databases(self):
         for demo, wanted in (("on", "ALTER ROLE harbor_owner CREATEDB"), ("off", "ALTER ROLE harbor_owner NOCREATEDB")):
             self.aws["rds-data"].reset_mock()
@@ -326,7 +340,7 @@ def der(kind, content):
 
 
 class Updater(unittest.TestCase):
-    template = b'{"new": "template"}'
+    template, program = b'{"new": "template"}', b"the program"
 
     def setUp(self):
         self.it, self.aws = load("updater", STACK="arn:stack", VERSION="v1.0.0", FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1", NAME="harbor-test", HOST="harbor.example.com", ALERTS="arn:aws:sns:harbor-alerts", TARGET="d1.cloudfront.net")
@@ -375,7 +389,7 @@ class Updater(unittest.TestCase):
         self.good = not (by or sums or run) and told == self.GITHUB
         version = self.latest["version"]
         by, run = by or self.RELEASES + version, run or (self.RUN[0], f"refs/tags/{version}", *self.RUN[2:])
-        hashed = {"harbor.json": self.template, "latest.json": json.dumps(self.latest).encode(), "harbor.zip": b"zip"}
+        hashed = {"harbor.json": self.template, "latest.json": json.dumps(self.latest).encode(), "harbor.zip": self.program}
         self.sums = sums or "".join(f"{hashlib.sha256(body).hexdigest()}  {name}\n" for name, body in hashed.items()).encode()
         dir, key = pathlib.Path(self.dir.name), (by, told, self.sums, run)
         if key not in self.bundles:
@@ -386,13 +400,13 @@ class Updater(unittest.TestCase):
         public = subprocess.run(["openssl", "pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der"], check=True, capture_output=True).stdout
         self.it.AUTHORITIES = [public[-97:]]
 
-    def fetched(self, url, _limit):
+    def fetched(self, url, _limit, seconds=60):
         name = url.rsplit("/", 1)[1]
         if self.good and name.startswith("SHA256SUMS"):
             self.signed()
         if name == "SHA256SUMS.sigstore.json" and self.bundle is None:
             raise self.it.urllib.error.HTTPError(url, 404, "Not Found", None, None)
-        return {"latest.json": json.dumps(self.latest).encode(), "harbor.json": self.template, "SHA256SUMS": self.sums, "SHA256SUMS.sigstore.json": self.bundle}[name]
+        return {"latest.json": json.dumps(self.latest).encode(), "harbor.json": self.template, "harbor.zip": self.program, "SHA256SUMS": self.sums, "SHA256SUMS.sigstore.json": self.bundle}[name]
 
     def installed(self):
         return json.loads(self.aws["s3"].files[("files", "updates/install.json")])
@@ -766,15 +780,82 @@ class Updater(unittest.TestCase):
             self.assertIn("already knows v1.3.0", self.ask(version)["detail"])
         self.cfn.create_change_set.assert_not_called()
         # Also right after an install, which knows only its own.
-        self.aws["s3"].files.pop(("files", "updates/status.json"))
+        self.aws["s3"].files.clear()
         with mock.patch.dict(os.environ, VERSION="v1.2.0"):
             self.assertIn("already knows v1.2.0", self.look_for_a_release()["detail"])
         self.latest = {**old, "version": "v1.3.1"}
         self.assertEqual(self.look_for_a_release()["seen"], "v1.3.1")
 
+    def test_the_program_is_there_before_the_stack_changes(self):
+        def begins(**_):
+            self.assertEqual(self.aws["s3"].files[("release", "v1.1.0/harbor.zip")], self.program)
+        self.cfn.create_change_set.side_effect = begins
+        self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+        self.cfn.create_change_set.assert_called_once()
+
+    def test_a_program_that_is_not_the_signed_one_changes_nothing_and_is_tried_again(self):
+        self.signed()
+        self.good, self.program = False, b"another"
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.it.handler({}, None)
+            status = self.it.read_status()
+            self.assertIn("The downloaded program isn't the one that was signed. Nothing was changed.", status["detail"])
+            self.assertNotIn("failed", status)
+            self.cfn.create_change_set.assert_not_called()
+            self.assertFalse([key for bucket, key in self.aws["s3"].files if bucket == "release"])
+            self.program = Updater.program
+            self.it.handler({}, None)
+        self.cfn.create_change_set.assert_called_once()
+
+    def test_the_day_a_release_was_signed_is_told(self):
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        self.assertIn(self.look_for_a_release()["latest"]["signed"], (str(today), str(today - datetime.timedelta(days=1))))
+
+    def test_a_status_that_is_damaged_starts_again_and_forgets_no_release(self):
+        old, files = self.latest, self.aws["s3"].files
+        for damaged in (b"{", b"", b"\xff\xfe", b"[]", b"7", b"null", b'"text"', b"[" * 100_000):
+            with self.subTest(damaged[:9]):
+                files.clear()
+                self.latest = {**old, "version": "v1.3.0"}
+                self.assertEqual(self.look_for_a_release()["latest"]["version"], "v1.3.0")
+                files[("files", "updates/status.json")] = damaged
+                self.latest = old
+                self.assertIn("already knows v1.3.0", self.look_for_a_release()["detail"])
+                # The other way round: the status still knows it.
+                self.latest = {**old, "version": "v1.3.0"}
+                self.look_for_a_release()
+                files[("files", "updates/seen.json")] = damaged
+                self.latest = old
+                self.assertIn("already knows v1.3.0", self.look_for_a_release()["detail"])
+
+    def test_nothing_is_written_when_storage_does_not_say_what_is_there(self):
+        self.look_for_a_release()
+        store = self.aws["s3"]
+        before, get = dict(store.files), store.get_object
+        for name in ("status", "seen"):
+            for error in (Missing("down", code="InternalError"), Missing("no", code="AccessDenied"), TimeoutError("slow")):
+                def broken(Bucket, Key):
+                    if Key == f"updates/{name}.json":
+                        raise error
+                    return get(Bucket=Bucket, Key=Key)
+                with self.subTest(name, error=error), mock.patch.object(store, "get_object", broken), mock.patch.object(self.it, "look"):
+                    with self.assertRaisesRegex(self.it.StorageTrouble, f"updates/{name}.json could not be read"):
+                        self.it.handler({}, None)
+                    self.assertEqual(store.files, before)
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_a_change_in_progress_is_only_said_until_the_next_look(self):
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_IN_PROGRESS"
+        self.assertEqual(self.ask("v1.1.0")["state"], "busy")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_COMPLETE"
+        self.it.handler({}, None)
+        status = self.it.read_status()
+        self.assertEqual((status["state"], status["detail"]), ("available", ""))
+
     def test_only_the_digits_0_to_9_make_a_version(self):
         self.assertEqual(self.it.number("v1.20.3"), (1, 20, 3))
-        for odd in ("v\u0663.0.0", "v1.1.0\n", "v1.1", "1.1.0", "", None):
+        self.assertEqual(self.it.number("v999999999.0.0"), (999999999, 0, 0))
+        for odd in ("v1000000000.0.0", "v1.0." + "9" * 5000, "v\u0663.0.0", "v1.1.0\n", "v1.1", "1.1.0", "", None):
             self.assertIsNone(self.it.number(odd), odd)
 
     def test_an_update_that_would_replace_the_database_is_refused(self):
@@ -950,9 +1031,9 @@ class AnotherKey(unittest.TestCase):
     def release(self, version, by, through=None, **says):
         template = json.dumps({"template of": version}).encode()
         latest = json.dumps({"version": version, **says, "through": {self.name(k): v for k, v in (through or {}).items()}}).encode()
-        sums = "".join(f"{hashlib.sha256(body).hexdigest()}  {name}\n" for name, body in (("harbor.json", template), ("latest.json", latest))).encode()
+        sums = "".join(f"{hashlib.sha256(body).hexdigest()}  {name}\n" for name, body in (("harbor.json", template), ("latest.json", latest), ("harbor.zip", version.encode()))).encode()
         at = f"https://github.com/CoderHelm/harbor/releases/download/{version}/"
-        self.files.update({f"{at}harbor.json": template, f"{at}latest.json": latest, f"{at}SHA256SUMS": sums, f"{at}SHA256SUMS.sigstore.json": self.sign(by, sums, version)})
+        self.files.update({f"{at}harbor.json": template, f"{at}harbor.zip": version.encode(), f"{at}latest.json": latest, f"{at}SHA256SUMS": sums, f"{at}SHA256SUMS.sigstore.json": self.sign(by, sums, version)})
         self.files["https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"] = latest
 
     def newest(self, **changed):
@@ -972,7 +1053,7 @@ class AnotherKey(unittest.TestCase):
         self.cfn.describe_change_set.return_value = {"Status": "CREATE_COMPLETE", "Changes": []}
         aws["sts"] = mock.MagicMock()
 
-    def fetched(self, url, limit):
+    def fetched(self, url, limit, seconds=60):
         self.asked.append(url)
         if url not in self.files:
             raise self.it.urllib.error.HTTPError(url, 404, "Not Found", None, None)
@@ -990,7 +1071,7 @@ class AnotherKey(unittest.TestCase):
 
     def installed(self):
         """Every template that was put where CloudFormation reads it."""
-        return {key: json.loads(body)["template of"] for (bucket, key), body in self.kept.files.items() if bucket == "release"}
+        return {key: json.loads(body)["template of"] for (bucket, key), body in self.kept.files.items() if bucket == "release" and key.endswith("harbor.json")}
 
     def test_two_releases_behind_and_a_new_key_ends_on_the_newest(self):
         self.install("v1.0.0", self.OLD)
@@ -1075,6 +1156,45 @@ class AnotherKey(unittest.TestCase):
         self.look()
         self.files["https://github.com/CoderHelm/harbor/releases/download/v1.2.0/harbor.json"] = b'{"template of": "nobody"}'
         self.assertIn("isn't the one that was signed", self.ask("v1.2.0")["detail"])
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_a_way_that_failed_once_is_tried_again_after_three_days(self):
+        self.install("v1.0.0", self.OLD)
+        begun = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
+
+        def after(hours, state=None, **auto):
+            """How many updates were started by then, with an install that updates itself."""
+            if state:
+                self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = state
+            with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True), mock.patch.object(self.it, "now", return_value=begun + datetime.timedelta(hours=hours)):
+                self.it.handler({}, None)
+            return self.cfn.create_change_set.call_count
+        self.assertEqual(after(0), 1)
+        self.assertEqual(after(1, "UPDATE_ROLLBACK_COMPLETE"), 1)
+        self.assertEqual(self.it.read_status()["state"], "taken_back")
+        self.assertEqual(after(72), 1)
+        # Not while something else is wrong with the stack.
+        self.assertEqual(after(74, "UPDATE_ROLLBACK_FAILED"), 1)
+        self.it.write_status(state="taken_back")
+        self.assertEqual(after(75, "UPDATE_ROLLBACK_IN_PROGRESS"), 1)
+        self.it.write_status(state="needs_rights")
+        self.assertEqual(after(76, "UPDATE_ROLLBACK_COMPLETE"), 1)
+        self.it.write_status(state="taken_back")
+        self.assertEqual(after(77), 2)
+        self.assertEqual(self.it.read_status()["target"], "v1.2.0")
+        # A stack that somebody had to mend rests for three days as well.
+        self.assertEqual(after(78, "UPDATE_ROLLBACK_FAILED"), 2)
+        self.assertEqual(after(200), 2)
+        self.assertEqual(after(201, "UPDATE_ROLLBACK_COMPLETE"), 2)
+        self.assertEqual(after(272), 2)
+        self.assertEqual(after(274), 3)
+
+    def test_any_other_release_that_failed_waits_for_the_next_one(self):
+        self.install("v1.2.0", self.OLD, self.NEW)
+        long_ago = "2020-01-01T00:00:00+00:00"
+        self.it.write_status(state="taken_back", failed="v1.4.0", finished_at=long_ago)
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.look()
         self.cfn.create_change_set.assert_not_called()
 
     def test_a_known_key_needs_no_way_and_a_way_forgives_no_change(self):

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -219,8 +220,76 @@ test("what signs or publishes runs nothing of the project, and nothing is publis
   assert.deepEqual(Object.keys(jobs), ["build", "sign", "check", "publish", "template"]);
   for (const [job, before] of [["sign", "build"], ["check", "sign"], ["publish", "check"], ["template", "publish"]]) assert.match(jobs[job], new RegExp(`\\n    needs: ${before}\\n`));
   for (const job of ["sign", "publish"]) assert.ok(!/actions\/checkout|node |npm|infra\//.test(jobs[job]), job);
+  assert.match(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"), /^concurrency:\n(?: *#.*\n)* {2}group: release\n {2}cancel-in-progress: false\n/m, "one release at a time");
+  const order = ["cosign verify-blob", "No newer release came out", "attest-build-provenance", "gh release create"].map((what) => jobs.publish.indexOf(what));
+  assert.ok(order[0] > 0 && order.every((at, n) => !n || at > order[n - 1]), `${order}`);
   for (const job of ["build", "check"]) assert.ok(!/: write/.test(jobs[job]), job);
   assert.match(jobs.check, /node infra\/releases\/accepted\.mjs --dist dist --last "\$RUNNER_TEMP\/last"\n/);
+});
+
+/** Runs a step of the release workflow here, with programs of this test in the place of GitHub's. */
+function step(name, { cwd, programs, environment = {} }) {
+  const lines = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8").split("\n"), from = lines.indexOf(`      - name: ${name}`);
+  assert.ok(from > 0, name);
+  const run = lines.indexOf("        run: |", from) + 1, ends = lines.findIndex((l, n) => n >= run && l && !l.startsWith("          "));
+  const bin = mkdtempSync(join(tmpdir(), "harbor-step-"));
+  try {
+    for (const [program, does] of Object.entries(programs)) writeFileSync(join(bin, program), `#!/bin/bash\n${does}\n`, { mode: 0o755 });
+    const { status, stdout, stderr } = spawnSync("bash", ["-e", "-c", lines.slice(run, ends).map((l) => l.slice(10)).join("\n")], { cwd: cwd ?? bin, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: bin, GITHUB_REPOSITORY: "CoderHelm/harbor", GITHUB_REF_NAME: "v1.10.0", ...environment } });
+    return { status, said: stdout + stderr };
+  } finally {
+    rmSync(bin, { recursive: true });
+  }
+}
+
+test("a release that isn't newer than the one that is out by then is not published", () => {
+  const asked = (gh) => step("No newer release came out meanwhile", { programs: { gh } });
+  assert.equal(asked("echo v1.9.9").status, 0);
+  assert.equal(asked('echo "gh: Not Found (HTTP 404)" >&2; exit 1').status, 0, "the first one");
+  for (const out of ["v1.10.0", "v1.10.1", "v1.11.0", "v2.0.0"]) assert.match(asked(`echo ${out}`).said, new RegExp(`v1\\.10\\.0 is not newer than ${out.replaceAll(".", "\\.")}`));
+  const down = asked('echo "gh: HTTP 503" >&2; exit 1');
+  assert.ok(down.status !== 0 && down.said.includes("503"));
+});
+
+test("only the files on the signed list are published", () => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-out-"));
+  try {
+    for (const name of ["harbor.json", "harbor.zip"]) writeFileSync(join(dir, name), name);
+    writeFileSync(join(dir, "SHA256SUMS.sigstore.json"), "{}");
+    writeFileSync(join(dir, "SHA256SUMS"), ["harbor.zip", "harbor.json"].map((name) => `${sha256(name)}  ${name}\n`).join(""));
+    const looks = (cosign = 'echo "$@" > "$RUNNER_TEMP/asked"; cat "$RUNNER_TEMP/asked"') => step("The files are the signed ones, and no others", { cwd: dir, programs: { cosign } });
+    const good = looks();
+    assert.equal(good.status, 0, good.said);
+    assert.match(good.said, /--certificate-identity https:\/\/github\.com\/CoderHelm\/harbor\/\.github\/workflows\/release\.yml@refs\/tags\/v1\.10\.0 .*-repository CoderHelm\/harbor .*-ref refs\/tags\/v1\.10\.0 .*-trigger push SHA256SUMS/);
+    assert.notEqual(looks("exit 1").status, 0, "another signature");
+    writeFileSync(join(dir, "more.sh"), "");
+    assert.match(looks().said, /not those on the signed list/);
+    rmSync(join(dir, "more.sh"));
+    rmSync(join(dir, "harbor.zip"));
+    assert.match(looks().said, /not those on the signed list/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("install.sh gives up on a download that is too large or never ends", async () => {
+  const server = createServer((request, reply) => {
+    if (request.url === "/drips") { const drip = setInterval(() => reply.write("."), 50); reply.on("close", () => clearInterval(drip)); return; }
+    reply.write("a".repeat(3_000_000));
+    reply.end(request.url === "/large" ? "a".repeat(3_000_000) : "");
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => { server.on("listening", done); });
+  try {
+    const own = readFileSync(new URL("../../install.sh", import.meta.url), "utf8").match(/^get\(\) \{ (.+)$/m)[1];
+    assert.match(own, /--max-time 120 /);
+    // The same line, but without encryption, a second try or two minutes to wait.
+    const get = own.replaceAll("=https", "=http").replace("--retry 5", "--retry 0").replace("--max-time 120", "--max-time 1");
+    const ask = (path) => new Promise((done) => { execFile("sh", ["-c", `get() { ${get}\nget -o /dev/null http://127.0.0.1:${server.address().port}${path}`], (error) => done(error?.code ?? 0)); });
+    assert.deepEqual([await ask("/fits"), await ask("/large"), await ask("/drips")], [0, 63, 28]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test("only a pushed tag starts the workflow that signs, and nobody can call it", () => {

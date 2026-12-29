@@ -160,7 +160,7 @@ test("a template that is not the released one is refused", async () => {
   assert.deepEqual([found.version, found.signed.toISOString().slice(0, 10)], ["v1.2.3", "2026-12-03"]);
   await assert.rejects(fetchRelease("latest", { fetcher: github("v1.2.3", { "harbor.json": "[]" }), signed, own }), /not the one that was released/);
   await assert.rejects(fetchRelease("latest", { fetcher: github(), own }), /The signature of v1\.2\.3 is not/);
-  for (const odd of ["../../evil", "v\u0661.2.3", "v1.2.3\n", "1.2.3"]) await assert.rejects(fetchRelease(odd, { fetcher: github(), signed }), /not a release/);
+  for (const odd of ["../../evil", "v1000000000.0.0", "v\u0661.2.3", "v1.2.3\n", "1.2.3"]) await assert.rejects(fetchRelease(odd, { fetcher: github(), signed }), /not a release/);
 });
 
 test("what is said about the newest release has to be signed, and an old one is only taken by name", async () => {

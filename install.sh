@@ -19,13 +19,14 @@ need aws "the AWS CLI, version 2" "https://docs.aws.amazon.com/cli/latest/usergu
 need curl "curl" "your package manager"
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || stop "Node.js 20 or newer is needed. This is $(node --version)."
 
-get() { curl --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 5 --retry-delay 2 "$@"; }
+# No file here is larger than a few hundred kilobytes.
+get() { curl --connect-timeout 20 --max-time 120 --max-filesize 5000000 --proto =https --proto-redir =https --tlsv1.2 -fsSL --retry 5 --retry-delay 2 "$@"; }
 
 # The signature names one release, so "latest" is turned into it first.
 if [ "$VERSION" = latest ]; then
   VERSION=$(get "https://github.com/$REPO/releases/latest/download/latest.json" | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>process.stdout.write(JSON.parse(s).version))')
 fi
-echo "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || stop "\"$VERSION\" is not a release of Harbor."
+echo "$VERSION" | grep -Eq '^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$' || stop "\"$VERSION\" is not a release of Harbor."
 
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { signedByRelease, signedOn } from "./signature.mjs";
 
 const RELEASES = "https://github.com/CoderHelm/harbor/releases";
-const VERSION = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
+const VERSION = /^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/;
 /** The most bytes each file may have. The updater of an install takes no more either. */
 const MOST = { "latest.json": 20_000, "harbor.json": 900_000, SHA256SUMS: 20_000, "SHA256SUMS.sigstore.json": 100_000 };
 /** The release this installer came with. A release is only built when this is its number. */
