@@ -23839,6 +23839,8 @@ export interface components {
             checked_at?: string | null;
             detail?: string;
             latest?: components["schemas"]["Release"] | null;
+            /** @description The last look for a new release went wrong, and `detail` says why. */
+            look_failed?: boolean;
             /** @description The release running now. */
             running?: string;
             /** @description `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`. */

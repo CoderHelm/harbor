@@ -242,8 +242,8 @@ fn a_step_measures_what_it_adds_to_a_list() {
             let change = change.split(';').next().unwrap();
             let table = change.split_whitespace().next().unwrap();
             for column in change.split("ADD COLUMN ").skip(1).map(|c| c.split_whitespace().next().unwrap()).filter(|c| words.contains(c)) {
-                // The list of rules has a day of the same name. That of a run is in no list.
-                if (table, column) == ("billing.run", "asked_at") {
+                // The list of rules has a day of the same name. Those of a run and of an export are in no list.
+                if column == "asked_at" && ["billing.run", "platform.export_person"].contains(&table) {
                     continue;
                 }
                 found += 1;
