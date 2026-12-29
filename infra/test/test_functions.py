@@ -10,6 +10,7 @@ import ssl
 import sys
 import types
 import unittest
+import urllib.error
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent.parent / "functions"
@@ -251,6 +252,50 @@ class Helper(unittest.TestCase):
         self.aws["s3"].files[("release", "v1.0.0/harbor.zip")] = self.good
         with mock.patch.object(self.it.urllib.request, "urlopen", side_effect=AssertionError("fetched")):
             self.it.release(self.props)
+
+    def fetched(self, comes_at=None, by_hand_at=None, file=None):
+        """Asks for a release that cannot be downloaded, or only after so many seconds, and how long that took."""
+        clock, told = types.SimpleNamespace(now=1000.0), []
+
+        def sleep(seconds):
+            clock.now += seconds
+            if by_hand_at is not None and clock.now >= 1000 + by_hand_at:
+                self.aws["s3"].files[("release", "v1.0.0/harbor.zip")] = file or self.good
+
+        def download(asked, **_):
+            if not isinstance(asked, str):  # the answer to CloudFormation
+                return told.append(json.loads(asked.data)) or mock.MagicMock()
+            if comes_at is None or clock.now < 1000 + comes_at:
+                raise urllib.error.HTTPError("https://example.com", 404, "Not Found", None, None)
+            return reply(self.good)
+
+        with mock.patch.object(self.it.time, "monotonic", side_effect=lambda: clock.now), mock.patch.object(self.it.time, "sleep", side_effect=sleep), \
+                mock.patch.object(self.it.urllib.request, "urlopen", side_effect=download), mock.patch("builtins.print") as said:
+            self.it.handler({"RequestType": "Create", "StackId": "s", "RequestId": "r", "LogicalResourceId": "Release", "ResponseURL": "https://example.com", "ResourceProperties": self.props}, types.SimpleNamespace(log_group_name="log"))
+        return told[0], clock.now - 1000, " ".join(str(c.args[0]) for c in said.call_args_list)
+
+    def test_there_is_time_to_put_a_release_file_there_by_hand(self):
+        told, took, said = self.fetched(by_hand_at=300)
+        self.assertEqual(told["Status"], "SUCCESS")
+        self.assertTrue(300 <= took <= 330, took)
+        # The log says at once where to put it.
+        self.assertIn("release", said)
+        self.assertIn("v1.0.0/harbor.zip", said)
+
+    def test_a_download_that_fails_for_a_while_is_tried_again(self):
+        told, took, _ = self.fetched(comes_at=60)
+        self.assertEqual((told["Status"], self.aws["s3"].files[("release", "v1.0.0/harbor.zip")]), ("SUCCESS", self.good))
+        self.assertTrue(took <= 90, took)
+
+    def test_a_release_file_that_never_comes_or_is_another_one_stops_the_install_in_time(self):
+        for given in ({}, {"by_hand_at": 100, "file": b"another"}):
+            with self.subTest(given):
+                told, took, _ = self.fetched(**given)
+                self.assertEqual(told["Status"], "FAILED")
+                self.assertIn("harbor.zip", told["Reason"])
+                self.assertIn("HTTP Error 404", told["Reason"])
+                # CloudFormation waits 890 seconds for the answer.
+                self.assertTrue(500 <= took <= 700, took)
 
     def test_only_the_demo_may_make_databases(self):
         for demo, wanted in (("on", "ALTER ROLE harbor_owner CREATEDB"), ("off", "ALTER ROLE harbor_owner NOCREATEDB")):
