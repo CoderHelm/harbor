@@ -71,6 +71,8 @@ pub struct IncreaseRow {
     pub state: String,
     pub plan: String,
     pub cadence: String,
+    /// Empty when it is for every club.
+    pub club_id: Option<Uuid>,
     pub club: Option<String>,
     pub effective_on: NaiveDate,
     pub how: String,
@@ -88,7 +90,7 @@ pub struct IncreaseRow {
     pub more_minor: i64,
 }
 
-pub(super) const ROWS: &str = "SELECT r.id, r.version, r.state, p.name AS plan, p.billing_cadence AS cadence, c.name AS club, r.effective_on, r.how, r.amount, r.own_prices, r.reason,
+pub(super) const ROWS: &str = "SELECT r.id, r.version, r.state, p.name AS plan, p.billing_cadence AS cadence, r.club_id, c.name AS club, r.effective_on, r.how, r.amount, r.own_prices, r.reason,
     coalesce(r.made_by->>'name', '') AS by, r.created_at, i.currency, coalesce(i.waiting, 0) AS waiting, coalesce(i.left_out, 0) AS left_out, coalesce(i.done, 0) AS done,
     coalesce(i.refused, 0) AS refused, coalesce(i.more_minor, 0) AS more_minor
   FROM memberships.price_increase r JOIN catalog.plan p ON p.id = r.plan_id LEFT JOIN platform.club c ON c.id = r.club_id

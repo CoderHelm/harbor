@@ -1,5 +1,7 @@
 """Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
+import concurrent.futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -100,10 +102,23 @@ def migrate(_props):
         time.sleep(15)
 
 
+def delete_page(bucket, page):
+    keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+    kept = s3.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True}).get("Errors", []) if keys else []
+    if kept:
+        raise RuntimeError(f"S3 kept {len(kept)} files in {bucket}, such as {kept[0]['Key']}: {kept[0].get('Code')}")
+
+
 def empty(bucket):
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        for item in page.get("Contents", []):
-            s3.delete_object(Bucket=bucket, Key=item["Key"])
+    """Deletes everything in a bucket, a thousand at a time and eight times at once."""
+    # CloudFormation waits 890 seconds for an answer, so this ends before.
+    end = time.monotonic() + 780
+    pages = iter(s3.get_paginator("list_objects_v2").paginate(Bucket=bucket))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        while some := list(itertools.islice(pages, 8)):
+            list(pool.map(lambda page: delete_page(bucket, page), some))
+            if time.monotonic() > end:
+                raise RuntimeError(f"There was not enough time for all of {bucket}, so not all of it is deleted. Empty and delete it by hand.")
 
 
 def forget_secrets(path):
@@ -211,20 +226,32 @@ def enough():
 MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
 
 
-def going_back(event):
-    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
+def stack(event):
+    """What AWS says about this stack, or nothing where it does not say."""
     try:
-        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]["StackStatus"].startswith("UPDATE_ROLLBACK")
+        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]
     except Exception as error:
         print(json.dumps({"unknown": "stack", "why": str(error)}))
-        return False
+        return {}
+
+
+def going_back(now):
+    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
+    return now.get("StackStatus", "").startswith("UPDATE_ROLLBACK")
 
 
 def stays(event):
-    """Refuses an update that would replace the data. Everything else in the stack waits for this."""
+    """Refuses an update that would replace the data, or that AWS could not finish. Everything else in the stack waits for this."""
     old, new = event["OldResourceProperties"], event["ResourceProperties"]
-    changed = [name for name in MADE_WITH if name in old and old[name] != new.get(name)]
-    if changed and not going_back(event):
+    differ = lambda names: [name for name in names if name in old and old[name] != new.get(name)]
+    changed, rights = differ(MADE_WITH), new.get("UpdateRole") and differ(["Rights"])
+    now = stack(event) if changed or rights else {}
+    if going_back(now):
+        return
+    if rights and now.get("RoleARN", "").startswith(new["UpdateRole"]):
+        # AWS would refuse it halfway, and then refuse to put the role back too. Such a stack takes no update at all.
+        raise ValueError("This changes what Harbor's update role may do, and that role may not change its own rights. Start it again and choose a role of your own under Permissions. Nothing was changed, and Harbor goes on with the settings it had.")
+    if changed:
         raise ValueError(" ".join(f"{name} is chosen when Harbor is installed and stays {old[name] or 'empty'}." for name in changed) + " Nothing was replaced, and Harbor goes on with the settings it had.")
 
 

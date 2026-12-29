@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
 import { useKept } from "../kept";
-import { useToday } from "../club";
+import { useDay, useToday } from "../club";
 import { age, date, local, many, money, month, phone } from "../format";
 import { everywhere, may, useSession } from "../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, Icon, LinkButton, Loading, Menu, Now, Page, TextButton, toast, Views } from "../ui";
@@ -105,7 +105,7 @@ function rightsWith(p: Person, other: string) {
 }
 
 function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) {
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState(false), day = useDay();
   const writes = may(useSession().data, ["people.write"]);
   // Everyone in the household, and whoever may do something for them.
   const family = new Map(p.household.filter((h) => h.person_id !== p.id).map((h) => [h.person_id, { name: `${h.first_name} ${h.last_name}`, age: h.birth_date ? age(h.birth_date) : undefined }]));
@@ -113,7 +113,7 @@ function Beside({ person: p, onEdit }: { person: Person; onEdit?: () => void }) 
   return (
     <>
       {(writes || p.notes.length > 0) && <Aside title="Notes">
-        <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(n.written_at.slice(0, 10))}</small></li>)}</ul>
+        <ul className="notes">{p.notes.map((n) => <li key={n.id}><p>{n.body}</p><small>{n.author ?? "Unknown"}, {date(day(n.written_at))}</small></li>)}</ul>
         {writes && <TextButton onClick={() => setWriting(true)}>Add a note</TextButton>}
       </Aside>}
       <Aside title="Contact">
