@@ -2315,11 +2315,12 @@ async fn a_yes_while_a_new_run_begins_waits_for_that_run(pool: PgPool) {
     w.sound().await;
 }
 
-/// In the last days before the next month is billed, that month is worked out already and the daily try gives way to it.
+/// In the last days before the next month is billed, that month is worked out already and the daily try gives way to it. A yes bills
+/// at once when nothing is worked out yet, and otherwise the next run takes both months.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_yes_in_the_last_days_before_the_next_run_bills_each_month_once(pool: PgPool) {
     let app = app(pool);
-    for (name, first) in [("a", "the next month"), ("b", "the yes"), ("c", "the daily try")] {
+    for (name, first) in [("a", "the next month"), ("b", "the yes"), ("c", "the daily try after a correction")] {
         let w = club(app.clone(), name, &["good"; 4]).await;
         on_and_due(&w).await;
         sqlx::query("UPDATE billing.by_itself SET limit_percent = 1000 WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
@@ -2338,9 +2339,16 @@ async fn a_yes_in_the_last_days_before_the_next_run_bills_each_month_once(pool: 
             worked_out().await;
             assert_eq!((all(&w).await.len(), w.provider_took().await), (2, PRICE * 3), "{first}");
         }
-        let r = confirms(&w.desk, &run, &item, PRICE * 6).await;
-        assert_eq!(r.status, StatusCode::OK, "{first}: {}", r.body);
-        if first == "the daily try" {
+        let (by_then, a_month) = match first {
+            "the next month" => (3, 9),
+            "the yes" => (9, 9),
+            _ => (4, 4),
+        };
+        if first != "the daily try after a correction" {
+            let r = confirms(&w.desk, &run, &item, PRICE * 6).await;
+            assert_eq!(r.status, StatusCode::OK, "{first}: {}", r.body);
+        } else {
+            assert_eq!(undo(&w, 0).await.status, StatusCode::OK);
             // It has only worked out who is left when the last days begin.
             a_day_later(&w).await;
             by_itself::look(&program(&w.app).await).await.unwrap();
@@ -2349,15 +2357,14 @@ async fn a_yes_in_the_last_days_before_the_next_run_bills_each_month_once(pool: 
         for _ in 0..3 {
             worked_out().await;
         }
-        let so_far = w.provider_took().await;
-        assert_eq!(so_far, if first == "the daily try" { PRICE * 9 } else { PRICE * 3 }, "{first}: {:?}", all(&w).await);
+        assert_eq!(w.provider_took().await, PRICE * by_then, "{first}: {:?}", all(&w).await);
 
         due_for(&w, next, Duration::zero()).await;
         for _ in 0..3 {
             work(&w).await;
             a_day_later(&w).await;
         }
-        assert_eq!(w.provider_took().await, PRICE * (3 + 6 + 3 + 6), "{first}: {:?}", all(&w).await);
+        assert_eq!(w.provider_took().await, PRICE * a_month * 2, "{first}: {:?}", all(&w).await);
         let twice = "SELECT count(*) FROM (SELECT 1 FROM billing.billed_days WHERE club_id = $1 GROUP BY membership_id, first_day HAVING count(*) > 1) x";
         assert_eq!(w.number(twice).await, 0, "{first}");
         assert_eq!(w.number("SELECT count(*) FROM billing.billed_days WHERE club_id = $1").await, 8, "{first}: four members, two months");
