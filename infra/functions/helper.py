@@ -1,6 +1,7 @@
 """Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
 import concurrent.futures
 import hashlib
+import http.client
 import itertools
 import json
 import os
@@ -27,6 +28,9 @@ def fetch(url, limit=150_000_000, seconds=240):
             if time.monotonic() > until:
                 raise TimeoutError("GitHub took too long to answer. Nothing was installed.")
             parts.append(part)
+        # A connection that breaks looks like the end of the file. What was promised and didn't come is counted here.
+        if getattr(reply, "length", None):
+            raise ConnectionError("The connection broke before the whole file was there.")
     return b"".join(parts)
 
 
@@ -52,7 +56,7 @@ def release(props):
             try:
                 # What is still on its way when the ten minutes are over has four more.
                 body = fetch(f"{props['Source']}/{name}", seconds=min(240, end + 240 - time.monotonic()))
-            except OSError as error:
+            except (OSError, http.client.HTTPException) as error:
                 if not told:
                     print(json.dumps({"waits": f"{name} could not be downloaded: {error}. Put it in the bucket {os.environ['RELEASE']} as {key} within ten minutes."}))
                     told = True

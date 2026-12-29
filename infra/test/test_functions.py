@@ -297,6 +297,38 @@ class Helper(unittest.TestCase):
                 # CloudFormation waits 890 seconds for the answer.
                 self.assertTrue(500 <= took <= 700, took)
 
+    def test_a_download_that_breaks_off_is_tried_again(self):
+        """Half a file is not another file, and no reason to stop the install."""
+        good = self.good
+        for chunked in (False, True):
+            with self.subTest(chunked=chunked):
+                asked = []
+
+                class Breaks(http.server.BaseHTTPRequestHandler):
+                    protocol_version = "HTTP/1.1"
+
+                    def do_GET(self):
+                        asked.append(self.path)
+                        body = good if len(asked) > 1 else good[:3]
+                        self.send_response(200)
+                        self.send_header(*(("Transfer-Encoding", "chunked") if chunked else ("Content-Length", str(len(good)))))
+                        self.end_headers()
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(good), body) + b"0\r\n\r\n" if chunked and len(asked) > 1 else b"%x\r\n%s" % (len(good), body) if chunked else body)
+                        self.close_connection = True
+
+                    def log_message(self, *_):
+                        pass
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Breaks)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                self.aws["s3"].files.clear()
+                try:
+                    with mock.patch.object(self.it.time, "sleep"), mock.patch("builtins.print"):
+                        self.it.release({**self.props, "Source": f"http://127.0.0.1:{server.server_port}"})
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                self.assertEqual((len(asked), self.aws["s3"].files[("release", "v1.0.0/harbor.zip")]), (2, good))
+
     def test_a_download_that_hangs_is_given_up_in_time_too(self):
         clock = types.SimpleNamespace(now=1000.0)
         drip = types.SimpleNamespace(read1=lambda _: setattr(clock, "now", clock.now + 5) or b".")
