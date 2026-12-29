@@ -9,7 +9,7 @@ export type Says = { look: "waiting" | "counter" | "again" } | { look: "yes"; na
 export const dress = (s: Screens) => `${s.answers} on-${s.background} accent-${s.accent}`;
 
 /** A person behind a desk. */
-const AtDesk = () => <svg className="at-counter" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d="M28 11a6 6 0 1 1 0 12a6 6 0 1 1 0-12M17 35c0-13 22-13 22 0zM10 38h36v5h-36z" /></svg>;
+const AtDesk = () => <svg className="at-counter" viewBox="0 0 56 56" overflow="visible" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d="M28 11a6 6 0 1 1 0 12a6 6 0 1 1 0-12M17 35c0-13 22-13 22 0zM10 38h36v5h-36z" /></svg>;
 
 const steps = [1, 0.86, 0.74, 0.64, 0.55, 0.47, 0.4, 0.34, 0.29];
 

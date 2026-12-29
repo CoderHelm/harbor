@@ -37,6 +37,8 @@ test("what a club writes is seen at once, and saved for that club only", async (
   await look(page).getByRole("button", { name: "Checked in" }).click();
   await expect(shown).toHaveText("Good to see you, June");
   await expect(shown.locator(".scan-photo")).toBeVisible();
+  // Between two pixels a browser cuts the edge of a disc flat.
+  expect(await shown.locator("svg").evaluate((e) => getComputedStyle(e).overflow)).toBe("visible");
   await page.getByRole("checkbox", { name: "Photo, for adults" }).uncheck();
   await expect(shown.locator(".scan-photo")).toHaveCount(0);
   await page.getByRole("checkbox", { name: "Photo, for adults" }).check();
