@@ -352,7 +352,7 @@ test("a file is added at the desk, and whoever may change a membership does it t
   await everywhere(page, "desk-plan");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/Checked in/)).toBeVisible();
+  await expect(page.locator(".answer-said")).toContainText("Checked in");
   await more.click();
   await item("End the membership").click();
   await dialog.getByRole("button", { name: "Choose One Club" }).click();
