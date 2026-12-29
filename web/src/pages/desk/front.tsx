@@ -323,7 +323,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
         <div className="desk-search" role="search">
           <Icon name="search" size={18} />
           <input
-            ref={field} autoFocus type="search" role="combobox" aria-label="Scan a card or type a name" placeholder="Scan a card or type a name" autoComplete="off" spellCheck={false}
+            ref={field} autoFocus type="search" role="combobox" aria-label="Scan a card or type a name" placeholder="Scan or type a name" autoComplete="off" spellCheck={false}
             aria-expanded={hits.length > 0} aria-controls="found" aria-activedescendant={hits.length ? `found-${hand}` : undefined} value={text}
             onChange={(e) => { setText(e.target.value); setError(undefined); }} onKeyDown={press}
           />
