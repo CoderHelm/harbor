@@ -66,6 +66,8 @@ pub struct Stripe<'a> {
     pub http: reqwest::Client,
     pub host: String,
     pub files: &'a Files,
+    /// When Harbor was given the notice that is read, in seconds.
+    pub came_at: i64,
 }
 
 /// Where money was asked for, kept from before the first request. Accounts of one organization can share payers and
@@ -736,7 +738,7 @@ impl Provider for Stripe<'_> {
 
     async fn notice(&self, headers: &HashMap<String, String>, body: &[u8]) -> Answer {
         let header = headers.get("stripe-signature").map(String::as_str).unwrap_or_default();
-        if !signed(header, body, &self.keys.notice_secret, Utc::now().timestamp()) {
+        if !signed(header, body, &self.keys.notice_secret, self.came_at) {
             return Answer::refused("The signature is not right.");
         }
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::refused("The notice could not be read.") };
@@ -907,7 +909,7 @@ mod tests {
     #[tokio::test]
     async fn a_dispute_says_until_when_it_can_be_answered() {
         let files = Files::Folder(std::env::temp_dir());
-        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files, came_at: 0 };
         let object = |status: &str, due_by: Value| json!({ "id": "du_1", "payment_intent": "pi_1", "amount": 1000, "reason": "general", "status": status, "evidence_details": { "due_by": due_by, "submission_count": 0 } });
         for kind in ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"] {
             for (due_by, day) in [(json!(1_682_294_399), DateTime::from_timestamp(1_682_294_399, 0)), (json!(0), None), (Value::Null, None)] {
@@ -924,7 +926,7 @@ mod tests {
     async fn the_guide_names_every_event_that_is_read() {
         let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/payments/stripe.md")).unwrap();
         let files = Files::Folder(std::env::temp_dir());
-        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files, came_at: 0 };
         for kind in EVENTS {
             assert!(guide.contains(&format!("`{kind}`")), "{kind}");
             let setup = json!({ "mode": "setup" });
@@ -937,7 +939,7 @@ mod tests {
     #[tokio::test]
     async fn what_becomes_of_a_card_is_read() {
         let files = Files::Folder(std::env::temp_dir());
-        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files };
+        let stripe = Stripe { keys: Keys::default(), http: reqwest::Client::new(), host: HOST.into(), files: &files, came_at: 0 };
         let card = json!({ "id": "pm_1", "customer": null, "card": { "brand": "visa", "last4": "7777", "exp_month": 12, "exp_year": 2039 } });
         for kind in ["payment_method.automatically_updated", "payment_method.updated"] {
             let About::Renewed { token, label, last_four, expires_on } = stripe.about(kind, &card).await.unwrap() else { panic!("{kind}") };

@@ -93358,7 +93358,7 @@
               "string",
               "null"
             ],
-            "description": "`current`, `available`, `updating`, `taken_back`, `busy` or `problem`."
+            "description": "`current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`."
           },
           "target": {
             "type": [
