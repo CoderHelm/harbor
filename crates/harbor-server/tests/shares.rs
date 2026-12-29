@@ -9,7 +9,7 @@ use std::time::Instant;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, month, send};
 use chrono::{DateTime, Days, Months, Utc};
-use common::{Client, actor, app, folder, with_person};
+use common::{Client, Reply, actor, app, folder, with_person};
 use harbor::app::{App, Job};
 use harbor::export;
 use harbor::imports::{self, Import, run_folder};
@@ -134,13 +134,27 @@ impl Move {
     }
 
     async fn confirmed(&self, turn: &str, files: &Folder) {
+        self.off(turn).await;
+        let last = load(&self.lead.app, files).await;
+        self.answers().await;
+        self.settles(turn).await;
+        let yes = self.confirms(turn, last.id).await;
+        assert_eq!(yes.status, StatusCode::OK, "{}", yes.body);
+    }
+
+    async fn payers(&self, turn: &str) -> usize {
+        self.sees(&format!("{}/turns/{turn}/payers", self.path)).await.as_array().unwrap().len()
+    }
+
+    /// Says that the other system bills nobody any more.
+    async fn off(&self, turn: &str) {
+        self.does("POST", &format!("{}/turns/{turn}/off", self.path), json!({ "payers": self.payers(turn).await })).await;
+    }
+
+    /// Says who billed the days that are due, and takes on whatever is open about paying.
+    async fn settles(&self, turn: &str) {
         let app = &self.lead.app;
         let path = format!("{}/turns/{turn}", self.path);
-        let payers = json!({ "payers": self.sees(&format!("{path}/payers")).await.as_array().unwrap().len() });
-        self.does("POST", &format!("{path}/off"), payers.clone()).await;
-        let last = load(app, files).await;
-        self.answers().await;
-
         let due = self.sees(&format!("{path}/unbilled")).await;
         let due: Vec<&Value> = due.as_array().unwrap().iter().filter(|d| d["reason"].is_null()).map(|d| &d["membership_id"]).collect();
         if !due.is_empty() {
@@ -158,9 +172,13 @@ impl Move {
             let taken_on = json!({ "accept": open, "turn": turn, "note": "Will pay at the desk" });
             self.does("POST", &format!("/v1/clubs/{club}/moving/exceptions"), taken_on).await;
         }
+    }
+
+    async fn confirms(&self, turn: &str, last: Uuid) -> Reply {
         let made_at: DateTime<Utc> =
-            sqlx::query_scalar("SELECT created_at FROM platform.import_batch WHERE id = $1").bind(last.id).fetch_one(&app.pool).await.unwrap();
-        self.does("POST", &format!("{path}/confirm"), json!({ "payers": payers["payers"], "made_at": made_at })).await;
+            sqlx::query_scalar("SELECT created_at FROM platform.import_batch WHERE id = $1").bind(last).fetch_one(&self.lead.app.pool).await.unwrap();
+        let body = json!({ "payers": self.payers(turn).await, "made_at": made_at });
+        self.lead.send("POST", &format!("{}/turns/{turn}/confirm", self.path), Some(body)).await
     }
 
     /// Goes back, once the other system has the list of shared bills.
@@ -422,29 +440,85 @@ async fn a_part_that_a_file_brought_and_staff_replaced_still_needs_the_file(pool
     }
 }
 
-/// Nothing is left then of what the files once said, so a person says who shares and which payer is right.
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_replaced_part_after_an_unclear_file_is_asked_about_when_the_file_is_missing(pool: PgPool) {
-    let app = app(pool.clone());
-    load(&app, &files("ada", Some(THREE))).await;
-    let it = Move::of(&app).await;
-    for change in ["UPDATE billing.split SET ends_on = platform.today(NULL) - 1, version = version + 1", MADE_HERE] {
-        sqlx::query(change).execute(&pool).await.unwrap();
+/// Staff replaced the parts a file brought from the first of this month on, the next file was unclear about them, and the last
+/// ones have no file about shared bills. Nothing is left then of what the files once said.
+async fn replaced_after_an_unclear_file(it: &Move) -> Import {
+    let app = &it.lead.app;
+    for change in [
+        "UPDATE billing.split SET ends_on = date_trunc('month', platform.today(NULL))::date - 1, version = version + 1",
+        MADE_HERE,
+        "UPDATE billing.split SET starts_on = date_trunc('month', starts_on)::date WHERE ends_on IS NULL",
+    ] {
+        sqlx::query(change).execute(&app.pool).await.unwrap();
     }
-    let before = held(&pool).await;
+    let before = held(&app.pool).await;
     // The parts are a cent short of the price.
-    load(&app, &files("ada", Some("S1,M1,ada,,amount,40.00,USD,\nS2,M1,,quayside,amount,88.99,USD,\n"))).await;
+    load(app, &files("ada", Some("S1,M1,ada,,amount,40.00,USD,\nS2,M1,,quayside,amount,88.99,USD,\n"))).await;
     let told: Option<Value> =
-        sqlx::query_scalar("SELECT told FROM platform.payers_told WHERE source = 'old' AND membership_key = 'M1'").fetch_one(&pool).await.unwrap();
-    assert_eq!((told, held(&pool).await), (None, before.clone()));
+        sqlx::query_scalar("SELECT told FROM platform.payers_told WHERE source = 'old' AND membership_key = 'M1'").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(told, None);
 
-    let done = load(&app, &files("ada", None)).await;
-    assert_eq!((held(&pool).await, done.shared_bills.as_ref().unwrap().said.as_str()), (before, "nobody"));
-    assert_eq!(open(&pool).await.as_deref(), Some("not_said"), "the switch waits for a person");
+    let last = load(app, &files("ada", None)).await;
+    assert_eq!((held(&app.pool).await, last.shared_bills.as_ref().unwrap().said.as_str()), (before, "nobody"));
+    assert_eq!(open(&app.pool).await.as_deref(), Some("not_said"), "a person has to say who shares");
     let who = it.sees(&format!("{}/who-pays", it.path)).await;
     let m = who["memberships"].as_array().unwrap().iter().find(|m| m["old_id"] == "M1").unwrap();
     assert_eq!(m["import"], json!([{ "payer": "Ada Moss", "amount_minor": 12_900 }]));
-    assert!(m["reason"].is_null() && m["harbor"].as_array().unwrap().len() > 1, "{m}");
+    assert_eq!(m["harbor"], json!([{ "payer": "Ada Moss", "amount_minor": 8_900 }, { "payer": "Cleo Hart", "amount_minor": 4_000 }]));
+    assert!(m["reason"].is_null(), "{m}");
+    // That nobody shares is not enough.
+    it.does("POST", &format!("/v1/imports/{}/nobody-shares", last.id), json!({ "name": "Rosa Hale" })).await;
+    assert_eq!(open(&app.pool).await, None);
+    last
+}
+
+/// Refused until somebody gives a reason for this one membership, and Harbor may charge nobody.
+async fn waits_for_a_reason(it: &Move, no: &Reply) {
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    let why = no.body["detail"].as_str().unwrap();
+    assert!(why.contains("do not agree on who pays") && why.contains("M1"), "{why}");
+    assert_eq!((may_be_charged(it).await, asked(&it.lead.app.pool).await), (0, vec![]));
+}
+
+async fn may_be_charged(it: &Move) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM billing.account a WHERE platform.may_charge(a.club_id, a.person_id)").fetch_one(&it.lead.app.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_switch_while_it_is_open_which_payer_is_right(pool: PgPool) {
+    let app = app(pool.clone());
+    load(&app, &files("ada", Some(THREE))).await;
+    let it = Move::of(&app).await;
+    for gate in ["data", "billing", "payments", "staff", "back"] {
+        it.does("PUT", &format!("{}/gates/{gate}/pass", it.path), json!({ "reason": "This is only a test club." })).await;
+    }
+    replaced_after_an_unclear_file(&it).await;
+    let no = it.lead.send("POST", &format!("{}/turns", it.path), Some(json!({ "what": "club" }))).await;
+    waits_for_a_reason(&it, &no).await;
+
+    let turn = it.begun().await;
+    it.confirmed(&turn, &files("ada", None)).await;
+    assert_eq!(bills(&app).await, is(&[("Ada", 8_900), ("Cleo", 16_900)]), "both memberships once, as they stand in Harbor");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn harbor_charges_nobody_while_it_is_open_which_payer_is_right(pool: PgPool) {
+    let app = app(pool.clone());
+    load(&app, &files("ada", Some(THREE))).await;
+    let it = Move::of(&app).await;
+    let turn = it.begun().await;
+    it.off(&turn).await;
+    let last = replaced_after_an_unclear_file(&it).await;
+    it.settles(&turn).await;
+    waits_for_a_reason(&it, &it.confirms(&turn, last.id).await).await;
+    let w = desk(&app).await;
+    w.billed().await;
+    assert_eq!((asked(&pool).await, w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await), (vec![], 0));
+
+    it.answers().await;
+    let yes = it.confirms(&turn, last.id).await;
+    assert_eq!(yes.status, StatusCode::OK, "{}", yes.body);
+    assert!(may_be_charged(&it).await > 0);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
