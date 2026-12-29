@@ -66,9 +66,9 @@ export function useHands(box: RefObject<HTMLElement | null>, surface: Surface, h
     if (!h) return;
     h.mark?.removeAttribute("data-held");
     const { handling } = latest.current, s = h.take.s;
-    if (!keep) { if (s) setSpoken(`${s.name} stays where it was.`); return; }
+    if (!keep) { if (s) setSpoken(`${s.name} was not moved.`); return; }
     if (!s) handling.draw?.(h.to.place);
-    else if (samePlace(h.to.place, h.take.from.place)) setSpoken(`${s.name} stays where it was.`);
+    else if (samePlace(h.to.place, h.take.from.place)) setSpoken(`${s.name} was not moved.`);
     else { setSpoken(""); handling.drop(s, h.to.place, h.clash); }
   }, [box, paint]);
 
@@ -140,7 +140,7 @@ export function useHands(box: RefObject<HTMLElement | null>, surface: Surface, h
       if (!s || !handling.may(s)) return false;
       start({ kind: "move", s, from: { place: placeOf(s), key: el!.dataset.of ?? "" }, grab: { x: 0, y: 0 }, x: 0, y: 0 }, "keys");
       put(held.current!.to);
-      setSpoken(`${s.name} picked up. Arrow keys move it, Enter puts it down, Escape puts it back.${surface.edge ? " Shift with an arrow changes how long it is." : ""}`);
+      setSpoken(`${s.name} picked up. Use the arrow keys to move it, Enter to drop it, or Escape to cancel.${surface.edge ? " Hold Shift with an arrow key to change the length." : ""}`);
       return taken();
     }
     if (h.by !== "keys") return false;

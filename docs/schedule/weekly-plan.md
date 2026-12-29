@@ -40,4 +40,4 @@ To open each date right away, tick **People can see and book each one at once** 
 ## Change or end a weekly class
 
 - **Change the time, the room or the coach:** open one of its classes in the calendar, press **Change** and choose **This one and all that follow**.
-- **End it:** open **Edit the usual week**, press **End it**, and give a last day and a reason. People who are booked can read the reason.
+- **End it:** open **Edit the usual week**, press **End weekly class**, and give a last day and a reason. People who are booked can read the reason.
