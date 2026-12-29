@@ -20,6 +20,7 @@ You see at once whether everything is in order, and the visit is written down.
 | --- | --- |
 | **Checked in** | Nothing. The visit is written down, with the time under the word. |
 | **Ready to check in** | You found them by name. Press **Check in**, or Enter. |
+| **Photo needed** | Everything else is fine, and Harbor has no photo. [Take one, or skip it](#take-a-photo). |
 | **Not checked in yet** | Something has to be settled: a paper to sign, a bill that is not paid, a freeze or a plan for other hours. The first button settles it, such as **Sign here**, **End the freeze** or **Take** with the sum. |
 | **Can’t check in** | There is no membership for this club now. The reason is there, and the button that solves it, such as **Renew**. When it only says **Please ask a manager**, there is a restriction. Press **Why** to read it. The reason closes with the next scan. |
 | **Scan again** | The card didn't scan completely, or the code on the phone has expired. |
@@ -61,6 +62,7 @@ Every button on the card of a person names its key. `Esc` always goes back to th
 | R | A membership, new or renewed |
 | G | Add a guest |
 | N | New member |
+| T, K | Take the photo that is missing, or skip it for today |
 
 No key takes money by itself. **Take** opens the payment, and a second press on the button there takes the sum.
 
@@ -70,7 +72,17 @@ Press **Lend** beside **From the desk** and write what they take along. It stand
 
 ## Take a photo
 
-Without a photo, its place beside the answer says **No photo yet**. Press **Take a photo** there. The browser asks once whether Harbor may use the camera. A computer without one takes a file. It keeps nobody waiting: press **Later**, and the desk asks again at the next visit.
+When everything else is fine and Harbor has no photo, the desk says **Photo needed**. They are checked in once you do one of these.
+
+| Press | What happens |
+| --- | --- |
+| **Take a photo** | The camera opens. Save the picture, and they are checked in with it. The browser asks once whether Harbor may use the camera. A computer without one takes a file. |
+| **Skip for today** | They are checked in. Nobody asks again today, and the desk asks at the next visit on another day. |
+| **Doesn’t want a photo** | Press **Save and check in**. Nobody asks again. Check their ID at each visit instead. |
+
+Nobody has to give a reason. The place of the photo then says **No photo, by choice**, and the answer stays green. To ask them again, open the member, then **Visits**, and press **Ask again at the next visit**. Adding a photo there does the same.
+
+A parent decides for a child. The button then says **Their parent doesn’t want a photo**, and at each visit you ask for the birth date that stands there. When a child comes alone, take no photo. Press **Skip for today**, and ask a parent next time. If a parent is there after all, press **A parent is here**. At 18, they are asked themselves.
 
 Faces change. When the photo of a child is older than a year, or that of an adult older than five, the desk says when it was added. Press **Take a new one**.
 

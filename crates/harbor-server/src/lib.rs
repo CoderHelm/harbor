@@ -28,6 +28,7 @@ pub mod copy;
 pub mod db;
 pub mod demo;
 pub mod demo_desk;
+mod demo_faces;
 pub mod demo_memberships;
 pub mod demo_staff;
 pub mod desk;

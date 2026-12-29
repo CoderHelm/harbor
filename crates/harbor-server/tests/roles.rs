@@ -327,6 +327,7 @@ const DESK_FOR_A_KEY: [&str; 10] = [
     "lendItem",
     "takeLoanBack",
     "setPhoto",
+    "savePhotoChoice",
     "addPoint",
     // The stock is counted, and what was delivered is written down.
     "moveStock",

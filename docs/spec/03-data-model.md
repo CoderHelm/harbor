@@ -28,6 +28,7 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `person_photo` | The photo the front desk sees | built |
+| `photo_refusal` | Somebody does not want a photo of them, or a parent does not want one of a child | built |
 | `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.

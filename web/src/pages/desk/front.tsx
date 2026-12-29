@@ -3,7 +3,7 @@ import { type KeyboardEvent as Press, useCallback, useDeferredValue, useEffect, 
 import { flushSync } from "react-dom";
 import { Link, useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
-import { useGone, useKept, useKeptInTurn } from "../../kept";
+import { useGone, useKept, useKeptInTurn, useKeptEach } from "../../kept";
 import { firstOf, placeOf } from "../../areas";
 import { count, many } from "../../format";
 import { useMay, useSession } from "../../session";
@@ -288,6 +288,15 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   /** What was done for somebody may be answered when the next one stands here already. Only whoever still stands here is read again, and nobody comes back by it. */
   const reread = () => { if (person && ours()) read(person); };
   const close = () => { if (ours()) setPanel(undefined); }, again = () => { close(); reread(); };
+  /** The photo was the last thing missing, so whoever stood here is checked in with it, also when somebody else is here by now. */
+  const each = useKeptEach();
+  const admit = async (id: string) => {
+    try {
+      const entry = await each(id, async (key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, let_in: true } })));
+      if (here.current === id) setNow((was) => (was && whoIs(was) === id ? { ...was, entry, again: false } : was));
+    } catch (e) { if (here.current === id) setError(e); }
+    if (here.current === id) read(id); else refresh();
+  };
   const centre = () => {
     if (checking && !busy()) return <div className="desk-person" aria-busy="true"><AnswerBand look="wait" word="Checking" why="One moment." /></div>;
     // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
@@ -363,7 +372,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       {panel === "freeze" && whole && <FreezeNow person={whole} club={club.id} onClose={close} onDone={again} />}
       {panel === "unfreeze" && whole && <EndFreeze person={whole} onClose={again} />}
       {(panel === "plan" || panel === "end" || panel === "free") && whole && <ChangeNow what={panel} person={whole} club={club.id} onClose={again} />}
-      {panel === "photo" && whole && <TakePhoto person={whole} onClose={close} onDone={again} />}
+      {panel === "photo" && whole && <TakePhoto person={whole} onClose={close} onDone={() => { if (card?.decision.reason === "photo" && !now?.entry?.let_in) { close(); void admit(whole.id); } else again(); }} />}
     </div>
   );
 }
