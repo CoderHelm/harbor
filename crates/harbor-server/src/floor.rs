@@ -15,7 +15,7 @@ use crate::access::{Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::desk::{Guest, Loan, day_start, guests_of};
+use crate::desk::{Guest, Loan, day_start, guests_of, photo_first, without_photo};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::machines::{self, NotWorking};
 use crate::people;
@@ -53,6 +53,8 @@ pub struct InLine {
 pub struct CameIn {
     /// The last time they came in.
     pub entry_id: Uuid,
+    /// The front desk asks them for a photo: there is none, and they did not say that they do not want one.
+    pub photo_needed: bool,
     pub happened_at: DateTime<Utc>,
     /// How often they came in today.
     pub times: i64,
@@ -174,10 +176,10 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     let mut waiting = waiting(&mut db, club.id, holder(&caller, q.desk_id).0).await?;
     // Whoever has paid or signed since they were refused is not shown with the old reason.
     let (now, ids) = (Utc::now(), waiting.iter().map(|w| w.person_id).collect::<Vec<_>>());
-    let facts = facts(&mut db, &club, &ids, now).await?;
+    let (facts, faceless) = (facts(&mut db, &club, &ids, now).await?, without_photo(&mut db, &club, &ids, now).await?);
     for w in waiting.iter_mut().filter(|w| w.reason != "card_ended") {
         if let Some(f) = facts.get(&w.person_id) {
-            let d = harbor_core::access::decide(f, club.clock(now));
+            let d = photo_first(harbor_core::access::decide(f, club.clock(now)), faceless.contains(&w.person_id));
             (w.reason, w.words) = (d.reason, d.words);
         }
     }
@@ -187,6 +189,7 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
          last AS (SELECT DISTINCT ON (who) *, count(*) OVER (PARTITION BY who) AS times FROM today ORDER BY who, happened_at DESC, id DESC),
          page AS (SELECT * FROM last ORDER BY happened_at DESC, id DESC LIMIT 40)
          SELECT e.id AS entry_id, e.happened_at, e.times, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, e.how, e.note,
+           e.person_id IS NOT NULL AND ph.person_id IS NULL AND NOT EXISTS (SELECT 1 FROM people.no_photo n WHERE n.person_id = e.person_id) AS photo_needed,
            b.class, b.class_starts_local, e.machine_id IS NULL AND e.happened_at > now() - interval '9 minutes' AS fresh
          FROM page e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
          LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id

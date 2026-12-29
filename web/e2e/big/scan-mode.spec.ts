@@ -204,8 +204,11 @@ test("a photo stands beside the welcome, and its place never stays empty", async
   await expect(photo).toHaveCount(0);
   await expect(says(page)).toContainText("Please stop by the front desk for a photo");
   await expect(says(page).locator("svg")).toHaveCount(1);
-  state.photo = true;
+  // Whoever does not want one is only welcomed.
   state.missing = false;
+  await again();
+  await expect(says(page)).toHaveText(`Welcome, ${first(1)}`);
+  state.photo = true;
   await page.route("**/v1/desk/screen/photos/*", (r) => r.fulfill({ status: 404 }));
   await again();
   await expect(photo).toHaveCount(0);

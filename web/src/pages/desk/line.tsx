@@ -23,7 +23,7 @@ function grouped(waiting: Waiting[]) {
 }
 
 const said = (e: Schemas["CameIn"]) => [
-  e.times > 1 && "Again", e.how === "guest" && "Guest", e.note ? `Checked in anyway: ${e.note}` : e.class && `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`,
+  e.times > 1 && "Again", e.how === "guest" && "Guest", e.note ? `Checked in anyway: ${e.note}` : e.class && `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`, e.photo_needed && "Photo needed",
 ].filter(Boolean).join(", ");
 
 /** Left on the desk: who waits, and who came in. */

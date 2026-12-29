@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, account, id, member, owe_since, person, place};
+use common::desk::{Place, account, id, member, no_photo, owe_since, person, place};
 use common::with_person;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -22,6 +22,8 @@ async fn a_screen_says_who_comes_in(pool: PgPool) {
         p.made(&format!("/v1/people/{who}/cards"), json!({ "value": card })).await;
     }
     member(&p.app.pool, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    // Nobody is there to take a photo, so it holds nobody back.
+    no_photo(&p.app.pool, p.ada).await;
     let yes = at_screen(&p, "TW0001").await;
     assert_eq!(yes, json!({ "answer": "yes", "entry_id": yes["entry_id"], "first_name": "Ada", "photo": null, "photo_missing": true }));
     // The same card a moment later is the same visit.
@@ -34,6 +36,11 @@ async fn a_screen_says_who_comes_in(pool: PgPool) {
     // The name somebody goes by is the one called out in a hall.
     sqlx::query("UPDATE people.person SET preferred_name = 'Addie' WHERE id = $1").bind(p.ada).execute(&p.app.pool).await.unwrap();
     assert_eq!(at_screen(&p, "TW0001").await["first_name"], "Addie");
+
+    // Whoever does not want a photo is welcomed like everybody, and the screen tells nobody about it.
+    assert_eq!(p.staff.send("PUT", &format!("/v1/people/{}/photo/choice", p.ada), Some(json!({ "declined": true }))).await.status, 200);
+    let chosen = at_screen(&p, "TW0001").await;
+    assert_eq!(chosen, json!({ "answer": "yes", "entry_id": yes["entry_id"], "first_name": "Addie", "photo": null, "photo_missing": false }));
 }
 
 /// Everybody around reads this screen, also when somebody who may see it all is signed in there.
@@ -121,7 +128,7 @@ const PICTURE: [u8; 7] = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
 async fn keeps_a_photo(p: &Place, person: Uuid) {
     let key = format!("documents/photos/{person}");
     p.app.files.put(&key, PICTURE.to_vec()).await.unwrap();
-    let sql = "INSERT INTO people.person_photo (person_id, object_key, content_type) VALUES ($1, $2, 'image/jpeg')";
+    let sql = "INSERT INTO people.person_photo (person_id, object_key, content_type) VALUES ($1, $2, 'image/jpeg') ON CONFLICT (person_id) DO UPDATE SET object_key = excluded.object_key";
     sqlx::query(sql).bind(person).bind(key).execute(&p.app.pool).await.unwrap();
 }
 
