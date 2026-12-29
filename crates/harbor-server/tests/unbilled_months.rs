@@ -278,6 +278,72 @@ async fn the_month_before_still_waits_when_a_later_one_is_settled(pool: PgPool) 
     w.sound().await;
 }
 
+/// The run takes the month a run before left out, while a person bills it by hand or lets it go.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_and_a_person_at_the_same_moment_settle_a_month_once(pool: PgPool) {
+    let w = world(app(pool), &["good"; 12]).await;
+    for n in 0..12 {
+        through(&w, n, Some(ago(1) - Days::new(1))).await;
+        left_out(&w, n, 1).await;
+    }
+    let run = w.started().await;
+    let mut asks = Vec::new();
+    for n in 0..12 {
+        asks.push(address(&w, n, ago(1), if n % 3 == 0 { "let-go" } else { "bill" }).await);
+    }
+    let program = common::program(&w.app).await;
+    let person = async {
+        let mut said = Vec::new();
+        for path in &asks {
+            said.push(w.ask("POST", path, json!({ "amount_minor": PRICE, "reason": "On us" })).await);
+        }
+        said
+    };
+    let (billed, said) = tokio::join!(harbor::billing::runs::bill(&program, run, None), person);
+    assert!(billed.unwrap());
+    let mut by_hand = 0;
+    for (n, said) in said.iter().enumerate() {
+        let id = membership(&w, n).await;
+        let by_the_run: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM billing.billed_days d JOIN billing.invoice_line l ON l.billed_days_id = d.id JOIN billing.invoice i ON i.id = l.invoice_id
+             WHERE d.membership_id = $1 AND d.first_day = $2 AND i.run_id IS NOT NULL",
+        )
+        .bind(id)
+        .bind(ago(1))
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+        let (state, note): (String, Option<String>) = sqlx::query_as("SELECT state, note FROM billing.run_item WHERE run_id = $1 AND account_id = $2")
+            .bind(run)
+            .bind(w.accounts[n])
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+        if said.status.is_success() {
+            by_hand += 1;
+            assert_eq!(by_the_run, 0, "member {n}");
+            assert!(!["held", "gone"].contains(&state.as_str()) || note.is_some(), "member {n}, {state}");
+        } else {
+            assert_eq!((said.status, by_the_run), (StatusCode::CONFLICT, 1), "member {n}, {}", said.body);
+            assert!(said.body["detail"].as_str().is_some_and(|d| !d.is_empty()), "{}", said.body);
+        }
+    }
+    println!("{by_hand} by hand and {} by the run", 12 - by_hand);
+    w.billed().await;
+    assert_eq!(listed(&w).await, []);
+    for (n, said) in said.iter().enumerate() {
+        let id = membership(&w, n).await;
+        let on_bills: i64 = sqlx::query_scalar("SELECT sum(net_minor + tax_minor)::bigint FROM billing.invoice_line WHERE membership_id = $1")
+            .bind(id)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+        let let_go = said.status.is_success() && n % 3 == 0;
+        assert_eq!(on_bills, if let_go { PRICE } else { 2 * PRICE }, "member {n}");
+    }
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_another_system_billed_never_wait(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good", "good"]).await;

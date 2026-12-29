@@ -4,12 +4,13 @@
 mod billing_help;
 mod common;
 
+use axum::http::StatusCode;
 use billing_help::{World, change, club, membership, month, world};
 use chrono::{Days, Months, NaiveDate};
 use common::app;
 use harbor_core::membership::What;
 use harbor_core::tax::part;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -50,7 +51,7 @@ async fn ends(w: &World, n: usize, day: Option<NaiveDate>) {
 async fn waits(w: &World, n: usize, month: NaiveDate) -> i64 {
     let id = membership(w, n).await;
     let found = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
-    let own = |m: &&serde_json::Value| m["membership_id"] == json!(id) && m["month"] == json!(month);
+    let own = |m: &&Value| m["membership_id"] == json!(id) && m["month"] == json!(month);
     found["months"].as_array().unwrap().iter().filter(own).map(|m| m["amount_minor"].as_i64().unwrap()).sum()
 }
 
@@ -137,7 +138,7 @@ async fn days_that_a_run_billed_follow_the_last_day(pool: PgPool) {
     w.sound().await;
 }
 
-/// Makes the bill by hand of a member look the way it was before such bills recorded their days.
+/// Makes the bill by hand of a member look like one of the release before. It recorded no days, and settled the whole month.
 async fn as_before(w: &World, n: usize, month: NaiveDate) {
     let mut tx = w.pool.begin().await.unwrap();
     sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
@@ -153,42 +154,39 @@ async fn as_before(w: &World, n: usize, month: NaiveDate) {
     tx.commit().await.unwrap();
 }
 
+/// Such a bill is final. Nobody is billed or paid back for it by itself, and the page says who has to do it.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn whole_months_billed_by_hand_before_are_taken_over_and_no_others(pool: PgPool) {
+async fn an_older_bill_by_hand_stays_settled_and_the_page_says_to_correct_it_by_hand(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good"]).await;
     let then = passed_over(&w).await;
-    // The first and the last were billed for the whole month, and the other one for ten days of it.
     ends(&w, 1, Some(then + Days::new(9))).await;
     let ten_days = waits(&w, 1, then).await;
-    for (n, amount) in [(0, PRICE), (1, ten_days), (2, PRICE)] {
-        decide(&w, n, then, "bill", amount).await;
+    let billed = [PRICE, ten_days, PRICE];
+    for n in 0..3 {
+        decide(&w, n, then, "bill", billed[n]).await;
         as_before(&w, n, then).await;
     }
-    let taken =
-        "SELECT count(*) FROM billing.billed_days d JOIN billing.invoice_line l ON l.billed_days_id = d.id WHERE d.club_id = $1 AND l.once_key LIKE 'missed:%'";
-    assert_eq!(w.number(taken).await, 0);
+    let by_hand = async || -> Vec<(Value, i64)> {
+        let run = w.billed().await;
+        for n in 0..3 {
+            assert_eq!((waits(&w, n, then).await, billed_for(&w, n, then).await), (0, billed[n]), "member {n}");
+        }
+        let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+        let mut found = Vec::new();
+        for l in check["listed"].as_array().unwrap().iter().filter(|l| l["reason"] == "cost_changed") {
+            assert_eq!(l["note"], "These days were billed by hand, so correct the bill by hand.");
+            found.push((l["membership_id"].clone(), l["amount_minor"].as_i64().unwrap()));
+        }
+        found.sort_by_key(|f| f.1);
+        found
+    };
+    assert_eq!(by_hand().await, []);
 
-    // What the release before writes on this database is not offered again and stops no run.
-    ends(&w, 1, Some(end_of(then))).await;
-    w.billed().await;
-    for n in 0..3 {
-        assert_eq!(waits(&w, n, then).await, 0);
-    }
-
-    for _ in 0..2 {
-        let mut tx = w.pool.begin().await.unwrap();
-        sqlx::raw_sql(include_str!("../migrations/0121_settled_days.sql")).execute(&mut *tx).await.unwrap();
-        tx.commit().await.unwrap();
-        assert_eq!(w.number(taken).await, 2, "the bill of the other one does not say all of it");
-    }
     ends(&w, 0, Some(then + Days::new(9))).await;
-    w.billed().await;
-    assert_eq!((billed_for(&w, 0, then).await, billed_for(&w, 2, then).await), (ten_days, PRICE));
-    ends(&w, 0, None).await;
-    w.billed().await;
-    assert_eq!(billed_for(&w, 0, then).await, PRICE);
-    for n in 0..3 {
-        assert_eq!(waits(&w, n, then).await, 0);
+    ends(&w, 1, Some(end_of(then))).await;
+    let off = [(json!(membership(&w, 0).await), ten_days - PRICE), (json!(membership(&w, 1).await), PRICE - ten_days)];
+    for _ in 0..2 {
+        assert_eq!(by_hand().await, off);
     }
     w.sound().await;
 }
@@ -280,7 +278,7 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
     let days = (month().1 - ago(3)).num_days() as u64 + 1;
     for round in 1..=rounds {
         let n = any.below(w.accounts.len() as u64) as usize;
-        match any.below(8) {
+        match any.below(10) {
             0 => {
                 println!("{round}: {n} stays");
                 ends(w, n, None).await;
@@ -293,6 +291,25 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
             4 | 5 => {
                 println!("{round}: a run");
                 w.billed().await;
+            }
+            6 | 7 => {
+                let month = ago(any.below(4) as u32);
+                let left = waits(w, n, month).await;
+                let act = if any.below(3) == 0 { "let-go" } else { "bill" };
+                let wait = any.below(400);
+                println!("{round}: a run, and after {wait} ms {n}, {month}, {act} {left}");
+                let path = format!("/v1/billing/unbilled/{}/{month}/{act}", membership(w, n).await);
+                let person = async {
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                    w.ask("POST", &path, json!({ "amount_minor": left, "reason": "On us" })).await
+                };
+                let (_, said) = tokio::join!(w.billed(), person);
+                if said.status.is_success() {
+                    assert_eq!(waits(w, n, month).await, 0);
+                } else {
+                    assert_eq!(said.status, StatusCode::CONFLICT, "{}", said.body);
+                    assert!(said.body["detail"].as_str().is_some_and(|d| !d.is_empty()), "{}", said.body);
+                }
             }
             _ => {
                 let month = ago(any.below(4) as u32);
