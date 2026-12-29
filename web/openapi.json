@@ -37233,7 +37233,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.",
+        "summary": "Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.",
         "operationId": "findPayments",
         "parameters": [
           {
@@ -38126,7 +38126,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and without that wait when a card reader says that it does not know the payment. In every case five minutes have to pass after the last question to the provider, or two hours at most when a question waits to be asked again. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -42337,7 +42337,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Schedule a drafted increase for everyone in it. Only a person can.",
+        "summary": "Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "commitPriceIncrease",
         "parameters": [
@@ -48538,9 +48538,135 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": []
+      }
+    },
+    "/v1/session/language": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "The language Harbor writes to you in.",
+        "operationId": "readOwnLanguage",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLanguage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Choose the language Harbor writes to you in. A message without a text in it comes in that of the club.",
+        "operationId": "changeOwnLanguage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLanguage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/session/lock": {
@@ -48779,6 +48905,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -50155,7 +50291,7 @@
             }
           },
           "429": {
-            "description": "See the problem",
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -59543,6 +59679,34 @@
           }
         }
       },
+      "CoachNews": {
+        "type": "object",
+        "description": "Something that was told to a coach and is still so.",
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "said_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": "string",
+            "description": "In the language of the coach."
+          }
+        }
+      },
       "Coming": {
         "type": "object",
         "required": [
@@ -62646,7 +62810,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today. For a dispute with `no_end`,\n`won` or `lost`, as it stands at the provider."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -64712,9 +64876,15 @@
         "required": [
           "id",
           "state",
-          "created_at"
+          "created_at",
+          "asked_at"
         ],
         "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was asked for first. One about a person keeps this when it is asked for again because the one before never came."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -64722,6 +64892,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is none, once Harbor has given up."
           },
           "rows": {
             "type": [
@@ -64904,6 +65081,21 @@
           "next": {
             "type": "string",
             "description": "`again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`."
+          },
+          "no_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the provider should have said how a dispute ended and has not: `ended` when the time to answer is over,\n`answered` when it was answered long ago, or `open` when neither is known."
+          },
+          "no_end_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The day the time to answer ended, the dispute was answered, or it was opened."
           },
           "payer": {
             "type": [
@@ -67554,6 +67746,14 @@
               "null"
             ]
           },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Empty when it is for every club."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -67600,6 +67800,13 @@
           "refused": {
             "type": "integer",
             "format": "int64"
+          },
+          "stands_still": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stands still. Harbor began it three times, and a person has to go on with it."
           },
           "state": {
             "type": "string",
@@ -70064,7 +70271,7 @@
             "properties": {
               "status": {
                 "type": "string",
-                "description": "`draft`, `scheduling`, `planned`, or `in_effect` from its day on."
+                "description": "`draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on."
               }
             }
           }
@@ -73275,7 +73482,8 @@
           "sessions",
           "busy_days",
           "covers",
-          "away"
+          "away",
+          "news"
         ],
         "properties": {
           "away": {
@@ -73314,6 +73522,13 @@
                 "type": "null"
               }
             ]
+          },
+          "news": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoachNews"
+            },
+            "description": "What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day."
           },
           "sessions": {
             "type": "array",
@@ -88258,6 +88473,35 @@
               "$ref": "#/components/schemas/SettleClass"
             },
             "description": "1 to 50, each of them once. Send more in parts, so that what is done can be shown."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you send more than 50 in parts: what holds the parts together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SettleSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "more"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Any new id, the same in every part."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether another part follows. Coaches are told after the last one, or 5 minutes after the newest when none follows."
           }
         }
       },
@@ -93039,11 +93283,16 @@
           {
             "type": "object",
             "required": [
+              "club_id",
               "club"
             ],
             "properties": {
               "club": {
                 "type": "string"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
               },
               "person": {
                 "type": [
@@ -93159,7 +93408,7 @@
               "string",
               "null"
             ],
-            "description": "`current`, `available`, `updating`, `taken_back`, `busy` or `problem`."
+            "description": "`current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`."
           },
           "target": {
             "type": [

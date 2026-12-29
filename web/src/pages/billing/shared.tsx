@@ -17,12 +17,12 @@ export type Sum = Schemas["Sum"];
  * Does something that moves money. The key stays the same until Harbor has answered, so pressing
  * again after a lost connection never does it twice.
  */
-export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
+export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void, failed?: (e: Error) => void) {
   const client = useQueryClient();
   return useKept(act, async (result: R) => {
     await Promise.all(["billing", "person", "people", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
     done?.(result);
-  });
+  }, failed);
 }
 
 /** Whether something was asked for so lately that the provider's answer can still come while somebody looks. */
