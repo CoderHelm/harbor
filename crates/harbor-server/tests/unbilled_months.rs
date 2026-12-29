@@ -366,16 +366,15 @@ async fn only_a_person_decides_and_only_where_harbor_charges(pool: PgPool) {
 /// Harbor has billed these payers up to four months ago, and no run took the month after that. They left at its end.
 async fn left(w: &World, who: std::ops::Range<usize>) -> NaiveDate {
     for n in who {
-        through(w, n, Some(end_of(ago(5)))).await;
         billed_once(w, n, ago(4)).await;
-        through(w, n, Some(end_of(ago(4)))).await;
         ends(w, n, end_of(ago(3))).await;
     }
     ago(3)
 }
 
-/// Harbor's own bill of a month, as far as the days go.
+/// Harbor's own bill of a month, as far as the days go. It was billed up to that month before.
 async fn billed_once(w: &World, n: usize, month: NaiveDate) {
+    through(w, n, Some(end_of(month - Months::new(1)))).await;
     sqlx::query(
         "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, club_id, amount_minor, tax_rates, prices_include_tax, made_of) VALUES (gen_random_uuid(), $1, $2, $3, 'harbor', $4, 12900, '{}', false, '[]')",
     )
@@ -386,6 +385,7 @@ async fn billed_once(w: &World, n: usize, month: NaiveDate) {
     .execute(&w.pool)
     .await
     .unwrap();
+    through(w, n, Some(end_of(month))).await;
 }
 
 async fn ends(w: &World, n: usize, day: NaiveDate) {
@@ -449,7 +449,6 @@ async fn a_month_no_run_took_is_found_for_whoever_left(pool: PgPool) {
     through(&w, 1, None).await;
     ends(&w, 1, end_of(ago(5))).await;
     for n in 2..4 {
-        through(&w, n, Some(end_of(ago(4)))).await;
         billed_once(&w, n, ago(4)).await;
     }
     runs(&w, &[4, 1]).await;
