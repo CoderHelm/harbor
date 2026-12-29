@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { count, date, many, money, month, monthName, soonIn } from "../../format";
+import { count, date, dayIn, many, money, month, monthName, soonIn } from "../../format";
 import { type Action, Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
 import { hasNext, LateMonths, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
@@ -76,7 +76,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
         {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
           <List headed label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `${r.rest_of ? "Payers set aside before. " : ""}Started by ${r.started_by}` : null)} columns={[
             { name: "Status", cell: (r) => <><Stands run={r} paused={Boolean(b.by_itself.paused_at)} />{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
-            { name: "Finished", cell: (r) => r.finished_at && date(r.finished_at.slice(0, 10)) },
+            { name: "Finished", cell: (r) => r.finished_at && date(dayIn(r.finished_at, club.time_zone)) },
             { name: "Payers", right: true, cell: (r) => count(r.payers) },
             { name: "Total", right: true, phone: true, cell: (r) => <>{money(r.total_minor, r.currency)}{less(r) && <small>{money(r.charged_minor!, r.currency)} charged</small>}{r.not_billed_minor > 0 && <small>{money(r.not_billed_minor, r.currency)} not billed</small>}</> },
           ]} />

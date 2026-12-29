@@ -76,7 +76,7 @@ export const REFERENCE = [
       ["draftPriceIncrease", "Draft a price increase", "Counts and prices the change for everyone on a plan. Nothing changes until it is scheduled."],
       ["listPriceIncreaseMembers", "List the members in a price increase", "Lists the members a price increase is for."],
       ["leaveOutOfPriceIncrease", "Leave a member out of a price increase", "Leaves one member out of a drafted increase, or puts them back."],
-      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it."],
+      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it, or goes on with one that stands still."],
       ["dropPriceIncrease", "Delete a drafted price increase", "Drops a drafted increase. Nothing changes for anyone."],
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
@@ -182,7 +182,7 @@ export const REFERENCE = [
       ["askCover", "Request cover", "Asks for another instructor to take a class."],
       ["takeCover", "Accept a cover request", "Takes a class over. The first to accept has it."],
       ["listUncovered", "List classes without a coach", "Lists the classes from now on that need somebody else, with the best coaches for each when you name a club."],
-      ["settleUncovered", "Settle classes without a coach", "Gives each class to a coach, asks several, or cancels it. At most 50 at a time, and more in parts. Each class is settled whole or left as it is, and the answer says which. Nobody is told unless you say so."],
+      ["settleUncovered", "Settle classes without a coach", "Gives each class to a coach, asks several, or cancels it. At most 50 at a time, and more in parts. With `set` coaches get one message about all parts. Each class is settled whole or left as it is, and the answer says which. Nobody is told unless you say so."],
       ["withdrawCover", "Withdraw a cover request", "Withdraws a request when cover is no longer needed."],
     ] },
     { slug: "payroll", name: "Payroll", object: "Taught", about: "Classes taught, with their hours and pay.", routes: [
@@ -280,7 +280,7 @@ export const REFERENCE = [
   ] },
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
-      ["findPayments", "List payments", "Lists payments, newest first."],
+      ["findPayments", "List payments", "Lists payments, newest first. Among those to look at, money that came twice stands first."],
       ["pagePayments", "List payments by page", "Returns one page of the payments, newest first, with the filters you ask for."],
       ["markPayments", "Get places in the list of payments", "Returns places spread over the list, for moving through it quickly."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
@@ -856,6 +856,8 @@ export const REFERENCE = [
       ["signInWithLink", "Sign in with a link", "Signs in with a link that works once."],
       ["lockSession", "Lock the session", "Locks this screen. Opening it again takes a new sign in."],
       ["endSession", "End another session", "Signs you out on another device."],
+      ["readOwnLanguage", "Get your language", "Returns the language Harbor writes to you in."],
+      ["changeOwnLanguage", "Change your language", "Chooses the language Harbor writes to you in. Without one it is that of the club."],
       ["signOut", "Sign out", "Ends the session of this browser."],
     ] },
     { slug: "install", name: "Health and updates", object: "Updates", about: "Whether an install answers, which version it runs, and support access.", routes: [
@@ -928,7 +930,7 @@ export const SAMPLES = {
   activity: "Mat Pilates", space: "Studio 1", "ActivityForm.name": "Mat Pilates", "ActivityForm.kind": "class", "GroupForm.name": "Pilates", "SpaceForm.name": "Studio 1", "SpaceForm.kind": "studio", "BookingFee.what": "Mat Pilates",
   "SpotPlace.label": "A1", col_no: 1, row_no: 1, weekday: 1, "Hours.from": "09:00", "Hours.to": "17:00", minutes: 45, capacity: 12, turnover_minutes: 15, waitlist_size: 5, planned_sessions: 8,
   "MarkedAway.name": "Rafael Moss", "MarkedAway.uncovered": 2, "Timetable.uncovered": 2, "AwayPreview.name": "Rafael Moss", "AwayPreview.elsewhere": 1, ends_local: "2030-01-19T00:00", "Uncovered.name": "Mat Pilates", "Uncovered.kind": "class", "Uncovered.more": 4, "Uncovered.people": 11, "UncoveredClasses.total": 2,
-  "SettledClass.name": "Mat Pilates", "SettledClass.told_members": 11, "SettledClass.told_coaches": 1, "SettleClass.action": "assign", "SettledClass.action": "assign", "Teaches.name": "Rafael Moss", "Teaches.role": "lead", "SuggestedCoach.name": "Lena Marsh", "Uncovered.state": "published",
+  "CoachNews.kind": "cover_given", "CoachNews.text": "You are teaching Mat Pilates on Thursday, March 4 at 4:30 PM", "SettledClass.name": "Mat Pilates", "SettledClass.told_members": 11, "SettledClass.told_coaches": 1, "SettleClass.action": "assign", "SettleSet.more": true, "SettledClass.action": "assign", "Teaches.name": "Rafael Moss", "Teaches.role": "lead", "SuggestedCoach.name": "Lena Marsh", "Uncovered.state": "published",
   "SeasonForm.name": "Winter 2030", "SeasonForm.kind": "term", "RollSeason.name": "Spring 2030", "OfferingForm.name": "Junior Sailing", "PartForm.name": "Tuesday group", programs: "Junior Sailing", "RuleForm.name": "Standard classes",
   "LevelForm.name": "Level 2", "QualificationForm.name": "Pilates instructor", qualification_level: 2, "NewTeam.name": "Harbour Gulls", "Team.name": "Harbour Gulls",
   "Team.played": 6, "Team.won": 4, "Team.drawn": 1, "Team.lost": 1, "Team.points": 13, "Team.scored": 17, "Team.conceded": 9, home: 3, away: 1, win_points: 3, draw_points: 1,
