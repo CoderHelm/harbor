@@ -2025,6 +2025,15 @@ async fn a_month_whose_day_passed_without_a_run_is_named_until_one_takes_it(pool
     let one = |month: NaiveDate, too_far: bool| json!({ "month": month, "too_far": too_far });
     assert_eq!(about(&w).await["late"], json!([one(long_ago, true), one(before, false)]), "the run of this month is about to come");
     w.done("POST", &path(&w), json!({ "action": "pause" })).await;
+    due(&w, Duration::hours(-1)).await;
+    assert_eq!(about(&w).await["late"], json!([one(long_ago, true), one(before, false)]), "the hour of this month has not come");
+    // The usual day is the first, so on any day of a month its hour has passed.
+    sqlx::query("UPDATE billing.by_itself SET month = $2, once_at = NULL, day = 1 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(long_ago)
+        .execute(&w.pool)
+        .await
+        .unwrap();
     let all_three = json!([one(long_ago, true), one(before, false), one(this, false)]);
     assert_eq!(about(&w).await["late"], all_three);
     // Each is said once.
@@ -2037,6 +2046,7 @@ async fn a_month_whose_day_passed_without_a_run_is_named_until_one_takes_it(pool
     nobody_billed(&w).await;
 
     // The run of this month takes in the one before.
+    sql(&w, "UPDATE billing.by_itself SET day = 28").await;
     w.done("POST", &path(&w), json!({ "action": "go_on" })).await;
     due(&w, Duration::minutes(1)).await;
     work(&w).await;
