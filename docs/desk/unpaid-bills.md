@@ -37,4 +37,14 @@ The desk never asks about:
 - anything that is owed, while you agreed on a later day and that day has not passed. This is also true for a bill that comes in the meantime
 - somebody whose payments another system still takes, while you move to Harbor
 
+## Who is stopped in a family
+
+The payer is stopped by everything that is overdue on their account. Everyone else on the membership is stopped only by what is overdue for the membership itself, with its fees. What the payer bought at the shop, or on account, never stops a child.
+
+- Someone with two memberships comes in when one of them is paid.
+- The limit and the days of grace are counted for that part alone.
+- When part of a bill was paid, the payment counts for the membership first. This is only to answer who can come in. The bill and the books stay as they are.
+- Whoever booked a class answers for its fee.
+- One payment by the payer settles it for everyone.
+
 Each club has its own rule, and asks only about what is owed at that club. Somebody who owes at Tidewater South still comes in at Tidewater North, and the desk there does not see the debt.

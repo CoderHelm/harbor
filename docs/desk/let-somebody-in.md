@@ -101,7 +101,7 @@ When photos are missing, press **Take 3 photos**. The name stands above the came
 | The face doesn’t match the card | It is the card of a sister or a spouse. Press the right face under **Family**. The first check-in is taken back, and the right person is checked in. If both are there, press **Emil is here too**, with the name that stands there. |
 | A parent pays but isn’t a member | The desk says **Not a member**. Tick the children who are there. |
 | A sitter brings a child | Find the child by name. Add the sitter with **Guest**. |
-| A bill of the family is overdue | It says so once above the family, with whose account it is on. One payment settles it for everyone. |
+| A bill of the family is overdue | It says so once above the family, with whose account it is on. One payment settles it for everyone. Something the payer bought at the shop stops only the payer. |
 | Two have the same name or birth date | The birth date stands beside each of them. |
 
 ## Do more for the person at the desk
