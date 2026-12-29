@@ -19,6 +19,8 @@ Members get your own words from the moment you press **Publish**.
 
 Choose a club above the text to write one for that club alone. The others keep the text for every club.
 
+Write one in a second language with **Language** above the text. Members get it when that language stands on their page, and colleagues when they chose it on their own account page.
+
 ## Change it from a day on
 
 When you press **Publish**, write a **Start date**. Each club sends the new text from midnight on that day. Until then you can press **Cancel version** under **Versions**.

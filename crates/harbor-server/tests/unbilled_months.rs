@@ -7,7 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{World, change, club, membership, month, world};
 use chrono::{Days, Months, NaiveDate};
-use common::{A_NEW_KEY, Client, app, with_key, with_person};
+use common::{A_NEW_KEY, Browser, Client, app, list_file, with_key, with_person};
 use harbor::billing::owed::{Before, billed_before};
 use harbor::db::migrate;
 use harbor_core::membership::{Cadence, What};
@@ -123,6 +123,31 @@ async fn a_month_that_later_bills_passed_over_is_still_named(pool: PgPool) {
         let ids: Vec<&str> = found["rows"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
         assert_eq!(ids, [club.to_string()], "{asked}");
     }
+    // The list keeps views and writes a file, which says the same as the page.
+    let (boss, desk) =
+        (Browser::staff(&w.app, "boss@example.com", &[("Administrator", None)]).await, Browser::staff(&w.app, "jo@example.com", &[("Front desk", None)]).await);
+    let view = json!({ "list": "billing/clubs", "name": "Left out", "query": "where=not_billed:empty:no&sort=-not_billed" });
+    let kept = boss.post("/v1/views", view).await;
+    assert_eq!(kept.status, StatusCode::CREATED, "{}", kept.body);
+    assert_eq!(
+        (boss.get("/v1/views?list=billing/clubs").await.body[0]["name"].as_str(), desk.get("/v1/views?list=billing/clubs").await.status),
+        (Some("Left out"), StatusCode::FORBIDDEN)
+    );
+    let file = list_file(
+        &w.app,
+        &boss,
+        json!({ "list": "billing/clubs", "where": ["not_billed:empty:no"], "columns": ["name", "waits", "first", "not_billed", "months", "state"] }),
+    )
+    .await;
+    let row = &w.get(&format!("/v1/billing/clubs/page?where=id:any:{}", w.club)).await["rows"][0];
+    let month = then.format("%Y-%m").to_string();
+    assert_eq!(
+        file,
+        [
+            ["Club", "Waiting", "What to look at", "Not billed", "Months not billed", "Status"],
+            [row["name"].as_str().unwrap(), "1", &format!("1 payer was not billed for {month}"), "1", &month, "Done"]
+        ]
+    );
     // Another run changes nothing about it, and bills nobody twice.
     assert_eq!(another_run(&w).await, 0);
     assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)]);

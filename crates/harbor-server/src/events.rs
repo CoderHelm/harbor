@@ -75,6 +75,7 @@ pub const MADE: &[&str] = &[
     "content.review_asked",
     "content.started",
     "cover.asked",
+    "cover.settled",
     "cover.taken",
     "cover.withdrawn",
     "credit.explained",

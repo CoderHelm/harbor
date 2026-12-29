@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Browser, app, program};
+use common::{Browser, app, list_file, program, whole};
 use harbor::app::{App, Job};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -247,7 +247,7 @@ async fn a_file_about_people_needs_a_fresh_sign_in(pool: PgPool) {
     };
     let (people, plans) = (export(&t, &t.boss, json!({ "list": "people" })).await, export(&t, &t.boss, json!({ "list": "prices" })).await);
     proved(11).await;
-    for list in ["people", "unpaid", "staff", "instructors"] {
+    for list in ["people", "unpaid", "staff", "instructors", "payments", "companies", "membership-changes"] {
         let ask = json!({ "list": list });
         let r = t.boss.post("/v1/list-exports", ask).await;
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")), "{list}");
@@ -493,6 +493,63 @@ async fn what_is_sold_and_when_clubs_are_open_can_be_taken_out_too(pool: PgPool)
     assert_eq!(prices, [["Product", "Highest price", "Currency", "Clubs without a price"], ["One Club", "129.00", "USD", "0"]]);
     let hours = file(json!({ "list": "club-hours", "columns": ["name", "today", "phone"] })).await;
     assert_eq!(hours, [["Club", "Open today", "Phone"], ["Tidewater Foundry", "Not set", ""], ["Tidewater North", "06:00 to 22:00", "(555) 010 0100"]]);
+}
+
+/// A list that needs one of two more permissions needs it for its views and its files too, and until the file is opened.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn companies_are_taken_out_by_whoever_sees_their_page(pool: PgPool) {
+    let t = town(pool, 1).await;
+    let books = Uuid::now_v7();
+    sqlx::query("INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Quayside Books', 'Ines Reed', 'ines@quayside.example.com')")
+        .bind(books)
+        .execute(&t.app.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Bills', ARRAY['billing.read'])").execute(&t.app.pool).await.unwrap();
+    let file = list_file(&t.app, &t.boss, json!({ "list": "companies" })).await;
+    assert_eq!(file[0], ["Company", "Agreement", "From", "Until", "Contact", "Email", "People", "Memberships paid for"]);
+    assert_eq!(file[1..], [["Quayside Books", "None", "", "", "Ines Reed", "ines@quayside.example.com", "0", "0"]]);
+
+    let one = Browser::staff(&t.app, "one@example.com", &[("Exports", None), ("Bills", Some(vec![t.north]))]).await;
+    let ask = json!({ "list": "companies" });
+    let mine = export(&t, &one, ask.clone()).await;
+    assert_eq!((lines(&one, mine).await.len(), &job(&one, mine).await["clubs_left_out"]), (2, &json!(0)));
+    let listed = async |who: &Browser| who.get("/v1/session").await.body["lists"].clone();
+    assert_eq!(listed(&one).await, json!(["people", "unpaid", "invoices", "payments", "companies", "billing/clubs"]));
+    sqlx::query("UPDATE platform.role SET permissions = '{}' WHERE name = 'Bills'").execute(&t.app.pool).await.unwrap();
+    assert_eq!(one.get(&format!("/v1/jobs/{mine}/file")).await.status, 403);
+    assert_eq!((one.get("/v1/views?list=companies").await.status.as_u16(), one.post("/v1/list-exports", ask).await.status.as_u16()), (403, 403));
+    assert_eq!(listed(&one).await, json!(["people"]));
+    let key = common::with_key(&t.app, harbor::auth::PERMISSIONS).await;
+    assert_eq!(key.get("/v1/session").await.body["lists"], json!([]));
+}
+
+/// The pages that are lists and keep no views and write no file, and why.
+const NEITHER: &[(&str, &str)] =
+    &[("clubs", "one row for each club, with numbers that need several permissions"), ("desk/sales", "what a club takes in is not for the desk to add up")];
+
+#[test]
+fn every_page_that_is_a_list_has_views_and_a_file_or_says_why_not() {
+    fn read(folder: &std::path::Path, out: &mut Vec<String>) {
+        for path in whole(folder) {
+            if path.is_dir() {
+                read(&path, out);
+            } else if path.extension().is_some_and(|e| e == "tsx") {
+                out.push(std::fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let mut files = Vec::new();
+    read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/pages"), &mut files);
+    let mut pages: Vec<&str> = files
+        .iter()
+        .flat_map(|text| text.split("<ListPage<").skip(1))
+        .map(|page| page.split_once(" list=\"").and_then(|(_, rest)| rest.split_once('"')).expect("a page names its list").0)
+        .collect();
+    pages.sort_unstable();
+    let mut known: Vec<&str> = harbor::list_kinds::KINDS.iter().map(|k| (k.list)().name).chain(NEITHER.iter().map(|n| n.0)).collect();
+    known.sort_unstable();
+    assert_eq!(pages, known);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

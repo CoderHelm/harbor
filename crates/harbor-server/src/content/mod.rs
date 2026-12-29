@@ -12,6 +12,7 @@ pub(crate) mod find;
 mod history;
 mod image;
 mod new_members;
+pub mod one_day;
 mod photos;
 mod preview;
 pub(crate) mod prices;

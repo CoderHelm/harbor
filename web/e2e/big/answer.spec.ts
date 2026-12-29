@@ -38,6 +38,7 @@ async function open(page: Page, role: Parameters<typeof desk>[4] = "front-desk")
 }
 const scan = async (page: Page, number: string) => { await page.keyboard.type(number); await page.keyboard.press("Enter"); };
 const band = (page: Page) => page.locator(".answer"), said = (page: Page) => page.locator(".answer-said > strong");
+const search = (page: Page) => page.getByRole("combobox", { name: "Scan a card or type a name" });
 const still = (page: Page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
 
 const shown = [
@@ -163,6 +164,57 @@ test("a yes belongs to the last scan only, also when its answer is slow or never
   await expect(page.locator(".answer.yes")).toHaveCount(0);
   await expect(page.getByRole("article")).toHaveCount(0);
   expect(await heard(page)).toEqual(NO);
+});
+
+test("four cards without a pause are four scans, however slow the computer is", async ({ page }) => {
+  const sent: string[] = [], four = ["10000001", "10000002", "10000003", "10000004"];
+  page.on("request", (r) => { if (r.url().endsWith("/v1/desk/scan")) sent.push((r.postDataJSON() as { text: string }).text); });
+  const cpu = await page.context().newCDPSession(page);
+  for (const rate of [1, 4, 12]) {
+    sent.length = 0;
+    await open(page);
+    await cpu.send("Emulation.setCPUThrottlingRate", { rate });
+    for (const n of four) await scan(page, n);
+    await expect(page.getByRole("article", { name: someone(4).name })).toBeVisible({ timeout: 30_000 });
+    expect(sent, `${rate} times slower`).toEqual(four);
+    await expect(search(page)).toHaveValue("");
+    await cpu.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  }
+});
+
+test("the card of the one before opens in the middle of a slow scan, and takes nothing of it", async ({ page }) => {
+  const sent: string[] = [];
+  let answer = () => {};
+  page.on("request", (r) => { if (r.url().endsWith("/v1/desk/scan")) sent.push((r.postDataJSON() as { text: string }).text); });
+  await open(page);
+  // Cut after each letter, once with the rest at the speed of a scanner and once with a rest between every two letters.
+  for (const delay of [0, 120]) for (const cut of [1, 5, 7, 8]) {
+    sent.length = 0;
+    const held = new Promise<void>((go) => { answer = go; });
+    await page.route("**/v1/desk/scan", async (route) => { await held; await route.fallback(); }, { times: 1 });
+    await scan(page, "10000001");
+    await page.keyboard.type("10000002".slice(0, cut), { delay: 60 });
+    answer();
+    // The answer is there once it is heard. The card may have taken the focus by itself.
+    await expect.poll(() => page.evaluate(() => window.heard), `cut after ${cut}`).toEqual(YES);
+    await page.evaluate(() => { (document.activeElement as HTMLElement).blur(); window.heard = []; });
+    await page.keyboard.type("10000002".slice(cut), { delay });
+    await page.keyboard.press("Enter");
+    await scan(page, "10000004");
+    await expect(page.getByRole("article", { name: someone(4).name })).toBeVisible();
+    expect(sent, `cut after ${cut}, ${delay} ms between the rest`).toEqual(["10000001", "10000002", "10000004"]);
+    await expect(search(page)).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => heard(page)).toEqual([]);
+  }
+  // The number of a card that is nobody's stands in the search. The next card does not go on behind it.
+  sent.length = 0;
+  await scan(page, "20000002");
+  await expect(search(page)).toHaveValue("20000002");
+  await search(page).focus();
+  await page.keyboard.type("10000004", { delay: 60 });
+  await page.keyboard.press("Enter");
+  await expect.poll(() => sent).toEqual(["20000002", "10000004"]);
 });
 
 test("the sound is switched off on this computer, and stays off", async ({ page }) => {

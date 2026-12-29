@@ -455,7 +455,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Fee
 #[utoipa::path(get, path = "/v1/feeds/{source}/deliveries", operation_id = "listDeliveries", tag = "Moving data", params(("source" = String, Path)), responses((status = 200, body = [Import])))]
 pub async fn deliveries(State(app): State<App>, caller: Caller, Path(source): Path<String>) -> Result<Json<Vec<Import>>> {
     caller.need("imports.run")?;
-    Ok(Json(imports::of_feed(&app, &source).await?))
+    Ok(Json(imports::of_feed(&app, &source).await?.into_iter().map(|i| i.shown_to(&caller)).collect()))
 }
 
 pub(crate) fn named_well(source: &str) -> Result<()> {

@@ -2,7 +2,7 @@ import { keepPreviousData, useIsFetching, useQuery } from "@tanstack/react-query
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useOnly, useZone } from "../../club";
+import { choose, useDay, useOnly, useZone } from "../../club";
 import { count, date, local, many, momentIn, money, month, soonIn } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
@@ -58,19 +58,19 @@ export function RunPage() {
   return <Worked key={r.id} run={r} named={named} />;
 }
 
-const said = (r: Run, hour?: string, zone?: string) => (hour ? `Billed automatically${zone ? ` on ${soonIn(hour, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date((r.finished_at ?? r.created_at).slice(0, 10))}.${r.payers || r.not_billed_payers ? "" : " Nobody had anything to pay, so nobody was billed."}` : r.state === "dropped" && r.stopped ? r.stopped : `${runWord[r.state]}.`);
+const said = (r: Run, day: (moment: string) => string, hour?: string, zone?: string) => (hour ? `Billed automatically${zone ? ` on ${soonIn(hour, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date(day(r.finished_at ?? r.created_at))}.${r.payers || r.not_billed_payers ? "" : " Nobody had anything to pay, so nobody was billed."}` : r.state === "dropped" && r.stopped ? r.stopped : `${runWord[r.state]}.`);
 
 function Worked({ run: r, named }: { run: Run; named: string }) {
   const [params, setParams] = useSearchParams();
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
-  const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
+  const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), day = useDay(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
   const waiting = r.state === "ready" && r.not_billed_payers > 0 ? [{ key: "waits_for", count: r.not_billed_payers, amount_minor: r.not_billed_minor }] : [];
   const plan = useQuery({ queryKey: ["billing", "by-itself", r.club_id], enabled: r.kind === "bill" && r.state === "ready", queryFn: () => ask(api.GET("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: r.club_id } } })) });
   const p = plan.data, hour = billsItself(p, r);
   const next = waits ? "approve it" : { ready: hour ? "bill it sooner" : "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
-    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
+    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, day, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
       {p && zone && r.kind === "bill" && r.state === "ready" && <NotByItself plan={p} club={{ id: r.club_id, time_zone: zone }} />}
       {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
       {r.state === "ready" && r.cannot_charge && !r.stopped && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}

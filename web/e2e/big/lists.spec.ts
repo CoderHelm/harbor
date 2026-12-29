@@ -113,7 +113,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   // One that says nothing of them is not asked for them either.
   const asked: string[] = [];
   page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
-  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
+  await page.route("**/v1/session", (r) => { const { has: _, lists: __, ...body } = answer("GET", r.request().url(), null).body as { has: unknown; lists: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -122,6 +122,38 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
   expect(asked).toEqual([]);
+});
+
+test("views are asked for only where the server keeps them", async ({ page }) => {
+  await world(page);
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/v1/views")) asked.push(new URL(r.url()).searchParams.get("list")!); });
+  await page.route("**/v1/session", (r) => { const body = answer("GET", r.request().url(), null).body as { lists: string[] }; return r.fulfill({ json: { ...body, lists: body.lists.filter((l) => l !== "payments") } }); });
+  for (const [at, offers] of [["/payments", 0], ["/companies", 1]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(offers);
+  }
+  expect(asked).toEqual(["companies"]);
+});
+
+test("the pages with a line for each club show only the saved views they can", async ({ page }) => {
+  await world(page);
+  const asked: string[] = [], said = { shared: false, mine: true, left_out: [], version: 1 };
+  page.on("request", (r) => { if (r.url().includes("/v1/views")) asked.push(new URL(r.url()).searchParams.get("list")!); });
+  await page.route("**/v1/views?*", (r) => r.fulfill({ json: [{ ...said, id: "a", name: "Payouts of mine", query: "where=to_match:empty:no&sort=-last_payout" }, { ...said, id: "b", name: "Months of mine", query: "where=not_billed:empty:no&search=tide" }] }));
+  for (const [at, here, not] of [["/matching", "Payouts of mine", "Months of mine"], ["/unbilled", "Months of mine", "Payouts of mine"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await page.getByRole("navigation", { name: "Views" }).getByRole("button").click();
+    await expect(page.getByText(here)).toHaveCount(1);
+    await expect(page.getByText(not)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(1);
+  }
+  expect(new Set(asked)).toEqual(new Set(["billing/clubs"]));
 });
 
 test("what is done right after typing stays when the search comes", async ({ page }) => {
@@ -715,6 +747,18 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await page.getByRole("button", { name: "Done" }).click();
   await expect(clubs).toHaveText("Tidewater Harbour, Tidewater Quayside");
   expect(await problems(page)).toEqual([]);
+});
+
+test("the switch says how to see the clubs it leaves out", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  const foot = page.locator(".finder-end"), find = page.getByRole("combobox", { name: /^Find: / });
+  await expect(foot).toHaveText("Type to see others");
+  await find.fill("tidewater");
+  await expect(foot).toHaveText("Type more to see others");
+  await find.fill("quayside");
+  await expect(foot).toHaveCount(0);
 });
 
 test("a tick stands on the middle of the first line of its words", async ({ page }) => {

@@ -124,7 +124,7 @@ Another value would mean a new, empty database or a new bucket. An update that h
 
 ### Give Harbor a new address
 
-If Harbor has updated itself before, AWS makes this change with Harbor's update role, which may not touch another domain. Choose a role of your own under **Permissions**: one with administrator rights that CloudFormation may use. If your domain is not in Route 53, add its CNAME record afterwards, as in the [install](#install-from-a-browser).
+If Harbor has updated itself before, AWS would make this change with Harbor's update role, which may not touch another domain. The update is then refused before anything changes. Choose a role of your own under **Permissions**: one with administrator rights that CloudFormation may use, as in [these steps](updating.md#releases-that-need-more-permission). If your domain is not in Route 53, add its CNAME record afterwards, as in the [install](#install-from-a-browser).
 
 - **Staff** open the new address, sign in there once more and save it as their bookmark. Passwords, authenticator apps and passkeys go on working, because they belong to the sign-in page at AWS and that one keeps its address.
 - **The address before** ends if it was your own. The one from AWS that ends in `cloudfront.net` still opens Harbor, but staff can sign in only at the new address.

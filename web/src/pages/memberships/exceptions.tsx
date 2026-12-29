@@ -2,8 +2,8 @@ import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
-import { useClub } from "../../club";
-import { date, dayOf, local, many, money } from "../../format";
+import { dayAt, useClub } from "../../club";
+import { date, local, many, money } from "../../format";
 import { Button, Empty, Failed, Field, Filters, List, Loading, Page, TextButton } from "../../ui";
 import { Ask, useSave, wrongIn } from "./saving";
 
@@ -32,7 +32,7 @@ function Answering({ exception: e, approved, onClose }: Answer & { onClose: () =
 
 /** What was done against the rules, and what waits for a second person. */
 export function Exceptions() {
-  const { id: club } = useClub();
+  const { clubs, id: club } = useClub();
   const [query, setQuery] = useSearchParams();
   const [answering, setAnswering] = useState<Answer>();
   const state = query.get("state") ?? "";
@@ -54,7 +54,7 @@ export function Exceptions() {
           columns={[
             { name: "Change", cell: (e) => <>{e.title}<small>{e.broken.map(local).join(" ")}</small></> },
             { name: "Against the rules", cell: (e) => over(e) },
-            { name: "Asked by", cell: (e) => <>{e.asked_by}<small>{date(dayOf(e.asked_at))}. {e.reason}</small></> },
+            { name: "Asked by", cell: (e) => <>{e.asked_by}<small>{date(dayAt(e.asked_at, clubs, clubs.find((c) => c.id === e.club_id)))}. {e.reason}</small></> },
             { name: "State", cell: (e) => <>{states[e.state]}{e.answered_by && <small>{e.answered_by}{e.note && `: ${e.note}`}</small>}</> },
             { name: "Answer", quiet: true, right: true, phone: true, cell: (e) => e.yours_to_answer && <span className="answers">
               <TextButton aria-label={`Approve ${e.title} for ${e.person ?? "nobody"}`} onClick={() => setAnswering({ exception: e, approved: true })}>Approve</TextButton>
