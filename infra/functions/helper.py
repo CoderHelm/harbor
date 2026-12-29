@@ -1,5 +1,7 @@
 """Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
+import concurrent.futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -100,10 +102,23 @@ def migrate(_props):
         time.sleep(15)
 
 
+def delete_page(bucket, page):
+    keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+    kept = s3.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True}).get("Errors", []) if keys else []
+    if kept:
+        raise RuntimeError(f"S3 kept {len(kept)} files in {bucket}, such as {kept[0]['Key']}: {kept[0].get('Code')}")
+
+
 def empty(bucket):
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        for item in page.get("Contents", []):
-            s3.delete_object(Bucket=bucket, Key=item["Key"])
+    """Deletes everything in a bucket, a thousand at a time and eight times at once."""
+    # CloudFormation waits 890 seconds for an answer, so this ends before.
+    end = time.monotonic() + 780
+    pages = iter(s3.get_paginator("list_objects_v2").paginate(Bucket=bucket))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        while some := list(itertools.islice(pages, 8)):
+            list(pool.map(lambda page: delete_page(bucket, page), some))
+            if time.monotonic() > end:
+                raise RuntimeError(f"There was not enough time for all of {bucket}, so not all of it is deleted. Empty and delete it by hand.")
 
 
 def forget_secrets(path):
