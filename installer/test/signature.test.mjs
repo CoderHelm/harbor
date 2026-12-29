@@ -1,21 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AUTHORITY, signedByRelease } from "../lib/signature.mjs";
+import { AUTHORITIES, signedByRelease, signerOf } from "../lib/signature.mjs";
 
 const RELEASES = "https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/", GITHUB = "https://token.actions.githubusercontent.com";
 
-test("the installer and the updater trust the same authority", () => {
+test("the installer and the updater trust the same authorities", () => {
   const updater = readFileSync(new URL("../../infra/functions/updater.py", import.meta.url), "utf8");
-  const [, a, b] = updater.match(/AUTHORITY = bytes\.fromhex\(\s*"([0-9a-f]+)"\s*"([0-9a-f]+)"\)/);
-  const authority = new X509Certificate(AUTHORITY);
-  assert.ok(authority.ca, "it may sign certificates");
-  assert.equal(authority.publicKey.export({ type: "spki", format: "der" }).subarray(-97).toString("hex"), a + b);
+  const [, list] = updater.match(/^AUTHORITIES = \[([^\]]+)\]$/m);
+  const theirs = [...list.matchAll(/bytes\.fromhex\(\s*"([0-9a-f]+)"\s*"([0-9a-f]+)"\)/g)].map(([, a, b]) => a + b);
+  const ours = AUTHORITIES.map((pem) => new X509Certificate(pem));
+  assert.ok(ours.length && ours.every((a) => a.ca), "they may sign certificates");
+  assert.deepEqual(ours.map((a) => a.publicKey.export({ type: "spki", format: "der" }).subarray(-97).toString("hex")), theirs);
 });
 
 test("only the release workflow, on the tag of that release, can sign one", () => {
@@ -28,11 +29,15 @@ test("only the release workflow, on the tag of that release, can sign one", () =
       return readFileSync(join(dir, "sums.sigstore.json"));
     };
     const good = sign(`${RELEASES}v1.2.3`), authority = readFileSync(join(dir, "authority.pem"), "utf8");
-    const holds = (bundle, { of = sums, version = "v1.2.3", by = authority } = {}) => signedByRelease(of, bundle, version, by);
+    const holds = (bundle, { of = sums, version = "v1.2.3", by = authority } = {}) => signedByRelease(of, bundle, version, [by]);
     assert.ok(holds(good));
     assert.ok(!holds(good, { version: "v1.2.4" }), "another version");
     assert.ok(!holds(good, { of: Buffer.from("1111  harbor.json\n") }), "other files");
     assert.ok(!signedByRelease(sums, good, "v1.2.3"), "another authority");
+    // Named as the updater looks for it: the hash of the key as it stands there.
+    const key = new X509Certificate(authority).publicKey.export({ type: "spki", format: "der" }).subarray(-97);
+    assert.equal(signerOf(sums, good, "v1.2.3", [...AUTHORITIES, authority]), createHash("sha256").update(key).digest("hex"));
+    assert.equal(signerOf(sums, good, "v1.2.4", [...AUTHORITIES, authority]), undefined);
     assert.ok(!holds(sign("https://github.com/CoderHelm/harbor/.github/workflows/ci.yml@refs/tags/v1.2.3")), "another workflow");
     assert.ok(!holds(sign("https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/heads/v1.2.3")), "a branch");
     assert.ok(!holds(sign("https://github.com/someone/harbor/.github/workflows/release.yml@refs/tags/v1.2.3")), "another repository");

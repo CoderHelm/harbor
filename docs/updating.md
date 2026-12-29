@@ -66,6 +66,16 @@ Harbor can't give itself more permissions. If a release needs more, Harbor chang
 
 Follow the same steps if **Updates** says that a release takes too long. Harbor only installs a release itself if its slow steps take 25 minutes or less.
 
+## Harbor can't check the newest release
+
+If **Updates** says that a signature isn't the one of Harbor's releases, Harbor changed nothing and tries again every hour. If it still says so after a day, sign in to AWS in a terminal as an administrator and update once from there:
+
+```sh
+npx -y github:CoderHelm/harbor update
+```
+
+This uses the newest installer. If it refuses the signature too, don't install the release, and [open an issue](https://github.com/CoderHelm/harbor/issues).
+
 ## Time zones
 
 Countries change their clocks, sometimes with a few weeks' notice. Harbor carries the rules of every time zone with it, so new ones come with an ordinary update, and **Settings**, **Updates** shows which release of them it goes by. The program and the database use the same ones, whatever your database server knows. If an update is taken back, the newer rules stay.

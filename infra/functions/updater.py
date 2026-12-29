@@ -32,26 +32,26 @@ FROM = "https://github.com/CoderHelm/harbor/releases/download/"
 BUSY = "_IN_PROGRESS"
 
 # A release goes in only when all of this holds. Anything else, and any doubt or error on the way, refuses it:
-# - the certificate is signed by the one authority named here, on P-384, and by nobody else
+# - the certificate is signed by an authority named here, on P-384, and by nobody else
 # - it is a certificate for signing code, not an authority of its own, with no part twice and none that is not understood
 # - it names exactly this workflow on the tag of exactly this version, and nothing more, and GitHub is who said so
 # - a push of that tag to this repository started it. The name of a workflow says where its file is, and not who ran it
 # - its key, on P-256, signed the list of files, and what is said about the release and the template are on that list
 # - every number and length stands in the one form DER allows, and nothing follows it
 # The authority is "sigstore-intermediate" from trusted_root.json in github.com/sigstore/root-signing, good until October 2031.
-# If it changes, a release has to bring the new key before one is signed with it.
+# Before it changes, a release adds the new key here. See infra/releases/README.md.
 SOURCE = "https://github.com/CoderHelm/harbor"
 SIGNER = f"{SOURCE}/.github/workflows/release.yml@refs/tags/"
 # What GitHub calls the repository for itself. It stays, also when somebody else takes over the name.
 REPOSITORY = "1506397005"
 TOLD_BY = "https://token.actions.githubusercontent.com"
-AUTHORITY = bytes.fromhex(
+AUTHORITIES = [bytes.fromhex(
     "04f11552ff2b07f8d3afb836723c866d8a581417d3656ab62901df473f5bc1047d54e4257becb492eecd19887e2713b1ef"
-    "ee9b52e8bbef47f49393bf7c2d580cccb949e077887c5ded1d269ec4b718a52012af5912d0dfd1801273ffd8d60a25e7")
+    "ee9b52e8bbef47f49393bf7c2d580cccb949e077887c5ded1d269ec4b718a52012af5912d0dfd1801273ffd8d60a25e7")]
 
 
 def number(version):
-    found = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", version or "")
+    found = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", version if isinstance(version, str) else "")
     return tuple(int(n) for n in found.groups()) if found else None
 
 
@@ -87,26 +87,60 @@ def fetch(url, limit, seconds=60):
     return got[0]
 
 
-def latest(seen=None):
-    """The newest release. All that is said about it comes from files that its own workflow signed. `seen` is the newest one Harbor ever saw."""
-    body = fetch(LATEST, 20_000)
-    # Until the signature was checked this is only the place to look, and nobody is shown it.
-    version = json.loads(body).get("version")
-    if not number(version):
-        raise ValueError("Harbor couldn't read the list of releases.")
+def signed_release(version, body=None):
+    """What latest.json says about a release, once the list of files that its own workflow signed was found to name it."""
     files = signed_files(version)
+    body = body or fetch(f"{FROM}{version}/latest.json", 20_000)
     if files.get("latest.json") != hashlib.sha256(body).hexdigest():
         raise ValueError(f"The list of releases isn't the one that was signed with {version}, so Harbor didn't use it.")
-    # An old release is signed as well. Somebody could show it again to keep Harbor on it, or to hide a newer one.
-    known = max(seen or "v0.0.0", os.environ["VERSION"], key=lambda v: number(v) or (0, 0, 0))
-    if number(version) < (number(known) or (0, 0, 0)):
-        raise ValueError(f"GitHub shows {version} as the newest release, but Harbor already knows {known}. Harbor never goes back to an older release.")
     found = json.loads(body)
+    if found["version"] != version:
+        raise ValueError(f"The files of {version} are of another release, so Harbor didn't use them.")
+    return {**found, "sha256": files.get("harbor.json")}
+
+
+def leading_to(shown, known):
+    """The release that brings the key of the newest one. Nothing `shown` here was checked, so it only gives the name of a version.
+
+    `through` names, for each older key, the last release that was signed with it. That release has to pass the whole check by itself."""
+    newest, named = shown["version"], shown.get("through")
+    says = lambda why: ValueError(f"The signature of {newest} is not the one of Harbor's releases, and {why}. Nothing was changed. If this lasts longer than a day, ask an AWS administrator to update Harbor once with the newest installer.")
+    named = [v for v in (named.get(hashlib.sha256(key).hexdigest()) for key in AUTHORITIES) if number(v)] if isinstance(named, dict) else []
+    if not named:
+        raise says("GitHub names no release that leads to it")
+    version = max(named, key=number)
+    if number(version) < number(known) or not newer({"version": version}):
+        raise says(f"{version}, which should lead to it, is not newer than what Harbor knows")
+    try:
+        return signed_release(version)
+    except ValueError as error:
+        raise says(f"{version}, which should lead to it, didn't pass the check either") from error
+
+
+def latest(seen=None):
+    """The newest release, or the one that leads to it. All that is said about it comes from files that its own workflow signed. `seen` is the newest one Harbor ever saw."""
+    body = fetch(LATEST, 20_000)
+    # Until the signature was checked this is only the place to look, and nobody is shown it.
+    shown = json.loads(body)
+    version = shown.get("version") if isinstance(shown, dict) else None
+    if not number(version):
+        raise ValueError("Harbor couldn't read the list of releases.")
+    # An old release is signed as well. Somebody could show it again to keep Harbor on it, or to hide a newer one.
+    known = max("v0.0.0", seen, os.environ["VERSION"], key=lambda v: number(v) or (0, 0, 0))
+    more = ""
+    try:
+        found = signed_release(version, body)
+    except UnknownSignature:
+        found = leading_to(shown, known)
+        more = "\n\nHarbor couldn't check the newest release yet. It looks again within an hour after this update."
+    version = found["version"]
+    if number(version) < number(known):
+        raise ValueError(f"GitHub shows {version} as the newest release, but Harbor already knows {known}. Harbor never goes back to an older release.")
     # Releases that were skipped count too: their steps and their restart come with this one.
     running = number(os.environ["VERSION"]) or (0, 0, 0)
     minutes = sum(m for v, m in (found.get("minutes") or {}).items() if (number(v) or running) > running and type(m) is int)
     restarts = [s for v, s in (found.get("restarts") or {}).items() if (number(v) or running) > running and type(s) is int]
-    return {"version": version, "minutes": minutes, "sha256": files.get("harbor.json"), "notes": str(found.get("notes", ""))[:4000], "restart_seconds": max(restarts, default=None)}
+    return {"version": version, "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000] + more, "restart_seconds": max(restarts, default=None)}
 
 
 class Curve:
@@ -232,7 +266,7 @@ def holds(sums, bundle, version):
     bundle = json.loads(bundle)
     leaf = base64.b64decode(bundle["verificationMaterial"]["certificate"]["rawBytes"], validate=True)
     (_, _, body), (_, _, how), (_, _, seal) = inside(leaf)
-    if how != SHA384 or not P384.signed(AUTHORITY, hashlib.sha384(body).digest(), bits(seal)):
+    if how != SHA384 or not any(P384.signed(key, hashlib.sha384(body).digest(), bits(seal)) for key in AUTHORITIES):
         return False
     fields = inside(body)
     # Version 3, a number, how it is signed, by whom, from when to when, for whom, the key, and what it says about itself.
@@ -259,6 +293,10 @@ def signed_by_release(sums, bundle, version):
         return False
 
 
+class UnknownSignature(ValueError):
+    """Not signed by the release workflow, or with a key that came after this program."""
+
+
 def signed_files(version):
     """The hash of each file of a release, from the list that its own workflow signed."""
     at = f"{FROM}{version}"
@@ -269,7 +307,7 @@ def signed_files(version):
             raise
         raise ValueError(f"{version} is not signed. Nothing was changed.") from error
     if not signed_by_release(sums, bundle, version):
-        raise ValueError(f"The signature of {version} is not the one of Harbor's releases. Nothing was changed.")
+        raise UnknownSignature
     return {name: hashed for hashed, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", sums.decode(), re.M)}
 
 

@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { signerOf } from "../../installer/lib/signature.mjs";
 import { build } from "../build.mjs";
 
 const LINES = {
@@ -56,7 +57,10 @@ export function notes({ version, text, template, last }) {
   }
   // Nobody updates to the first release.
   const added = (name, value) => ({ ...last?.latest[name], ...(last && value ? { [version]: value } : {}) });
-  return { notes, restarts: added("restarts", seconds), minutes: added("minutes", minutes) };
+  // For each key, the last release that was signed with it. An install that is older than a key goes through that release.
+  if (last && !last.signer) throw new Error(`The installer doesn't know the key that ${last.latest.version} was signed with. Leave a key in the list until a release signed with the next one is out.`);
+  const through = last ? { ...last.latest.through, [last.signer]: last.latest.version } : {};
+  return { notes, restarts: added("restarts", seconds), minutes: added("minutes", minutes), through };
 }
 
 /** The installer refuses a release older than itself, so it has to know which one it came with. */
@@ -71,8 +75,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const template = build({ version, program: "0".repeat(64) });
   const file = new URL(`../../releases/${version}.md`, import.meta.url);
   if (!existsSync(file)) throw new Error(`releases/${version}.md is missing. It says what is new for whoever runs Harbor.`);
-  const json = (name) => JSON.parse(readFileSync(join(last, name), "utf8"));
+  const of = (name) => readFileSync(join(last, name)), json = (name) => JSON.parse(of(name));
   const before = existsSync(join(last, "latest.json")) ? { latest: json("latest.json"), template: json("harbor.json") } : undefined;
+  if (before) before.signer = signerOf(of("SHA256SUMS"), of("SHA256SUMS.sigstore.json"), before.latest.version);
   writeFileSync(out, JSON.stringify(notes({ version, text: readFileSync(file, "utf8"), template, last: before })));
   console.log(before ? `Compared with ${before.latest.version}.` : "The first release.");
 }

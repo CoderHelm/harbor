@@ -54,6 +54,17 @@ Slow steps: 40 minutes
 
 The build can't tell this by itself. Harbor adds up the slow steps of every release that an install skipped. Above 25 minutes it doesn't start the update, and asks for an AWS administrator instead.
 
+## When Sigstore changes its key
+
+A release is signed with a certificate from Sigstore. The updater and the installer know the key of that certificate authority, in `AUTHORITIES` in `infra/functions/updater.py` and `installer/lib/signature.mjs`. An install takes a release only if it knows the key it was signed with.
+
+1. As soon as Sigstore announces a new key, in `trusted_root.json` of [root-signing](https://github.com/sigstore/root-signing), add it to both lists and publish a release. It is still signed with the old key.
+2. Leave the old key in both lists until a release signed with the new key is out.
+
+`latest.json` names, under `through`, the last release that was signed with each key. The build adds it. An install that doesn't know the key of the newest release updates to that one first, which brings the new key, and then to the newest.
+
+After signing and before publishing, `accepted.mjs` asks the installer and the updater of this release and of the one before whether they accept the signature. If one refuses, nothing is published. If Sigstore changed its key without notice, no release can lead there anymore, and an AWS administrator has to update every install once with the newest installer. Publishing such a release means changing that check, so it is a decision and not an accident.
+
 ## Two rules
 
 - Set `version` in the main `package.json` to the version of the release. The installer refuses a release older than itself, and the build stops if the numbers differ.

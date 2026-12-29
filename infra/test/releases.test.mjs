@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { build, sha256 } from "../build.mjs";
 import { deploys } from "../lib/deploys.mjs";
 import { ADDRESS, BUCKET, FILES, publisher, releases } from "../lib/releases.mjs";
+import { refusing } from "../releases/accepted.mjs";
 import { file, written } from "../releases/build.mjs";
 import { newer, notes, read, restarts, sameInstaller } from "../releases/notes.mjs";
 import { publish } from "../releases/publish.mjs";
@@ -113,9 +117,9 @@ test("a file that is there and is another one stops it", async () => {
 
 test("a release says when it restarts the database, and only then", () => {
   const now = build({ version: "v1.2.0", program: "0".repeat(64) }), before = build({ version: "v1.1.0", program: "1".repeat(64) });
-  const last = { latest: { version: "v1.1.0", restarts: { "v1.0.0": 20 } }, template: before };
+  const last = { latest: { version: "v1.1.0", restarts: { "v1.0.0": 20 } }, template: before, signer: "a" };
   const say = (text, more = {}) => notes({ version: "v1.2.0", text, template: now, last, ...more });
-  assert.deepEqual(say("New things.\n"), { notes: "New things.", restarts: { "v1.0.0": 20 }, minutes: {} });
+  assert.deepEqual(say("New things.\n"), { notes: "New things.", restarts: { "v1.0.0": 20 }, minutes: {}, through: { a: "v1.1.0" } });
   assert.throws(() => say("Restarts the database: 10 seconds\n\nNew things."), /does not restart/);
   const changes = [
     (t) => { t.Resources.Database.Properties.EngineVersion = "16.1"; },
@@ -125,10 +129,10 @@ test("a release says when it restarts the database, and only then", () => {
     const template = structuredClone(before);
     change(template);
     assert.throws(() => say("New things.", { last: { ...last, template } }), /so it restarts/);
-    assert.deepEqual(say("Restarts the database: 10 seconds\n\nNew things.", { last: { ...last, template } }), { notes: "New things.", restarts: { "v1.0.0": 20, "v1.2.0": 10 }, minutes: {} });
+    assert.deepEqual(say("Restarts the database: 10 seconds\n\nNew things.", { last: { ...last, template } }), { notes: "New things.", restarts: { "v1.0.0": 20, "v1.2.0": 10 }, minutes: {}, through: { a: "v1.1.0" } });
   }
   // The first release has nothing to be compared with, and nobody updates to it.
-  assert.deepEqual(say("Restarts the database: 10 seconds\nNew things.", { last: undefined }), { notes: "New things.", restarts: {}, minutes: {} });
+  assert.deepEqual(say("Restarts the database: 10 seconds\nNew things.", { last: undefined }), { notes: "New things.", restarts: {}, minutes: {}, through: {} });
   assert.throws(() => say("Restarts the database: a little"), /has to read like/);
   assert.throws(() => say("  \n"), /says nothing/);
   assert.throws(() => say("a".repeat(3501)), /longer than/);
@@ -139,10 +143,12 @@ test("a release says when it restarts the database, and only then", () => {
 
 test("a release says how long its slow steps take, beside a restart or alone", () => {
   const template = build({ version: "v1.2.0", program: "0".repeat(64) });
-  const last = { latest: { version: "v1.1.0", minutes: { "v1.0.0": 12 } }, template };
+  const last = { latest: { version: "v1.1.0", minutes: { "v1.0.0": 12 }, through: { a: "v0.9.0", b: "v1.0.0" } }, template, signer: "b" };
+  const through = { a: "v0.9.0", b: "v1.1.0" };
   const say = (text) => notes({ version: "v1.2.0", text, template, last });
-  assert.deepEqual(say("Slow steps: 40 minutes\n\nNew things."), { notes: "New things.", restarts: {}, minutes: { "v1.0.0": 12, "v1.2.0": 40 } });
-  assert.deepEqual(say("New things.\nSlow steps: 40 minutes"), { notes: "New things.\nSlow steps: 40 minutes", restarts: {}, minutes: { "v1.0.0": 12 } });
+  assert.deepEqual(say("Slow steps: 40 minutes\n\nNew things."), { notes: "New things.", restarts: {}, minutes: { "v1.0.0": 12, "v1.2.0": 40 }, through });
+  assert.deepEqual(say("New things.\nSlow steps: 40 minutes"), { notes: "New things.\nSlow steps: 40 minutes", restarts: {}, minutes: { "v1.0.0": 12 }, through });
+  assert.throws(() => notes({ version: "v1.2.0", text: "New.", template, last: { ...last, signer: undefined } }), /doesn't know the key that v1\.1\.0 was signed with/);
   const both = ["Restarts the database: 10 seconds", "Slow steps: 40 minutes"];
   for (const lines of [both, [...both].reverse()]) assert.deepEqual(read(`${lines.join("\n")}\n\nNew things.`), { seconds: 10, minutes: 40, notes: "New things." });
   assert.throws(() => read("Slow steps: forty minutes\nNew."), /has to read like "Slow steps/);
@@ -161,6 +167,60 @@ test("the installer knows which release it came with", () => {
   assert.throws(() => sameInstaller("v1.2.0", "1.1.9"), /Set its version to 1\.2\.0/);
   sameInstaller("v1.2.0", "1.2.0");
   assert.match(readFileSync(new URL("../releases/notes.mjs", import.meta.url), "utf8"), /\n {2}sameInstaller\(version, installer\);\n/);
+});
+
+test("a release that running installs would refuse is not published", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-keys-")), of = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), "utf8");
+  const sign = (by, folder, version) => {
+    mkdirSync(join(dir, by), { recursive: true });
+    cpSync(join(folder, "SHA256SUMS"), join(dir, by, "sums"));
+    execFileSync(new URL("sign.sh", import.meta.url).pathname, [join(dir, by), "sums", `https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/${version}`, "https://token.actions.githubusercontent.com"], { stdio: "pipe" });
+    cpSync(join(dir, by, "sums.sigstore.json"), join(folder, "SHA256SUMS.sigstore.json"));
+  };
+  /** A release as it is built, with the keys of this test in the place of Sigstore's. */
+  const release = (version, by, installer, updater = installer) => {
+    const at = join(dir, version), work = join(dir, `${version}-package`), pem = (k) => readFileSync(join(dir, k, "authority.pem"), "utf8").trim();
+    const point = (k) => execFileSync("openssl", ["pkey", "-pubin", "-in", join(dir, k, "authority.pub"), "-outform", "der"]).subarray(-97).toString("hex");
+    mkdirSync(join(work, "package/installer/lib"), { recursive: true });
+    mkdirSync(at);
+    const put = (text, list, start) => { assert.match(text, start); return text.replace(start, () => list); };
+    writeFileSync(join(work, "package/package.json"), '{"type":"module"}');
+    writeFileSync(join(work, "package/installer/lib/signature.mjs"), put(of("installer/lib/signature.mjs"), `export const AUTHORITIES = ${JSON.stringify(installer.map(pem))};`, /^export const AUTHORITIES = \[[^\]]+\];$/m));
+    execFileSync("tar", ["-czf", join(at, "harbor-install.tgz"), "-C", work, "package"]);
+    const template = build({ version, program: "0".repeat(64) }), { Code } = template.Resources.Updater.Properties;
+    Code.ZipFile = put(Code.ZipFile, `AUTHORITIES = [${updater.map((k) => `bytes.fromhex("${point(k)}")`)}]`, /^AUTHORITIES = \[[^\]]+\]$/m);
+    const files = { "harbor.json": JSON.stringify(template), "latest.json": JSON.stringify({ version }) };
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(at, name), body);
+    writeFileSync(join(at, "SHA256SUMS"), Object.entries(files).map(([name, body]) => `${sha256(body)}  ${name}\n`).join(""));
+    sign(by, at, version);
+    return at;
+  };
+  try {
+    writeFileSync(join(dir, "SHA256SUMS"), "");
+    for (const by of ["old", "new"]) sign(by, dir, "v0.0.1");
+    const before = release("v1.0.0", "old", ["old"]), brings = release("v1.1.0", "old", ["old", "new"]), after = release("v1.2.0", "new", ["old", "new"]);
+    assert.deepEqual([await refusing(brings, brings), await refusing(before, brings), await refusing(after, after), await refusing(brings, after)], [[], [], [], []]);
+    // The key changed, and the release before doesn't know it.
+    assert.deepEqual(await refusing(before, after), ["the installer of v1.0.0", "the updater of v1.0.0"]);
+    // Only one of the two lists was changed.
+    const half = release("v1.3.0", "new", ["old", "new"], ["old"]);
+    assert.deepEqual(await refusing(half, half), ["the updater of v1.3.0"]);
+    const run = (last) => execFileSync("node", [new URL("../releases/accepted.mjs", import.meta.url).pathname, "--dist", after, "--last", last], { encoding: "utf8", stdio: "pipe" });
+    assert.match(run(join(dir, "nothing")), /It is the first one/);
+    assert.match(run(brings), /the one before accept/);
+    assert.throws(() => run(before), /refused by the installer of v1\.0\.0 and the updater of v1\.0\.0\. Nothing was published/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("what signs or publishes runs nothing of the project, and nothing is published before installs were asked", () => {
+  const jobs = Object.fromEntries(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8").replace(/^ *#.*\n/gm, "").split("\njobs:\n")[1].split(/^ {2}(?=\w+:\n)/m).slice(1).map((job) => [job.split(":")[0], job]));
+  assert.deepEqual(Object.keys(jobs), ["build", "sign", "check", "publish", "template"]);
+  for (const [job, before] of [["sign", "build"], ["check", "sign"], ["publish", "check"], ["template", "publish"]]) assert.match(jobs[job], new RegExp(`\\n    needs: ${before}\\n`));
+  for (const job of ["sign", "publish"]) assert.ok(!/actions\/checkout|node |npm|infra\//.test(jobs[job]), job);
+  for (const job of ["build", "check"]) assert.ok(!/: write/.test(jobs[job]), job);
+  assert.match(jobs.check, /node infra\/releases\/accepted\.mjs --dist dist --last "\$RUNNER_TEMP\/last"\n/);
 });
 
 test("only a pushed tag starts the workflow that signs, and nobody can call it", () => {

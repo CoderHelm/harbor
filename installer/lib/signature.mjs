@@ -1,4 +1,4 @@
-import { verify, X509Certificate } from "node:crypto";
+import { createHash, verify, X509Certificate } from "node:crypto";
 
 // Who may sign a release: this workflow, on the tag of that release. The updater function checks the same, see infra/functions/updater.py.
 const SOURCE = "https://github.com/CoderHelm/harbor";
@@ -6,7 +6,8 @@ const SIGNER = `${SOURCE}/.github/workflows/release.yml@refs/tags/`;
 // What GitHub calls the repository for itself. It stays, also when somebody else takes over the name.
 const REPOSITORY = "1506397005";
 // "sigstore-intermediate" from trusted_root.json in github.com/sigstore/root-signing. It is good until October 2031.
-export const AUTHORITY = `-----BEGIN CERTIFICATE-----
+// Before it changes, a release adds the new one here. See infra/releases/README.md.
+export const AUTHORITIES = [`-----BEGIN CERTIFICATE-----
 MIICGjCCAaGgAwIBAgIUALnViVfnU0brJasmRkHrn/UnfaQwCgYIKoZIzj0EAwMw
 KjEVMBMGA1UEChMMc2lnc3RvcmUuZGV2MREwDwYDVQQDEwhzaWdzdG9yZTAeFw0y
 MjA0MTMyMDA2MTVaFw0zMTEwMDUxMzU2NThaMDcxFTATBgNVBAoTDHNpZ3N0b3Jl
@@ -19,7 +20,7 @@ KFWixi4YZD8wHwYDVR0jBBgwFoAUWMAeX5FFpWapesyQoZMi0CrFxfowCgYIKoZI
 zj0EAwMDZwAwZAIwPCsQK4DYiZYDPIaDi5HFKnfxXx6ASSVmERfsynYBiX2X6SJR
 nZU84/9DZdnFvvxmAjBOt6QpBlc4J/0DxvkTCqpclvziL6BCCPnjdlIB3Pu3BxsP
 mygUY7Ii2zbdCdliiow=
------END CERTIFICATE-----`;
+-----END CERTIFICATE-----`];
 const TOLD_BY = "https://token.actions.githubusercontent.com";
 
 const hex = (bytes) => Buffer.from(bytes).toString("hex"), size = (bytes) => bytes.length.toString(16).padStart(2, "0");
@@ -47,8 +48,10 @@ function bytes(text) {
   return found;
 }
 
-/** Whether Harbor's release workflow signed this list of files for this version. What cannot be read was not signed. */
-export function signedByRelease(sums, bundle, version, authority = AUTHORITY) {
+/** What latest.json calls a key: the hash of the key itself. */
+const nameOf = (authority) => createHash("sha256").update(new X509Certificate(authority).publicKey.export({ type: "spki", format: "der" }).subarray(-97)).digest("hex");
+
+function holds(sums, bundle, version, authority) {
   try {
     const { verificationMaterial, messageSignature } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bundle));
     const given = bytes(verificationMaterial.certificate.rawBytes);
@@ -64,6 +67,14 @@ export function signedByRelease(sums, bundle, version, authority = AUTHORITY) {
     return false;
   }
 }
+
+/** The name of the key with which Harbor's release workflow signed this list of files for this version. What cannot be read was not signed. */
+export function signerOf(sums, bundle, version, authorities = AUTHORITIES) {
+  const by = authorities.find((authority) => holds(sums, bundle, version, authority));
+  return by && nameOf(by);
+}
+/** Whether it did. The build of the next release asks this function of the release before, so its name and what it takes stay. */
+export const signedByRelease = (...asked) => signerOf(...asked) !== undefined;
 
 /** The day a release was signed: its certificate begins then, and only lives for ten minutes. */
 export const signedOn = (bundle) => new Date(new X509Certificate(Buffer.from(JSON.parse(bundle).verificationMaterial.certificate.rawBytes, "base64")).validFrom);

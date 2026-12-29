@@ -47,7 +47,7 @@ export async function fetchRelease(version, { fetcher = fetch, signed = signedBy
   if (newest) ({ version } = JSON.parse(newest));
   if (!VERSION.test(version)) throw new Error(newest ? "The newest release could not be read." : `"${version}" is not a release such as v1.2.3.`);
   const [template, sums, bundle] = await Promise.all(["harbor.json", "SHA256SUMS", "SHA256SUMS.sigstore.json"].map((f) => get(`${RELEASES}/download/${version}/${f}`, fetcher)));
-  if (!signed(sums, bundle, version)) throw new Error(`The signature of ${version} is not the one of Harbor's releases. Nothing was changed.`);
+  if (!signed(sums, bundle, version)) throw new Error(`The signature of ${version} is not the one of Harbor's releases. Nothing was changed. If you didn't just download this installer, get the newest one: https://harborforclubs.com/install/`);
   const files = Object.fromEntries(sums.toString().split("\n").map((l) => [l.slice(66), l.slice(0, 64)]));
   if (newest && files["latest.json"] !== sha256(newest)) throw new Error(`The list of releases isn't the one that was signed with ${version}. Nothing was changed.`);
   if (files["harbor.json"] !== sha256(template)) throw new Error(`The template of ${version} is not the one that was released. Nothing was changed.`);

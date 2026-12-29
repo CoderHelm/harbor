@@ -9,7 +9,7 @@ name: Release
 #   latest.json                 what running installs read to find a newer release
 #   SHA256SUMS                  the hash of each file, signed by this workflow
 #
-# The build job runs the project's code and holds no permission. The publish job runs none of it.
+# The build and check jobs run the project's code and may change nothing. The sign and publish jobs run none of it.
 #
 # Only a pushed tag may start this. A signature names this file, so whoever could call it from elsewhere could sign as Harbor.
 on:
@@ -74,15 +74,13 @@ jobs:
           path: dist
           retention-days: 7
 
-  publish:
-    name: Publish
+  sign:
+    name: Sign
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # the release
       id-token: write # the signature's certificate
-      attestations: write # the build record
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -92,6 +90,63 @@ jobs:
         working-directory: dist
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: dist/SHA256SUMS.sigstore.json
+          retention-days: 7
+
+  # If Sigstore changed its key, running installs would refuse this release. Then it stops here, before anybody sees it.
+  check:
+    name: Installs accept the signature
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          infra/releases/last.sh "$RUNNER_TEMP/last"
+          node infra/releases/accepted.mjs --dist dist --last "$RUNNER_TEMP/last"
+
+  publish:
+    name: Publish
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release
+      id-token: write # the build record's certificate
+      attestations: write # the build record
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - run: sha256sum --check --strict SHA256SUMS
+        working-directory: dist
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*

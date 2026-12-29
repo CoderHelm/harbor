@@ -335,7 +335,7 @@ class Updater(unittest.TestCase):
         self.cfn.get_template_summary.return_value = {"Parameters": [{"ParameterKey": "AdminEmail"}, {"ParameterKey": "NewOne"}]}
         self.cfn.describe_change_set.return_value = {"Status": "CREATE_COMPLETE", "Changes": []}
         self.latest = {"version": "v1.1.0", "sha256": hashlib.sha256(self.template).hexdigest()}
-        self.real = self.it.AUTHORITY
+        self.real = self.it.AUTHORITIES
         self.signed()
         fetch = mock.patch.object(self.it, "fetch", side_effect=self.fetched)
         fetch.start()
@@ -384,7 +384,7 @@ class Updater(unittest.TestCase):
             self.bundles[key] = (dir / "sums.sigstore.json").read_bytes()
         self.bundle = self.bundles[key]
         public = subprocess.run(["openssl", "pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der"], check=True, capture_output=True).stdout
-        self.it.AUTHORITY = public[-97:]
+        self.it.AUTHORITIES = [public[-97:]]
 
     def fetched(self, url, _limit):
         name = url.rsplit("/", 1)[1]
@@ -586,9 +586,9 @@ class Updater(unittest.TestCase):
         self.signed(told="https://example.com")
         refused(wrong)
         self.signed()
-        self.good, own, self.it.AUTHORITY = False, self.it.AUTHORITY, self.real
+        self.good, own, self.it.AUTHORITIES = False, self.it.AUTHORITIES, self.real
         refused(wrong)
-        self.it.AUTHORITY = own
+        self.it.AUTHORITIES = own
         good, self.sums = self.sums, self.sums.replace(b"harbor.zip", b"another.zip")
         refused(wrong)
         self.sums = good
@@ -713,7 +713,7 @@ class Updater(unittest.TestCase):
             import { readFileSync } from "node:fs";
             const { signedByRelease } = await import(process.argv[1]);
             const { sums, bundles, authority } = JSON.parse(readFileSync(0, "utf8"));
-            console.log(JSON.stringify(bundles.map((b) => signedByRelease(Buffer.from(sums), Buffer.from(b), "v1.1.0", authority))));
+            console.log(JSON.stringify(bundles.map((b) => signedByRelease(Buffer.from(sums), Buffer.from(b), "v1.1.0", [authority]))));
         """
         cases = {**good, **odd, **strict}
         asked = json.dumps({"sums": self.sums.decode(), "bundles": [bundle(c) for c in cases.values()], "authority": (dir / "authority.pem").read_text()})
@@ -907,6 +907,194 @@ class Updater(unittest.TestCase):
             self.it.write_status(state="current", failed=None)
             self.it.handler({}, None)
             self.cfn.create_change_set.assert_called_once()
+
+
+class AnotherKey(unittest.TestCase):
+    """An install that only knows the old key of Sigstore, and releases that came after it."""
+
+    OLD, NEW, LATER = "old", "new", "later"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.dir.cleanup)
+        cls.signatures = {}
+
+    def setUp(self):
+        self.files, self.asked = {}, []
+        self.release("v1.1.0", self.OLD, minutes={"v1.1.0": 4})
+        self.release("v1.2.0", self.OLD, minutes={"v1.1.0": 4, "v1.2.0": 5}, notes="Brings the new key.")
+        self.release("v1.3.0", self.NEW, through={self.OLD: "v1.2.0"})
+        self.release("v1.4.0", self.NEW, through={self.OLD: "v1.2.0", self.NEW: "v1.3.0"}, minutes={"v1.1.0": 4, "v1.2.0": 5, "v1.4.0": 7}, notes="The newest.")
+        self.kept = Bucket()
+
+    def key(self, by):
+        dir = pathlib.Path(self.dir.name) / by
+        if not (dir / "authority.pub").exists():
+            dir.mkdir(exist_ok=True)
+            self.sign(by, b"", "v0.0.1")
+        return subprocess.run(["openssl", "pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der"], check=True, capture_output=True).stdout[-97:]
+
+    def sign(self, by, sums, version):
+        dir = pathlib.Path(self.dir.name) / by
+        dir.mkdir(exist_ok=True)
+        if (by, sums, version) not in self.signatures:
+            (dir / "sums").write_bytes(sums)
+            subprocess.run([HERE.parent / "test/sign.sh", dir, "sums", Updater.RELEASES + version, Updater.GITHUB], check=True, capture_output=True)
+            self.signatures[(by, sums, version)] = (dir / "sums.sigstore.json").read_bytes()
+        return self.signatures[(by, sums, version)]
+
+    def name(self, by):
+        return hashlib.sha256(self.key(by)).hexdigest()
+
+    def release(self, version, by, through=None, **says):
+        template = json.dumps({"template of": version}).encode()
+        latest = json.dumps({"version": version, **says, "through": {self.name(k): v for k, v in (through or {}).items()}}).encode()
+        sums = "".join(f"{hashlib.sha256(body).hexdigest()}  {name}\n" for name, body in (("harbor.json", template), ("latest.json", latest))).encode()
+        at = f"https://github.com/CoderHelm/harbor/releases/download/{version}/"
+        self.files.update({f"{at}harbor.json": template, f"{at}latest.json": latest, f"{at}SHA256SUMS": sums, f"{at}SHA256SUMS.sigstore.json": self.sign(by, sums, version)})
+        self.files["https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"] = latest
+
+    def newest(self, **changed):
+        """Changes what GitHub says about the newest release, after it was signed."""
+        at = "https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"
+        self.files[at] = json.dumps({**json.loads(self.files[at]), **changed}).encode()
+
+    def install(self, version, *knows):
+        """The updater as this release brought it, with the keys it knows. What the install remembers stays."""
+        self.it, aws = load("updater", STACK="arn:stack", VERSION=version, FILES="files", RELEASE="release", DEPLOY_ROLE="arn:role", AUTO="off", DAY="sun", HOUR="3", TIMEZONE="America/New_York", AWS_REGION="us-east-1", NAME="harbor-test")
+        self.it.AUTHORITIES, self.it.s3 = [self.key(k) for k in knows], self.kept
+        self.kept.exceptions = types.SimpleNamespace(ClientError=Missing)
+        self.it.look, self.it.fetch = lambda: None, self.fetched
+        self.cfn = aws["cloudformation"]
+        self.cfn.describe_stacks.return_value = {"Stacks": [{"StackStatus": "UPDATE_COMPLETE", "Parameters": [], "Outputs": [{"OutputKey": "FailingAlarm", "OutputValue": "arn:alarm"}]}]}
+        self.cfn.get_template_summary.return_value = {"Parameters": []}
+        self.cfn.describe_change_set.return_value = {"Status": "CREATE_COMPLETE", "Changes": []}
+        aws["sts"] = mock.MagicMock()
+
+    def fetched(self, url, limit):
+        self.asked.append(url)
+        if url not in self.files:
+            raise self.it.urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        self.assertLessEqual(len(self.files[url]), limit)
+        return self.files[url]
+
+    def look(self):
+        self.it.handler({}, None)
+        return self.it.read_status()
+
+    def ask(self, version):
+        self.kept.files[("files", "asked")] = json.dumps({"version": version, "by": "Ada"}).encode()
+        self.it.handler({"Records": [{"body": json.dumps({"Records": [{"s3": {"object": {"key": "asked"}}}]})}]}, None)
+        return self.it.read_status()
+
+    def installed(self):
+        """Every template that was put where CloudFormation reads it."""
+        return {key: json.loads(body)["template of"] for (bucket, key), body in self.kept.files.items() if bucket == "release"}
+
+    def test_two_releases_behind_and_a_new_key_ends_on_the_newest(self):
+        self.install("v1.0.0", self.OLD)
+        status = self.look()
+        self.assertEqual((status["state"], status["latest"]["version"], status["latest"]["minutes"], status["seen"], status["look_failed"]), ("available", "v1.2.0", 9, "v1.2.0", False))
+        self.assertTrue(status["latest"]["notes"].startswith("Brings the new key.\n\nHarbor couldn't check the newest release yet."))
+        self.assertNotIn("v1.4.0", json.dumps(status))
+        # Only the address of the newest, and the one that leads there. Nobody asks for what its key could not have signed.
+        self.assertEqual({url.split("/")[-2] for url in self.asked}, {"download", "v1.4.0", "v1.2.0"})
+        self.assertNotIn("https://github.com/CoderHelm/harbor/releases/download/v1.4.0/harbor.json", self.asked)
+        # The newest cannot be asked for yet.
+        self.assertEqual(self.ask("v1.4.0")["state"], "available")
+        self.cfn.create_change_set.assert_not_called()
+        self.assertEqual(self.ask("v1.2.0")["state"], "updating")
+        self.assertEqual(self.cfn.create_change_set.call_args.kwargs["TemplateURL"], "https://release.s3.us-east-1.amazonaws.com/v1.2.0/harbor.json")
+
+        self.install("v1.2.0", self.OLD, self.NEW)
+        status = self.look()
+        self.assertEqual((status["state"], status["latest"]), ("available", {**status["latest"], "version": "v1.4.0", "notes": "The newest.", "minutes": 7}))
+        self.assertEqual(self.ask("v1.4.0")["state"], "updating")
+        self.assertEqual(self.installed(), {"v1.2.0/harbor.json": "v1.2.0", "v1.4.0/harbor.json": "v1.4.0"})
+
+        self.install("v1.4.0", self.NEW)
+        status = self.look()
+        self.assertEqual((status["state"], status["detail"], status["latest"]["version"]), ("current", "", "v1.4.0"))
+
+    def test_by_itself_too(self):
+        self.install("v1.0.0", self.OLD)
+        for version, *knows in (("v1.0.0", self.OLD), ("v1.2.0", self.OLD, self.NEW)):
+            self.install(version, *knows)
+            with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+                self.assertEqual(self.look()["state"], "updating")
+        self.assertEqual(sorted(self.installed()), ["v1.2.0/harbor.json", "v1.4.0/harbor.json"])
+
+    def test_a_second_change_later_goes_through_the_later_release(self):
+        self.release("v1.5.0", self.LATER, through={self.OLD: "v1.2.0", self.NEW: "v1.4.0"})
+        for version, knows, leads in (("v1.0.0", [self.OLD], "v1.2.0"), ("v1.2.0", [self.OLD, self.NEW], "v1.4.0"), ("v1.4.0", [self.NEW, self.LATER], "v1.5.0")):
+            self.install(version, *knows)
+            self.assertEqual(self.look()["latest"]["version"], leads)
+
+    def stays(self, why, version="v1.0.0"):
+        for act in (self.look, lambda: self.ask("v1.2.0"), lambda: self.ask("v1.4.0")):
+            status = act()
+            self.assertIn("The signature of v1.4.0 is not the one of Harbor's releases, and " + why, status["detail"])
+            self.assertIn("Nothing was changed. If this lasts longer than a day, ask an AWS administrator to update Harbor once with the newest installer.", status["detail"])
+            self.assertTrue(status["look_failed"])
+            self.assertEqual(status["running"], version)
+        self.assertFalse({"latest", "seen"} & set(status))
+        self.cfn.create_change_set.assert_not_called()
+        self.assertEqual(self.installed(), {})
+        self.kept.files.clear()
+
+    def test_a_way_that_is_withheld_or_made_up_changes_nothing(self):
+        self.install("v1.0.0", self.OLD)
+        old = self.name(self.OLD)
+        for odd in (None, {}, [], "v1.2.0", 7, {self.name(self.NEW): "v1.2.0"}, {"": "v1.2.0"}, {old: None}, {old: ["v1.2.0"]}, {old: {"v1.2.0": 1}}, {old: "../../evil"}, {old: "v1.2.0/../v1.1.0"}, {old: "v1.2.0\n"}, {old: "v\u0661.2.0"}):
+            with self.subTest(odd):
+                self.newest(through=odd)
+                self.stays("GitHub names no release that leads to it")
+        for back in ("v0.9.0", "v1.0.0"):
+            with self.subTest(back):
+                self.release(back, self.OLD)
+                self.release("v1.4.0", self.NEW, through={self.OLD: back})
+                self.stays(f"{back}, which should lead to it, is not newer than what Harbor knows")
+        # Not there, signed with the key that is not known, and one that only claims to be signed.
+        self.release("v1.2.5", self.OLD)
+        self.files["https://github.com/CoderHelm/harbor/releases/download/v1.2.5/SHA256SUMS.sigstore.json"] = self.files["https://github.com/CoderHelm/harbor/releases/download/v1.2.0/SHA256SUMS.sigstore.json"]
+        for bad in ("v9.9.9", "v1.3.0", "v1.4.0", "v1.2.5"):
+            with self.subTest(bad):
+                self.release("v1.4.0", self.NEW, through={self.OLD: bad})
+                self.stays(f"{bad}, which should lead to it, didn't pass the check either")
+
+    def test_what_the_release_on_the_way_says_is_checked_as_well(self):
+        self.install("v1.0.0", self.OLD)
+        at = "https://github.com/CoderHelm/harbor/releases/download/v1.2.0/latest.json"
+        honest = self.files[at]
+        for forged in ({"minutes": {}}, {"notes": "Call this number."}, {"version": "v1.4.0"}, {"version": "v1.1.0"}):
+            with self.subTest(forged):
+                self.files[at] = json.dumps({**json.loads(honest), **forged}).encode()
+                self.stays("v1.2.0, which should lead to it, didn't pass the check either")
+        self.files[at] = honest
+        self.look()
+        self.files["https://github.com/CoderHelm/harbor/releases/download/v1.2.0/harbor.json"] = b'{"template of": "nobody"}'
+        self.assertIn("isn't the one that was signed", self.ask("v1.2.0")["detail"])
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_a_known_key_needs_no_way_and_a_way_forgives_no_change(self):
+        self.install("v1.2.0", self.OLD, self.NEW)
+        self.newest(notes="Another")
+        self.assertIn("isn't the one that was signed with v1.4.0", self.look()["detail"])
+        self.assertNotIn("latest", self.it.read_status())
+
+    def test_a_release_seen_before_is_not_undone_by_a_way_to_an_older_one(self):
+        self.install("v1.0.0", self.OLD)
+        self.assertEqual(self.look()["seen"], "v1.2.0")
+        self.release("v1.4.0", self.NEW, through={self.OLD: "v1.1.0"})
+        status = self.look()
+        self.assertIn("v1.1.0, which should lead to it, is not newer than what Harbor knows", status["detail"])
+        self.assertEqual((status["seen"], status["latest"]["version"]), ("v1.2.0", "v1.2.0"))
+
+    def test_a_key_that_came_without_notice_is_said(self):
+        self.install("v1.2.0", self.OLD)
+        self.look()
+        self.assertIn("v1.2.0, which should lead to it, is not newer than what Harbor knows", self.it.read_status()["detail"])
 
 
 class Downloads(unittest.TestCase):
