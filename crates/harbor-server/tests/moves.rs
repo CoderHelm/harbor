@@ -5640,11 +5640,12 @@ async fn files_before_the_confirmation(pool: PgPool, by: By, whole_club: bool) {
     left_alone(&pool, runs).await;
 }
 
-/// Harbor bills this club by itself, as one that was here before may have been, and the hour of this month has come.
+/// Harbor bills this club by itself, as one that was here before may have been, and the hour of this month has come. The month after
+/// is weeks away on any day.
 async fn due_by_itself(pool: &PgPool, club: Uuid, month: chrono::NaiveDate) {
     sqlx::query(
-        "INSERT INTO billing.by_itself (club_id, bills, decided_by, month, once_at) VALUES ($1, true, $2, $3, now() - interval '1 minute')
-         ON CONFLICT (club_id) DO UPDATE SET month = excluded.month, once_at = excluded.once_at",
+        "INSERT INTO billing.by_itself (club_id, day, bills, decided_by, month, once_at) VALUES ($1, 28, true, $2, $3, now() - interval '1 minute')
+         ON CONFLICT (club_id) DO UPDATE SET day = excluded.day, month = excluded.month, once_at = excluded.once_at",
     )
     .bind(club)
     .bind(json!({ "kind": "staff", "name": "Grace Lin" }))
