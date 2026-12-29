@@ -46,8 +46,20 @@ From a terminal, `npx -y github:CoderHelm/harbor status` prints the same reason,
 | What you see | What to do |
 | --- | --- |
 | `is not the file this release was made with. Nothing was installed.` | The program that was downloaded is not the one the template names. Launch again. If it says so twice, [tell us privately](https://github.com/CoderHelm/harbor/security) |
+| `harbor.zip could not be downloaded` | Your AWS account can't reach GitHub, or GitHub is down. Harbor keeps trying for ten minutes. Launch again, or [add the file yourself](#add-the-program-yourself) |
+| `The bucket you tried to delete is not empty`, for **ReleaseBucket** | A file was added after the install stopped. Empty that bucket in S3, then delete the stack again |
 | `The database changes did not apply` | Launch again. If it stops there again, open an issue with the rest of the message |
 | `already exists`, with a name that starts with `harbor-` | There is a Harbor with this name in the account. Give the new one another name |
+
+## Add the program yourself
+
+If your AWS account can't download from GitHub, you can put the file in place while the stack is being created. You have ten minutes from when **Release** starts.
+
+1. Download `harbor.zip` of the version you are installing from the [releases](https://github.com/CoderHelm/harbor/releases).
+2. Launch the stack. Under **Resources**, wait until **ReleaseBucket** is there and open it.
+3. Create a folder named after the version, such as `v1.2.3`, and upload `harbor.zip` into it.
+
+Harbor finds the file within a few seconds and checks it as if it had downloaded it. If the stack has already stopped, don't upload anything. Delete the stack and start again from step 2.
 
 ## Before you start
 
