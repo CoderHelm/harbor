@@ -1259,11 +1259,12 @@ impl Asked {
 
     async fn marks_within(&self, pool: &PgPool, within: Option<i32>) -> Result<ListMarks> {
         // A long list is not walked for this. Some of its rows tell about where the others lie.
-        // The rows of one club are read whole while they are fewer than a sample of all clubs would have to be.
+        // The rows of one club are read whole while they are fewer than a sample of all clubs would have to be. A number that was
+        // counted to its end can still be too many rows to sort.
         let whole = if self.clubs().is_some() { FEW } else { 0 };
         let known_few = self.guess.is_some_and(|g| g.rows < whole);
         let about = if self.list.walks() && !self.few && !known_few && self.after.is_none() && self.until.is_none() {
-            Some(self.total(pool).await?).filter(|t| !t.exact && t.count >= whole).map(|t| t.count.max(1))
+            Some(self.total(pool).await?).filter(|t| t.count >= FEW || !t.exact && t.count >= whole).map(|t| t.count.max(1))
         } else {
             None
         };

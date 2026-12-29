@@ -807,6 +807,33 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert_eq!(r.status, 409);
 }
 
+/// It comes into effect on its day at its own club, and one for every club once that day has come at all of them.
+#[sqlx::test]
+async fn an_increase_is_found_under_the_status_it_shows(pool: PgPool) {
+    let c = open(pool).await;
+    sqlx::raw_sql(
+        "UPDATE platform.club SET time_zone = CASE WHEN n % 2 = 0 THEN 'Pacific/Kiritimati' ELSE 'Pacific/Pago_Pago' END
+           FROM (SELECT id AS one, row_number() OVER (ORDER BY id) AS n FROM platform.club) x WHERE one = id;
+         INSERT INTO memberships.price_increase (id, plan_id, club_id, effective_on, how, amount, own_prices, reason, state, made_by)
+           SELECT gen_random_uuid(), p.id, c.id, platform.today(NULL) + n, 'by', 500, false, 'Yearly review', state, '{}'
+           FROM (SELECT id FROM catalog.plan ORDER BY id LIMIT 1) p, (SELECT id FROM platform.club UNION ALL SELECT NULL) c,
+             generate_series(-1, 3) n, unnest(ARRAY['draft', 'done']) state",
+    )
+    .execute(&c.pool)
+    .await
+    .unwrap();
+    let rows = async |ask: &str| c.desk.get(&format!("/v1/price-increases/page?limit=100{ask}")).await.body["rows"].as_array().unwrap().clone();
+    let all = rows("").await;
+    let of = |rows: &[Value], club: Option<&str>| rows.iter().filter(|r| r["club"].as_str() == club && r["status"] == "in_effect").count();
+    let clubs: std::collections::BTreeSet<Option<&str>> = all.iter().map(|r| r["club"].as_str()).collect();
+    let days: std::collections::BTreeSet<usize> = clubs.iter().map(|club| of(&all, *club)).collect();
+    assert!(days.len() > 1, "it is not the same day at every club: {days:?}");
+    for status in ["draft", "planned", "in_effect", "stands_still"] {
+        let shown: Vec<_> = all.iter().filter(|r| r["status"] == status).cloned().collect();
+        assert_eq!(rows(&format!("&where=status:any:{status}")).await, shown, "{status}");
+    }
+}
+
 /// A price increase for three members that a person committed, and that nobody is at.
 struct LeftIncrease {
     c: Club,

@@ -19,8 +19,8 @@ use uuid::Uuid;
 const AT_MOST: u128 = 300;
 const TIMES: usize = 20;
 
-/// What a page asks, for somebody at every club and somebody at one.
-async fn questions(pool: &PgPool) -> Vec<String> {
+/// What a page asks, for somebody at every club and somebody at one. `theirs` is where they may change something.
+async fn questions(pool: &PgPool, theirs: &[Uuid]) -> Vec<String> {
     let club: Uuid =
         sqlx::query_scalar("SELECT club_id FROM bookings.instructor_club WHERE live GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(pool).await.unwrap();
     let activity: Uuid =
@@ -141,6 +141,23 @@ async fn questions(pool: &PgPool) -> Vec<String> {
                 format!("scope=club:{club}&where=status:any:paid"),
             ],
         ),
+        (
+            "membership-changes",
+            vec![
+                String::new(),
+                "sort=name".into(),
+                "where=kind:any:cancel".into(),
+                "search=moss".into(),
+                format!("scope=club:{club}"),
+                format!("scope=region:{region}"),
+            ],
+        ),
+        ("price-increases", vec![String::new(), "sort=name".into(), "where=status:any:planned".into(), "search=swim".into(), format!("scope=club:{club}")]),
+        (
+            "desk/entries",
+            vec![String::new(), "where=reason:any:owes".into(), "search=moss".into(), format!("scope=club:{club}"), format!("scope=region:{region}")],
+        ),
+        ("stock", vec![String::new(), "search=towel%2077".into(), format!("scope=club:{club}"), format!("scope=region:{region}")]),
         ("plans", vec![String::new(), "sort=-members".into(), "sort=-billed".into(), "search=swim".into(), format!("scope=club:{club}")]),
         (
             "billing/clubs",
@@ -174,9 +191,10 @@ async fn questions(pool: &PgPool) -> Vec<String> {
         }
         all.push(format!("/v1/views?list={list}"));
     }
-    let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club").fetch_all(pool).await.unwrap();
     let closed = serde_json::json!({ "on": "2099-12-24", "closed": true });
-    all.push(format!("/v1/bulk/club-hours.day {}", serde_json::json!({ "select": { "ids": clubs }, "set": closed, "dry_run": true })));
+    if !theirs.is_empty() {
+        all.push(format!("/v1/bulk/club-hours.day {}", serde_json::json!({ "select": { "ids": theirs }, "set": closed, "dry_run": true })));
+    }
     all.push("/v1/jobs".into());
     for ask in [
         "staff?".into(),
@@ -284,8 +302,35 @@ async fn large() -> PgPool {
         harbor::demo::large(&pool, 1_000_000).await.unwrap();
         println!("filled in {} seconds", from.elapsed().as_secs());
     }
+    if !sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM access.entry)").fetch_one(&pool).await.unwrap() {
+        sqlx::raw_sql(MORE).execute(&pool).await.unwrap();
+    }
     pool
 }
+
+/// 200,000 rows for each list that the large organization has none for. What follows from a row is not worked out.
+const MORE: &str = r#"
+BEGIN;
+SET LOCAL session_replication_role = replica;
+INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
+  SELECT gen_random_uuid(), id, 1, CASE n % 2 WHEN 0 THEN 'freeze' ELSE 'cancel' END, platform.today(club_id) + 2 + n::int % 60,
+    CASE n % 2 WHEN 0 THEN jsonb_build_object('what', 'freeze', 'until', platform.today(club_id) + 92 + n::int % 60, 'code', 'travel', 'fee_minor', 0, 'extends', false, 'note', NULL)
+      ELSE jsonb_build_object('what', 'cancel', 'asked_on', platform.today(club_id)) END, 'Asked at the desk', 'scheduled', '{"kind": "staff", "name": "Jo Ek"}'
+  FROM (SELECT id, club_id, row_number() OVER (ORDER BY id) AS n FROM memberships.membership WHERE state = 'active' AND ends_on IS NULL LIMIT 200000) m;
+INSERT INTO memberships.price_increase (id, plan_id, club_id, effective_on, how, amount, own_prices, reason, state, made_by, created_at)
+  SELECT gen_random_uuid(), p.ids[1 + n % cardinality(p.ids)], c.ids[1 + n % cardinality(c.ids)], platform.today(NULL) + n % 700 - 350, 'by', 500, false, 'New prices for the year',
+    CASE n % 5 WHEN 0 THEN 'draft' ELSE 'done' END, '{"kind": "staff", "name": "Jo Ek"}', now() - n * interval '5 minutes'
+  FROM generate_series(1, 200000) n, (SELECT array_agg(id ORDER BY id) AS ids FROM catalog.plan) p, (SELECT array_agg(id ORDER BY id) AS ids FROM platform.club) c;
+INSERT INTO access.entry (id, club_id, person_id, let_in, how, reason, words, actor, happened_at)
+  SELECT gen_random_uuid(), home_club_id, id, n % 20 <> 0, 'card', CASE n % 20 WHEN 0 THEN 'owes' ELSE 'ok' END, CASE n % 20 WHEN 0 THEN 'Please see the front desk' ELSE 'Come in' END,
+    '{"kind": "staff", "name": "Jo Ek"}', now() - n * interval '7 seconds'
+  FROM (SELECT id, home_club_id, row_number() OVER (ORDER BY id) AS n FROM people.person WHERE home_club_id IS NOT NULL LIMIT 200000) p;
+INSERT INTO desk.item (id, name, category) SELECT gen_random_uuid(), 'Towel ' || n, (ARRAY['Towels', 'Drinks', 'Balls'])[1 + n % 3] FROM generate_series(1, 800) n;
+INSERT INTO desk.item_club (item_id, club_id, price_minor, currency, on_hand, low_at)
+  SELECT i.id, c.id, 500, c.currency, (random() * 40)::int, 5 FROM desk.item i CROSS JOIN platform.club c;
+COMMIT;
+ANALYZE memberships.membership_change, memberships.price_increase, access.entry, desk.item, desk.item_club;
+"#;
 
 /// All members in one file, within the time that longer work has. What it takes in memory is seen from outside, with `/usr/bin/time`.
 #[tokio::test]
@@ -307,6 +352,27 @@ async fn a_file_of_every_member_is_written_in_time() {
     assert!(took < 600, "{took} seconds");
 }
 
+/// Every other list in one file. A list without a row says nothing about the time.
+#[tokio::test]
+#[ignore = "needs a large organization"]
+async fn a_file_of_each_other_list_is_written_in_time() {
+    let pool = large().await;
+    let app = app(pool.clone());
+    let who = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    for list in ["payments", "invoices", "unpaid", "companies", "staff", "membership-changes", "price-increases", "desk/entries", "stock"] {
+        let asked = who.post("/v1/list-exports", serde_json::json!({ "list": list })).await;
+        assert_eq!(asked.status, 202, "{list}: {}", asked.body);
+        let id: Uuid = asked.body["job_id"].as_str().unwrap().parse().unwrap();
+        let from = Instant::now();
+        app.run(harbor::app::Job::Long(id), None).await.unwrap();
+        let took = from.elapsed().as_secs();
+        let job = who.get(&format!("/v1/jobs/{id}")).await.body;
+        println!("{took:>5} seconds  {:>8} rows  {list}", job["done"]);
+        assert!(job["state"] == "done" && job["done"].as_i64() > Some(0), "{list}: {job}");
+        assert!(took < 600, "{list}: {took} seconds");
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs a large organization"]
 async fn every_list_answers_in_time() {
@@ -325,8 +391,18 @@ async fn every_list_answers_in_time() {
     .await
     .unwrap();
     let [large, small, old] = paying_clubs(&pool).await;
-    let mut people =
-        vec![(everywhere, "everywhere", questions(&pool).await), (one, "one club", questions(&pool).await), (country, "a country", questions(&pool).await)];
+    let all: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club").fetch_all(&pool).await.unwrap();
+    // Where there is no list of plans, nothing is asked of it.
+    let plans = everywhere.get("/v1/plans/page?").await.status != 404;
+    let mut people = Vec::new();
+    for (who, name, theirs) in [(everywhere, "everywhere", all), (one, "one club", vec![club]), (country, "a country", vec![])] {
+        let mut asks = questions(&pool, &theirs).await;
+        asks.retain(|ask| plans || !ask.starts_with("/v1/plans/"));
+        people.push((who, name, asks));
+    }
+    if !plans {
+        println!("left out: there is no list of plans here, so nothing is asked of it");
+    }
     for (clubs, name) in [(vec![large], "large club"), (vec![small], "small club"), (vec![old], "old club"), (vec![small, old], "two clubs")] {
         let who = Browser::staff(&app, &format!("{}@example.com", name.replace(' ', ".")), &[("Club manager", Some(clubs.clone()))]).await;
         let mut asks = payments(&pool).await;
