@@ -1356,8 +1356,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more
-         *     than the club's limit needs `billing.refund`.
+         * Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can. What
+         *     one person lets go at a club in a day is counted together, and more than the club's limit needs `billing.refund`.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["letUnbilledMonthGo"];
@@ -23089,6 +23089,25 @@ export interface components {
             /** Format: date */
             to: string;
         };
+        /** @description All of one month that nobody was billed for. */
+        UnbilledIn: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int64
+             * @description How many of these memberships are over.
+             */
+            ended: number;
+            /** Format: int64 */
+            ended_minor: number;
+            /**
+             * Format: date
+             * @description The first day of the month.
+             */
+            month: string;
+        };
         /** @description A month of a membership that nobody was billed for. */
         UnbilledMonth: {
             /** Format: uuid */
@@ -23103,6 +23122,11 @@ export interface components {
             /** Format: uuid */
             club_id: string;
             currency: string;
+            /**
+             * Format: date
+             * @description The last day of the membership, when it is over.
+             */
+            ended_on?: string | null;
             /**
              * Format: date
              * @description The days nobody was billed for. A year is owed whole from its first day.
@@ -23140,9 +23164,11 @@ export interface components {
         UnbilledMonths: {
             /**
              * Format: int64
-             * @description How many there are. The oldest 500 are shown.
+             * @description How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for.
              */
             count: number;
+            /** @description What each month comes to, also what is not shown. */
+            in_months: components["schemas"]["UnbilledIn"][];
             months: components["schemas"]["UnbilledMonth"][];
         };
         /** @description A class that needs somebody else. */
@@ -28162,6 +28188,8 @@ export interface operations {
         parameters: {
             query: {
                 club_id: string;
+                /** @description Only this month, by any of its days. */
+                month?: string | null;
             };
             header?: never;
             path?: never;

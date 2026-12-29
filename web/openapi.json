@@ -6647,6 +6647,19 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "description": "Only this month, by any of its days.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
           }
         ],
         "responses": {
@@ -6807,7 +6820,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more\nthan the club's limit needs `billing.refund`.",
+        "summary": "Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can. What\none person lets go at a club in a day is counted together, and more than the club's limit needs `billing.refund`.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "letUnbilledMonthGo",
         "parameters": [
@@ -91883,6 +91896,41 @@
           }
         }
       },
+      "UnbilledIn": {
+        "type": "object",
+        "description": "All of one month that nobody was billed for.",
+        "required": [
+          "month",
+          "count",
+          "amount_minor",
+          "ended",
+          "ended_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ended": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of these memberships are over."
+          },
+          "ended_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month."
+          }
+        }
+      },
       "UnbilledMonth": {
         "type": "object",
         "description": "A month of a membership that nobody was billed for.",
@@ -91922,6 +91970,14 @@
           },
           "currency": {
             "type": "string"
+          },
+          "ended_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of the membership, when it is over."
           },
           "from": {
             "type": "string",
@@ -91990,13 +92046,21 @@
         "type": "object",
         "required": [
           "count",
-          "months"
+          "months",
+          "in_months"
         ],
         "properties": {
           "count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many there are. The oldest 500 are shown."
+            "description": "How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for."
+          },
+          "in_months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnbilledIn"
+            },
+            "description": "What each month comes to, also what is not shown."
           },
           "months": {
             "type": "array",

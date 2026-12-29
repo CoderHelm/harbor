@@ -38,7 +38,7 @@ const OF_A_MONTH: usize = 5_000;
 /// them by itself. They are listed until a person decides. It keeps no mark, since a day in the past can be typed as the last one later on.
 pub async fn look(app: &App, club: Uuid) -> Result<()> {
     let mut tx = app.pool.begin().await?;
-    let this = month_of(crate::db::today(&mut *tx, Some(club)).await?).0;
+    let this = month_of(crate::db::today(&mut tx, Some(club)).await?).0;
     // A run takes in the month before its own. A club that starts its runs by hand has missed a month when it billed one before and one after.
     let months: Vec<NaiveDate> = sqlx::query_scalar(
         "WITH run AS (SELECT period_start AS month FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND rest_of IS NULL AND started_at IS NOT NULL AND state IN ('running', 'paused', 'done'))
