@@ -98,6 +98,118 @@ pub async fn may_enter(db: &mut PgConnection, person: Uuid, club: Uuid, when: Da
 }
 
 /// What the decision rests on, for many people at once.
+pub async fn facts_before(db: &mut PgConnection, club: &Club, people: &[Uuid], when: DateTime<Utc>) -> Result<HashMap<Uuid, Facts>> {
+    let today = club.clock(when).date();
+    let clock_unsure = clock_unsure(&mut *db, club.id).await?;
+    let mut out: HashMap<Uuid, Facts> = sqlx::query_as("SELECT id, status = 'closed' FROM people.person WHERE id = ANY($1)")
+        .bind(people)
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .map(|(id, closed)| (id, Facts { closed, clock_unsure, ..Default::default() }))
+        .collect();
+    for (person, why) in blocked(&mut *db, club.id, people, "enter", today).await? {
+        if let Some(f) = out.get_mut(&person) {
+            f.blocked = Some(why);
+        }
+    }
+
+    #[derive(FromRow)]
+    struct Covered {
+        person_id: Uuid,
+        membership_id: Uuid,
+        plan_id: Uuid,
+        plan: String,
+        club_id: Uuid,
+        state: String,
+        from_day: NaiveDate,
+        to_day: Option<NaiveDate>,
+    }
+    let covered: Vec<Covered> = sqlx::query_as(
+        "SELECT mp.person_id, m.id AS membership_id, m.plan_id, pl.name AS plan, m.club_id, m.state,
+           greatest(m.starts_on, mp.starts_on) AS from_day, least(m.ends_on, mp.ends_on) AS to_day
+         FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan pl ON pl.id = m.plan_id
+         WHERE mp.person_id = ANY($1) ORDER BY m.starts_on, m.id",
+    )
+    .bind(people)
+    .fetch_all(&mut *db)
+    .await?;
+    let ids: Vec<Uuid> = covered.iter().map(|c| c.membership_id).collect();
+    let mut freezes: HashMap<Uuid, Vec<(NaiveDate, Option<NaiveDate>)>> = HashMap::new();
+    let rows: Vec<(Uuid, NaiveDate, Option<NaiveDate>)> = sqlx::query_as(
+        "SELECT membership_id, starts_on, ends_on FROM memberships.membership_freeze WHERE membership_id = ANY($1) AND coalesce(ends_on, $2) >= $2",
+    )
+    .bind(&ids)
+    .bind(today)
+    .fetch_all(&mut *db)
+    .await?;
+    for (id, from, to) in rows {
+        freezes.entry(id).or_default().push((from, to));
+    }
+    let opens = opens(&mut *db).await?;
+    for c in covered {
+        let hours = hours_at(&opens, c.plan_id, c.club_id == club.id);
+        let yesterday = today - Days::new(1);
+        // The state wins over a date that has not caught up with it.
+        let to = if c.state == "ended" { Some(c.to_day.map_or(yesterday, |t| t.min(yesterday))) } else { c.to_day };
+        let from = if c.state == "pending" { c.from_day.max(today + Days::new(1)) } else { c.from_day };
+        let own = freezes.get(&c.membership_id).cloned().unwrap_or_default();
+        let covers_today = own.iter().any(|(f, t)| *f <= today && t.is_none_or(|t| t >= today));
+        if let Some(f) = out.get_mut(&c.person_id) {
+            f.holds.push(Hold { plan: c.plan, from, to, frozen: c.state == "frozen" && !covers_today, freezes: own, hours });
+        }
+    }
+
+    // While the clock of the club is not certain, a class within a day of now may be on now.
+    for (person, place) in places(&mut *db, club, Some(people), when - Duration::hours(25), when + Duration::hours(25)).await? {
+        if let Some(f) = out.get_mut(&person) {
+            f.places.push(place);
+        }
+    }
+
+    // Their own account at this club, and the one that pays for a plan that covers them. What is owed elsewhere is not said here.
+    // Only what is late after the days of grace counts: over the club's limit, or any of it once the steps for a debt came to the
+    // door, for as long as the club has that step.
+    let limit = rule(&mut *db, club.id).await?.owes_limit_minor;
+    let rows: Vec<(Uuid, Uuid, String, bool)> = sqlx::query_as(
+        "SELECT who.person_id, who.account_id, min(l.currency)::text,
+             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $2 AND action = 'block' AND ended_at IS NULL)
+           FROM (
+             SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
+             UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+               WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
+           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $2 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+           GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > 0",
+    )
+    .bind(people)
+    .bind(club.id)
+    .fetch_all(&mut *db)
+    .await?;
+    // A club without a limit asks only about those whose steps came to the door.
+    // Whether something is late depends on the day, so nobody is asked while that is not certain.
+    let accounts: Vec<Uuid> = rows.iter().filter(|r| !clock_unsure && (r.3 || limit.is_some())).map(|r| r.1).collect();
+    let overdue: HashMap<Uuid, Overdue> = debts::overdue_of(&mut *db, club.id, &accounts, today).await?.into_iter().map(|l| (l.account_id, l)).collect();
+    let mut most: HashMap<Uuid, i64> = HashMap::new();
+    for (person, account, currency, asked) in rows {
+        let Some(l) = overdue.get(&account).filter(|l| (asked && l.late_minor > 0) || limit.is_some_and(|m| l.late_minor > m)) else { continue };
+        if let Some(f) = out.get_mut(&person)
+            && most.get(&person).is_none_or(|m| l.minor > *m)
+        {
+            most.insert(person, l.minor);
+            let since = l.since.map(|d| format!(" since {d}")).unwrap_or_default();
+            f.owes = Some(format!("Overdue: {} {currency}{since}.", harbor_core::money::format(l.minor, &currency)));
+        }
+    }
+    for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {
+        if let Some(f) = out.get_mut(&person) {
+            let counts = |why: &str| !clock_unsure || matches!(why, "never" | "taken_back");
+            f.unsigned = papers.into_iter().filter(|p| p.stops_entry && counts(&p.why)).map(|p| p.title).collect();
+        }
+    }
+    Ok(out)
+}
+
+/// What the decision rests on, for many people at once.
 pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: DateTime<Utc>) -> Result<HashMap<Uuid, Facts>> {
     let today = club.clock(when).date();
     let clock_unsure = clock_unsure(&mut *db, club.id).await?;

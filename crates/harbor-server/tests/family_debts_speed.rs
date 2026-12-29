@@ -1,0 +1,64 @@
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::time::Instant;
+
+use common::desk::place;
+use harbor::access::{Club, facts, facts_before};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const FILL: &str = "
+SET session_replication_role = replica;
+CREATE TEMP TABLE payer AS SELECT n, md5('p' || n)::uuid AS person, md5('a' || n)::uuid AS account, md5('m' || n)::uuid AS membership FROM generate_series(1, 14000) n;
+INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) SELECT person, 'Ada', 'Moss' || n, '1985-01-01', $CLUB FROM payer;
+INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) SELECT md5('c' || n || ' ' || k)::uuid, 'Leo', 'Moss' || n, '2015-01-01', $CLUB FROM payer, generate_series(1, 3) k WHERE n <= 2000;
+INSERT INTO billing.account (id, person_id, club_id, currency) SELECT account, person, $CLUB, 'USD' FROM payer;
+INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT membership, account, $PLAN, $CLUB, 'active', '2020-01-01' FROM payer;
+INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) SELECT gen_random_uuid(), membership, person, '2020-01-01' FROM payer
+  UNION ALL SELECT gen_random_uuid(), membership, md5('c' || n || ' ' || k)::uuid, '2020-01-01' FROM payer, generate_series(1, 3) k WHERE n <= 2000;
+CREATE TEMP TABLE bill AS SELECT p.*, b, md5('b' || n || ' ' || b)::uuid AS id, b > 1 OR n % 100 >= $LATE AS paid FROM payer p, generate_series(1, 12) b;
+INSERT INTO billing.invoice (id, club_id, account_id, number, prefix, currency, net_minor, tax_minor, total_minor, issued_on, due_on, bill_to, bill_from, actor)
+  SELECT id, $CLUB, account, row_number() OVER (), 'INV-', 'USD', 14000, 0, 14000, current_date - b * 30, current_date - b * 30, '{}', '{}', '{}' FROM bill;
+INSERT INTO billing.invoice_line (id, invoice_id, position, description, net_minor, tax_minor, tax_category, ledger_code, membership_id)
+  SELECT gen_random_uuid(), id, k, 'Line', CASE k WHEN 1 THEN 10000 ELSE 4000 END, 0, 'none', 'income', CASE k WHEN 1 THEN membership END FROM bill, generate_series(1, 2) k;
+INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind) SELECT gen_random_uuid(), id, 14000, 'balance' FROM bill WHERE paid;
+INSERT INTO billing.ledger_txn (id, club_id, kind, source_id) SELECT id, $CLUB, 'invoice', id FROM bill;
+INSERT INTO billing.ledger_entry (id, txn_id, club_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+  SELECT gen_random_uuid(), id, $CLUB, current_date - b * 30, 'receivable', account, 14000, 'USD', '{}' FROM bill
+  UNION ALL SELECT gen_random_uuid(), id, $CLUB, current_date - b * 30, 'receivable', account, -14000, 'USD', '{}' FROM bill WHERE paid;
+INSERT INTO access.club_rule (club_id, owes_limit_minor) VALUES ($CLUB, 0);
+RESET session_replication_role;";
+
+async fn measured(pool: PgPool, late: i32) {
+    let p = place(pool.clone()).await;
+    let sql = FILL.replace("$CLUB", &format!("'{}'", p.club)).replace("$PLAN", &format!("'{}'", p.plan)).replace("$LATE", &late.to_string());
+    let mut db = pool.acquire().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *db).await.unwrap();
+    sqlx::raw_sql("ANALYZE").execute(&mut *db).await.unwrap();
+    let club = Club::read(&mut db, p.club).await.unwrap();
+    let people: Vec<Uuid> = sqlx::query_scalar("SELECT person_id FROM memberships.membership_person").fetch_all(&mut *db).await.unwrap();
+    let now = chrono::Utc::now();
+    let (mut before, mut after, mut stopped) = (vec![], vec![], [0, 0]);
+    for _ in 0..7 {
+        let t = Instant::now();
+        let old = facts_before(&mut db, &club, &people, now).await.unwrap();
+        before.push(t.elapsed().as_millis());
+        let t = Instant::now();
+        let new = facts(&mut db, &club, &people, now).await.unwrap();
+        after.push(t.elapsed().as_millis());
+        stopped = [&old, &new].map(|all| all.values().filter(|f| f.owes.is_some()).count());
+    }
+    panic!("MEASURED {} people, {late} of 100 payers late: before {before:?} ms, after {after:?} ms, stopped {stopped:?}", people.len());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn usual(pool: PgPool) {
+    measured(pool, 8).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn many_late(pool: PgPool) {
+    measured(pool, 40).await;
+}
