@@ -343,4 +343,4 @@ def handler(event, _context):
             write_status(state="problem" if asked else status.get("state", "current"), detail=str(error)[:500], look_failed=not changing)
         elif status.get("state", "current") in ("current", "available", "problem") and (status.get("look_failed") or not status.get("detail")):
             # Only until a look goes well, and never in place of what is said about an update.
-            write_status(state=status.get("state", "current"), detail=f"Harbor couldn't check for a new release. It tries again in an hour. The reason: {error}"[:500], look_failed=True)
+            write_status(state=status.get("state", "current"), detail=f"Harbor tries again in an hour. The reason: {error}"[:500], look_failed=True)
