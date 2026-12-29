@@ -92,7 +92,8 @@ pub(super) struct Found {
     pub settled: HashMap<Uuid, i64>,
 }
 
-/// What a membership was last billed at, by Harbor or by the system before.
+/// What a membership was last billed at, by Harbor or by the system before. A bill by hand is a yes for that one bill, so it says
+/// nothing about the next.
 struct Paid {
     plan_id: Uuid,
     minor: i64,
@@ -104,6 +105,7 @@ async fn last_paid(db: &mut PgConnection, of: &HashMap<Uuid, &Owed>, last: Naive
         "SELECT DISTINCT ON (d.membership_id) d.membership_id, (x ->> 'plan_id')::uuid, (x ->> 'whole_minor')::bigint, (x ->> 'to')::date
          FROM billing.billed_days d, jsonb_array_elements(CASE WHEN jsonb_typeof(d.made_of) = 'array' THEN d.made_of ELSE '[]' END) x
          WHERE d.membership_id = ANY($1) AND d.addon_id IS NULL AND d.billed_by = 'harbor' AND d.last_day > $2::date - 800 AND x ->> 'what' = 'priced'
+           AND NOT EXISTS (SELECT 1 FROM billing.missed_days s WHERE s.membership_id = d.membership_id AND s.addon_id IS NULL AND s.how = 'billed' AND s.first_day = d.first_day)
          ORDER BY d.membership_id, d.last_day DESC, (x ->> 'to')::date DESC",
     )
     .bind(&all)
@@ -481,6 +483,7 @@ async fn paid_for_extras(db: &mut PgConnection, club: Uuid, names: &[String], la
              LEFT JOIN memberships.membership_addon a ON a.id = d.addon_id
              LEFT JOIN memberships.membership_change c ON c.membership_id = d.membership_id AND c.kind = 'add_addon' AND c.details ->> 'addon_id' = d.addon_id::text
            WHERE m.club_id = $1 AND lower(btrim(x ->> 'name')) = ANY($2) AND x ->> 'what' = 'priced' AND coalesce(a.cadence, c.details ->> 'cadence') IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM billing.missed_days s WHERE s.membership_id = d.membership_id AND s.addon_id = d.addon_id AND s.how = 'billed' AND s.first_day = d.first_day)
            UNION ALL
            SELECT a.membership_id, btrim(a.name), a.cadence, a.amount_minor, billing.harbor_from(m.id) - 1
            FROM memberships.membership_addon a JOIN memberships.membership m ON m.id = a.membership_id
