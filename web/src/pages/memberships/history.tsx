@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { date, dayOf, local, moment } from "../../format";
+import { useClock } from "../../club";
+import { date, local } from "../../format";
 import { may, useSession } from "../../session";
 import { Empty, Failed, Loading, Section, TextButton } from "../../ui";
 import { type Entry, nameOf, rightToUndo, useTimeline } from "./data";
@@ -25,7 +26,7 @@ export function History({ person }: { person: string }) {
 }
 
 function Rows({ entries, when }: { entries: Entry[]; when: string }) {
-  const [takeBack, sure] = useTakeBack(), session = useSession().data;
+  const [takeBack, sure] = useTakeBack(), session = useSession().data, at = useClock();
   return (
     <>
     <table className="log headed">
@@ -42,7 +43,7 @@ function Rows({ entries, when }: { entries: Entry[]; when: string }) {
               {e.why_not && <small>{e.state === "passed_over" ? "Did not happen" : "Will not happen"}. {local(e.why_not)}</small>}
             </td>
             {/* On the same day the day is said already, and one that comes by itself has no moment. */}
-            <td>{e.by}{e.by !== "Moved in" && (when === "When" || e.version != null) && dayOf(e.at) !== e.on && <small>{moment(e.at)}</small>}</td>
+            <td>{e.by}{e.by !== "Moved in" && (when === "When" || e.version != null) && at.day(e.at) !== e.on && <small>{at.moment(e.at)}</small>}</td>
             <td className="right">{may(session, [rightToUndo(e.kind)]) && e.can_undo && <TextButton aria-label={`Undo ${nameOf(e)} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}</td>
           </tr>
         ))}
