@@ -67407,6 +67407,14 @@
               "null"
             ]
           },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Empty when it is for every club."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -92671,11 +92679,16 @@
           {
             "type": "object",
             "required": [
+              "club_id",
               "club"
             ],
             "properties": {
               "club": {
                 "type": "string"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
               },
               "person": {
                 "type": [

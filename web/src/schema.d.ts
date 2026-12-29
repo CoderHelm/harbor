@@ -14545,6 +14545,11 @@ export interface components {
             by: string;
             cadence: string;
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             currency?: string | null;
@@ -23367,6 +23372,8 @@ export interface components {
         };
         Upcoming: components["schemas"]["MembershipEntry"] & {
             club: string;
+            /** Format: uuid */
+            club_id: string;
             person?: string | null;
             /** Format: uuid */
             person_id?: string | null;
