@@ -139,7 +139,7 @@ All limits of a team are in one file, `hosted/teams/allowance.rs`.
 
 | What | Limit |
 | --- | --- |
-| Requests | 60,000 in five minutes for each host name, in the firewall. Every address has its own limit beside that |
+| Requests | 60,000 in five minutes for each host name, in the firewall. Each address also has its own limit |
 | Jobs | Two at once for each team. The others wait their turn |
 | Connections | 20 to each team's database, from all functions together. The number of functions is capped too |
 | A question to the database | 25 seconds for a page, 14 minutes for a job |
