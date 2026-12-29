@@ -23,7 +23,7 @@ aws cloudformation deploy --region us-east-1 --stack-name harbor-deploys --templ
   --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Releases=yes
 ```
 
-On GitHub, make the environment `releases`, let only tags `v*` use it, and put the output `ReleasesRole` in as its secret `AWS_ROLE`. Add `releases` to the variable `DEPLOYS`.
+On GitHub, make the environment `releases`, let only tags `v*` use it, and put the output `ReleasesRole` in as its secret `AWS_ROLE`. Add `releases` to the variable `DEPLOYS`. Every release then starts the workflow **Install page** on its tag, which puts the template into the bucket. If that fails, run it again and choose the tag.
 
 ```sh
 R=<owner>/<repository>
@@ -53,6 +53,8 @@ Slow steps: 40 minutes
 ```
 
 The build can't tell this by itself. Harbor adds up the slow steps of every release that an install skipped. Above 25 minutes it doesn't start the update, and asks for an AWS administrator instead.
+
+If a tag never became a release, keep its file. The next release brings its changes, so the build counts its lines too. Say again what was new, because only the text of the release's own file is shown.
 
 ## When Sigstore changes its key
 

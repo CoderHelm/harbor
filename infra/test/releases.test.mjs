@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,6 +156,41 @@ test("a release says how long its slow steps take, beside a restart or alone", (
   assert.throws(() => read("Slow steps: 4 minutes\nSlow steps: 5 minutes\nNew."), /be there once/);
 });
 
+test("the steps of a tag that never became a release count in the next one", () => {
+  const template = build({ version: "v1.2.5", program: "0".repeat(64) });
+  const last = { latest: { version: "v1.2.3", minutes: { "v1.2.0": 5 } }, template, signer: "a" };
+  const files = { "v1.2.2": "Slow steps: 90 minutes\nOut long ago.", "v1.2.3": "Slow steps: 80 minutes\nOut.", "v1.2.4": "Slow steps: 40 minutes\nNever out.", "v1.2.5": "Slow steps: 3 minutes\nNew.", "v1.3.0": "Slow steps: 70 minutes\nLater." };
+  const say = (texts, more = {}) => notes({ version: "v1.2.5", text: texts["v1.2.5"], template, last: { ...last, ...more }, texts });
+  assert.deepEqual(say(files), { notes: "New.", restarts: {}, minutes: { "v1.2.0": 5, "v1.2.4": 40, "v1.2.5": 3 }, through: { a: "v1.2.3" } });
+  assert.throws(() => say({ ...files, "v1.2.4": "Slow steps: some\nNever out." }), /has to read like/);
+  // A restart that a tag in between measured longer counts too, but not when the settings are what they were.
+  const restarts = { ...files, "v1.2.4": "Restarts the database: 60 seconds\nNever out." }, before = structuredClone(template);
+  assert.deepEqual(say(restarts).restarts, {});
+  before.Resources.Database.Properties.EngineVersion = "16.1";
+  assert.deepEqual(say({ ...restarts, "v1.2.5": "Restarts the database: 10 seconds\nNew." }, { template: before }).restarts, { "v1.2.4": 60, "v1.2.5": 10 });
+});
+
+test("the build hands every file with notes over", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "harbor-notes-"))), root = new URL("../../", import.meta.url).pathname;
+  try {
+    for (const part of ["infra", "installer"]) cpSync(join(root, part), join(dir, part), { recursive: true, filter: (from) => !from.includes("node_modules") });
+    writeFileSync(join(dir, "package.json"), '{ "type": "module", "version": "1.2.5" }');
+    mkdirSync(join(dir, "releases"));
+    writeFileSync(join(dir, "releases/v1.2.4.md"), "Slow steps: 40 minutes\nNever out.");
+    writeFileSync(join(dir, "releases/v1.2.5.md"), "New.");
+    // Without a release that is out nothing is compared, so a stand-in says what the last one was.
+    const script = join(dir, "infra/releases/notes.mjs"), own = readFileSync(script, "utf8");
+    writeFileSync(script, own.replace("signerOf(of(\"SHA256SUMS\"), of(\"SHA256SUMS.sigstore.json\"), before.latest.version)", '"a"'));
+    mkdirSync(join(dir, "last"));
+    writeFileSync(join(dir, "last/latest.json"), '{ "version": "v1.2.3" }');
+    writeFileSync(join(dir, "last/harbor.json"), JSON.stringify(build({ version: "v1.2.3", program: "0".repeat(64) })));
+    execFileSync(process.execPath, [script, "--version", "v1.2.5", "--last", join(dir, "last"), "--out", join(dir, "notes.json")], { stdio: "pipe" });
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, "notes.json"), "utf8")).minutes, { "v1.2.4": 40 });
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("every file with notes can be read", () => {
   const folder = new URL("../../releases/", import.meta.url);
   for (const name of existsSync(folder) ? readdirSync(folder) : []) {
@@ -223,8 +258,22 @@ test("what signs or publishes runs nothing of the project, and nothing is publis
   assert.match(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"), /^concurrency:\n(?: *#.*\n)* {2}group: release\n {2}cancel-in-progress: false\n/m, "one release at a time");
   const order = ["cosign verify-blob", "No newer release came out", "attest-build-provenance", "gh release create"].map((what) => jobs.publish.indexOf(what));
   assert.ok(order[0] > 0 && order.every((at, n) => !n || at > order[n - 1]), `${order}`);
+  // The next release waits for this whole workflow, so nothing in it may wait for a person or for another one.
+  for (const [job, text] of Object.entries(jobs)) assert.ok(!/\n    (environment|concurrency):/.test(text), job);
+  assert.deepEqual(Object.keys(jobs).filter((job) => /id-token: write/.test(jobs[job])), ["sign", "publish"]);
   for (const job of ["build", "check"]) assert.ok(!/: write/.test(jobs[job]), job);
   assert.match(jobs.check, /node infra\/releases\/accepted\.mjs --dist dist --last "\$RUNNER_TEMP\/last"\n/);
+});
+
+test("a release that is out starts the workflow that puts its template up, on its tag", () => {
+  const of = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+  assert.match(of("release"), /\n      actions: write.*\n    steps:\n      - run: gh workflow run install-page\.yml --ref "\$GITHUB_REF_NAME"\n/);
+  const flow = of("install-page");
+  assert.match(flow, /\non:\n  workflow_dispatch:\n\npermissions: \{\}\n/);
+  assert.match(flow, /\n    if: contains\(vars\.DEPLOYS, 'releases'\) && github\.ref_type == 'tag'\n/);
+  assert.match(flow, /\n    environment: releases\n    concurrency:\n      group: releases-bucket\n      cancel-in-progress: false\n/);
+  const order = ["infra/fetch-release.sh", "configure-aws-credentials", "node infra/releases/publish.mjs"].map((what) => flow.indexOf(what));
+  assert.ok(order[0] > 0 && order[1] > order[0] && order[2] > order[1], "the signature is checked first");
 });
 
 /** Runs a step of the release workflow here, with programs of this test in the place of GitHub's. */

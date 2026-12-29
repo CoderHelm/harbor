@@ -864,6 +864,160 @@ class Updater(unittest.TestCase):
         self.cfn.execute_change_set.assert_not_called()
         self.cfn.delete_change_set.assert_called_once()
 
+    def test_an_update_that_would_replace_or_remove_the_payment_keys_is_refused(self):
+        keys = {"LogicalResourceId": "PaymentKeys", "ResourceType": "AWS::SecretsManager::Secret"}
+        for change in ({"Action": "Modify", "Replacement": "True"}, {"Action": "Modify", "Replacement": "Conditional"}, {"Action": "Remove"}):
+            with self.subTest(change):
+                self.cfn.reset_mock()
+                self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {**keys, **change}}]
+                self.assertIn("would replace PaymentKeys, which holds your data", self.ask("v1.1.0")["detail"])
+                self.cfn.execute_change_set.assert_not_called()
+                self.cfn.delete_change_set.assert_called_once()
+        # The update role may delete one, so AWS can take a new one back.
+        for change in ({"Action": "Modify", "Replacement": "False"}, {"Action": "Add"}):
+            self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {**keys, **change}}]
+            self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+            self.it.write_status(state="available")
+
+    def stack_is(self, state, **more):
+        self.cfn.describe_stacks.return_value["Stacks"][0].update(StackStatus=state, **more)
+
+    def deliver(self, id="message 1", version="v1.1.0"):
+        """What the queue hands over. It is the same message when it comes once more."""
+        self.aws["s3"].files[("files", "updates/requests/1.json")] = json.dumps({"version": version, "by": "Ada"}).encode()
+        self.it.handler({"Records": [{"messageId": id, "body": json.dumps({"Records": [{"s3": {"object": {"key": "updates/requests/1.json"}}}]})}]}, None)
+
+    def test_a_request_that_comes_again_starts_nothing_a_second_time(self):
+        """Storage fails in the moment AWS starts, and the queue tries the same message again after AWS took the update back."""
+        store = self.aws["s3"]
+        get, down = store.get_object, []
+
+        def at_times(Bucket, Key):
+            if down and Key == "updates/status.json":
+                raise Missing(Key, code="SlowDown")
+            return get(Bucket=Bucket, Key=Key)
+
+        def started(**_):
+            down.append(True)
+            self.stack_is("UPDATE_IN_PROGRESS")
+        self.cfn.execute_change_set.side_effect = started
+        with mock.patch.object(store, "get_object", at_times), contextlib.suppress(self.it.StorageTrouble):
+            self.deliver()
+        self.cfn.execute_change_set.assert_called_once()
+        down.clear()
+        self.stack_is("UPDATE_ROLLBACK_COMPLETE")
+        self.deliver()
+        self.cfn.execute_change_set.assert_called_once()
+        self.assertEqual(self.it.read_status()["state"], "taken_back")
+        # Somebody who presses again means it.
+        self.deliver("message 2")
+        self.assertEqual(self.cfn.execute_change_set.call_count, 2)
+
+    def test_updating_is_written_before_aws_starts_and_put_right_when_it_does_not(self):
+        seen = []
+
+        def refuse(**_):
+            seen.append(self.it.read_status()["state"])
+            raise RuntimeError("Rate exceeded")
+        self.cfn.execute_change_set.side_effect = refuse
+        self.cfn.describe_change_set.return_value["ExecutionStatus"] = "AVAILABLE"
+        self.deliver()
+        status = self.it.read_status()
+        self.assertEqual((seen, status["state"], status["detail"], status.get("target"), status.get("request")), (["updating"], "problem", "Rate exceeded", None, None))
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.it.handler({}, None)
+        status = self.it.read_status()
+        self.assertEqual((status["state"], status["detail"], status.get("failed")), ("available", "Rate exceeded", None))
+        self.assertIsInstance(status["detail"], str)
+
+    def test_an_answer_that_got_lost_does_not_hide_an_update_that_runs(self):
+        def lost(**_):
+            self.stack_is("UPDATE_IN_PROGRESS")
+            raise RuntimeError("Connection reset")
+        self.cfn.execute_change_set.side_effect = lost
+        for says in ("EXECUTE_IN_PROGRESS", None):
+            with self.subTest(says):
+                self.stack_is("UPDATE_COMPLETE")
+                self.it.write_status(state="available", target=None)
+                self.cfn.describe_change_set.return_value = {"Status": "CREATE_COMPLETE", "Changes": [], **({"ExecutionStatus": says} if says else {})}
+                self.deliver(f"message {says}")
+                self.assertEqual((self.it.read_status()["state"], self.it.read_status()["target"]), ("updating", "v1.1.0"))
+        self.stack_is("UPDATE_ROLLBACK_COMPLETE")
+        self.it.handler({}, None)
+        self.assertIn("went back to v1.0.0", self.it.read_status()["detail"])
+
+    def test_nothing_starts_when_it_cannot_be_written_down(self):
+        put = self.it.write_status
+        with mock.patch.object(self.it, "write_status", side_effect=lambda **k: put(**k) if k.get("state") != "updating" else (_ for _ in ()).throw(self.it.StorageTrouble("down"))):
+            with self.assertRaises(self.it.StorageTrouble):
+                self.deliver()
+        self.cfn.execute_change_set.assert_not_called()
+        self.cfn.delete_change_set.assert_called_once()
+
+    def during(self, what, does):
+        """Lets another run do something while this one waits for `what`."""
+        real, once = getattr(self.it, what), []
+
+        def waits(*given, **more):
+            found = real(*given, **more)
+            if not once:
+                once.append(True)
+                does()
+            return found
+        return mock.patch.object(self.it, what, side_effect=waits)
+
+    def test_a_look_that_overlaps_an_update_never_hides_it(self):
+        def starts():
+            self.deliver()
+            self.stack_is("UPDATE_IN_PROGRESS")
+        with self.during("latest", starts):
+            self.it.handler({}, None)
+        status = self.it.read_status()
+        self.assertEqual((status["state"], status["target"], status["latest"]["version"]), ("updating", "v1.1.0", "v1.1.0"))
+        self.stack_is("UPDATE_ROLLBACK_COMPLETE")
+        self.it.handler({}, None)
+        self.assertEqual((self.it.read_status()["state"], self.it.read_status()["failed"]), ("taken_back", "v1.1.0"))
+
+    def test_a_second_press_at_the_same_time_neither_starts_nor_hides_anything(self):
+        def first():
+            self.deliver("message 2")
+            self.stack_is("UPDATE_IN_PROGRESS")
+            # AWS takes no other change now.
+            self.cfn.create_change_set.side_effect = self.cfn.execute_change_set.side_effect = RuntimeError("The stack is in UPDATE_IN_PROGRESS state")
+        for moment in ("stack", "fetch", "as_update_role"):
+            with self.subTest(moment):
+                self.setUp()
+                with self.during(moment, first):
+                    self.deliver("message 1")
+                self.assertEqual((self.it.read_status()["state"], self.it.read_status()["detail"], self.it.read_status().get("request")), ("updating", "", "message 2"))
+                self.cfn.execute_change_set.assert_called_once()
+
+    def test_an_update_that_is_about_to_start_is_not_called_undone(self):
+        start = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
+        self.stack_is("UPDATE_COMPLETE", LastUpdatedTime=start - datetime.timedelta(days=9))
+        after = lambda minutes: mock.patch.object(self.it, "now", return_value=start + datetime.timedelta(minutes=minutes))
+        with after(0):
+            self.deliver()
+        for minutes, state in ((1, "updating"), (6, "taken_back")):
+            with after(minutes):
+                self.it.handler({}, None)
+            self.assertEqual(self.it.read_status()["state"], state)
+
+    def test_an_install_from_before_writes_down_the_release_it_knows(self):
+        store = self.aws["s3"].files
+        store[("files", "updates/status.json")] = json.dumps({"seen": "v1.1.0"}).encode()
+        self.it.handler({}, None)
+        self.assertIn(("files", "updates/seen.json"), store)
+        self.assertEqual(json.loads(store[("files", "updates/seen.json")]), {"version": "v1.1.0"})
+        # Also when GitHub does not answer, and a damaged status takes nothing away after that.
+        del store[("files", "updates/seen.json")]
+        self.look_for_a_release(RuntimeError("HTTP Error 503"))
+        store[("files", "updates/status.json")] = b"{oops"
+        self.latest = {**self.latest, "version": "v1.0.5"}
+        self.signed()
+        self.it.handler({}, None)
+        self.assertIn("already knows v1.1.0", self.it.read_status()["detail"])
+
     def test_an_update_that_brings_a_new_place_for_data_waits_for_a_person(self):
         """If it failed later, AWS would have to delete the new one, and the update role cannot."""
         for part, kind in (("Kept", "AWS::S3::Bucket"), ("Second", "AWS::RDS::DBCluster"), ("Members", "AWS::Cognito::UserPool")):
@@ -1188,6 +1342,33 @@ class AnotherKey(unittest.TestCase):
         self.assertEqual(after(201, "UPDATE_ROLLBACK_COMPLETE"), 2)
         self.assertEqual(after(272), 2)
         self.assertEqual(after(274), 3)
+
+    def test_a_way_that_always_fails_is_tried_three_times_and_then_rings(self):
+        self.install("v1.0.0", self.OLD)
+        begun, rung = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc), []
+
+        def days(first, last, ask=None):
+            """An install that updates itself every day, and AWS that takes each update back within the hour."""
+            for hours in (n * 24 + h for n in range(first, last) for h in (0, 1)):
+                with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=hours % 24 == 0), mock.patch.object(self.it, "now", return_value=begun + datetime.timedelta(hours=hours)), mock.patch("builtins.print") as said:
+                    self.ask(ask) if ask and hours == first * 24 else self.look()
+                rung.extend(hours for call in said.call_args_list if json.loads(call.args[0]).get("alarm") == "update_stuck")
+            return self.cfn.execute_change_set.call_count
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_COMPLETE"
+        self.assertEqual(days(0, 8), 2)
+        self.assertEqual((rung, self.it.read_status()["detail"]), ([], "The update to v1.2.0 didn't work, so Harbor went back to v1.0.0."))
+        self.assertEqual(days(8, 90), 3)
+        status = self.it.read_status()
+        self.assertEqual((status["state"], status["look_failed"]), ("taken_back", False))
+        self.assertIn("The update to v1.2.0 didn't work 3 times, so Harbor won't start it again by itself.", status["detail"])
+        self.assertIn("press Update", status["detail"])
+        # It rings at every look, so the alarm lasts as long as the trouble.
+        self.assertEqual((rung[0], len(rung)), (8 * 24 + 1, 2 * 82 - 1))
+        # Somebody who presses starts it, and the count begins again.
+        rung.clear()
+        self.assertEqual(days(90, 91, ask="v1.2.0"), 4)
+        self.assertEqual(rung, [])
+        self.assertEqual(days(91, 180), 6)
 
     def test_any_other_release_that_failed_waits_for_the_next_one(self):
         self.install("v1.2.0", self.OLD, self.NEW)

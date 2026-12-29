@@ -9,10 +9,10 @@ name: Release
 #   latest.json                 what running installs read to find a newer release
 #   SHA256SUMS                  the hash of each file, signed by this workflow
 #
-# The build and check jobs run the project's code and may change nothing. The sign and publish jobs run none of it.
+# The build and check jobs run the project's code and may change nothing. The others run none of it.
 #
 # Only a pushed tag may start this. A signature names this file, so whoever could call it from elsewhere could sign as Harbor.
-# Each job with "id-token: write" can sign as Harbor, whatever it has it for: sign, publish and template.
+# Each job with "id-token: write" can sign as Harbor, whatever it has it for: sign and publish.
 on:
   push:
     tags: ["v*"]
@@ -181,38 +181,17 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Harbor $GITHUB_REF_NAME" --notes "$(jq -r .notes dist/latest.json)" --generate-notes dist/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
 
-  # CloudFormation only takes a template from S3, so this is what the install page needs. See infra/releases/README.md.
+  # In a workflow of its own, so that no release waits for it, and it can't sign as this one.
   template:
     name: The template for CloudFormation
     needs: publish
     if: contains(vars.DEPLOYS, 'releases')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: releases
-    concurrency:
-      group: releases-bucket
-      cancel-in-progress: false
+    timeout-minutes: 5
     permissions:
-      contents: read
-      # For the role in AWS, which GitHub gives in no other way. With it this job could also sign as this workflow, so it
-      # only runs scripts of the signed tag, and installs no packages.
-      id-token: write
+      actions: write # starts the other workflow
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: The release, signed by its own workflow
-        run: infra/fetch-release.sh "$GITHUB_REF_NAME" dist
+      - run: gh workflow run install-page.yml --ref "$GITHUB_REF_NAME"
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE }}
-          aws-region: us-east-1
-          mask-aws-account-id: true
-      - run: node infra/releases/publish.mjs --dist dist
+          GH_REPO: ${{ github.repository }}

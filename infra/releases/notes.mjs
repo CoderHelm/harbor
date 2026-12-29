@@ -6,8 +6,10 @@
  * `last` is the folder infra/releases/last.sh filled. The file may begin with these lines:
  *   Restarts the database: 10 seconds     Whoever updates is told so before pressing the button.
  *   Slow steps: 40 minutes                Harbor adds up those of skipped releases, and leaves an update that takes too long to a person.
+ *
+ * A tag may never have become a release. What it changed comes with this one, so the lines of its file count as well.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -44,23 +46,29 @@ export function read(text) {
   }
 }
 
-/** What latest.json says besides the version: the notes, and every release that restarted the database or has slow steps, so that they count for one who skipped it as well. */
-export function notes({ version, text, template, last }) {
+/** What latest.json says besides the version: the notes, and every release that restarted the database or has slow steps, so that they count for one who skipped it as well. `texts` are all files with notes, by version. */
+export function notes({ version, text, template, last, texts = {} }) {
   const { seconds, minutes, notes } = read(text);
   if (!notes) throw new Error(`releases/${version}.md says nothing.`);
   if (notes.length > LONGEST) throw new Error(`releases/${version}.md is longer than ${LONGEST} characters. Link to a page for the rest.`);
+  const steps = {}, stops = {};
+  // Nobody updates to the first release.
   if (last) {
     if (!newer(version, last.latest.version)) throw new Error(`${version} is not newer than ${last.latest.version}, which is out.`);
     const same = restarts(template) === restarts(last.template);
     if (!same && !seconds) throw new Error(`The database's settings are not those of ${last.latest.version}, so it restarts. Say so in the first line of releases/${version}.md: "Restarts the database: 10 seconds".`);
     if (same && seconds) throw new Error(`The database's settings are those of ${last.latest.version}, so it does not restart. Take the first line out of releases/${version}.md.`);
+    const never = Object.entries(texts).filter(([v]) => newer(version, v) && newer(v, last.latest.version)).map(([v, said]) => [v, read(said)]);
+    for (const [v, said] of [...never, [version, { seconds, minutes }]]) {
+      if (said.minutes) steps[v] = said.minutes;
+      // When the settings are those of the last release after all, nothing restarts.
+      if (said.seconds && !same) stops[v] = said.seconds;
+    }
   }
-  // Nobody updates to the first release.
-  const added = (name, value) => ({ ...last?.latest[name], ...(last && value ? { [version]: value } : {}) });
   // For each key, the last release that was signed with it. An install that is older than a key goes through that release.
   if (last && !last.signer) throw new Error(`The installer doesn't know the key that ${last.latest.version} was signed with. Leave a key in the list until a release signed with the next one is out.`);
   const through = last ? { ...last.latest.through, [last.signer]: last.latest.version } : {};
-  return { notes, restarts: added("restarts", seconds), minutes: added("minutes", minutes), through };
+  return { notes, restarts: { ...last?.latest.restarts, ...stops }, minutes: { ...last?.latest.minutes, ...steps }, through };
 }
 
 /** The installer refuses a release older than itself, so it has to know which one it came with. */
@@ -73,11 +81,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { version: installer } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   sameInstaller(version, installer);
   const template = build({ version, program: "0".repeat(64) });
-  const file = new URL(`../../releases/${version}.md`, import.meta.url);
-  if (!existsSync(file)) throw new Error(`releases/${version}.md is missing. It says what is new for whoever runs Harbor.`);
+  const folder = new URL("../../releases/", import.meta.url);
+  const texts = Object.fromEntries((existsSync(folder) ? readdirSync(folder) : []).map((name) => [name.replace(/\.md$/, ""), readFileSync(new URL(name, folder), "utf8")]));
+  if (!texts[version]) throw new Error(`releases/${version}.md is missing. It says what is new for whoever runs Harbor.`);
   const of = (name) => readFileSync(join(last, name)), json = (name) => JSON.parse(of(name));
   const before = existsSync(join(last, "latest.json")) ? { latest: json("latest.json"), template: json("harbor.json") } : undefined;
   if (before) before.signer = signerOf(of("SHA256SUMS"), of("SHA256SUMS.sigstore.json"), before.latest.version);
-  writeFileSync(out, JSON.stringify(notes({ version, text: readFileSync(file, "utf8"), template, last: before })));
+  writeFileSync(out, JSON.stringify(notes({ version, text: texts[version], template, last: before, texts })));
   console.log(before ? `Compared with ${before.latest.version}.` : "The first release.");
 }

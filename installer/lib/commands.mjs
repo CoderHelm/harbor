@@ -200,7 +200,7 @@ async function status(io, o) {
 }
 
 /** Things that hold data. An update that would replace or remove one is never applied. */
-const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool"]);
+const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool", "AWS::SecretsManager::Secret"]);
 /** A change after which the servers of the database start again. */
 const restarts = (c) => /^AWS::RDS::DB(Cluster)?ParameterGroup$/.test(c.ResourceType)
   || (/^AWS::RDS::DB(Cluster|Instance)$/.test(c.ResourceType) && (c.Details ?? []).some((d) => ["EngineVersion", "DBInstanceClass"].includes(d.Target?.Name)));

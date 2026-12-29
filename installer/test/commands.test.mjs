@@ -102,6 +102,15 @@ test("an update that would replace the database is refused, also with --yes", as
   cleaned(it);
 });
 
+test("an update that would replace or remove the payment keys is refused", async () => {
+  for (const change of [{ Action: "Modify", Replacement: "True" }, { Action: "Remove" }]) {
+    const it = account({ stack: running(), changes: [{ ResourceType: "AWS::SecretsManager::Secret", LogicalResourceId: "PaymentKeys", ...change }] });
+    await assert.rejects(main(["update", "--yes"], it.io), /PaymentKeys, which holds your data/);
+    assert.equal(it.did("execute-change-set").length, 0);
+    cleaned(it);
+  }
+});
+
 test("an update that restarts the database says so before the question", async () => {
   const details = (Name) => [{ Target: { Attribute: "Properties", Name } }];
   for (const [change, told] of [

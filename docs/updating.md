@@ -9,7 +9,7 @@ One press installs the newest release in your account. If requests start to fail
 
 Before you press it for the first time, [make a snapshot of the database](backups.md).
 
-Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where you can start it. The page also says on which day the newest release was signed. Harbor first checks that its own release workflow signed the release. Then it prepares a CloudFormation change set, and stops if that would replace or remove your database, your files or your staff accounts. After the update, it watches for ten minutes. If requests start to fail, AWS undoes the whole update. Database changes always work with the previous release, so going back is safe.
+Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where you can start it. The page also says on which day the newest release was signed. Harbor first checks that its own release workflow signed the release. Then it prepares a CloudFormation change set, and stops if that would replace or remove your database, your files, your staff accounts or the keys of your payment providers. After the update, it watches for ten minutes. If requests start to fail, AWS undoes the whole update. Database changes always work with the previous release, so going back is safe.
 
 Harbor keeps running while it updates. Sometimes a release changes the database settings, and the database restarts. The page says so above the button, and how long Harbor won't respond.
 
@@ -41,6 +41,8 @@ After the update, **Billing runs** also names months that lie between two bills 
 ## Automatic updates
 
 Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. Updates start in this hour, and so do database restarts, so choose an hour when the clubs are closed. If a release was undone once, Harbor doesn't try it again automatically.
+
+There's one exception. Some releases bring a new key for checking signatures, and Harbor can't install a newer one without it. If AWS undoes such a release, Harbor waits three days before it tries again. After three tries it stops, sends an alarm, and waits until you press **Update**. **Updates** says so.
 
 ## Update from a terminal
 

@@ -348,6 +348,12 @@ def seen_before(status):
     return max("v0.0.0", read(SEEN).get("version"), status.get("seen"), key=lambda v: number(v) or (0, 0, 0))
 
 
+def remember(version):
+    """Compared with the file itself, because an install from before it has the number only in its status."""
+    if number(version) > (number(read(SEEN).get("version")) or (0, 0, 0)):
+        s3.put_object(Bucket=os.environ["FILES"], Key=SEEN, Body=json.dumps({"version": version}).encode(), ContentType="application/json")
+
+
 # AWS takes no update of a stack in this state.
 STUCK = "UPDATE_ROLLBACK_FAILED"
 HALFWAY = "AWS couldn't undo the last update completely. Harbor keeps running, but you can't update it yet. Ask an AWS administrator to choose Continue update rollback in CloudFormation."
@@ -367,6 +373,12 @@ def write_status(**changes):
     return status
 
 
+def say(**changes):
+    """Like write_status, for a run that started nothing. Another run may have started an update meanwhile, and that one is what counts."""
+    status = read_status()
+    return status if status.get("state") == "updating" else write_status(**changes)
+
+
 def newer(release):
     return bool(release) and number(release["version"]) > (number(os.environ["VERSION"]) or (0, 0, 0))
 
@@ -377,12 +389,13 @@ def window_is_open(moment=None):
     return local.hour == int(os.environ["HOUR"]) and day in ("daily", local.strftime("%a").lower())
 
 
-def apply(release, by):
+def apply(release, wanted=None):
+    """`wanted` is what a person asked for. Without it, Harbor updates by itself."""
     current = stack()
     if BUSY in current["StackStatus"]:
-        return write_status(state="busy", detail="Another change is in progress. Try again when it is finished.")
+        return say(state="busy", detail="Another change is in progress. Try again when it is finished.")
     if current["StackStatus"] == STUCK:
-        return write_status(state="stuck", detail=HALFWAY)
+        return say(state="stuck", detail=HALFWAY)
     if release["minutes"] > LONGEST:
         raise NeedsRights(needs_time(release["minutes"]))
     body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
@@ -397,10 +410,21 @@ def apply(release, by):
     s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
     url = f"https://{os.environ['RELEASE']}.s3.{os.environ['AWS_REGION']}.amazonaws.com/{key}"
     has = {p["ParameterKey"] for p in current.get("Parameters", [])}
-    wanted = [p["ParameterKey"] for p in stacks.get_template_summary(TemplateURL=url)["Parameters"]]
+    takes = [p["ParameterKey"] for p in stacks.get_template_summary(TemplateURL=url)["Parameters"]]
     # Settings stay as they are. One that is new in this release takes its default.
-    change(f"harbor-{release['version'].replace('.', '-')}", current, [{"ParameterKey": p, "UsePreviousValue": True} for p in wanted if p in has], TemplateURL=url)
-    return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"), finished_at=None)
+    change(f"harbor-{release['version'].replace('.', '-')}", current, [{"ParameterKey": p, "UsePreviousValue": True} for p in takes if p in has], lambda: begin(release, wanted), TemplateURL=url)
+
+
+def begin(release, wanted):
+    """Written before AWS starts, so that a run that ends right after it leaves a trace. Gives back how to put the status right if AWS doesn't start."""
+    before = read_status()
+    if before.get("state") == "updating":
+        raise RuntimeError("Another run started an update first.")
+    # A person who presses Update has looked at it, so the count begins again.
+    tries = {"version": release["version"], "count": 1 if wanted else tried(release, before) + 1}
+    mine = {"state": "updating", "target": release["version"], "by": str(wanted.get("by", "An admin"))[:200] if wanted else "Automatic", "detail": "", "request": wanted and wanted.get("request"), "tries": tries, "started_at": now().isoformat(timespec="seconds"), "finished_at": None}
+    write_status(**mine)
+    return lambda: write_status(**{**{name: before.get(name) for name in mine}, "state": before.get("state", "current"), "detail": before.get("detail", "")})
 
 
 class NeedsRights(RuntimeError):
@@ -423,8 +447,10 @@ def as_update_role():
     return boto3.client("cloudformation", aws_access_key_id=it["AccessKeyId"], aws_secret_access_key=it["SecretAccessKey"], aws_session_token=it["SessionToken"])
 
 
-def change(name, current, parameters, **template):
-    """Changes the stack, unless that would take data away or could not be finished. CloudFormation goes back by itself when Harbor fails after it."""
+def change(name, current, parameters, begin=lambda: lambda: None, **template):
+    """Changes the stack, unless that would take data away or could not be finished. CloudFormation goes back by itself when Harbor fails after it.
+
+    `begin` is called right before AWS starts, and what it gives back when AWS didn't."""
     if current.get("RoleARN"):
         # CloudFormation would work with that role, whoever asks.
         raise NeedsRights(f"This stack has its own role, {current['RoleARN'].split('/')[-1]}, and AWS uses that role for every change. Harbor doesn't update a stack like this. Ask an AWS administrator to install the update.")
@@ -454,7 +480,27 @@ def change(name, current, parameters, **template):
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
         raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so Harbor didn't install it.")
     # A new session, so that the hour begins here.
-    as_update_role().execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+    role = as_update_role()
+    try:
+        never_mind = begin()
+    except Exception:
+        stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+        raise
+    try:
+        role.execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
+    except Exception as error:
+        # AWS may have started it and only the answer got lost. If nobody knows, the next look finds out how it ended.
+        if not_started(name):
+            never_mind()
+            raise
+        print(json.dumps({"unknown": "start", "why": str(error)}))
+
+
+def not_started(name):
+    try:
+        return stacks.describe_change_set(StackName=os.environ["STACK"], ChangeSetName=name)["ExecutionStatus"] in ("AVAILABLE", "UNAVAILABLE", "OBSOLETE")
+    except Exception:
+        return False
 
 
 def settings(current):
@@ -489,6 +535,8 @@ def settle_address(status):
 
 
 HOLD_DATA = ("AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool")
+# The keys of the payment providers, which people put in by hand. The update role may delete this one, so a new one can be taken back.
+SECRET = "AWS::SecretsManager::Secret"
 
 
 def passes_rights(change):
@@ -498,8 +546,8 @@ def passes_rights(change):
 
 
 def holds_data(change):
-    """An update may change the database, the files and the staff list. It may never remove or replace them."""
-    return change.get("ResourceType") in HOLD_DATA and (change.get("Action") == "Remove" or change.get("Replacement") in ("True", "Conditional"))
+    """An update may change the database, the files, the staff list and the payment keys. It may never remove or replace them."""
+    return change.get("ResourceType") in (*HOLD_DATA, SECRET) and (change.get("Action") == "Remove" or change.get("Replacement") in ("True", "Conditional"))
 
 
 def trouble(what):
@@ -512,12 +560,13 @@ def settle(status):
     """Says how an update that was started has ended."""
     if status.get("state") not in ("updating", "stuck"):
         return status
-    where = stack()["StackStatus"]
+    it = stack()
+    where = it["StackStatus"]
     if status["state"] == "stuck":
         if where == STUCK:
             print(json.dumps(trouble("update_stuck")))
         return status if where == STUCK or BUSY in where else write_status(state="current", detail="", finished_at=now().isoformat(timespec="seconds"))
-    if BUSY in where:
+    if BUSY in where or about_to_start(it, status):
         return status
     if status.get("target") == os.environ["VERSION"] and "ROLLBACK" not in where:
         return write_status(state="current", detail="", finished_at=now().isoformat(timespec="seconds"))
@@ -525,6 +574,16 @@ def settle(status):
         print(json.dumps(trouble("update_stuck")))
         return write_status(state="stuck", detail=HALFWAY, failed=status.get("target"))
     return write_status(state="taken_back", detail=f"The update to {status.get('target')} didn't work, so Harbor went back to {os.environ['VERSION']}.", failed=status.get("target"), finished_at=now().isoformat(timespec="seconds"))
+
+
+def about_to_start(it, status):
+    """Whether another run wrote down an update a moment ago that AWS doesn't show yet."""
+    try:
+        begun = datetime.datetime.fromisoformat(status["started_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    changed = it.get("LastUpdatedTime") or it.get("CreationTime")
+    return bool(changed) and changed < begun and now() - begun < datetime.timedelta(minutes=5)
 
 
 def address():
@@ -557,9 +616,23 @@ def backups():
     return {"oldest": first and first.isoformat(), "newest": last and last.isoformat(), "days": cluster["BackupRetentionPeriod"]}
 
 
+# How often Harbor starts the same update by itself.
+TRIES = 3
+
+
+def tried(release, status):
+    """How often this update was started since a person last asked for it."""
+    tries = status.get("tries")
+    return tries["count"] if isinstance(tries, dict) and tries.get("version") == release["version"] and type(tries.get("count")) is int else 0
+
+
+def given_up(release, status):
+    return release["leads"] and status.get("failed") == release["version"] and tried(release, status) >= TRIES and status.get("state") not in ("needs_rights", "stuck", "updating")
+
+
 def again(release, status):
     """Whether an update that AWS took back is tried once more by itself, once the stack has rested. A newer release may mend what was wrong with one, but the one that brings a new key has no newer one."""
-    if not release["leads"] or status.get("state") in ("needs_rights", "stuck", "updating"):
+    if not release["leads"] or tried(release, status) >= TRIES or status.get("state") in ("needs_rights", "stuck", "updating"):
         return False
     try:
         return now() - datetime.datetime.fromisoformat(status["finished_at"]) > datetime.timedelta(days=3)
@@ -587,7 +660,7 @@ def handler(event, _context):
     for message in event.get("Records", []):
         for record in json.loads(message["body"]).get("Records", []):
             body = s3.get_object(Bucket=os.environ["FILES"], Key=record["s3"]["object"]["key"])["Body"].read()
-            asked.append(json.loads(body))
+            asked.append({**json.loads(body), "request": message.get("messageId")})
     addresses = [a["reader_address"] for a in asked if "reader_address" in a]
     asked = [a for a in asked if "reader_address" not in a]
     try:
@@ -614,10 +687,14 @@ def handler(event, _context):
     try:
         settle_address(read_status())
         status = settle(read_status())
+        # AWS brings a request once more when a run ended without an answer. If its update was started, that was all it asked for.
+        asked = [a for a in asked if not a["request"] or a["request"] != status.get("request")]
         seen = seen_before(status)
+        remember(seen)
         release = latest(seen)
-        if release["version"] != seen:
-            s3.put_object(Bucket=os.environ["FILES"], Key=SEEN, Body=json.dumps({"version": release["version"]}).encode(), ContentType="application/json")
+        remember(release["version"])
+        # The downloads take a while, and another run may have started an update since.
+        status = read_status()
         waits = status.get("state") == "needs_rights"
         stays = status.get("state") in ("updating", "taken_back", "stuck") or (waits and newer(release) and status.get("failed") == release["version"])
         status = write_status(latest=release, seen=release["version"], state=status["state"] if stays else ("available" if newer(release) else "current"), look_failed=False, **({"detail": ""} if not stays and (waits or status.get("look_failed") or status.get("state") == "busy") else {}))
@@ -626,15 +703,18 @@ def handler(event, _context):
         wanted = next((a for a in asked if a.get("version") == release["version"]), None)
         if wanted:
             changing = True
-            apply(release, str(wanted.get("by", "An admin"))[:200])
+            apply(release, wanted)
+        elif not asked and os.environ["AUTO"] == "on" and given_up(release, status):
+            print(json.dumps(trouble("update_stuck")))
+            say(detail=f"The update to {release['version']} didn't work {TRIES} times, so Harbor won't start it again by itself. The events of the stack in CloudFormation say why. When that's fixed, press Update.")
         elif not asked and os.environ["AUTO"] == "on" and window_is_open() and (status.get("failed") != release["version"] or again(release, status)):
             changing = True
-            apply(release, "Automatic")
+            apply(release)
         elif asked:
-            write_status(state="available", detail="There is a newer release. Check what is new, then press Update again.")
+            say(state="available", detail="There is a newer release. Check what is new, then press Update again.")
     except NeedsRights as error:
         # Marked as failed, so that it is not tried again by itself. It stays on the page.
-        write_status(state="needs_rights", failed=release["version"], detail=str(error))
+        say(state="needs_rights", failed=release["version"], detail=str(error))
     except StorageTrouble:
         # The run ends here and shows as failed. AWS starts it once more, and an update that began is found in progress then.
         raise
@@ -642,6 +722,8 @@ def handler(event, _context):
         print(json.dumps({"failed": "update", "why": str(error)}))
         # Seen on the page. Not raised, so a request is never tried twice.
         status = read_status()
+        if status.get("state") == "updating":
+            return  # started by another run, or begun without an answer. The next look says how it ended
         if asked or changing:
             write_status(state="problem" if asked else status.get("state", "current"), detail=str(error)[:500], look_failed=not changing)
         elif status.get("state", "current") in ("current", "available", "problem") and (status.get("look_failed") or not status.get("detail")):
