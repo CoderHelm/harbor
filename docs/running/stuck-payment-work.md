@@ -26,8 +26,9 @@ There is one email when an alarm starts to ring. More work can be put aside whil
 
 - **A notice does not come again.** Harbor has told the provider that it has the notice, so the provider does not send it a second time. Until it is taken in, a payment can look paid although it was disputed, or open although it was paid.
 - **It is kept for 14 days.** After that it is gone.
+- **One with a signature that does not fit is not in the holding queue.** Harbor keeps it apart for 30 days, and reads it by itself once the key is right.
 
-Harbor asks again by itself about payments that have no answer. It cannot ask for a notice.
+Harbor asks again by itself about payments that have no answer.
 
 ## Send it back
 

@@ -21,6 +21,10 @@ pub struct Kept {
     pub conflict: bool,
     /// What goes wrong with files whose names begin like this.
     pub faults: Vec<(&'static str, Fault)>,
+    /// Folders whose list never comes.
+    pub hangs: Vec<&'static str>,
+    /// Which folders were listed, page by page, and how many answers of providers were stored by then.
+    pub listed: Vec<(String, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -43,10 +47,23 @@ async fn serve(State(kept): State<Shared>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let query = parts.uri.query().unwrap_or_default().to_string();
     if parts.method == Method::GET && query.contains("list-type=2") {
-        let prefix = query.split('&').find_map(|q| q.strip_prefix("prefix=")).unwrap_or_default().replace("%2F", "/");
-        let kept = kept.lock().unwrap();
-        let found: String = kept.files.keys().filter(|k| k.starts_with(&prefix)).map(|k| format!("<Contents><Key>{k}</Key></Contents>")).collect();
-        return format!("<?xml version=\"1.0\"?><ListBucketResult><IsTruncated>false</IsTruncated>{found}</ListBucketResult>").into_response();
+        let asked = |name: &str| query.split('&').find_map(|q| q.strip_prefix(name)).unwrap_or_default().replace("%2F", "/");
+        let (prefix, after) = (asked("prefix="), asked("continuation-token="));
+        let page = {
+            let mut kept = kept.lock().unwrap();
+            let answers = kept.files.keys().filter(|k| k.starts_with("payments/answers/")).count();
+            kept.listed.push((prefix.clone(), answers));
+            let mut found: Vec<&String> = kept.files.keys().filter(|k| k.starts_with(&prefix) && **k > after).collect();
+            found.sort();
+            let more = found.len() > 1000;
+            found.truncate(1000);
+            let next = found.last().filter(|_| more).map(|k| format!("<NextContinuationToken>{k}</NextContinuationToken>")).unwrap_or_default();
+            let found: String = found.iter().map(|k| format!("<Contents><Key>{k}</Key></Contents>")).collect();
+            (!kept.hangs.iter().any(|h| prefix.starts_with(h)))
+                .then(|| format!("<?xml version=\"1.0\"?><ListBucketResult><IsTruncated>{more}</IsTruncated>{next}{found}</ListBucketResult>"))
+        };
+        let Some(page) = page else { return std::future::pending().await };
+        return page.into_response();
     }
     if parts.method == Method::HEAD {
         let key = parts.uri.path().trim_start_matches("/files/");

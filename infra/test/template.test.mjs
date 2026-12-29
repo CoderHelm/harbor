@@ -162,6 +162,14 @@ test("the function that calls providers marks a question before it asks, where n
   assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
 });
 
+test("a notice that could not be read is kept for a month, and put back by the function that reads it", () => {
+  const may = (action) => statements(t.Resources.TellerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) for (const folder of ["notices", "payments/asks"]) assert.ok(may(action).includes(`/${folder}/*`), `${action} ${folder}`);
+  const rules = t.Resources.Files.Properties.LifecycleConfiguration.Rules;
+  assert.equal(rules.find((r) => r.Prefix === "notices/").ExpirationInDays, 30);
+  assert.ok(!text(t.Resources.Files.Properties.NotificationConfiguration).includes("notices/"));
+});
+
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
   const may = (role, action) => statements(t.Resources[role]).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
   for (const role of ["ApiRole", "WorkerRole"]) {
