@@ -632,12 +632,13 @@ async fn an_export_that_was_cut_off_goes_on_and_keeps_its_day(pool: PgPool) {
     let second = ask().await;
     assert_eq!(read(second).await["asked_at"], asked);
     sqlx::query("UPDATE platform.export SET created_at = now() - interval '2 days' WHERE id = $1").bind(second).execute(db).await.unwrap();
-    server.run(Job::Follow, None).await.unwrap();
-    for _ in 0..600 {
+    // One round of the regular work leaves whatever finds no room, and all tests here share the few places of one program.
+    for _ in 0..150 {
+        server.run(Job::Follow, None).await.unwrap();
         if read(second).await["state"] != "writing" {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     // The file stays for a day from when it was there, however long ago it was asked for.
     server.run(Job::Tidy, None).await.unwrap();

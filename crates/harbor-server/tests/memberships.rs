@@ -844,6 +844,7 @@ struct LeftIncrease {
 }
 
 const GO: Option<std::time::Duration> = None;
+const DONE: &str = "SELECT count(*) FROM memberships.price_increase WHERE state = 'done' AND NOT EXISTS (SELECT 1 FROM platform.job_try)";
 
 async fn left(pool: PgPool) -> LeftIncrease {
     let c = open(pool).await;
@@ -890,7 +891,19 @@ impl LeftIncrease {
     }
 
     async fn is_done(&self) {
-        self.until("the end", "SELECT count(*) FROM memberships.price_increase WHERE state = 'done' AND NOT EXISTS (SELECT 1 FROM platform.job_try)").await;
+        self.until("the end", DONE).await;
+    }
+
+    /// The regular work, round after round. One round leaves whatever finds no room, and all tests here share the few places of one program.
+    async fn looked_after_until(&self, sql: &'static str) {
+        for _ in 0..150 {
+            self.server.run(Job::Follow, GO).await.unwrap();
+            if self.c.count(sql).await > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        panic!("the regular work did not bring it to its end");
     }
 
     /// Every member is raised once, to the same price, and one message each goes out.
@@ -933,7 +946,7 @@ async fn an_increase_that_was_cut_off_goes_on_and_only_one_server_is_at_it(pool:
     l.time_passes().await;
     let (a, b) = tokio::join!(l.server.run(Job::Follow, GO), other.run(Job::Follow, GO));
     assert!(a.is_ok() && b.is_ok());
-    l.is_done().await;
+    l.looked_after_until(DONE).await;
     l.each_once().await;
 }
 
@@ -962,13 +975,14 @@ async fn goes_on_late(l: LeftIncrease, by_a_person: bool) {
         l.change("INSERT INTO platform.job_try (kind, job_id, tries, given_up_at, reason) SELECT 'price_increase', id, 3, now(), 'x' FROM memberships.price_increase WHERE state = 'scheduling'").await;
     }
     l.change("UPDATE memberships.price_increase SET committed_at = now() - interval '35 days' WHERE state = 'scheduling'").await;
+    let ended = "SELECT (count(*) = 0)::int::bigint FROM memberships.price_increase WHERE state = 'scheduling'";
     if by_a_person {
         assert_eq!(l.c.post(&format!("/v1/price-increases/{}/commit", l.id), Some(2), json!({})).await.status, 202);
         l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
+        l.until("the end", ended).await;
     } else {
-        l.server.run(Job::Follow, GO).await.unwrap();
+        l.looked_after_until(ended).await;
     }
-    l.until("the end", "SELECT (count(*) = 0)::int::bigint FROM memberships.price_increase WHERE state = 'scheduling'").await;
     let shown = l.read().await;
     assert_eq!((shown["state"].as_str(), shown["done"].as_i64(), shown["left_out"].as_i64()), (Some("done"), Some(1), Some(2)), "{shown}");
     for why in ["Their day had come before Harbor got to them", "They would have had less notice than the club gives"] {
@@ -1039,8 +1053,7 @@ async fn a_member_somebody_else_holds_is_raised_once_they_let_go(pool: PgPool) {
     assert_eq!((shown["state"].as_str(), shown["done"].as_i64()), (Some("scheduling"), Some(2)));
     held.rollback().await.unwrap();
     l.time_passes().await;
-    l.server.run(Job::Follow, GO).await.unwrap();
-    l.is_done().await;
+    l.looked_after_until(DONE).await;
     l.each_once().await;
 }
 
@@ -1055,8 +1068,7 @@ async fn an_increase_that_failed_once_goes_on_by_itself(pool: PgPool) {
     assert_eq!((shown["state"].as_str(), shown["done"].as_i64(), l.tries().await), (Some("scheduling"), Some(1), Some(1)));
     l.change("DROP TRIGGER broken ON memberships.membership_change").await;
     l.time_passes().await;
-    l.server.run(Job::Follow, GO).await.unwrap();
-    l.is_done().await;
+    l.looked_after_until(DONE).await;
     l.each_once().await;
 }
 
