@@ -313,19 +313,22 @@ def handler(event, _context):
         fix_address(want)
     if addresses and not asked:
         return
+    changing = False
     try:
         settle_address(read_status())
         status = settle(read_status())
         release = latest()
         waits = status.get("state") == "needs_rights"
         stays = status.get("state") in ("updating", "taken_back", "stuck") or (waits and newer(release) and status.get("failed") == release["version"])
-        status = write_status(latest=release, state=status["state"] if stays else ("available" if newer(release) else "current"), **({"detail": ""} if waits and not stays else {}))
+        status = write_status(latest=release, state=status["state"] if stays else ("available" if newer(release) else "current"), look_failed=False, **({"detail": ""} if not stays and (waits or status.get("look_failed")) else {}))
         if status["state"] == "updating" or not newer(release):
             return
         wanted = next((a for a in asked if a.get("version") == release["version"]), None)
         if wanted:
+            changing = True
             apply(release, str(wanted.get("by", "An admin"))[:200])
         elif not asked and os.environ["AUTO"] == "on" and window_is_open() and status.get("failed") != release["version"]:
+            changing = True
             apply(release, "Automatic")
         elif asked:
             write_status(state="available", detail="A newer release came out. Look at it and press Update again.")
@@ -335,4 +338,9 @@ def handler(event, _context):
     except Exception as error:
         print(json.dumps({"failed": "update", "why": str(error)}))
         # Seen on the page. Not raised, so a request is never tried twice.
-        write_status(state="problem" if asked else read_status().get("state", "current"), detail=str(error)[:500])
+        status = read_status()
+        if asked or changing:
+            write_status(state="problem" if asked else status.get("state", "current"), detail=str(error)[:500], look_failed=not changing)
+        elif status.get("state", "current") in ("current", "available", "problem") and (status.get("look_failed") or not status.get("detail")):
+            # Only until a look goes well, and never in place of what is said about an update.
+            write_status(state=status.get("state", "current"), detail=f"Harbor couldn't check for a new release. It tries again in an hour. The reason: {error}"[:500], look_failed=True)

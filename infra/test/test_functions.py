@@ -1,4 +1,5 @@
 """The helper and the updater, with AWS replaced by small fakes."""
+import contextlib
 import datetime
 import hashlib
 import importlib.util
@@ -452,6 +453,46 @@ class Updater(unittest.TestCase):
         self.cfn.create_change_set.assert_not_called()
         current["StackStatus"] = "UPDATE_IN_PROGRESS"
         self.assertIn("already changing", self.fix("off")["detail"])
+
+    def look_for_a_release(self, fails=None):
+        """What the hourly look finds, or what goes wrong when it asks for the release."""
+        with mock.patch.object(self.it, "latest", side_effect=fails) if fails else contextlib.nullcontext():
+            self.it.handler({}, None)
+        return self.it.read_status()
+
+    def test_a_look_that_went_well_clears_the_error_of_an_earlier_look(self):
+        status = self.look_for_a_release(RuntimeError("HTTP Error 503"))
+        self.assertEqual(status["state"], "current")
+        self.assertIn("HTTP Error 503", status["detail"])
+        status = self.look_for_a_release()
+        self.assertEqual((status["state"], status["detail"]), ("available", ""))
+
+    def test_what_is_said_about_an_update_outlives_a_look_that_failed(self):
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_FAILED"
+        for state in ("needs_rights", "taken_back", "stuck"):
+            said = {"state": state, "detail": f"words of {state}", "failed": "v1.1.0", "target": "v1.1.0"}
+            for steps in ((None,), (RuntimeError("HTTP Error 503"),), (RuntimeError("HTTP Error 503"), None)):
+                self.aws["s3"].files[("files", "updates/status.json")] = json.dumps(said).encode()
+                for fails in steps:
+                    status = self.look_for_a_release(fails)
+                    self.assertEqual((status["state"], status["detail"]), (state, said["detail"]), (state, steps))
+
+    def test_why_an_update_did_not_go_in_outlives_the_looks_after_it(self):
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Database", "ResourceType": "AWS::RDS::DBCluster", "Action": "Modify", "Replacement": "True"}}]
+        why = self.ask("v1.1.0")["detail"]
+        self.assertIn("Database", why)
+        for fails in (None, RuntimeError("HTTP Error 503"), None):
+            self.assertEqual(self.look_for_a_release(fails)["detail"], why)
+
+    def test_a_look_that_fails_while_an_update_runs_does_not_hide_how_it_ended(self):
+        self.ask("v1.1.0")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_IN_PROGRESS"
+        self.assertEqual(self.look_for_a_release(RuntimeError("HTTP Error 503"))["state"], "updating")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_COMPLETE"
+        for _ in range(2):
+            status = self.look_for_a_release()
+            self.assertEqual(status["state"], "taken_back")
+            self.assertIn("taken back", status["detail"])
 
     def test_a_changed_template_is_refused(self):
         self.latest["sha256"] = "0" * 64
