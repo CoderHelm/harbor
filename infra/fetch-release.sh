@@ -9,6 +9,7 @@ mkdir -p "$out"
 gh release download "$version" --repo "$repo" --dir "$out" --pattern harbor.json --pattern harbor.zip --pattern latest.json --pattern SHA256SUMS --pattern SHA256SUMS.sigstore.json
 cosign verify-blob --bundle "$out/SHA256SUMS.sigstore.json" \
   --certificate-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$version" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com "$out/SHA256SUMS"
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-github-workflow-repository "$repo" --certificate-github-workflow-ref "refs/tags/$version" --certificate-github-workflow-trigger push "$out/SHA256SUMS"
 (cd "$out" && sha256sum --check --strict --ignore-missing SHA256SUMS)
 [ "$(jq -r .version "$out/latest.json")" = "$version" ] || { echo "The files are of another version." >&2; exit 1; }

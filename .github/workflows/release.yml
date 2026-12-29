@@ -10,6 +10,8 @@ name: Release
 #   SHA256SUMS                  the hash of each file, signed by this workflow
 #
 # The build job runs the project's code and holds no permission. The publish job runs none of it.
+#
+# Only a pushed tag may start this. A signature names this file, so whoever could call it from elsewhere could sign as Harbor.
 on:
   push:
     tags: ["v*"]
@@ -114,7 +116,9 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write # the role in AWS
+      # For the role in AWS, which GitHub gives in no other way. With it this job could also sign as this workflow, so it
+      # only runs scripts of the signed tag, and installs no packages.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

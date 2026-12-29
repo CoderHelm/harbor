@@ -3,10 +3,13 @@ import base64
 import contextlib
 import datetime
 import hashlib
+import http.server
 import importlib.util
 import io
 import json
 import tempfile
+import threading
+import time
 import subprocess
 import os
 import pathlib
@@ -364,13 +367,20 @@ class Updater(unittest.TestCase):
         cls.addClassCleanup(cls.dir.cleanup)
         cls.bundles = {}
 
-    def signed(self, by=RELEASES + "v1.1.0", told=GITHUB, sums=None):
-        """Has the list of files signed by this workflow, with an authority made for these tests."""
-        self.sums = sums or f"{hashlib.sha256(self.template).hexdigest()}  harbor.json\n{'0' * 64}  harbor.zip\n".encode()
-        dir, key = pathlib.Path(self.dir.name), (by, told, self.sums)
+    # The repository, the ref, the repository's number and what started the run.
+    RUN = ("https://github.com/CoderHelm/harbor", "refs/tags/v1.1.0", "1506397005", "push")
+
+    def signed(self, by=None, told=GITHUB, sums=None, run=None):
+        """Has the list of files signed by this workflow, with an authority made for these tests. Without arguments it is a good release, whatever a test changes in it later."""
+        self.good = not (by or sums or run) and told == self.GITHUB
+        version = self.latest["version"]
+        by, run = by or self.RELEASES + version, run or (self.RUN[0], f"refs/tags/{version}", *self.RUN[2:])
+        hashed = {"harbor.json": self.template, "latest.json": json.dumps(self.latest).encode(), "harbor.zip": b"zip"}
+        self.sums = sums or "".join(f"{hashlib.sha256(body).hexdigest()}  {name}\n" for name, body in hashed.items()).encode()
+        dir, key = pathlib.Path(self.dir.name), (by, told, self.sums, run)
         if key not in self.bundles:
             (dir / "sums").write_bytes(self.sums)
-            subprocess.run([pathlib.Path(__file__).parent / "sign.sh", dir, "sums", by, told], check=True, capture_output=True)
+            subprocess.run([pathlib.Path(__file__).parent / "sign.sh", dir, "sums", by, told, "", "\n".join(run)], check=True, capture_output=True)
             self.bundles[key] = (dir / "sums.sigstore.json").read_bytes()
         self.bundle = self.bundles[key]
         public = subprocess.run(["openssl", "pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der"], check=True, capture_output=True).stdout
@@ -378,6 +388,8 @@ class Updater(unittest.TestCase):
 
     def fetched(self, url, _limit):
         name = url.rsplit("/", 1)[1]
+        if self.good and name.startswith("SHA256SUMS"):
+            self.signed()
         if name == "SHA256SUMS.sigstore.json" and self.bundle is None:
             raise self.it.urllib.error.HTTPError(url, 404, "Not Found", None, None)
         return {"latest.json": json.dumps(self.latest).encode(), "harbor.json": self.template, "SHA256SUMS": self.sums, "SHA256SUMS.sigstore.json": self.bundle}[name]
@@ -552,10 +564,11 @@ class Updater(unittest.TestCase):
             self.assertEqual(self.it.read_status()["latest"]["restart_seconds"], told)
 
     def test_a_changed_template_is_refused(self):
-        self.latest["sha256"] = "0" * 64
+        self.signed()
+        self.good, self.template = False, b'{"another": "template"}'
         status = self.ask("v1.1.0")
         self.assertEqual(status["state"], "problem")
-        self.assertIn("doesn't match the one that was announced", status["detail"])
+        self.assertIn("The downloaded release isn't the one that was signed", status["detail"])
         self.cfn.create_change_set.assert_not_called()
 
     def test_a_release_its_workflow_did_not_sign_is_refused(self):
@@ -573,7 +586,7 @@ class Updater(unittest.TestCase):
         self.signed(told="https://example.com")
         refused(wrong)
         self.signed()
-        own, self.it.AUTHORITY = self.it.AUTHORITY, self.real
+        self.good, own, self.it.AUTHORITY = False, self.it.AUTHORITY, self.real
         refused(wrong)
         self.it.AUTHORITY = own
         good, self.sums = self.sums, self.sums.replace(b"harbor.zip", b"another.zip")
@@ -584,9 +597,10 @@ class Updater(unittest.TestCase):
             refused(wrong)
         self.bundle = None
         refused("v1.1.0 is not signed")
-        # Signed, and another template than the one in the list.
-        self.signed(sums=b"0" * 64 + b"  harbor.json\n")
-        refused("not the one that was signed")
+        # Signed, and the file about the release is another one than in the list, or not on it.
+        for sums in (b"0" * 64 + b"  latest.json\n", b"0" * 64 + b"  harbor.json\n"):
+            self.signed(sums=sums)
+            refused("The list of releases isn't the one that was signed")
         self.signed()
         self.assertEqual(self.ask("v1.1.0")["state"], "updating")
 
@@ -650,6 +664,7 @@ class Updater(unittest.TestCase):
         leaf = base64.b64decode(json.loads(self.bundle)["verificationMaterial"]["certificate"]["rawBytes"])
         (_, _, body), (_, _, how), _ = it.inside(leaf)
         fields = [whole for _, _, whole in it.inside(body)]
+        self.good = False
         listed = [whole for _, _, whole in it.inside(it.one(fields[7], 0xa3))]
         name = f"{self.RELEASES}v1.1.0".encode()
         extension = lambda oid, value, critical=b"": der(0x30, der(6, oid) + critical + der(4, value))
@@ -657,47 +672,57 @@ class Updater(unittest.TestCase):
         without = lambda oid: [e for e in listed if it.one(it.inside(e)[0][2], 6) != oid]
         self.assertEqual(len(without(it.NAMES)), len(listed) - 1)
 
+        listed_as = lambda what, value: extension(it.RUN + bytes([what]), der(12, value))
+
         def made(extensions=listed, key=fields[6], version=fields[0], more=b"", how=how, sign="-sha384"):
             body = der(0x30, version + b"".join(fields[1:6]) + key + der(0xa3, der(0x30, b"".join(extensions))) + more)
             seal = self.openssl("dgst", sign, "-sign", dir / "authority.key", input=body)
             return der(0x30, body + how + der(3, b"\x00" + seal))
-        told = lambda value: extension(it.ISSUER, der(12, value))
+        run = lambda what: it.RUN + bytes([what])
+        told = lambda value: extension(run(8), der(12, value))
         good = {"as it was": leaf, "made again": made(), "says that it is no authority": made([*listed, extension(it.AUTHORITY_ITSELF, b"\x30\x00", it.YES)])}
         odd = {
             "the name twice": made([*listed, names((0x86, name))]), "two names": made([*without(it.NAMES), names((0x86, name), (0x86, b"https://example.com"))]),
             "a longer name": made([*without(it.NAMES), names((0x86, name + b"0"))]), "a name with more after it": made([*without(it.NAMES), names((0x86, name + b"@x"))]),
             "a zero byte after the name": made([*without(it.NAMES), names((0x86, name + b"\x00"))]), "a zero byte and more": made([*without(it.NAMES), names((0x86, name + b"\x00.example.com"))]),
             "a domain instead of an address": made([*without(it.NAMES), names((0x82, name))]), "no name": made(without(it.NAMES)), "an empty list of names": made([*without(it.NAMES), names()]),
-            "told by nobody": made(without(it.ISSUER)), "told by a longer name": made([*without(it.ISSUER), told(self.GITHUB.encode() + b".example.com")]),
+            "told by nobody": made(without(run(8))), "told by a longer name": made([*without(run(8)), told(self.GITHUB.encode() + b".example.com")]),
+            **{f"without {what}": made(without(run(what))) for what in (12, 14, 15, 20)},
+            **{f"{what} is {value}": made([*without(run(what)), extension(run(what), der(12, value))]) for what, value in (
+                (12, b"https://github.com/someone/harbor"), (12, b"https://github.com/CoderHelm/harbor2"), (14, b"refs/heads/v1.1.0"), (14, b"refs/tags/v1.1.1"), (15, b"1506397006"), (15, b"15063970051"),
+                (20, b"workflow_call"), (20, b"workflow_dispatch"), (20, b"pull_request_target"), (20, b""))},
+            "the right words in another part": made([*without(run(12)), extension(run(4), listed_as(12, self.RUN[0].encode()))]),
+            "the right words in another part as well": made([*without(run(12)), extension(run(12), der(12, b"https://github.com/someone/harbor")), extension(run(4), listed_as(12, self.RUN[0].encode()))]),
             "an authority itself": made([*listed, extension(it.AUTHORITY_ITSELF, bytes.fromhex("30030101ff"), it.YES)]),
             "no purpose": made(without(it.PURPOSE)), "another purpose": made([*without(it.PURPOSE), extension(it.PURPOSE, bytes.fromhex("300a06082b06010505070301"))]),
             "changed after it was signed": leaf.replace(b"v1.1.0", b"v1.1.1"), "cut off": leaf[:-1], "empty": b"",
         }
-        # Only the updater reads these so strictly. OpenSSL, which the installer uses, lets some of them pass.
         strict = {
             "told twice": made([*listed, told(self.GITHUB.encode())]), "something critical that is not known": made([*listed, extension(b"\x2a\x03\x04", b"\x05\x00", it.YES)]),
             "bytes after it": leaf + b"\x00", "one part too many": made(more=der(0xa4, b"")), "no version": made(version=b""), "signed over SHA-256": made(how=bytes.fromhex("300a06082a8648ce3d040302"), sign="-sha256"),
+            "critical written out as no": made([*without(it.PURPOSE), extension(it.PURPOSE, it.CODE, bytes.fromhex("010100"))]), "no use": made(without(it.USES)), "for signing certificates": made([*without(it.USES), extension(it.USES, bytes.fromhex("03020204"), it.YES)]),
             "a key on P-384": made(key=self.openssl("pkey", "-pubin", "-in", dir / "authority.pub", "-outform", "der")),
         }
+        # Node doesn't show these, and the installer has no reader of its own. Sigstore would have to sign one first. The last one can't
+        # come from a text at GitHub either, because its bytes are no UTF-8.
+        only_here = ("something critical that is not known", "critical written out as no", "the right words in another part")
+
         def bundle(leaf):
             return json.dumps({**json.loads(self.bundle), "verificationMaterial": {"certificate": {"rawBytes": base64.b64encode(leaf).decode()}}})
         program = """
             import { readFileSync } from "node:fs";
             const { signedByRelease } = await import(process.argv[1]);
             const { sums, bundles, authority } = JSON.parse(readFileSync(0, "utf8"));
-            console.log(JSON.stringify(bundles.map((b) => signedByRelease(Buffer.from(sums), b, "v1.1.0", authority))));
+            console.log(JSON.stringify(bundles.map((b) => signedByRelease(Buffer.from(sums), Buffer.from(b), "v1.1.0", authority))));
         """
-        cases = {**good, **odd}
+        cases = {**good, **odd, **strict}
         asked = json.dumps({"sums": self.sums.decode(), "bundles": [bundle(c) for c in cases.values()], "authority": (dir / "authority.pem").read_text()})
         module = (pathlib.Path(__file__).parents[2] / "installer/lib/signature.mjs").as_uri()
         installer = json.loads(subprocess.run(["node", "--input-type=module", "-e", program, module], input=asked, text=True, check=True, capture_output=True).stdout)
         for (case, made_leaf), also in zip(cases.items(), installer):
             with self.subTest(case):
-                self.assertIs(it.signed_by_release(self.sums, bundle(made_leaf), "v1.1.0"), case in good)
-                self.assertIs(also, case in good, "the installer")
-        for case, made_leaf in strict.items():
-            with self.subTest(case):
-                self.assertIs(it.signed_by_release(self.sums, bundle(made_leaf), "v1.1.0"), False)
+                self.assertIs(it.signed_by_release(self.sums, bundle(made_leaf), "v1.1.0"), case in good, "the updater")
+                self.assertIs(also, case in good or case in only_here, "the installer")
 
     def test_any_doubt_is_a_refusal(self):
         self.assertIs(self.it.signed_by_release(self.sums, self.bundle, "v1.1.0"), True)
@@ -712,6 +737,45 @@ class Updater(unittest.TestCase):
         # Something that is only like a yes is none either.
         with mock.patch.object(self.it, "holds", return_value="yes"):
             self.assertIs(self.it.signed_by_release(self.sums, self.bundle, "v1.1.0"), False)
+
+    def test_what_is_said_about_a_release_is_signed_too(self):
+        self.latest["minutes"] = {"v1.1.0": 60}
+        self.signed()
+        honest, self.good = dict(self.latest), False
+        for forged in ({"minutes": {}}, {"notes": "Call this number."}, {"sha256": "0" * 64}, {"restarts": {"v1.1.0": 1}}):
+            with self.subTest(forged):
+                self.latest = {**honest, **forged}
+                status = self.ask("v1.1.0")
+                self.assertIn("isn't the one that was signed with v1.1.0", status["detail"])
+                self.assertNotIn("latest", status)
+                self.cfn.create_change_set.assert_not_called()
+        self.latest = honest
+        self.assertEqual(self.ask("v1.1.0")["state"], "needs_rights")
+
+    def test_an_old_release_shown_again_is_not_taken(self):
+        old = self.latest
+        self.latest = {**old, "version": "v1.3.0"}
+        self.assertEqual(self.look_for_a_release()["latest"]["version"], "v1.3.0")
+        self.latest = old
+        status = self.look_for_a_release()
+        self.assertEqual((status["latest"]["version"], status["look_failed"]), ("v1.3.0", True))
+        self.assertIn("GitHub shows v1.1.0 as the newest release, but Harbor already knows v1.3.0", status["detail"])
+        with mock.patch.dict(os.environ, AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
+            self.it.handler({}, None)
+        for version in ("v1.1.0", "v1.3.0"):
+            self.assertIn("already knows v1.3.0", self.ask(version)["detail"])
+        self.cfn.create_change_set.assert_not_called()
+        # Also right after an install, which knows only its own.
+        self.aws["s3"].files.pop(("files", "updates/status.json"))
+        with mock.patch.dict(os.environ, VERSION="v1.2.0"):
+            self.assertIn("already knows v1.2.0", self.look_for_a_release()["detail"])
+        self.latest = {**old, "version": "v1.3.1"}
+        self.assertEqual(self.look_for_a_release()["seen"], "v1.3.1")
+
+    def test_only_the_digits_0_to_9_make_a_version(self):
+        self.assertEqual(self.it.number("v1.20.3"), (1, 20, 3))
+        for odd in ("v\u0663.0.0", "v1.1.0\n", "v1.1", "1.1.0", "", None):
+            self.assertIsNone(self.it.number(odd), odd)
 
     def test_an_update_that_would_replace_the_database_is_refused(self):
         self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Database", "ResourceType": "AWS::RDS::DBCluster", "Action": "Modify", "Replacement": "True"}}]
@@ -843,6 +907,56 @@ class Updater(unittest.TestCase):
             self.it.write_status(state="current", failed=None)
             self.it.handler({}, None)
             self.cfn.create_change_set.assert_called_once()
+
+
+class Downloads(unittest.TestCase):
+    """What the updater fetches, from a server on this machine."""
+
+    def setUp(self):
+        self.it, _ = load("updater")
+        over, asked = threading.Event(), []
+
+        class Answers(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(302 if self.path == "/moved" else 200)
+                if self.path == "/moved":
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/there")
+                self.end_headers()
+                if self.path == "/drips":
+                    while not over.wait(0.05):
+                        try:
+                            self.wfile.write(b".")
+                        except OSError:
+                            return
+                self.wfile.write(b"12345")
+
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+        self.at, self.over, self.asked = f"http://127.0.0.1:{server.server_port}", over, asked
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(over.set)
+
+    def test_a_file_comes_whole_or_not_at_all(self):
+        self.assertEqual(self.it.fetch(f"{self.at}/a", 5), b"12345")
+        with self.assertRaisesRegex(ValueError, "larger than it should be"):
+            self.it.fetch(f"{self.at}/a", 4)
+
+    def test_one_that_drips_is_not_waited_for(self):
+        began = time.monotonic()
+        with self.assertRaisesRegex(TimeoutError, "took too long"):
+            self.it.fetch(f"{self.at}/drips", 1000, seconds=0.5)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_nobody_is_followed_to_an_address_without_encryption(self):
+        with self.assertRaisesRegex(ValueError, "without encryption"):
+            self.it.fetch(f"{self.at}/moved", 5)
+        self.assertEqual(self.asked, ["/moved"])
+        request = self.it.urllib.request.Request("https://github.com/a")
+        self.assertEqual(self.it.OnlyHttps().redirect_request(request, None, 302, "Found", {}, "https://example.com/b").full_url, "https://example.com/b")
 
 
 if __name__ == "__main__":

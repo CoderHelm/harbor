@@ -5,7 +5,7 @@ import { build, sha256 } from "../build.mjs";
 import { deploys } from "../lib/deploys.mjs";
 import { ADDRESS, BUCKET, FILES, publisher, releases } from "../lib/releases.mjs";
 import { file, written } from "../releases/build.mjs";
-import { newer, notes, read, restarts } from "../releases/notes.mjs";
+import { newer, notes, read, restarts, sameInstaller } from "../releases/notes.mjs";
 import { publish } from "../releases/publish.mjs";
 
 const list = (v) => [v].flat();
@@ -154,6 +154,25 @@ test("every file with notes can be read", () => {
   for (const name of existsSync(folder) ? readdirSync(folder) : []) {
     assert.match(name, /^v\d+\.\d+\.\d+\.md$/);
     assert.ok(read(readFileSync(new URL(name, folder), "utf8")).notes, name);
+  }
+});
+
+test("the installer knows which release it came with", () => {
+  assert.throws(() => sameInstaller("v1.2.0", "1.1.9"), /Set its version to 1\.2\.0/);
+  sameInstaller("v1.2.0", "1.2.0");
+  assert.match(readFileSync(new URL("../releases/notes.mjs", import.meta.url), "utf8"), /\n {2}sameInstaller\(version, installer\);\n/);
+});
+
+test("only a pushed tag starts the workflow that signs, and nobody can call it", () => {
+  const flow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
+  assert.deepEqual(flow.match(/^on:\n((?: .*\n)+)/m)[1], '  push:\n    tags: ["v*"]\n');
+  assert.equal(flow.match(/^"?on"?:/gm).length, 1);
+  assert.ok(!/workflow_call|workflow_dispatch|pull_request/.test(flow));
+  // Both scripts that ask cosign ask it who ran the workflow, too.
+  for (const name of ["install.sh", "infra/fetch-release.sh"]) {
+    const script = readFileSync(new URL(`../../${name}`, import.meta.url), "utf8");
+    assert.equal(script.match(/cosign verify-blob/g).length, 1, name);
+    for (const flag of [/-repository "\$(REPO|repo)"/, /-ref "refs\/tags\/\$(VERSION|version)"/, /-trigger push /]) assert.match(script, new RegExp(`--certificate-github-workflow${flag.source}`), name);
   }
 });
 

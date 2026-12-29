@@ -15,6 +15,7 @@ import json
 import os
 import re
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -34,11 +35,15 @@ BUSY = "_IN_PROGRESS"
 # - the certificate is signed by the one authority named here, on P-384, and by nobody else
 # - it is a certificate for signing code, not an authority of its own, with no part twice and none that is not understood
 # - it names exactly this workflow on the tag of exactly this version, and nothing more, and GitHub is who said so
-# - its key, on P-256, signed the list of files, and the template is on that list
+# - a push of that tag to this repository started it. The name of a workflow says where its file is, and not who ran it
+# - its key, on P-256, signed the list of files, and what is said about the release and the template are on that list
 # - every number and length stands in the one form DER allows, and nothing follows it
 # The authority is "sigstore-intermediate" from trusted_root.json in github.com/sigstore/root-signing, good until October 2031.
 # If it changes, a release has to bring the new key before one is signed with it.
-SIGNER = "https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/"
+SOURCE = "https://github.com/CoderHelm/harbor"
+SIGNER = f"{SOURCE}/.github/workflows/release.yml@refs/tags/"
+# What GitHub calls the repository for itself. It stays, also when somebody else takes over the name.
+REPOSITORY = "1506397005"
 TOLD_BY = "https://token.actions.githubusercontent.com"
 AUTHORITY = bytes.fromhex(
     "04f11552ff2b07f8d3afb836723c866d8a581417d3656ab62901df473f5bc1047d54e4257becb492eecd19887e2713b1ef"
@@ -46,28 +51,62 @@ AUTHORITY = bytes.fromhex(
 
 
 def number(version):
-    found = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", version or "")
+    found = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", version or "")
     return tuple(int(n) for n in found.groups()) if found else None
 
 
-def fetch(url, limit):
-    with urllib.request.urlopen(url, timeout=60) as reply:
-        body = reply.read(limit + 1)
-    if len(body) > limit:
+class OnlyHttps(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, reply, code, why, headers, to):
+        if not to.startswith("https://"):
+            raise ValueError("GitHub sent Harbor to an address without encryption, so Harbor didn't follow it.")
+        return super().redirect_request(request, reply, code, why, headers, to)
+
+
+web = urllib.request.build_opener(OnlyHttps)
+
+
+def fetch(url, limit, seconds=60):
+    """The whole file, or an error once `seconds` are over. In a thread, because the timeout of a request only counts from one byte to the next."""
+    got = []
+
+    def ask():
+        try:
+            with web.open(url, timeout=20) as reply:
+                got.append(reply.read(limit + 1))
+        except Exception as error:
+            got.append(error)
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if not got:
+        raise TimeoutError("GitHub took too long to answer.")
+    if isinstance(got[0], Exception):
+        raise got[0]
+    if len(got[0]) > limit:
         raise ValueError("The release file is larger than it should be.")
-    return body
+    return got[0]
 
 
-def latest():
-    """The newest release, or nothing when what is published does not look right."""
-    found = json.loads(fetch(LATEST, 20_000))
-    if not number(found.get("version")) or not re.fullmatch(r"[0-9a-f]{64}", found.get("sha256", "")):
-        raise ValueError("The list of releases could not be read.")
+def latest(seen=None):
+    """The newest release. All that is said about it comes from files that its own workflow signed. `seen` is the newest one Harbor ever saw."""
+    body = fetch(LATEST, 20_000)
+    # Until the signature was checked this is only the place to look, and nobody is shown it.
+    version = json.loads(body).get("version")
+    if not number(version):
+        raise ValueError("Harbor couldn't read the list of releases.")
+    files = signed_files(version)
+    if files.get("latest.json") != hashlib.sha256(body).hexdigest():
+        raise ValueError(f"The list of releases isn't the one that was signed with {version}, so Harbor didn't use it.")
+    # An old release is signed as well. Somebody could show it again to keep Harbor on it, or to hide a newer one.
+    known = max(seen or "v0.0.0", os.environ["VERSION"], key=lambda v: number(v) or (0, 0, 0))
+    if number(version) < (number(known) or (0, 0, 0)):
+        raise ValueError(f"GitHub shows {version} as the newest release, but Harbor already knows {known}. Harbor never goes back to an older release.")
+    found = json.loads(body)
     # Releases that were skipped count too: their steps and their restart come with this one.
     running = number(os.environ["VERSION"]) or (0, 0, 0)
     minutes = sum(m for v, m in (found.get("minutes") or {}).items() if (number(v) or running) > running and type(m) is int)
     restarts = [s for v, s in (found.get("restarts") or {}).items() if (number(v) or running) > running and type(s) is int]
-    return {"version": found["version"], "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000], "restart_seconds": max(restarts, default=None)}
+    return {"version": version, "minutes": minutes, "sha256": files.get("harbor.json"), "notes": str(found.get("notes", ""))[:4000], "restart_seconds": max(restarts, default=None)}
 
 
 class Curve:
@@ -171,7 +210,8 @@ YES = bytes.fromhex("0101ff")
 SIGNS = bytes.fromhex("03020780")
 CODE = bytes.fromhex("300a06082b06010505070303")
 USES, NAMES, AUTHORITY_ITSELF, PURPOSE = (bytes.fromhex(f"551d{n}") for n in ("0f", "11", "13", "25"))
-ISSUER = bytes.fromhex("2b0601040183bf300108")
+# What Sigstore writes down about a run, by the last number: github.com/sigstore/fulcio, docs/oid-info.md.
+RUN = bytes.fromhex("2b0601040183bf3001")
 
 
 def extensions(fields):
@@ -203,7 +243,10 @@ def holds(sums, bundle, version):
     # An empty list there says that it is no authority.
     if kind != KEY_P256 or says.get(AUTHORITY_ITSELF, b"\x30\x00") != b"\x30\x00" or says[USES] != SIGNS or says[PURPOSE] != CODE:
         return False
-    if [(kind, value) for kind, value, _ in inside(says[NAMES])] != [(0x86, f"{SIGNER}{version}".encode())] or one(says[ISSUER], 12) != TOLD_BY.encode():
+    if [(kind, value) for kind, value, _ in inside(says[NAMES])] != [(0x86, f"{SIGNER}{version}".encode())]:
+        return False
+    run = {8: TOLD_BY, 12: SOURCE, 14: f"refs/tags/{version}", 15: REPOSITORY, 20: "push"}
+    if any(one(says[RUN + bytes([what])], 12) != wanted.encode() for what, wanted in run.items()):
         return False
     return P256.signed(bits(key), hashlib.sha256(sums).digest(), base64.b64decode(bundle["messageSignature"]["signature"], validate=True))
 
@@ -216,8 +259,8 @@ def signed_by_release(sums, bundle, version):
         return False
 
 
-def released(version):
-    """The template of a release, when its own workflow signed it."""
+def signed_files(version):
+    """The hash of each file of a release, from the list that its own workflow signed."""
     at = f"{FROM}{version}"
     try:
         sums, bundle = fetch(f"{at}/SHA256SUMS", 20_000), fetch(f"{at}/SHA256SUMS.sigstore.json", 100_000)
@@ -227,10 +270,7 @@ def released(version):
         raise ValueError(f"{version} is not signed. Nothing was changed.") from error
     if not signed_by_release(sums, bundle, version):
         raise ValueError(f"The signature of {version} is not the one of Harbor's releases. Nothing was changed.")
-    body = fetch(f"{at}/harbor.json", 900_000)
-    if f"{hashlib.sha256(body).hexdigest()}  harbor.json" not in sums.decode().splitlines():
-        raise ValueError("The new release is not the one that was signed. Nothing was changed.")
-    return body
+    return {name: hashed for hashed, name in re.findall(r"^([0-9a-f]{64})  (\S+)$", sums.decode(), re.M)}
 
 
 def read_status():
@@ -277,9 +317,9 @@ def apply(release, by):
         return write_status(state="stuck", detail=HALFWAY)
     if release["minutes"] > LONGEST:
         raise NeedsRights(needs_time(release["minutes"]))
-    body = released(release["version"])
+    body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
     if hashlib.sha256(body).hexdigest() != release["sha256"]:
-        raise ValueError("The downloaded release doesn't match the one that was announced. Nothing was changed.")
+        raise ValueError("The downloaded release isn't the one that was signed. Nothing was changed.")
     key = f"{release['version']}/harbor.json"
     s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
     url = f"https://{os.environ['RELEASE']}.s3.{os.environ['AWS_REGION']}.amazonaws.com/{key}"
@@ -498,10 +538,10 @@ def handler(event, _context):
     try:
         settle_address(read_status())
         status = settle(read_status())
-        release = latest()
+        release = latest(status.get("seen"))
         waits = status.get("state") == "needs_rights"
         stays = status.get("state") in ("updating", "taken_back", "stuck") or (waits and newer(release) and status.get("failed") == release["version"])
-        status = write_status(latest=release, state=status["state"] if stays else ("available" if newer(release) else "current"), look_failed=False, **({"detail": ""} if not stays and (waits or status.get("look_failed")) else {}))
+        status = write_status(latest=release, seen=release["version"], state=status["state"] if stays else ("available" if newer(release) else "current"), look_failed=False, **({"detail": ""} if not stays and (waits or status.get("look_failed")) else {}))
         if status["state"] == "updating" or not newer(release):
             return
         wanted = next((a for a in asked if a.get("version") == release["version"]), None)

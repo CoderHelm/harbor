@@ -53,3 +53,8 @@ Slow steps: 40 minutes
 ```
 
 The build can't tell this by itself. Harbor adds up the slow steps of every release that an install skipped. Above 25 minutes it doesn't start the update, and asks for an AWS administrator instead.
+
+## Two rules
+
+- Set `version` in the main `package.json` to the version of the release. The installer refuses a release older than itself, and the build stops if the numbers differ.
+- Never take a release back. If something is wrong with it, publish a newer one. Harbor remembers the newest release it has seen and doesn't use an older one.

@@ -59,8 +59,15 @@ export function notes({ version, text, template, last }) {
   return { notes, restarts: added("restarts", seconds), minutes: added("minutes", minutes) };
 }
 
+/** The installer refuses a release older than itself, so it has to know which one it came with. */
+export function sameInstaller(version, installer) {
+  if (`v${installer}` !== version) throw new Error(`package.json says ${installer}. Set its version to ${version.slice(1)}, so that the installer knows which release it came with.`);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { values: { version, last, out } } = parseArgs({ options: { version: { type: "string" }, last: { type: "string" }, out: { type: "string" } } });
+  const { version: installer } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  sameInstaller(version, installer);
   const template = build({ version, program: "0".repeat(64) });
   const file = new URL(`../../releases/${version}.md`, import.meta.url);
   if (!existsSync(file)) throw new Error(`releases/${version}.md is missing. It says what is new for whoever runs Harbor.`);

@@ -37,6 +37,7 @@ if command -v cosign >/dev/null 2>&1; then
   cosign verify-blob --bundle "$dir/SHA256SUMS.sigstore.json" \
     --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$VERSION" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-github-workflow-repository "$REPO" --certificate-github-workflow-ref "refs/tags/$VERSION" --certificate-github-workflow-trigger push \
     "$dir/SHA256SUMS" >/dev/null 2>&1 || stop "The signature of $VERSION is not right. Not running it."
 elif command -v gh >/dev/null 2>&1; then
   gh attestation verify "$dir/SHA256SUMS" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/$VERSION" >/dev/null 2>&1 \
