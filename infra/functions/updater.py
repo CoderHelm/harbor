@@ -152,8 +152,7 @@ def change(name, current, parameters, **template):
     while more:
         page = stacks.describe_change_set(StackName=os.environ["STACK"], ChangeSetName=name, NextToken=more)
         changes, more = changes + page.get("Changes", []), page.get("NextToken")
-    if any(c.get("ResourceChange", {}).get("LogicalResourceId") in ("DeployRole", "Boundary") for c in changes):
-        # AWS would refuse it halfway, and then refuse to put the role back too. Such a stack takes no update at all.
+    if any(passes_rights(c.get("ResourceChange", {})) for c in changes):
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
         raise NeedsRights("This needs more rights than Harbor may give itself. Ask somebody with administrator rights in AWS to do it once. Nothing was changed.")
     lost = [c["ResourceChange"]["LogicalResourceId"] for c in changes if holds_data(c.get("ResourceChange", {}))]
@@ -195,10 +194,18 @@ def settle_address(status):
         write_status(reader_address={**asked, "detail": "AWS did not go through with it, and everything is as it was. Try again."})
 
 
+HOLD_DATA = ("AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool")
+
+
+def passes_rights(change):
+    """AWS would refuse it halfway, and then refuse to put things back too. Such a stack takes no update at all."""
+    # The update role cannot change itself or its limit. It cannot delete what holds data, and going back deletes what is new.
+    return change.get("LogicalResourceId") in ("DeployRole", "Boundary") or (change.get("Action") == "Add" and change.get("ResourceType") in HOLD_DATA)
+
+
 def holds_data(change):
     """An update may change the database, the files and the staff list. It may never remove or replace them."""
-    kept = change.get("ResourceType") in ("AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool")
-    return kept and (change.get("Action") == "Remove" or change.get("Replacement") in ("True", "Conditional"))
+    return change.get("ResourceType") in HOLD_DATA and (change.get("Action") == "Remove" or change.get("Replacement") in ("True", "Conditional"))
 
 
 def trouble(what):

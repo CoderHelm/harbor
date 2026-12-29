@@ -104,6 +104,21 @@ test("the update role works only through CloudFormation, and on this stack", () 
   delete known["AWS::StackId"];
 });
 
+test("the update role can change what holds data and never delete it", () => {
+  const own = { "aws:ResourceTag/harbor:install": "harbor-prod", ...byCloudFormation };
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    const policy = say(where(t.Resources.DeployRole.Properties.Policies, "UpdatesItself", kind))[0].PolicyDocument;
+    const pool = at("cognito-idp", "userpool/us-east-1_made-up"), copy = at("rds", "cluster-snapshot:harbor-prod-1");
+    // The control: the same names and tags open what an update needs.
+    for (const [action, on] of [["rds:ModifyDBCluster", at("rds", "cluster:harbor-prod")], ["rds:CreateDBClusterSnapshot", copy], ["cognito-idp:UpdateUserPool", pool], ["rds:DeleteDBInstance", at("rds", "db:harbor-prod-1")]]) assert.ok(may(policy, action, on, own), `${kind} ${action}`);
+    for (const [action, on] of [
+      ["rds:DeleteDBCluster", at("rds", "cluster:harbor-prod")], ["rds:DeleteDBClusterSnapshot", copy], ["rds:DeleteDBClusterAutomatedBackup", at("rds", "cluster-auto-backup:made-up")],
+      ["cognito-idp:DeleteUserPool", pool],
+      ...["files", "kept", "release"].map((b) => ["s3:DeleteBucket", say(t.Resources[{ files: "Files", kept: "Kept", release: "ReleaseBucket" }[b]].Properties.BucketName)]).map(([a, name]) => [a, `arn:aws:s3:::${name}`]),
+    ]) assert.equal(may(policy, action, on, own), false, `${kind} ${action} ${on}`);
+  }
+});
+
 test("only the updater of this install can take the update role", () => {
   const [trust, ...more] = say(t.Resources.DeployRole.Properties.AssumeRolePolicyDocument.Statement);
   assert.deepEqual([more.length, trust.Action, trust.Principal], [0, "sts:AssumeRole", { AWS: "arn:aws:iam::123456789012:root" }]);

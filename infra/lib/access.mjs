@@ -77,7 +77,7 @@ export function access() {
     // Everything else only while CloudFormation does it. AWS leaves the key out when nobody is in between, and then this holds as well.
     { Effect: "Deny", NotAction: STARTS, Resource: "*", Condition: { "ForAllValues:StringNotEquals": { "aws:CalledVia": "cloudformation.amazonaws.com" } } },
     allow("s3:GetObject", s3("release", "/*")),
-    allow(["s3:CreateBucket", "s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:ListBucket", "s3:PutBucket*", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"], [s3("release"), s3("files"), s3("kept")]),
+    allow(["s3:CreateBucket", "s3:DeleteBucketPolicy", "s3:GetBucket*", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:ListBucket", "s3:PutBucket*", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"], [s3("release"), s3("files"), s3("kept")]),
     allow("lambda:*", [arn("lambda", `function:${NAME}-*`)]),
     allow(["lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping", "lambda:DeleteEventSourceMapping", "lambda:ListTags", "lambda:TagResource"], "*"),
     allow(["sqs:*"], arn("sqs", `${NAME}-*`)),
@@ -122,6 +122,8 @@ export function access() {
     ifMany(allow(["cloudfront:CreateCachePolicy", "cloudfront:GetCachePolicy", "cloudfront:UpdateCachePolicy", "cloudfront:DeleteCachePolicy"], iam("cache-policy/*").replace(":iam:", ":cloudfront:"))),
     ifMany(allow(["logs:PutMetricFilter", "logs:DeleteMetricFilter"], arn("logs", `log-group:/aws/lambda/${NAME}-*`))),
     ifMany(allow("logs:DescribeMetricFilters", "*")),
+    // No update deletes what holds data. The updater stops one that would before it begins, and this holds if it ever does not.
+    { Effect: "Deny", Action: ["rds:DeleteDBCluster", "rds:DeleteDBClusterSnapshot", "rds:DeleteDBClusterAutomatedBackup", "cognito-idp:DeleteUserPool", "s3:DeleteBucket"], Resource: "*" },
     // It can change neither itself nor the boundary. Only an administrator of the account can.
     { Effect: "Deny", Action: ["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:DeleteRole", "iam:PassRole"], Resource: sub(deployRole) },
     { Effect: "Deny", Action: ["iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], Resource: "*" },

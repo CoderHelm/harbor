@@ -466,6 +466,17 @@ class Updater(unittest.TestCase):
         self.cfn.execute_change_set.assert_not_called()
         self.cfn.delete_change_set.assert_called_once()
 
+    def test_an_update_that_brings_a_new_place_for_data_waits_for_a_person(self):
+        """If it failed later, AWS would have to delete the new one, and the update role cannot."""
+        for part, kind in (("Kept", "AWS::S3::Bucket"), ("Second", "AWS::RDS::DBCluster"), ("Members", "AWS::Cognito::UserPool")):
+            self.cfn.reset_mock()
+            self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": part, "ResourceType": kind, "Action": "Add"}}]
+            self.assertEqual(self.ask("v1.1.0")["state"], "needs_rights", part)
+            self.cfn.execute_change_set.assert_not_called()
+            self.cfn.delete_change_set.assert_called_once()
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Mail", "ResourceType": "AWS::SQS::Queue", "Action": "Add"}}]
+        self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+
     def test_an_update_that_needs_more_rights_waits_for_a_person(self):
         """AWS would refuse it halfway, and could not put back what was there either."""
         for part, kind in (("DeployRole", "AWS::IAM::Role"), ("Boundary", "AWS::IAM::ManagedPolicy")):
