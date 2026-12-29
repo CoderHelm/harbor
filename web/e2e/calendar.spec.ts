@@ -204,8 +204,65 @@ test("a class that needs cover is given to a coach who is qualified and free", a
   await list.getByRole("button", { name: /^Give Conditioning to/ }).click();
   await expect(page.getByRole("button", { name: "3 need cover, 1 no coach" })).toBeVisible();
   expect(sent[0]!.path).toBe("/v1/schedule/uncovered");
-  // Coaches get no message, so none is asked for.
+  expect(sent[0]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_members: true, tell_coaches: true })]);
+  // Coaches who were told hear that it is taken back.
+  await list.getByRole("listitem").filter({ hasText: "No coach." }).getByRole("button", { name: /^Give / }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => sent[2]?.body.tell_coaches).toBe(true);
+});
+
+test("coaches are not told of a class they get when the tick is off", async ({ page }) => {
+  const sent = await start(page, "/schedule?cover=yes");
+  await page.getByLabel(/^Tell the coaches/).uncheck();
+  await page.getByRole("button", { name: /^Give Conditioning to/ }).click();
+  await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_members: true, tell_coaches: false })]);
+  // The choice holds for all of them too.
+  await page.getByRole("button", { name: /^Give all \d+ to the first suggestion$/ }).click();
+  await expect(page.getByRole("dialog").getByLabel(/^Tell the coach/)).not.toBeChecked();
+});
+
+for (const tell of [true, false]) test(`those who are asked for cover are ${tell ? "told, without a word about it" : "not told when the tick is off"}`, async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
+  await page.getByRole("button", { name: "Ask for cover" }).click();
+  const look = page.getByRole("dialog", { name: "Ask for cover" }), tick = look.getByLabel(/^Tell the coaches/);
+  await expect(tick).toBeChecked();
+  if (!tell) await tick.uncheck();
+  await look.getByRole("button", { name: "Ask for cover" }).click();
+  await expect(look).toBeHidden();
+  expect(sent).toEqual([expect.objectContaining({ path: expect.stringMatching(/\/cover$/), body: expect.objectContaining({ tell_coaches: tell }) })]);
+});
+
+for (const tell of [true, false]) test(`a new coach on one class ${tell ? "is told, and so is the one before" : "is not told when the tick is off"}`, async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const look = page.getByRole("dialog", { name: /^Change / }), tick = look.getByLabel(/^Tell the coach/);
+  // Another place or time tells no coach, so nothing is promised.
+  await look.getByLabel("Places").fill("12");
+  await expect(tick).toHaveCount(0);
+  await look.getByLabel("Coach", { exact: true }).click();
+  await page.getByRole("option").first().click();
+  await expect(tick).toBeChecked();
+  if (!tell) await tick.uncheck();
+  await look.getByRole("button", { name: "Save changes" }).click();
+  await expect(look).toBeHidden();
+  expect(sent.map((x) => x.body.tell_coaches)).toEqual([tell]);
+});
+
+test("no tick stands where no coach can be told", async ({ page }) => {
+  await start(page, "/schedule?view=day");
+  const coaches = await page.evaluate(async () => (await (await fetch("/v1/instructors")).json()) as object[]);
+  await page.route("**/v1/instructors", (route) => route.fulfill({ json: coaches.map((c) => ({ ...c, staff_user_id: null })) }));
+  await page.reload();
+  await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const look = page.getByRole("dialog", { name: /^Change / });
+  await look.getByLabel("Coach", { exact: true }).click();
+  await page.getByRole("option").first().click();
+  await expect(look.getByText(/^Harbor doesn't tell .+ and .+\. Tell them yourself\.$/)).toBeVisible();
+  await expect(look.getByLabel(/^Tell the coach/)).toHaveCount(0);
 });
 
 test("every class without a coach is given to the first suggestion in one step", async ({ page }) => {
@@ -213,14 +270,15 @@ test("every class without a coach is given to the first suggestion in one step",
   await page.getByRole("button", { name: /^Give all \d+ to the first suggestion$/ }).click();
   const look = page.getByRole("dialog", { name: /^A coach for \d+ classes$/ });
   await expect(look.getByLabel(/^Tell the \d+ members booked or waiting who teaches$/)).toBeChecked();
+  await expect(look.getByLabel(/^Tell the coaches/)).toBeChecked();
   expect(sent).toHaveLength(0);
   const give = look.getByRole("button", { name: /^Give \d+ classes$/ }), n = Number((await give.textContent())!.match(/\d+/)![0]);
   await give.click();
   await expect(page.getByText(`${n} classes have a coach.`)).toBeVisible();
   expect(sent).toHaveLength(1);
-  const classes = sent[0]!.body.classes as { instructor_id: string }[];
+  const classes = sent[0]!.body.classes as { instructor_id: string; tell_coaches: boolean }[];
   expect(classes).toHaveLength(n);
-  expect(classes.every((c) => c.instructor_id)).toBe(true);
+  expect(classes.every((c) => c.instructor_id && c.tell_coaches)).toBe(true);
 });
 
 test("the day of the coaches shows who is free at five", async ({ page }) => {
@@ -370,7 +428,7 @@ test("a coach is marked as away, and each class is settled in the same step", as
   await panel.getByRole("button", { name: "Mark as away and settle 2" }).click();
   await expect(page.getByText("Mira Birch is marked as away. 2 classes are settled.")).toBeVisible();
   expect(sent.map((s) => s.path.replace(/instructors\/[^/]+/, "instructors/x"))).toEqual(["/v1/instructors/x/away", "/v1/schedule/uncovered"]);
-  expect(sent[1]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_coaches: false }), expect.objectContaining({ action: "cancel", reason: "The coach is ill" })]);
+  expect(sent[1]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_coaches: true }), expect.objectContaining({ action: "cancel", tell_coaches: false, reason: "The coach is ill" })]);
   // The one that was left stands in the calendar as open.
   await expect(page.locator(".cal-coach").filter({ hasText: "Mira Birch" })).toContainText("Needs cover");
 });
@@ -383,10 +441,10 @@ test("many classes go in parts, and a part without an answer goes again as the s
   const seen = await (await first).json() as { classes: Record<string, unknown>[] };
   const classes = Array.from({ length: 120 }, (_, n) => ({ ...seen.classes[0]!, session_id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`, starts_local: `${new Date(Date.UTC(2027, 1, 1 + n)).toISOString().slice(0, 10)}T09:00` }));
   await page.route("**/away/preview?**", (route) => route.fulfill({ json: { ...seen, classes } }));
-  const parts: { key: string; ids: string[] }[] = [];
+  const parts: { key: string; ids: string[]; set?: { id: string; more: boolean } }[] = [];
   await page.route("**/v1/schedule/uncovered", (route) => {
-    const its = (route.request().postDataJSON() as { classes: { session_id: string; action: string }[] }).classes;
-    parts.push({ key: route.request().headers()["idempotency-key"]!, ids: its.map((c) => c.session_id) });
+    const { classes: its, set } = route.request().postDataJSON() as { classes: { session_id: string; action: string }[]; set?: { id: string; more: boolean } };
+    parts.push({ key: route.request().headers()["idempotency-key"]!, ids: its.map((c) => c.session_id), set });
     if (parts.length === 2) return route.abort();
     const made = its.map((c, n) => ({ session_id: c.session_id, action: c.action, done: n > 0, why: n ? null : "Ada Abara teaches it now.", version: 2, told_members: 0, told_coaches: 0 }));
     return route.fulfill({ json: { classes: made, done: made.length - 1, refused: 1 } });
@@ -400,6 +458,9 @@ test("many classes go in parts, and a part without an answer goes again as the s
   await expect(panel.getByText("Ada Abara teaches it now.")).toHaveCount(3);
   expect(parts.map((p) => p.ids.length)).toEqual([50, 50, 50, 20]);
   expect(parts[2]).toEqual(parts[1]);
+  // The parts are one set, so that each coach hears once.
+  expect(new Set(parts.map((p) => p.set!.id)).size).toBe(1);
+  expect(parts.map((p) => p.set!.more)).toEqual([true, true, true, false]);
   expect(new Set(parts.map((p) => p.key)).size).toBe(3);
   expect(new Set(parts.flatMap((p) => p.ids)).size).toBe(120);
 });
