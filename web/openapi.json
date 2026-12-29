@@ -15577,7 +15577,7 @@
           {
             "name": "let_in",
             "in": "query",
-            "description": "Only those let in, or only those refused.",
+            "description": "True for check-ins only, false for those who were not checked in.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -17902,7 +17902,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this.",
+        "summary": "Read a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this.",
         "operationId": "scan",
         "requestBody": {
           "content": {
@@ -62589,6 +62589,14 @@
             "format": "int32",
             "description": "Changes when the photo does. Empty when there is none."
           },
+          "photo_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the photo was saved."
+          },
           "todos": {
             "type": "array",
             "items": {
@@ -63983,7 +63991,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Different people let in today, when a club was asked for."
+            "description": "Different people checked in today, when a club was asked for."
           },
           "next": {
             "type": [
@@ -65060,7 +65068,7 @@
           "in_today": {
             "type": "integer",
             "format": "int64",
-            "description": "Different people let in today."
+            "description": "Different people checked in today."
           },
           "machines": {
             "type": "integer",
@@ -73679,14 +73687,14 @@
           },
           "let_in": {
             "type": "boolean",
-            "description": "True lets them in. False turns them away."
+            "description": "True checks them in. False declines the check-in."
           },
           "note": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Why. Needed to turn someone away, and to let in someone Harbor refuses."
+            "description": "Why. Needed to decline a check-in, and to check someone in anyway."
           },
           "person_id": {
             "type": [
