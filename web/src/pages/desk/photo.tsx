@@ -1,13 +1,14 @@
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import api, { ask } from "../../api";
-import { Button, Dialog, Failed, toast } from "../../ui";
+import { Button, Dialog, Failed, TextButton, toast } from "../../ui";
 import { useChange } from "./common";
 
 /** The longest side of a kept photo, more than any screen shows it. */
 const SIDE = 960;
 
 /** Takes a photo with the camera of this device, or a file where it has none. */
-export function TakePhoto({ person, onClose, onDone }: { person: { id: string; first_name: string }; onClose: () => void; onDone: () => void }) {
+type Pictured = { id: string; first_name: string; /** What tells them apart from the others. */ about?: string };
+export function TakePhoto({ person, step, onClose, onSkip, onDone }: { person: Pictured; /** Which of how many. */ step?: string; onClose: () => void; /** Goes on without one. */ onSkip?: () => void; onDone: () => void }) {
   const video = useRef<HTMLVideoElement>(null), file = useRef<HTMLInputElement>(null);
   const [camera, setCamera] = useState<"asked" | "on" | "none">("asked");
   const [shot, setShot] = useState<{ blob: Blob; url: string }>();
@@ -36,16 +37,25 @@ export function TakePhoto({ person, onClose, onDone }: { person: { id: string; f
   });
   const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; if (f) keep(f); e.target.value = ""; };
   return (
-    <Dialog title={`Photo of ${person.first_name}`} onClose={onClose}>
+    <Dialog title={step ? `Photos, ${step}` : `Photo of ${person.first_name}`} onClose={onClose}>
+      {step && <p className="camera-who"><strong>{person.first_name}</strong>{person.about}</p>}
       <div className="camera">
         {shot ? <img src={shot.url} alt="The photo that was taken" /> : camera === "none" ? <p className="quiet">This computer has no camera that Harbor may use.</p> : <video ref={video} autoPlay muted playsInline aria-label="Camera" />}
       </div>
       <input ref={file} type="file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Photo from a file" onChange={pick} />
       {save.error && <Failed error={save.error} />}
       <footer>
-        {shot ? <Button onClick={() => { save.clear(); setShot(undefined); }}>Take another</Button> : <Button onClick={() => file.current?.click()}>Choose a file</Button>}
-        {shot ? <Button kind="main" data-first busy={save.busy} onClick={() => save.go(shot.blob)}>Save photo</Button> : <Button kind="main" data-first disabled={camera !== "on"} onClick={take}>Take photo</Button>}
+        {onSkip && !shot && <TextButton disabled={save.busy} onClick={onSkip}>Skip {person.first_name}</TextButton>}
+        {shot ? <Button onClick={() => { save.clear(); setShot(undefined); }}>Retake</Button> : <Button onClick={() => file.current?.click()}>Choose a file</Button>}
+        {shot ? <Button kind="main" data-first busy={save.busy} onClick={() => save.go(shot.blob)}>Use photo</Button> : <Button kind="main" data-first disabled={camera !== "on"} onClick={take}>Take photo</Button>}
       </footer>
     </Dialog>
   );
+}
+
+/** Goes through several, one after the other. The name stands beside each picture, so none lands on somebody else. */
+export function TakePhotos({ people, onClose, onDone }: { people: Pictured[]; onClose: () => void; /** Who was skipped. */ onDone: (skipped: string[]) => void }) {
+  const [at, setAt] = useState(0), [skipped, setSkipped] = useState<string[]>([]), person = people[at]!;
+  const next = (skips: string[]) => { if (at + 1 < people.length) { setSkipped(skips); setAt(at + 1); } else onDone(skips); };
+  return <TakePhoto key={person.id} person={person} step={`${at + 1} of ${people.length}`} onClose={onClose} onSkip={() => next([...skipped, person.id])} onDone={() => next(skipped)} />;
 }

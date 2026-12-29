@@ -297,6 +297,15 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     } catch (e) { if (here.current === id) setError(e); }
     if (here.current === id) read(id); else refresh();
   };
+  /** Somebody of the family was pressed. When the card has just checked in the one who stands here, it was the card of another. */
+  const kin = (id: string, was?: { id: string; let_in: boolean } | null) => {
+    if (!now?.scan || !was?.let_in || now.again || now.instead || !card) { go(id); return; }
+    const before = { id: card.person_id, name: card.first_name };
+    void each(`${was.id} ${id}`, (key) => ask(api.POST("/v1/desk/entries/{id}/instead", { params: { path: { id: was.id } }, headers: key, body: { person_id: id } }))).then(
+      (entry) => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } })).then((whole) => { show({ kind: "person", again: false, words: entry.words, card: whole, guest: null, item: null, entry, instead: before }); refresh(); }),
+      (e) => { setError(e); go(id); },
+    );
+  };
   const centre = () => {
     if (checking && !busy()) return <div className="desk-person" aria-busy="true"><AnswerBand look="wait" word="Checking" why="One moment." /></div>;
     // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
@@ -309,7 +318,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     if (panel === "join" && card) return <JoinNow club={club} card={card} onClose={close} onDone={again} />;
     if (now && now.kind !== "unknown") return (
       <PersonNow
-        answer={now} club={club} atDesk={atDesk} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => go(id)} onAgain={reread} onOpen={(p) => (p === "join" ? safely(() => { setBasket([]); setPanel(p); }) : setPanel(p))}
+        answer={now} club={club} atDesk={atDesk} stray={stray} onAssigned={() => setStray(undefined)} elsewhere={elsewhere} onTakeOver={() => person && take(person, true)} onRead={(id) => go(id)} onKin={kin} onAgain={reread} onOpen={(p) => (p === "join" ? safely(() => { setBasket([]); setPanel(p); }) : setPanel(p))}
         selling={basket.length > 0} onNext={goNext} onDone={(answer) => { setNow((was) => (was && whoIs(was) === whoIs(answer) ? answer : was)); refresh(); }} onClear={clear}
       />
     );

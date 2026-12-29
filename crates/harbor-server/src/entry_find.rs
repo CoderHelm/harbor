@@ -97,6 +97,8 @@ pub struct ListedEntry {
     pub words: String,
     /// What the desk wrote about it.
     pub note: Option<String>,
+    /// Whose card or name was at the desk, when it was another of the family.
+    pub came_with: Option<String>,
     /// `code`, `card`, `no_card` or `guest`.
     pub how: String,
     /// Who was at the desk. Empty when a door decided.
@@ -126,9 +128,9 @@ pub(crate) async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<List
     Ok(sqlx::query_as(
         "SELECT e.id, e.happened_at, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, l.number, e.club_id, c.name AS club, c.time_zone, pt.name AS point,
            CASE WHEN u.entry_id IS NOT NULL THEN 'undone' WHEN e.overruled THEN 'anyway' WHEN e.let_in THEN 'in' WHEN e.reason = 'not_read' THEN 'not_read' ELSE 'refused' END AS answer,
-           e.reason, e.words, e.note, e.how, CASE WHEN e.actor ->> 'kind' = 'staff' THEN e.actor ->> 'name' END AS by, e.offline
+           e.reason, e.words, e.note, w.first_name || ' ' || w.last_name AS came_with, e.how, CASE WHEN e.actor ->> 'kind' = 'staff' THEN e.actor ->> 'name' END AS by, e.offline
          FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN access.entry e ON e.id = x.id JOIN platform.club c ON c.id = e.club_id
-         LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN people.listed l ON l.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
+         LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN people.person w ON w.id = e.came_with LEFT JOIN people.listed l ON l.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
          LEFT JOIN access.point pt ON pt.id = e.point_id LEFT JOIN access.entry_undone u ON u.entry_id = e.id ORDER BY x.n",
     )
     .bind(ids)

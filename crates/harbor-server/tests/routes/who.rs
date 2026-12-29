@@ -583,6 +583,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "listReadings",
             "recordEntry",
             "undoEntry",
+            "checkInFamily",
+            "checkInInstead",
             "listGuests",
             "addGuest",
             "cancelGuest",

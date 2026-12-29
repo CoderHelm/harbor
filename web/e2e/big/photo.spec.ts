@@ -25,7 +25,7 @@ async function open(page: Page) {
   const answer = (text: string) => {
     const { reason = "ok", words = "One Club", card } = cards[text]!, p = who(Number(text.slice(-1))), [first, ...last] = p.name.split(" ");
     const decision = { allowed: reason === "ok", reason, words, plan: "One Club", until: null };
-    const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, child: false, born: null, photo: null, photo_declined: false, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
+    const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, child: false, born: null, photo: null, photo_declined: false, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], restricted: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
     const entry = { id: `scan-${text}`, happened_at: `${NOW}T22:52:00Z`, person_id: p.id, name: p.name, photo: null, point: "Front desk", let_in: decision.allowed, how: "card", reason, words, overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" };
     return { whole, entry };
   };
@@ -112,7 +112,8 @@ test("a parent decides for a child, and a child who comes alone is not photograp
   await scan(page, "10000005");
   await expect(said(page)).toContainText("Ask a parent for a photo next time.");
   await expect(press(page, "Their parent doesn’t want a photo")).toHaveCount(0);
-  await expect(page.locator(".answer").getByRole("button", { name: /^Take a photo/ })).toHaveCount(0);
+  await expect(page.locator(".answer").getByRole("button", { name: /^Take a photo|^Skip/ })).toHaveCount(0);
+  await expect(press(page, /^Check in without a photo/)).toBeVisible();
   await press(page, "A parent is here").click();
   await expect(press(page, "Their parent doesn’t want a photo")).toBeVisible();
   await page.keyboard.press("Escape");

@@ -55,7 +55,7 @@ export function Sell({ club, atDesk, card, lines, onChange, onClose, onDrawer, o
   return (
     <aside className="desk-sell" aria-label="Sell">
       <header><h2>{card ? `Sell to ${card.first_name}` : "Sell"}</h2><span className="when-narrow"><IconButton icon="close" label="Close" onClick={onClose} /></span></header>
-      {items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. {sets && <LinkButton small to="/stock">Add an item</LinkButton>}</p> : (
+      {card?.restricted.includes("buy") ? <p className="quiet">Ask a manager before you sell anything to {card.first_name}.</p> : items.error && !items.data ? <Failed error={items.error} again={() => items.refetch()} /> : !items.data ? <Loading rows={4} /> : !every.length ? <p className="quiet">Nothing is for sale yet. {sets && <LinkButton small to="/stock">Add an item</LinkButton>}</p> : (
         <>
           {every.length > SHOWN && <input type="search" aria-label="Find an item" placeholder={`Find one of ${count(every.length)} items`} autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />}
           <ul className="goods">{matches.slice(0, SHOWN).map((i) => <li key={i.id}><button type="button" onClick={() => { add(i); setText(""); }}><span>{i.name}</span><small>{money(priceOf(i), i.currency)}{i.counted && i.on_hand <= 0 && <span className="problem">, none left</span>}</small></button></li>)}</ul>

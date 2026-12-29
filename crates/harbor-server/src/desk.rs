@@ -56,6 +56,15 @@ pub struct AtHome {
     pub reason: String,
     /// Came in today.
     pub inside: bool,
+    /// When they came in today, the last time.
+    pub in_at: Option<DateTime<Utc>>,
+    /// Under 18, or known to be a child when there is no birth date.
+    pub child: bool,
+    /// Only when the first name, or the last name and the birth date, are those of somebody else here. Left out for whoever may not see it
+    /// outside the desk.
+    pub born: Option<NaiveDate>,
+    /// The paper that is missing, when `reason` is `unsigned`.
+    pub unsigned: Option<String>,
 }
 
 /// An account this person may charge to: their own, or that of someone who pays for them.
@@ -128,9 +137,12 @@ pub struct DeskCard {
     pub photo_declined: bool,
     /// Under 18, or known to be a child when there is no birth date.
     pub child: bool,
-    /// Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk.
+    /// Of a child without a photo by choice, to be asked for at each visit, and of somebody whose name another of the family has. Left out
+    /// for whoever may not see it outside the desk.
     pub born: Option<NaiveDate>,
     pub decision: EntryDecision,
+    /// What a restriction stops at this club today: `enter`, `book`, `buy` and `sign_in`.
+    pub restricted: Vec<String>,
     /// The plans by which they pay a member's price here today. Empty when they pay the usual one.
     pub member_of: Vec<Uuid>,
     pub todos: Vec<Todo>,
@@ -163,6 +175,8 @@ pub struct EntryRow {
     /// Let in though Harbor said no.
     pub overruled: bool,
     pub note: Option<String>,
+    /// Whose card or name was at the desk, when it was another of the family.
+    pub came_with: Option<String>,
     /// Decided by a door that had lost its link.
     pub offline: bool,
     /// Written by mistake, and no longer counted.
@@ -173,9 +187,9 @@ pub struct EntryRow {
 
 const ENTRY: &str =
     "SELECT e.id, e.happened_at, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, pt.name AS point,
-    e.let_in, e.how, e.reason, e.words, e.overruled, e.note, e.offline,
+    e.let_in, e.how, e.reason, e.words, e.overruled, e.note, w.first_name || ' ' || w.last_name AS came_with, e.offline,
     EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) AS undone, c.time_zone
-  FROM access.entry e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
+  FROM access.entry e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN people.person w ON w.id = e.came_with LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
   LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id LEFT JOIN access.point pt ON pt.id = e.point_id
   JOIN platform.club c ON c.id = e.club_id";
 
@@ -208,10 +222,10 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     .await?;
     let who = who.ok_or_else(|| Error::not_found("person"))?;
 
-    type Home = (Uuid, String, Option<NaiveDate>, Option<i32>, bool);
+    type Home = (Uuid, String, String, Option<NaiveDate>, Option<i32>, bool, Option<DateTime<Utc>>);
     let home: Vec<Home> = sqlx::query_as(
-        "SELECT DISTINCT ON (p.birth_date, p.id) p.id, p.first_name || ' ' || p.last_name, p.birth_date, ph.version,
-           EXISTS (SELECT 1 FROM access.entry e WHERE e.person_id = p.id AND e.let_in AND e.club_id = $2 AND e.happened_at >= $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))
+        "SELECT DISTINCT ON (p.birth_date, p.id) p.id, p.first_name, p.last_name, p.birth_date, ph.version, NOT people.is_adult(p),
+           (SELECT max(e.happened_at) FROM access.entry e WHERE e.person_id = p.id AND e.let_in AND e.club_id = $2 AND e.happened_at >= $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))
          FROM people.household_member me JOIN people.household_member o ON o.household_id = me.household_id AND o.left_on IS NULL AND o.person_id <> me.person_id
          JOIN people.person p ON p.id = o.person_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id
          WHERE me.person_id = $1 AND me.left_on IS NULL AND access.at_desk(p.id, ARRAY[$2]::uuid[], ARRAY[$2]::uuid[]) ORDER BY p.birth_date NULLS LAST, p.id",
@@ -229,11 +243,33 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         let d = facts.get(&id).map_or(EntryDecision::no("unknown", "Not found in Harbor."), |f| harbor_core::access::decide(f, clock));
         photo_first(d, faceless.contains(&id))
     };
+    let mut names: Vec<_> = home.iter().map(|h| (h.1.to_lowercase(), h.2.to_lowercase(), h.3)).collect();
+    names.push((who.first_name.to_lowercase(), who.last_name.to_lowercase(), who.birth_date));
+    // Two with one first name, or twins, are not told apart by their age.
+    let alike = |at: usize| {
+        let me = &names[at];
+        names.iter().enumerate().any(|(i, o)| i != at && (o.0 == me.0 || (o.1 == me.1 && o.2.is_some() && o.2 == me.2)))
+    };
+    let mistaken = alike(home.len());
     let household = home
         .into_iter()
-        .map(|(person_id, name, born, photo, inside)| {
+        .enumerate()
+        .map(|(at, (person_id, first, last, born, photo, child, in_at))| {
             let d = decide(person_id);
-            AtHome { person_id, name, age: born.and_then(|b| age(b, today)), photo, allowed: d.allowed, reason: d.reason, inside }
+            let unsigned = d.reason == "unsigned";
+            AtHome {
+                person_id,
+                name: format!("{first} {last}"),
+                age: born.and_then(|b| age(b, today)),
+                photo,
+                allowed: d.allowed,
+                reason: d.reason,
+                inside: in_at.is_some(),
+                in_at,
+                child,
+                born: born.filter(|_| alike(at)),
+                unsigned: facts.get(&person_id).filter(|_| unsigned).and_then(|f| f.unsigned.first().cloned()),
+            }
         })
         .collect();
     let decision = decide(person);
@@ -338,8 +374,9 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         photo_from: who.photo_at.map(|at| club.clock(at).date()),
         photo_declined: who.photo.is_none() && who.photo_declined,
         child: who.child,
-        born: who.birth_date.filter(|_| who.child && who.photo.is_none() && who.photo_declined),
+        born: who.birth_date.filter(|_| mistaken || (who.child && who.photo.is_none() && who.photo_declined)),
         decision,
+        restricted: restricted(&mut *db, person, club, today).await?,
         member_of: member_of(&mut *db, person, club).await?,
         todos,
         household,
@@ -348,6 +385,18 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         visits_this_month: visits,
         guests_left,
     })
+}
+
+async fn restricted(db: &mut PgConnection, person: Uuid, club: &Club, today: NaiveDate) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT s FROM people.block b, unnest(b.scope) s WHERE b.person_id = $1 AND (b.club_id IS NULL OR b.club_id = $2) AND b.lifted_at IS NULL
+           AND b.starts_on <= $3 AND (b.ends_on IS NULL OR b.ends_on >= $3) ORDER BY s",
+    )
+    .bind(person)
+    .bind(club.id)
+    .bind(today)
+    .fetch_all(db)
+    .await?)
 }
 
 /// Of these, who is asked for a photo at the desk before they are checked in: nobody has taken one, nobody said no to it, and they
@@ -375,14 +424,16 @@ pub fn photo_first(decision: EntryDecision, asked: bool) -> EntryDecision {
     EntryDecision { allowed: false, reason: "photo".into(), words: "Photo needed.".into(), ..decision }
 }
 
-/// The birth date of a child is read here only by whoever may read it on their page.
+/// A birth date is read here only by whoever may read it on the page of that person.
 async fn as_seen_by(db: &mut PgConnection, caller: &Caller, card: &mut DeskCard) -> Result<()> {
-    if card.born.is_some() {
-        let sees = match caller.clubs("people.read") {
-            Ok(clubs) => sqlx::query_scalar("SELECT people.at_clubs($1, $2)").bind(card.person_id).bind(clubs).fetch_one(db).await?,
-            Err(_) => false,
+    let clubs = caller.clubs("people.read").ok();
+    let dates = std::iter::once((card.person_id, &mut card.born)).chain(card.household.iter_mut().map(|h| (h.person_id, &mut h.born)));
+    for (person, born) in dates.filter(|d| d.1.is_some()) {
+        let sees = match &clubs {
+            Some(clubs) => sqlx::query_scalar("SELECT people.at_clubs($1, $2)").bind(person).bind(clubs).fetch_one(&mut *db).await?,
+            None => false,
         };
-        card.born = card.born.filter(|_| sees);
+        *born = born.filter(|_| sees);
     }
     Ok(())
 }
@@ -496,13 +547,14 @@ struct NewEntry<'a> {
     decision: &'a EntryDecision,
     overruled: bool,
     note: Option<&'a str>,
+    came_with: Option<Uuid>,
 }
 
 async fn record(tx: &mut PgConnection, actor: &Value, e: NewEntry<'_>) -> Result<EntryRow> {
     let id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO access.entry (id, club_id, point_id, person_id, guest_pass_id, let_in, how, reason, words, overruled, note, actor, happened_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())",
+        "INSERT INTO access.entry (id, club_id, point_id, person_id, guest_pass_id, let_in, how, reason, words, overruled, note, came_with, actor, happened_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())",
     )
     .bind(id)
     .bind(e.club)
@@ -515,6 +567,7 @@ async fn record(tx: &mut PgConnection, actor: &Value, e: NewEntry<'_>) -> Result
     .bind(&e.decision.words)
     .bind(e.overruled)
     .bind(e.note)
+    .bind(e.came_with)
     .bind(actor)
     .execute(&mut *tx)
     .await?;
@@ -546,6 +599,29 @@ impl NewEntry<'_> {
 async fn hold(tx: &mut PgConnection, person: Uuid) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("entry {person}"))).execute(tx).await?;
     Ok(())
+}
+
+/// Locks several, always in the same order, so that two desks never wait for each other.
+async fn hold_all(tx: &mut PgConnection, people: &[Uuid]) -> Result<()> {
+    let mut people = people.to_vec();
+    people.sort();
+    people.dedup();
+    for person in people {
+        hold(tx, person).await?;
+    }
+    Ok(())
+}
+
+/// The visit of a moment ago. Asked again it is the same one.
+async fn visit_just_now(tx: &mut PgConnection, person: Uuid, club: Uuid, now: DateTime<Utc>) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
+    )
+    .bind(person)
+    .bind(club)
+    .bind(now - chrono::Duration::seconds(SAME_VISIT_SECONDS))
+    .fetch_optional(tx)
+    .await?)
 }
 
 async fn point_at(db: &mut PgConnection, point: Option<Uuid>, club: Uuid) -> Result<()> {
@@ -589,16 +665,8 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         Ok(Found::Person(person, how)) => {
             hold(tx, person).await?;
             let mut card = card(tx, person, &club, now).await?;
-            let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
-                "SELECT id, happened_at FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
-            )
-            .bind(person)
-            .bind(club.id)
-            .bind(now - chrono::Duration::seconds(SAME_VISIT_SECONDS))
-            .fetch_optional(&mut **tx)
-            .await?;
-            let (entry, again) = match recent {
-                Some((id, _)) => (entry(tx, id).await?, true),
+            let (entry, again) = match visit_just_now(tx, person, club.id, now).await? {
+                Some(id) => (entry(tx, id).await?, true),
                 None => {
                     let d = card.decision.clone();
                     let new = NewEntry {
@@ -611,6 +679,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         decision: &d,
                         overruled: false,
                         note: None,
+                        came_with: None,
                     };
                     (record(tx, &actor, new).await?, false)
                 }
@@ -636,6 +705,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         decision: &decision,
                         overruled: false,
                         note: None,
+                        came_with: None,
                     };
                     ScanAnswer { entry: Some(record(tx, &actor, new).await?), words: Some(decision.words), ..empty("unknown") }
                 }
@@ -653,6 +723,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                 decision: &decision,
                 overruled: false,
                 note: None,
+                came_with: None,
             };
             let entry = record(tx, &actor, new).await?;
             let card = match person {
@@ -994,6 +1065,20 @@ async fn says_no_to_a_photo(tx: &mut PgConnection, actor: &Value, person: Uuid) 
     Ok(())
 }
 
+/// The answer for somebody checked in by hand. Without a word about a photo that is missing, the answer asks for it.
+async fn by_hand(tx: &mut PgConnection, caller: &Caller, club: &Club, person: Uuid, let_in: bool, photo: Option<WithoutPhoto>) -> Result<EntryDecision> {
+    let now = Utc::now();
+    let d = may_enter(tx, person, club.id, now).await?;
+    if d.reason == "unknown" {
+        return Err(Error::not_found("person"));
+    }
+    if photo == Some(WithoutPhoto::Declined) && let_in {
+        says_no_to_a_photo(tx, &caller.actor(), person).await?;
+    }
+    let asked = let_in && photo.is_none() && d.allowed && without_photo(tx, club, &[person], now).await?.contains(&person);
+    Ok(photo_first(d, asked))
+}
+
 /// Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/entries", operation_id = "recordEntry", tag = "Front desk", request_body = NewDeskEntry,
     responses((status = 201, body = EntryRow), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -1011,15 +1096,8 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         (Some(person), None) => {
             let person = at_desk(tx, &caller, person).await?;
             hold(tx, person).await?;
-            let now = Utc::now();
-            let d = may_enter(tx, person, club.id, now).await?;
-            if d.reason == "unknown" {
-                return Err(Error::not_found("person"));
-            }
-            if body.photo == Some(WithoutPhoto::Declined) && body.let_in {
-                says_no_to_a_photo(tx, &caller.actor(), person).await?;
-            }
-            if body.let_in && body.photo.is_none() && d.allowed && without_photo(tx, &club, &[person], now).await?.contains(&person) {
+            let d = by_hand(tx, &caller, &club, person, body.let_in, body.photo).await?;
+            if d.reason == "photo" {
                 return Err(Error::invalid("photo", "Take a photo first, or skip it for today."));
             }
             (d, "no_card")
@@ -1051,9 +1129,181 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         decision: &decision,
         overruled,
         note,
+        came_with: None,
     };
     let made = record(tx, &caller.actor(), new).await?;
     change.finish(&app, Answer::unversioned(StatusCode::CREATED, &made)?).await
+}
+
+/// More than this do not stand at one desk together.
+const TOGETHER: usize = 30;
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct FamilyMember {
+    pub person_id: Uuid,
+    /// Needed when all that is missing is a photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<WithoutPhoto>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewFamilyEntries {
+    pub club_id: Uuid,
+    pub point_id: Option<Uuid>,
+    /// The person at the desk. The others are of their household.
+    pub person_id: Uuid,
+    /// Who is there, up to 30. The person at the desk is checked in only when they are named here too.
+    pub people: Vec<FamilyMember>,
+}
+
+/// The answer for one of them.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct FamilyEntry {
+    pub person_id: Uuid,
+    pub decision: EntryDecision,
+    /// The visit. Empty when they were not checked in, and then nothing is written down.
+    pub entry: Option<EntryRow>,
+}
+
+/// Those who live with this person now, and the person.
+async fn at_home(db: &mut PgConnection, person: Uuid) -> Result<HashSet<Uuid>> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT o.person_id FROM people.household_member me JOIN people.household_member o ON o.household_id = me.household_id AND o.left_on IS NULL
+         WHERE me.person_id = $1 AND me.left_on IS NULL",
+    )
+    .bind(person)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().chain([person]).collect())
+}
+
+/// Check in several of one household at once. Each of them gets an answer and a visit of their own, and one who can't be checked in holds up nobody. Only a person can do this.
+#[utoipa::path(post, path = "/v1/desk/entries/family", operation_id = "checkInFamily", tag = "Front desk", request_body = NewFamilyEntries,
+    responses((status = 200, body = Vec<FamilyEntry>), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn check_in_family(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewFamilyEntries>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    caller.need_at("desk.use", body.club_id)?;
+    let ids: Vec<Uuid> = body.people.iter().map(|p| p.person_id).collect();
+    if ids.is_empty() || ids.len() > TOGETHER {
+        return Err(Error::invalid("people", format!("Choose who is here, up to {TOGETHER} people.")));
+    }
+    if ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        return Err(Error::invalid("people", "Name each person once."));
+    }
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/entries/family");
+    let tx = &mut change.tx;
+    let club = Club::read(tx, body.club_id).await?;
+    point_at(tx, body.point_id, club.id).await?;
+    let first = at_desk(tx, &caller, body.person_id).await?;
+    let family = at_home(tx, first).await?;
+    for person in &ids {
+        if !family.contains(person) {
+            return Err(Error::not_found("person"));
+        }
+        at_desk(tx, &caller, *person).await?;
+    }
+    hold_all(tx, &ids).await?;
+    let mut answers = Vec::with_capacity(ids.len());
+    for one in &body.people {
+        let decision = by_hand(tx, &caller, &club, one.person_id, true, one.photo).await?;
+        let entry = if decision.allowed {
+            let new = NewEntry {
+                club: club.id,
+                point: body.point_id,
+                person: Some(one.person_id),
+                guest: None,
+                let_in: true,
+                how: "no_card",
+                decision: &decision,
+                overruled: false,
+                note: None,
+                came_with: Some(first).filter(|f| *f != one.person_id),
+            };
+            Some(record(tx, &caller.actor(), new).await?)
+        } else {
+            None
+        };
+        answers.push(FamilyEntry { person_id: one.person_id, decision, entry });
+    }
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &answers)?).await
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct InsteadOf {
+    /// Who is really there.
+    pub person_id: Uuid,
+}
+
+/// The card was that of somebody else in the household: take back their visit and write down the right person, in one step. It works for ten minutes. Only a person can do this.
+#[utoipa::path(post, path = "/v1/desk/entries/{id}/instead", operation_id = "checkInInstead", tag = "Front desk", params(("id" = Uuid, Path)), request_body = InsteadOf,
+    responses((status = 200, body = EntryRow), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn check_in_instead(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<InsteadOf>) -> Result<Answer> {
+    caller.need_any(&["desk.use"])?;
+    caller.person()?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/desk/entries/{id}/instead"));
+    let tx = &mut change.tx;
+    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, String, bool)> =
+        sqlx::query_as("SELECT club_id, point_id, person_id, how, let_in FROM access.entry WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
+    let (club, point, was, how, came_in) = row.ok_or_else(|| Error::not_found("entry"))?;
+    caller.need_of("desk.use", club, "entry")?;
+    let was =
+        was.filter(|w| came_in && *w != body.person_id).ok_or_else(|| Error::conflict("Only the visit of somebody else can be changed to this person."))?;
+    let person = at_desk(tx, &caller, body.person_id).await?;
+    if !at_home(tx, was).await?.contains(&person) {
+        return Err(Error::not_found("person"));
+    }
+    hold_all(tx, &[was, person]).await?;
+    let actor = caller.actor();
+    take_back(tx, &actor, id).await?;
+    let (club, now) = (Club::read(tx, club).await?, Utc::now());
+    let made = match visit_just_now(tx, person, club.id, now).await? {
+        Some(visit) => entry(tx, visit).await?,
+        None => {
+            let decision = by_hand(tx, &caller, &club, person, true, None).await?;
+            let new = NewEntry {
+                club: club.id,
+                point,
+                person: Some(person),
+                guest: None,
+                let_in: decision.allowed,
+                how: &how,
+                decision: &decision,
+                overruled: false,
+                note: None,
+                came_with: Some(was),
+            };
+            record(tx, &actor, new).await?
+        }
+    };
+    let (before, after) = (json!({ "person_id": was }), json!({ "person_id": person, "club_id": club.id }));
+    audit(tx, &actor, "entry.right_person", ("entry", id), Some(person), Some(before), Some(after)).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &made)?).await
+}
+
+/// Marks an entry of the desk as taken back, and tells it on.
+async fn take_back(tx: &mut PgConnection, actor: &Value, id: Uuid) -> Result<()> {
+    let (club, person, guest, fresh): (Uuid, Option<Uuid>, Option<Uuid>, bool) = sqlx::query_as(
+        "SELECT club_id, person_id, guest_pass_id, machine_id IS NULL AND happened_at > now() - interval '10 minutes' FROM access.entry WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !fresh {
+        return Err(Error::conflict("Only an entry made at the desk in the last ten minutes can be undone."));
+    }
+    sqlx::query("INSERT INTO access.entry_undone (entry_id, actor) VALUES ($1, $2)")
+        .bind(id)
+        .bind(actor)
+        .execute(&mut *tx)
+        .await
+        .map_err(change::refused("entry_undone_pkey", "This was already undone."))?;
+    if let Some(guest) = guest {
+        sqlx::query("UPDATE access.guest_pass SET used_at = NULL WHERE id = $1").bind(guest).execute(&mut *tx).await?;
+    }
+    event(tx, actor, "entry.undone", ("entry", id), 2, json!({ "club_id": club, "person_id": person })).await
 }
 
 /// Take back an entry written at the desk by mistake, within ten minutes. It stays in the log, marked, and counts no longer. Only a person can do this.
@@ -1064,29 +1314,13 @@ pub async fn undo_entry(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.person()?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/desk/entries/{id}/undo"));
     let tx = &mut change.tx;
-    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
-        "SELECT club_id, person_id, guest_pass_id, machine_id IS NULL AND happened_at > now() - interval '10 minutes' FROM access.entry WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let (club, person, guest, fresh) = row.ok_or_else(|| Error::not_found("entry"))?;
+    let row: Option<(Uuid, Option<Uuid>)> =
+        sqlx::query_as("SELECT club_id, person_id FROM access.entry WHERE id = $1").bind(id).fetch_optional(&mut **tx).await?;
+    let (club, person) = row.ok_or_else(|| Error::not_found("entry"))?;
     caller.need_of("desk.use", club, "entry")?;
-    if !fresh {
-        return Err(Error::conflict("Only an entry made at the desk in the last ten minutes can be undone."));
-    }
     let actor = caller.actor();
-    sqlx::query("INSERT INTO access.entry_undone (entry_id, actor) VALUES ($1, $2)")
-        .bind(id)
-        .bind(&actor)
-        .execute(&mut **tx)
-        .await
-        .map_err(change::refused("entry_undone_pkey", "This was already undone."))?;
-    if let Some(guest) = guest {
-        sqlx::query("UPDATE access.guest_pass SET used_at = NULL WHERE id = $1").bind(guest).execute(&mut **tx).await?;
-    }
+    take_back(tx, &actor, id).await?;
     audit(tx, &actor, "entry.undone", ("entry", id), person, None, Some(json!({ "club_id": club }))).await?;
-    event(tx, &actor, "entry.undone", ("entry", id), 2, json!({ "club_id": club, "person_id": person })).await?;
     let now = entry(tx, id).await?;
     change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }

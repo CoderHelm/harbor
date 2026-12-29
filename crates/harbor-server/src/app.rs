@@ -843,6 +843,8 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(entry_find::marks))
         .routes(routes!(desk::readings))
         .routes(routes!(desk::undo_entry))
+        .routes(routes!(desk::check_in_family))
+        .routes(routes!(desk::check_in_instead))
         .routes(routes!(desk::guests, desk::add_guest))
         .routes(routes!(desk::cancel_guest))
         .routes(routes!(desk::note_done))

@@ -37,7 +37,7 @@ const views: View[] = [
 const READERS = "/entries?show=readers";
 const facts = (e: Entry, at: ReturnType<typeof useWhen>): [string, React.ReactNode][] => [
   ["Answer", answers[e.answer]], ["Reason", e.reason !== "ok" && inColumn(e.words)], ["Note", e.note], ["When", at(e.happened_at, e.time_zone)], ["Where", `${e.point ?? "Front desk"}, ${e.club}`],
-  ["With", ways[e.how] ?? e.how], ["By", e.by], ["Decided", e.offline && "By the door, without a connection"],
+  ["With", ways[e.how] ?? e.how], [e.how === "no_card" ? "Together with" : "On the card of", e.came_with], ["By", e.by], ["Decided", e.offline && "By the door, without a connection"],
 ];
 
 /** Everybody who came in, and everybody who did not. */

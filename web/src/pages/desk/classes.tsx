@@ -56,7 +56,7 @@ export function NextClasses({ club, card, most, onFresh }: { club: Schemas["Club
               <time>{clockOf(s.starts_local)}</time><strong>{s.title ?? s.name}</strong>
               <span>{[s.space, s.staff[0]?.name].filter(Boolean).join(", ")}</span><span>{its ? <b>{its.state === "waiting" ? "On the wait list" : its.state === "attended" ? "Checked in" : "Booked"}</b> : left(s)}</span>
               {card && (its ? its.state !== "attended" && <TextButton aria-label={`Cancel ${s.name}, ${clockOf(s.starts_local)}`} disabled={busy} onClick={() => drop.go({ booking: its.booking_id })}>Cancel</TextButton>
-                : !closed && <TextButton aria-label={`${full ? "Wait list for" : "Book"} ${s.name}, ${clockOf(s.starts_local)}`} disabled={busy} onClick={() => check.go(s)}>{full ? "Wait list" : "Book"}</TextButton>)}
+                : !closed && !card.restricted.includes("book") && <TextButton aria-label={`${full ? "Wait list for" : "Book"} ${s.name}, ${clockOf(s.starts_local)}`} disabled={busy} onClick={() => check.go(s)}>{full ? "Wait list" : "Book"}</TextButton>)}
             </li>
           );
         })}

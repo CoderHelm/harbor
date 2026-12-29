@@ -7542,6 +7542,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/entries/family": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get?: never; put?: never;
+        post: operations["checkInFamily"];
+        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
+    "/v1/desk/entries/{id}/instead": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get?: never; put?: never;
+        post: operations["checkInInstead"];
+        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
     "/v1/people/{id}/photo/choice": {
         parameters: { query?: never; header?: never; path?: never; cookie?: never };
         get: operations["readPhotoChoice"];
@@ -10343,6 +10355,14 @@ export interface components {
             allowed: boolean;
             /** @description Came in today. */
             inside: boolean;
+            /** @description When they came in today. */
+            in_at?: string | null;
+            /** @description Under 18, or known to be a child when there is no birth date. */
+            child: boolean;
+            /** @description Left out for whoever may not see it outside the desk. */
+            born?: string | null;
+            /** @description The paper that is missing, when `reason` is `unsigned`. */
+            unsigned?: string | null;
             name: string;
             /** Format: uuid */
             person_id: string;
@@ -12828,6 +12848,8 @@ export interface components {
             age?: number | null;
             classes: components["schemas"]["TodayClass"][];
             decision: components["schemas"]["EntryDecision"];
+            /** @description What a restriction stops at this club today: `enter`, `book`, `buy` and `sign_in`. */
+            restricted: string[];
             first_name: string;
             goes_by?: string | null;
             /**
@@ -13391,6 +13413,8 @@ export interface components {
             /** @description The person or the guest. Empty when nobody knows who it was. */
             name?: string | null;
             note?: string | null;
+            /** @description Whose card or name was at the desk, when it was another of the family. */
+            came_with?: string | null;
             /** @description Decided by a door that had lost its link. */
             offline: boolean;
             /** @description Let in though Harbor said no. */
@@ -15294,6 +15318,8 @@ export interface components {
             name?: string | null;
             /** @description What the desk wrote about it. */
             note?: string | null;
+            /** @description Whose card or name was at the desk, when it was another of the family. */
+            came_with?: string | null;
             /** @description The member number. */
             number?: string | null;
             /** @description Decided by a door that had lost its link. */
@@ -16687,6 +16713,10 @@ export interface components {
         /** @enum {string} */
         WithoutPhoto: "skipped" | "declined";
         PhotoChoice: { photo?: number | null; declined: boolean; by_parent: boolean; said_at?: string | null; said_to?: string | null };
+        FamilyMember: { person_id: string; photo?: components["schemas"]["WithoutPhoto"] | null };
+        NewFamilyEntries: { club_id: string; point_id?: string | null; person_id: string; people: components["schemas"]["FamilyMember"][] };
+        FamilyEntry: { person_id: string; decision: components["schemas"]["EntryDecision"]; entry?: components["schemas"]["EntryRow"] | null };
+        InsteadOf: { person_id: string };
         NewPhotoChoice: { declined: boolean };
         NewDeskEntry: {
             /** Format: uuid */
@@ -50385,6 +50415,22 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    checkInFamily: {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        requestBody: { content: { "application/json": components["schemas"]["NewFamilyEntries"] } };
+        responses: {
+            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["FamilyEntry"][] } };
+            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
+        };
+    };
+    checkInInstead: {
+        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never };
+        requestBody: { content: { "application/json": components["schemas"]["InsteadOf"] } };
+        responses: {
+            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["EntryRow"] } };
+            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
         };
     };
     readPhotoChoice: {

@@ -346,6 +346,8 @@ export const REFERENCE = [
       ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away. Only a person can do this."],
       ["undoEntry", "Undo an entry", "Takes back an entry made by mistake at the desk, within ten minutes. It stays in the log, marked, and no longer counts. Only a person can do this."],
+      ["checkInFamily", "Check in a family", "Checks in several people of one household at once. Each gets an answer and an entry of their own, and one who can't be checked in holds up nobody. Only a person can do this."],
+      ["checkInInstead", "Change the person of an entry", "Takes back an entry made with the card of someone else in the household and writes down the right person, within ten minutes. Only a person can do this."],
       ["listEntries", "List entries", "Lists who came in and who was refused, newest first, with cards that were not read and cards nobody has."],
       ["pageEntries", "List entries by page", "Returns one page of who came in and who did not, with the filters and the order you ask for."],
       ["markEntries", "Get places in the list of entries", "Returns places spread over the list, for moving through it quickly."],

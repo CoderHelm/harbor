@@ -31,7 +31,7 @@ async function open(page: Page, role: Parameters<typeof desk>[4] = "front-desk")
     if (status) return route.fulfill({ status, contentType: "application/problem+json", body: JSON.stringify({ type: "down", title: "Down", status, detail: "Harbor does not answer. Try again." }) });
     const decision = { allowed: ["ok", "booked"].includes(reason), reason, words, plan: ["ended", "booked"].includes(reason) ? null : "One Club", until: null };
     const entry = { id: `scan-${text}`, happened_at: `${NOW}T22:${again ? "49" : "52"}:00Z`, person_id: kind === "person" ? p.id : null, name: p.name, photo: null, point: "Front desk", let_in: decision.allowed, how: "card", reason, words, overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" };
-    const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, photo: null, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
+    const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, photo: null, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], restricted: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
     return route.fulfill({ json: { kind, again, words, card: kind === "person" ? whole : null, guest: null, item: null, entry } });
   });
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();

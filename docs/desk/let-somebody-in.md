@@ -82,9 +82,27 @@ When everything else is fine and Harbor has no photo, the desk says **Photo need
 
 Nobody has to give a reason. The place of the photo then says **No photo, by choice**, and the answer stays green. To ask them again, open the member, then **Visits**, and press **Ask again at the next visit**. Adding a photo there does the same.
 
-A parent decides for a child. The button then says **Their parent doesn’t want a photo**, and at each visit you ask for the birth date that stands there. When a child comes alone, take no photo. Press **Skip for today**, and ask a parent next time. If a parent is there after all, press **A parent is here**. At 18, they are asked themselves.
+A parent decides for a child. The button then says **Their parent doesn’t want a photo**, and at each visit you ask for the birth date that stands there. When a child comes alone, take no photo. Press **Check in without a photo**, and ask a parent next time. If a parent is there after all, press **A parent is here**. At 18, they are asked themselves.
 
 Faces change. When the photo of a child is older than a year, or that of an adult older than five, the desk says when it was added. Press **Take a new one**.
+
+## Check in a family
+
+Everyone keeps their own card, their own photo and their own answer. When one of a household is at the desk, the others stand under **Family**.
+
+1. Scan one card, or find one of them by name.
+2. Tick who is there. Whoever checked in today has a green check. Someone who can't check in has the reason instead of a box, and the others don't have to wait for them.
+3. Press **Check in 3**.
+
+When photos are missing, press **Take 3 photos**. The name stands above the camera for each person. Press **Use photo** or **Retake**, or skip one of them. Everyone who was ticked is checked in at the end.
+
+| It happens | What to do |
+| --- | --- |
+| The face doesn’t match the card | It is the card of a sister or a spouse. Press the right face under **Family**. The first check-in is taken back, and the right person is checked in. If both are there, press **Emil is here too**, with the name that stands there. |
+| A parent pays but isn’t a member | The desk says **Not a member**. Tick the children who are there. |
+| A sitter brings a child | Find the child by name. Add the sitter with **Guest**. |
+| A bill of the family is overdue | It says so once above the family, with whose account it is on. One payment settles it for everyone. |
+| Two have the same name or birth date | The birth date stands beside each of them. |
 
 ## Do more for the person at the desk
 
