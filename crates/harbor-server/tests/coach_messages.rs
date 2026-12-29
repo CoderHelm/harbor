@@ -287,3 +287,98 @@ async fn what_is_overtaken_before_it_goes_out_is_not_sent(pool: PgPool) {
     t.sql("DELETE FROM messages.message").await.unwrap();
     assert_eq!(who(&told(&t).await), [("cover_asked", "coach2@example.com")]);
 }
+
+async fn staffed(t: &Town, s: &Value, staff: Value, with: Value) -> Value {
+    let now = t.read(s).await;
+    let mut body = json!({ "staff": staff });
+    body.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
+    let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(s)), &now["version"], body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    r.body
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_coach_who_is_taken_off_hears_of_it_once(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let (maya, omar) = (&t.coaches[0], &t.coaches[1]);
+    let two = json!([{ "instructor_id": maya }, { "instructor_id": omar, "role": "assistant" }]);
+    let tell = json!({ "tell_coaches": true });
+    let a = t.add(&at(3, "09:00"), json!({ "staff": by(maya) })).await;
+    staffed(&t, &a, json!([]), json!({})).await;
+    assert_eq!(told(&t).await, [], "nobody chose to tell");
+    staffed(&t, &a, by(maya), json!({})).await;
+    staffed(&t, &a, json!([]), tell.clone()).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_off", "coach0@example.com")]);
+    assert!(now[0].2 == "sent" && now[0].3.starts_with("You are no longer teaching Row on "), "{now:?}");
+
+    // The assistant leads from now on. That coach was on the class before and hears nothing.
+    let b = t.add(&at(3, "11:00"), json!({ "staff": two })).await;
+    staffed(&t, &b, by(omar), tell.clone()).await;
+    assert_eq!(who(&told(&t).await), [("cover_off", "coach0@example.com")]);
+
+    // Two take over from one, who hears it once.
+    let c = t.add(&at(3, "13:00"), json!({ "staff": by(maya) })).await;
+    staffed(&t, &c, json!([{ "instructor_id": t.coaches[2], "role": "assistant" }, { "instructor_id": omar }]), tell.clone()).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_given", "coach2@example.com"), ("cover_lost", "coach0@example.com")]);
+    assert!(now[2].3.ends_with("given to Omar"), "{now:?}");
+
+    let past = t.add(&at(3, "15:00"), json!({ "staff": by(maya) })).await;
+    t.went_by(&past).await;
+    staffed(&t, &past, json!([]), tell).await;
+    assert_eq!(told(&t).await, [], "a class that is over");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_coach_who_covers_is_replaced_and_the_request_follows_who_teaches(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let s = t.add(&at(3, "09:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+    let ask = async |who: &str| t.made(&format!("/v1/schedule/sessions/{}/cover", id(&s)), json!({ "instructor_id": who })).await;
+    let c = ask(&t.coaches[0]).await;
+    assert_eq!(t.post(&format!("/v1/cover/{}/take", id(&c)), json!({ "instructor_id": t.coaches[1] })).await.status, 200);
+    let open = ask(&t.coaches[1]).await;
+    let _ = told(&t).await;
+
+    let now = staffed(&t, &s, by(&t.coaches[2]), json!({ "tell_coaches": true })).await;
+    assert_eq!(now["staff"].as_array().unwrap().iter().map(|x| &x["name"]).collect::<Vec<_>>(), ["Ines"]);
+    let board = async || t.get("/v1/cover").await.as_array().unwrap().iter().map(|r| (id(r), r["state"].clone(), r["taken_by"].clone())).collect::<Vec<_>>();
+    assert_eq!(board().await, [(id(&c), json!("taken"), json!("Ines"))], "what Omar asked for is gone, and what Omar took is with Ines");
+    assert_eq!(who(&told(&t).await), [("cover_given", "coach2@example.com"), ("cover_lost", "coach1@example.com")], "Maya was off the class before");
+    let left: String =
+        sqlx::query_scalar("SELECT state FROM bookings.cover_request WHERE id = $1::text::uuid").bind(id(&open)).fetch_one(&t.app.pool).await.unwrap();
+    assert_eq!(left, "withdrawn");
+
+    // Whoever asked for cover teaches it after all, so there is nothing to cover.
+    staffed(&t, &s, by(&t.coaches[0]), json!({})).await;
+    assert_eq!(board().await, []);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn classes_taken_back_together_are_one_message_to_each(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let mut classes = Vec::new();
+    for hour in 9..13 {
+        let staff = if hour < 11 { by(&t.coaches[0]) } else { json!([]) };
+        let s = t.add(&at(3, &format!("{hour:02}:00")), json!({ "staff": staff })).await;
+        classes.push((s, staff));
+    }
+    maya_is_ill(&t, 5).await;
+    let give = |s: &Value| json!({ "session_id": id(s), "version": s["version"], "action": "assign", "instructor_id": t.coaches[1], "tell_coaches": true });
+    t.made(SETTLE, json!({ "classes": classes.iter().map(|(s, _)| give(s)).collect::<Vec<_>>() })).await;
+    assert_eq!(who(&told(&t).await), [("cover_given", "coach1@example.com"), ("cover_lost", "coach0@example.com")]);
+
+    let set = Uuid::now_v7();
+    for (n, (s, staff)) in classes.iter().enumerate() {
+        assert_eq!(told(&t).await, [], "nobody hears before the last");
+        staffed(&t, s, staff.clone(), json!({ "tell_coaches": true, "set": { "id": set, "more": n < 3 } })).await;
+    }
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_given", "coach0@example.com"), ("cover_off", "coach1@example.com")], "{now:?}");
+    assert!(now[0].3.contains("2 classes") && now[1].3.contains("4 classes"), "{now:?}");
+    let off: String = sqlx::query_scalar("SELECT body FROM messages.message WHERE kind = 'cover_off'").fetch_one(&t.app.pool).await.unwrap();
+    assert_eq!(off.matches("now Maya").count(), 2, "{off}");
+}
