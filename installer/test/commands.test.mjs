@@ -122,8 +122,8 @@ test("deleting is typed out, also with --yes", async () => {
   const sure = account({ stack: running(), answers: ["harbor-prod"], statuses: ["CREATE_COMPLETE", "DELETE_COMPLETE"] });
   assert.equal(await main(["uninstall", "--yes"], sure.io), 0);
   assert.equal(sure.did("delete-stack").length, 1);
-  assert.deepEqual(sure.did("delete-role")[0].slice(2), ["--role-name", "the-role"]);
-  assert.deepEqual(sure.did("delete-policy")[0].slice(2), ["--policy-arn", "arn:the-limit"]);
+  // The stack takes its roles with it.
+  assert.deepEqual([sure.did("delete-role"), sure.did("delete-policy")], [[], []]);
 });
 
 test("options that make no sense are refused", () => {

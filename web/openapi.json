@@ -93399,6 +93399,10 @@
               }
             ]
           },
+          "look_failed": {
+            "type": "boolean",
+            "description": "The last look for a new release went wrong, and `detail` says why."
+          },
           "running": {
             "type": "string",
             "description": "The release running now."
