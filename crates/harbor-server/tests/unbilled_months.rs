@@ -238,7 +238,7 @@ async fn a_month_that_was_decided_is_left_alone_by_the_next_run(pool: PgPool) {
     assert_eq!(listed(&w).await, []);
     w.billed().await;
     let days = "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1";
-    assert_eq!(w.number(days).await, 3, "this month of each, and nothing else");
+    assert_eq!(w.number(days).await, 4, "this month of each, and the one that was billed by hand");
     assert_eq!((w.owes(0).await, w.owes(1).await), (0, PRICE));
     assert_eq!(w.provider_took().await, 3 * PRICE);
     assert_eq!((listed(&w).await, waits(&w).await), (vec![], (0, vec![])));
@@ -254,6 +254,28 @@ async fn a_month_that_was_decided_is_left_alone_by_the_next_run(pool: PgPool) {
     .execute(&w.pool)
     .await;
     assert!(again.is_err());
+}
+
+/// One run left out two months. Whatever is decided about the later one, the other still waits.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_month_before_still_waits_when_a_later_one_is_settled(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    for (n, act) in ["bill", "let-go"].iter().enumerate() {
+        through(&w, n, Some(ago(2) - Days::new(1))).await;
+        left_out(&w, n, 1).await;
+        sqlx::query("UPDATE billing.run SET created_at = created_at - interval '1 hour' WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+        let own = async || listed(&w).await.into_iter().filter(|l| l.1 == w.accounts[n]).map(|l| (l.0, l.2)).collect::<Vec<_>>();
+        assert_eq!(own().await, [(ago(2), PRICE), (ago(1), PRICE)]);
+        w.done("POST", &address(&w, n, ago(1), act).await, json!({ "amount_minor": PRICE, "reason": "On us" })).await;
+        assert_eq!(own().await, [(ago(2), PRICE)], "{act}");
+    }
+    w.billed().await;
+    for n in 0..2 {
+        assert!(listed(&w).await.contains(&(ago(2), w.accounts[n], PRICE)));
+        w.done("POST", &address(&w, n, ago(2), "bill").await, json!({ "amount_minor": PRICE })).await;
+    }
+    assert_eq!((listed(&w).await, w.owes(0).await, w.owes(1).await), (vec![], 2 * PRICE, PRICE));
+    w.sound().await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

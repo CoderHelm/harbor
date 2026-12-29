@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::memberships::{Known, known};
 
 /// What something is owed for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum For {
     /// Days of the membership itself.
     Plan,
@@ -449,7 +449,13 @@ pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Op
         let mut closed = billed.get(&r.membership_id).cloned().unwrap_or_default();
         closed.extend(r.first_day.pred_opt().map(|to| Billed { addon_id: r.addon_id, from: NaiveDate::MIN, to }));
         let what = r.addon_id.map_or(For::Plan, For::Extra);
-        let found = unbilled(&k.life, r.first_day, r.last_day, 1, &closed).into_iter().filter(|p| p.addon_id == r.addon_id);
+        // One that is paid once is owed on its first day, however long it runs. The days after a row are never its own: they have a
+        // row for themselves, or nobody has asked about them yet.
+        let mut found = unbilled(&k.life, r.first_day, r.last_day, 1, &closed);
+        found.retain(|p| p.cadence == Cadence::Once);
+        closed.extend(r.last_day.succ_opt().map(|from| Billed { addon_id: r.addon_id, from, to: NaiveDate::MAX }));
+        found.extend(unbilled(&k.life, r.first_day, r.last_day, 1, &closed).into_iter().filter(|p| p.cadence != Cadence::Once));
+        let found = found.into_iter().filter(|p| p.addon_id == r.addon_id);
         let owed = found.map(|p| {
             let to = if p.cadence == Cadence::Once { p.from } else { p.to };
             Owed { lines: p.lines, ..blank(k, &people, what, p.cadence, p.from, to) }
@@ -466,10 +472,27 @@ pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Op
 /// The invoice lines for them have to follow in the same transaction. Something owed once has no days:
 /// its invoice line is the record, and the database refuses a second one for the same change.
 pub async fn billed(tx: &mut PgConnection, o: &Owed, club: &Club, rates: &Rates) -> Result<()> {
+    if !record(tx, o, club, rates).await? {
+        return Ok(());
+    }
+    older(tx, o).await?;
+    // While another club still has to bill the days before these, the membership is not billed up to here.
+    if o.what == For::Plan && !o.waits {
+        let last: Option<NaiveDate> = sqlx::query_scalar("SELECT max(last_day) FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL")
+            .bind(o.membership_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        through(tx, o.membership_id, last.unwrap_or(o.to)).await?;
+    }
+    Ok(())
+}
+
+/// Writes down the days of a bill, with all it takes to correct them later. False for something owed once, which has none.
+pub(super) async fn record(tx: &mut PgConnection, o: &Owed, club: &Club, rates: &Rates) -> Result<bool> {
     let addon_id = match o.what {
         For::Plan => None,
         For::Extra(id) => Some(id),
-        For::Once(_) => return Ok(()),
+        For::Once(_) => return Ok(false),
     };
     sqlx::query(
         "INSERT INTO billing.billed_days (id, membership_id, addon_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
@@ -487,30 +510,46 @@ pub async fn billed(tx: &mut PgConnection, o: &Owed, club: &Club, rates: &Rates)
     .bind(serde_json::to_value(made_of(o))?)
     .execute(&mut *tx)
     .await?;
+    Ok(true)
+}
+
+/// Keeps the days before these that nobody was billed for. No later bill looks behind the ones that are settled now.
+pub(super) async fn older(tx: &mut PgConnection, o: &Owed) -> Result<()> {
     for m in &o.missed {
-        // Whether the days of a membership that was brought over were billed before is only known when something says so.
-        sqlx::query(
-            "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day) SELECT $1, $2, $3, $4, $5, $6
-             WHERE $7 OR NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = $2 AND file = 'memberships') ON CONFLICT DO NOTHING",
-        )
-        .bind(Uuid::now_v7())
-        .bind(o.membership_id)
-        .bind(m.addon_id)
-        .bind(m.club_id)
-        .bind(m.from)
-        .bind(m.to)
-        .bind(m.known)
-        .execute(&mut *tx)
-        .await?;
+        miss(tx, o.membership_id, m).await?;
     }
-    // While another club still has to bill the days before these, the membership is not billed up to here.
-    if o.what == For::Plan && !o.waits {
-        let last: Option<NaiveDate> = sqlx::query_scalar("SELECT max(last_day) FROM billing.billed_days WHERE membership_id = $1 AND addon_id IS NULL")
-            .bind(o.membership_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        through(tx, o.membership_id, last.unwrap_or(o.to)).await?;
-    }
+    Ok(())
+}
+
+/// Keeps what is owed here until a person decides, because no run finds it any more.
+pub(super) async fn keep(tx: &mut PgConnection, o: &Owed, club: Uuid) -> Result<()> {
+    let addon_id = match o.what {
+        For::Plan => None,
+        For::Extra(id) => Some(id),
+        // The next run bills it, however long ago that was.
+        For::Once(_) => return Ok(()),
+    };
+    miss(tx, o.membership_id, &Missed { addon_id, club_id: club, from: o.from, to: o.to, known: true }).await
+}
+
+/// Keeps days that nobody was billed for until a person decides. Days that are kept already stay as they are, and only the others
+/// are added.
+async fn miss(tx: &mut PgConnection, membership: Uuid, m: &Missed) -> Result<()> {
+    // Whether the days of a membership that was brought over were billed before is only known when something says so.
+    sqlx::query(
+        "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day)
+         SELECT gen_random_uuid(), $1, $2, $3, lower(x), upper(x) - 1 FROM unnest(datemultirange(daterange($4, $5, '[]')) - coalesce(
+           (SELECT range_agg(daterange(first_day, last_day, '[]')) FROM billing.missed_days WHERE membership_id = $1 AND addon_id IS NOT DISTINCT FROM $2 AND change_id IS NULL), '{}')) x
+         WHERE $6 OR NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = $1 AND file = 'memberships') ON CONFLICT DO NOTHING",
+    )
+    .bind(membership)
+    .bind(m.addon_id)
+    .bind(m.club_id)
+    .bind(m.from)
+    .bind(m.to)
+    .bind(m.known)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

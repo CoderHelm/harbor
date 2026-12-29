@@ -41,6 +41,8 @@ struct Month {
     run_id: Option<Uuid>,
     /// Each with the row it waits in, once later days are billed.
     owed: Vec<(Option<Uuid>, Owed)>,
+    /// What the same run left out of the months before. Once this month is settled, that run says nothing about them any more.
+    before: Vec<Owed>,
 }
 
 impl Month {
@@ -66,15 +68,17 @@ async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>)
     let mut out: BTreeMap<(NaiveDate, Uuid, Uuid), Month> = BTreeMap::new();
     let mut add = |club_id: Uuid, run_id: Option<Uuid>, row: Option<Uuid>, o: Owed| {
         let (month, membership_id) = (month_of(o.from).0, o.membership_id);
-        let new = || Month { club_id, membership_id, month, run_id, owed: Vec::new() };
+        let new = || Month { club_id, membership_id, month, run_id, owed: Vec::new(), before: Vec::new() };
         out.entry((month, club_id, membership_id)).or_insert_with(new).owed.push((row, o));
     };
+    let kept = owed::kept(db, clubs, only).await?;
+    let waits: HashSet<(Uuid, For, NaiveDate)> = kept.iter().flat_map(|k| &k.1).map(|o| (o.membership_id, o.what, o.from)).collect();
     for ((a, run), found) in asked.iter().zip(runs).zip(owed::each(db, &asked).await?) {
-        for o in found.into_iter().filter(|o| o.amount() != 0) {
+        for o in found.into_iter().filter(|o| o.amount() != 0 && !waits.contains(&(o.membership_id, o.what, o.from))) {
             add(a.0, Some(run), None, o);
         }
     }
-    for (row, found) in owed::kept(db, clubs, only).await? {
+    for (row, found) in kept {
         for o in found {
             add(row.club_id, None, Some(row.id), o);
         }
@@ -182,8 +186,14 @@ async fn held(tx: &mut PgConnection, caller: &Caller, membership: Uuid, month: N
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM memberships.membership WHERE id = $1").bind(membership).fetch_optional(&mut *tx).await?;
     let own = club.ok_or_else(|| Error::not_found("membership"))?;
     let month = month_of(month).0;
-    let one =
-        async |tx: &mut PgConnection| -> Result<Option<Month>> { Ok(Box::pin(find(tx, None, Some(membership))).await?.into_iter().find(|m| m.month == month)) };
+    let one = async |tx: &mut PgConnection| -> Result<Option<Month>> {
+        let mut all = Box::pin(find(tx, None, Some(membership))).await?;
+        let Some(at) = all.iter().position(|m| m.month == month) else { return Ok(None) };
+        let mut found = all.remove(at);
+        let older = all.into_iter().filter(|m| m.run_id.is_some() && m.club_id == found.club_id && m.month < month);
+        found.before = older.flat_map(|m| m.owed).filter(|o| o.0.is_none()).map(|o| o.1).collect();
+        Ok(Some(found))
+    };
     let Some(before) = one(tx).await? else {
         may(own)?;
         return Err(nothing());
@@ -226,20 +236,49 @@ fn same(club: &Club, m: &Month, told: i64) -> Result<()> {
     Err(Error::conflict(format!("This month comes to {} {} now and not {}. Look at it again.", amount(now), club.currency, amount(told))))
 }
 
-/// Writes down what became of the days. The database keeps each day once, and no run bills one that is settled here.
+/// Writes down what became of the days, and of no others. The database keeps each day once, and no run bills one that is settled here.
 async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, actor: &Value) -> Result<()> {
     let mut rows = HashSet::new();
     for (row, o) in &m.owed {
         let done = match (row, o.what) {
             (Some(id), _) if !rows.insert(*id) => continue,
             (Some(id), _) => {
-                sqlx::query("UPDATE billing.missed_days SET settled_at = now(), settled_by = $2, how = $3, reason = $4 WHERE id = $1 AND settled_at IS NULL")
-                    .bind(id)
-                    .bind(actor)
-                    .bind(how)
-                    .bind(why)
-                    .execute(&mut *tx)
-                    .await?
+                let (from, to): (Vec<NaiveDate>, Vec<NaiveDate>) = m.owed.iter().filter(|o| o.0 == Some(*id)).map(|o| (o.1.from, o.1.to)).unzip();
+                let (Some(first), Some(last)) = (from.first(), to.first()) else { continue };
+                // What costs nothing today stays open. It has a price again when the last day of the membership is moved.
+                let all: Option<(NaiveDate, NaiveDate)> =
+                    sqlx::query_as("SELECT first_day, last_day FROM billing.missed_days WHERE id = $1 AND settled_at IS NULL FOR UPDATE")
+                        .bind(id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                let Some(all) = all else { return Err(Error::conflict("Somebody has decided about this month already.")) };
+                let done = sqlx::query(
+                    "UPDATE billing.missed_days SET first_day = $5, last_day = $6, settled_at = now(), settled_by = $2, how = $3, reason = $4 WHERE id = $1 AND settled_at IS NULL",
+                )
+                .bind(id)
+                .bind(actor)
+                .bind(how)
+                .bind(why)
+                .bind(first)
+                .bind(last)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day, found_at, settled_at, settled_by, how, reason)
+                     SELECT gen_random_uuid(), d.membership_id, d.addon_id, d.club_id, x.first_day, x.last_day, d.found_at, x.settled_at, x.settled_by, x.how, x.reason FROM billing.missed_days d
+                       CROSS JOIN LATERAL (SELECT f AS first_day, t AS last_day, d.settled_at, d.settled_by, d.how, d.reason FROM unnest($2::date[], $3::date[]) p(f, t) WHERE f <> d.first_day
+                         UNION ALL SELECT lower(r), upper(r) - 1, NULL, NULL, NULL, NULL
+                         FROM unnest(datemultirange(daterange($4, $5, '[]')) - (SELECT range_agg(daterange(f, t, '[]')) FROM unnest($2::date[], $3::date[]) p(f, t))) r) x
+                     WHERE d.id = $1",
+                )
+                .bind(id)
+                .bind(&from)
+                .bind(&to)
+                .bind(all.0)
+                .bind(all.1)
+                .execute(&mut *tx)
+                .await?;
+                done
             }
             // The line of something owed once has a key of its own.
             (None, For::Once(_)) if how == "billed" => continue,
@@ -271,6 +310,12 @@ async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, 
             return Err(Error::conflict("Somebody has decided about this month already."));
         }
         stops::here().await;
+        if row.is_none() {
+            owed::older(tx, o).await?;
+        }
+    }
+    for o in &m.before {
+        owed::keep(tx, o, m.club_id).await?;
     }
     // The newest run counted it among what somebody has to look at.
     sqlx::query(
@@ -308,9 +353,9 @@ async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, 
     Ok(())
 }
 
-/// The line as it is on a bill by hand. It names its days itself and has a key that the database takes once.
+/// The line as it is on a bill by hand. It names its days in words too and has a key that the database takes once.
 fn by_hand(mut line: Line, rows: &HashMap<Uuid, Uuid>, n: usize) -> Line {
-    if let (Some((from, to)), Some(days)) = (line.period.take(), line.days.take()) {
+    if let (Some((from, to)), Some(days)) = (line.period, line.days) {
         let days_of = format!("{} to {}", from.format("%b %-d, %Y"), to.format("%b %-d, %Y"));
         line.detail = Some(line.detail.map_or(days_of.clone(), |d| format!("{days_of}, {d}")));
         line.once_key = Some(format!("missed:{}:{n}", rows.get(&days).unwrap_or(&days)));
@@ -357,19 +402,21 @@ pub async fn bill(
     let due = dues(&owed, &payers(tx, &club, &owed).await?, &books(tx, club.id).await?, &Ways::default(), &club);
     let rates = settings::rates(tx, club.id, m.month).await?;
     settle(tx, &m, "billed", None, &actor).await?;
-    let (mut made, mut n) = (Vec::new(), 0);
-    for ((account, _), d) in due {
-        let bill = d.bill(&rates, &club);
-        if bill.priced.total() == 0 {
-            continue;
+    let bills: Vec<_> = due.into_iter().map(|((account, _), d)| (account, d.bill(&rates, &club))).filter(|(_, bill)| bill.priced.total() != 0).collect();
+    for (account, _) in &bills {
+        if !may_charge(tx, *account).await? {
+            return Err(Error::conflict(if own.is_some_and(|o| o.0 == *account) { NOT_OURS } else { PART_NOT_OURS }));
         }
-        let whole = own.is_some_and(|o| o.0 == account);
-        if !may_charge(tx, account).await? {
-            return Err(Error::conflict(if whole { NOT_OURS } else { PART_NOT_OURS }));
-        }
-        if paid_there(tx, account).await? {
+        if paid_there(tx, *account).await? {
             return Err(Error::conflict(PAID_THERE));
         }
+    }
+    for o in &owed {
+        owed::record(tx, o, &club, &rates).await?;
+    }
+    stops::here().await;
+    let (mut made, mut n) = (Vec::new(), 0);
+    for (account, bill) in bills {
         let period = bill.lines.iter().filter_map(|l| l.period).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
         let mut lines = Vec::with_capacity(bill.lines.len());
         for line in bill.lines {

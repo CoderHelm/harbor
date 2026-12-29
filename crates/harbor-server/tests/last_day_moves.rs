@@ -4,11 +4,14 @@
 mod billing_help;
 mod common;
 
-use billing_help::{World, membership, month, world};
+use billing_help::{World, change, club, membership, month, world};
 use chrono::{Days, Months, NaiveDate};
 use common::app;
+use harbor_core::membership::What;
+use harbor_core::tax::part;
 use serde_json::json;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 
@@ -35,7 +38,7 @@ async fn passed_over(w: &World) -> NaiveDate {
 }
 
 async fn ends(w: &World, n: usize, day: Option<NaiveDate>) {
-    sqlx::query("UPDATE memberships.membership SET ends_on = $2, state = CASE WHEN $2::date IS NULL THEN 'active' ELSE 'ended' END WHERE account_id = $1")
+    sqlx::query("UPDATE memberships.membership SET ends_on = $2, state = CASE WHEN $2 < now()::date THEN 'ended' ELSE 'active' END WHERE account_id = $1")
         .bind(w.accounts[n])
         .bind(day)
         .execute(&w.pool)
@@ -132,4 +135,200 @@ async fn days_that_a_run_billed_follow_the_last_day(pool: PgPool) {
     assert!(seen[0] < seen[2] && seen[2] < PRICE, "{seen:?}");
     assert_eq!((seen[1], seen[3], seen[4]), (PRICE, seen[0], PRICE));
     w.sound().await;
+}
+
+/// Makes the bill by hand of a member look the way it was before such bills recorded their days.
+async fn as_before(w: &World, n: usize, month: NaiveDate) {
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    let id = membership(w, n).await;
+    for sql in [
+        "UPDATE billing.invoice_line l SET billed_days_id = NULL, period_start = NULL, period_end = NULL FROM billing.billed_days d WHERE d.id = l.billed_days_id AND d.membership_id = $1 AND d.first_day = $2",
+        "DELETE FROM billing.billed_days WHERE membership_id = $1 AND first_day = $2",
+        "DELETE FROM billing.missed_days WHERE membership_id = $1 AND settled_at IS NULL AND first_day > $2 AND first_day < $2 + interval '1 month'",
+        "UPDATE billing.missed_days SET last_day = ($2 + interval '1 month')::date - 1 WHERE membership_id = $1 AND first_day = $2",
+    ] {
+        assert!(sqlx::query(sql).bind(id).bind(month).execute(&mut *tx).await.unwrap().rows_affected() < 2);
+    }
+    tx.commit().await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whole_months_billed_by_hand_before_are_taken_over_and_no_others(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    let then = passed_over(&w).await;
+    // The first and the last were billed for the whole month, and the other one for ten days of it.
+    ends(&w, 1, Some(then + Days::new(9))).await;
+    let ten_days = waits(&w, 1, then).await;
+    for (n, amount) in [(0, PRICE), (1, ten_days), (2, PRICE)] {
+        decide(&w, n, then, "bill", amount).await;
+        as_before(&w, n, then).await;
+    }
+    let taken =
+        "SELECT count(*) FROM billing.billed_days d JOIN billing.invoice_line l ON l.billed_days_id = d.id WHERE d.club_id = $1 AND l.once_key LIKE 'missed:%'";
+    assert_eq!(w.number(taken).await, 0);
+
+    // What the release before writes on this database is not offered again and stops no run.
+    ends(&w, 1, Some(end_of(then))).await;
+    w.billed().await;
+    for n in 0..3 {
+        assert_eq!(waits(&w, n, then).await, 0);
+    }
+
+    for _ in 0..2 {
+        let mut tx = w.pool.begin().await.unwrap();
+        sqlx::raw_sql(include_str!("../migrations/0121_settled_days.sql")).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(w.number(taken).await, 2, "the bill of the other one does not say all of it");
+    }
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    w.billed().await;
+    assert_eq!((billed_for(&w, 0, then).await, billed_for(&w, 2, then).await), (ten_days, PRICE));
+    ends(&w, 0, None).await;
+    w.billed().await;
+    assert_eq!(billed_for(&w, 0, then).await, PRICE);
+    for n in 0..3 {
+        assert_eq!(waits(&w, n, then).await, 0);
+    }
+    w.sound().await;
+}
+
+/// The same row of numbers for the same seed.
+struct Any(u64);
+
+impl Any {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+/// Each day a member was here is on one bill or was let go, and each bill has what its days cost now.
+async fn every_day_once(w: &World, price: i64) {
+    for n in 0..w.accounts.len() {
+        let id = membership(w, n).await;
+        let last: Option<NaiveDate> = sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+        let here = |day: NaiveDate| last.is_none_or(|l| day <= l);
+        let billed: Vec<(NaiveDate, NaiveDate, i64)> = sqlx::query_as(
+            "SELECT d.first_day, d.last_day, ((SELECT coalesce(sum(net_minor), 0) FROM billing.invoice_line WHERE billed_days_id = d.id) + (SELECT coalesce(sum(net_minor), 0) FROM billing.correction WHERE billed_days_id = d.id))::bigint
+             FROM billing.billed_days d WHERE d.membership_id = $1 AND d.billed_by = 'harbor' ORDER BY 1",
+        )
+        .bind(id)
+        .fetch_all(&w.pool)
+        .await
+        .unwrap();
+        let let_go: Vec<(NaiveDate, NaiveDate)> =
+            sqlx::query_as("SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = $1 AND how = 'let_go'")
+                .bind(id)
+                .fetch_all(&w.pool)
+                .await
+                .unwrap();
+        for day in ago(3).iter_days().take_while(|d| *d <= month().1) {
+            let on_bills = billed.iter().filter(|b| b.0 <= day && day <= b.1).count();
+            let times = on_bills + let_go.iter().filter(|g| g.0 <= day && day <= g.1).count();
+            assert!(
+                times == 1 || (times == 0 && !here(day)),
+                "member {n}, {day}, {times} times, the last day is {last:?}, billed {billed:?}, let go {let_go:?}"
+            );
+        }
+        for (from, to, amount) in &billed {
+            let first = *from - Days::new(u64::from(chrono::Datelike::day0(from)));
+            assert!(*to <= end_of(first));
+            let days = from.iter_days().take_while(|d| d <= to && here(*d)).count() as i64;
+            assert_eq!(*amount, part(price, days, (end_of(first) - first).num_days() + 1), "member {n}, {from} to {to}, the last day is {last:?}");
+        }
+        let loose: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM billing.invoice_line WHERE membership_id = $1 AND billed_days_id IS NULL AND correction_id IS NULL")
+                .bind(id)
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
+        assert_eq!(loose, 0, "every line says which days it is for");
+    }
+}
+
+/// Whoever is listed gets a bill, and the next runs put the rest right.
+async fn settled(w: &World) {
+    w.billed().await;
+    for n in 0..w.accounts.len() {
+        for m in [3, 2, 1, 0] {
+            let left = waits(w, n, ago(m)).await;
+            if left > 0 {
+                decide(w, n, ago(m), "bill", left).await;
+            }
+            assert_eq!(waits(w, n, ago(m)).await, 0);
+        }
+    }
+    w.billed().await;
+}
+
+/// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
+async fn in_any_order(w: &World, price: i64, rounds: u64) {
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
+    println!("SEED={seed}");
+    let mut any = Any(seed);
+    w.let_days_go_back().await;
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(ago(3) - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.billed().await;
+    let days = (month().1 - ago(3)).num_days() as u64 + 1;
+    for round in 1..=rounds {
+        let n = any.below(w.accounts.len() as u64) as usize;
+        match any.below(8) {
+            0 => {
+                println!("{round}: {n} stays");
+                ends(w, n, None).await;
+            }
+            1..=3 => {
+                let day = ago(3) + Days::new(any.below(days));
+                println!("{round}: {n} ends on {day}");
+                ends(w, n, Some(day)).await;
+            }
+            4 | 5 => {
+                println!("{round}: a run");
+                w.billed().await;
+            }
+            _ => {
+                let month = ago(any.below(4) as u32);
+                let left = waits(w, n, month).await;
+                let act = if any.below(3) == 0 { "let-go" } else { "bill" };
+                println!("{round}: {n}, {month}, {act} {left}");
+                if left > 0 {
+                    decide(w, n, month, act, left).await;
+                    assert_eq!(waits(w, n, month).await, 0);
+                }
+            }
+        }
+        if round % 20 == 0 {
+            println!("{round}: all is settled");
+            settled(w).await;
+            every_day_once(w, price).await;
+        }
+    }
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_day_is_settled_once_in_any_order(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "good"]).await;
+    in_any_order(&w, PRICE, 200).await;
+}
+
+/// No day of a month has a whole price here.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_day_is_settled_once_at_a_price_that_does_not_divide(pool: PgPool) {
+    let w = club(app(pool), "b", &["good", "good", "good", "good"]).await;
+    let price = 9_973;
+    let plan_id: Uuid =
+        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE club_id = $1 LIMIT 1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+    for n in 0..4 {
+        change(&w, n, ago(4), What::Price { plan_id, amount_minor: price, reason: "list_price".into(), note: None, approved_by: None, until: None }).await;
+    }
+    in_any_order(&w, price, 200).await;
 }

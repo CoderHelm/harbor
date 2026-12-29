@@ -588,6 +588,11 @@ fn place(m: &Member, known: &[Stretch], standings: &HashMap<Uuid, Standing>, (fi
     if off != 0 && !m.corrected_next {
         return Some(Place::Listed("cost_changed", 0, off));
     }
+    // A bill by hand charges nobody, so whoever got one is not among those a run could not charge.
+    let by_hand = |s: &Stretch| here.iter().any(|h| h.billed_by == "by_hand" && (h.addon_id, h.first_day) == (s.addon_id, s.first_day));
+    if owed > 0 && m.fees == 0 && ours().filter(|s| s.amount_minor.unwrap_or(0) != 0).all(|s| by_hand(s)) {
+        return Some(Place::Excused("by_hand"));
+    }
     if owed > 0 {
         return Some(match (open, bills.iter().all(|b| b.later || b.open_minor == 0), bills.iter().all(|b| b.moving || b.later || b.open_minor == 0)) {
             (0, _, _) if bills.iter().any(|b| b.written_off) => Place::Billed("written_off", owed),
