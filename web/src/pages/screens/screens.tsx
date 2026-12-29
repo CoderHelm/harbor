@@ -12,7 +12,7 @@ import { AnswerBand, type Look } from "../desk/answer";
 import { Sure, useChange } from "../desk/common";
 import { play } from "../desk/sound";
 import { NAME, say, type Screens, usual, type Words } from "./look";
-import june from "./june.svg";
+import someone from "./someone.svg";
 import { dress, ScanFace, type Says } from "./scan-face";
 import "../desk.css";
 import "./screens.css";
@@ -124,7 +124,7 @@ const atDesk: [Look, keyof Words, string?][] = [["yes", "checked_in", "6:04 PM"]
 /** How it looks, while it is written. */
 function Preview({ its }: { its: Screens }) {
   const [where, setWhere] = useState("scan"), [look, setLook] = useState<Says["look"]>("waiting"), [answer, setAnswer] = useState<Look>("yes");
-  const says: Says = look === "yes" ? { look, name: its.first_name ? "June" : null, photo: its.photo ? june : undefined } : { look }, now = atDesk.find(([l]) => l === answer)!;
+  const says: Says = look === "yes" ? { look, name: its.first_name ? "June" : null, photo: its.photo ? someone : undefined } : { look }, now = atDesk.find(([l]) => l === answer)!;
   return (
     <section className="screens-look" aria-label="Preview">
       <header>
@@ -139,7 +139,7 @@ function Preview({ its }: { its: Screens }) {
         : (
           <div className="screens-desk">
             <AnswerBand key={answer} look={answer} word={say(its.words, now[1])} why={answer === "yet" ? (its.amount ? "Payment overdue, $129.00." : "Payment overdue.") : now[2]}
-              face={answer === "again" ? undefined : <img className="face large" src={june} alt="" />} who={answer === "again" ? undefined : <><h2>June Harrow</h2><p>One Club, member since March 2024</p></>} />
+              face={answer === "again" ? undefined : <img className="face large" src={someone} alt="" />} who={answer === "again" ? undefined : <><h2>June Harrow</h2><p>One Club, member since March 2024</p></>} />
           </div>
         )}
     </section>

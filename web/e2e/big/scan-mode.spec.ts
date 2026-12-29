@@ -243,7 +243,7 @@ test("scan mode is chosen once on a computer, and one press leads back to the de
   await expect(page.getByRole("button", { name: "Sound", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/desk$/);
-  expect(await page.evaluate(() => window.locks)).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.locks)).toBe(0);
   // A small screen has it under More.
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Scan mode" }).click();

@@ -20,6 +20,7 @@ function Word({ children, of, long = of.length > 14 }: { children: ReactNode; of
     const e = its.current!, box = e.closest<HTMLElement>(".scan-says")!, words = document.createRange();
     const fit = () => {
       e.classList.remove("cut");
+      e.style.width = "";
       const fits = (step: number) => {
         e.style.setProperty("--step", String(step));
         const line = Number.parseFloat(getComputedStyle(e).lineHeight), side = Number.parseFloat(getComputedStyle(box).paddingLeft), room = box.getBoundingClientRect();
@@ -28,6 +29,8 @@ function Word({ children, of, long = of.length > 14 }: { children: ReactNode; of
         return e.offsetHeight < line * 2.5 && left >= room.left + side - 1 && right <= room.right - side + 1 && box.scrollHeight <= box.clientHeight + 1;
       };
       if (!steps.some(fits)) e.classList.add("cut");
+      // As wide as its longer line, so that sign and sentence stand in the middle together.
+      e.style.width = `${Math.ceil(words.getBoundingClientRect().width) + 1}px`;
     };
     fit();
     const seen = new ResizeObserver(fit);
