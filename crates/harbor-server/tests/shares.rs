@@ -422,6 +422,30 @@ async fn a_part_that_a_file_brought_and_staff_replaced_still_needs_the_file(pool
     }
 }
 
+/// Nothing is left then of what the files once said, so a person says who shares and which payer is right.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_replaced_part_after_an_unclear_file_is_asked_about_when_the_file_is_missing(pool: PgPool) {
+    let app = app(pool.clone());
+    load(&app, &files("ada", Some(THREE))).await;
+    let it = Move::of(&app).await;
+    for change in ["UPDATE billing.split SET ends_on = platform.today(NULL) - 1, version = version + 1", MADE_HERE] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+    }
+    let before = held(&pool).await;
+    // The parts are a cent short of the price.
+    load(&app, &files("ada", Some("S1,M1,ada,,amount,40.00,USD,\nS2,M1,,quayside,amount,88.99,USD,\n"))).await;
+    let told: Option<Value> =
+        sqlx::query_scalar("SELECT told FROM platform.payers_told WHERE source = 'old' AND membership_key = 'M1'").fetch_one(&pool).await.unwrap();
+    assert_eq!((told, held(&pool).await), (None, before.clone()));
+
+    let done = load(&app, &files("ada", None)).await;
+    assert_eq!((held(&pool).await, done.shared_bills.as_ref().unwrap().said.as_str()), (before, "nobody"));
+    assert_eq!(open(&pool).await.as_deref(), Some("not_said"), "the switch waits for a person");
+    let who = it.sees(&format!("{}/who-pays", it.path)).await;
+    let m = who["memberships"].as_array().unwrap().iter().find(|m| m["old_id"] == "M1").unwrap();
+    assert!(m["reason"].is_null() && m["harbor"].as_array().unwrap().iter().any(|p| p["payer"] == "Cleo Hart" && p["amount_minor"] == 4_000), "{m}");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_file_ends_changes_or_doubles_a_part_made_in_harbor(pool: PgPool) {
     let app = app(pool.clone());
