@@ -484,6 +484,20 @@ class Updater(unittest.TestCase):
         for fails in (None, RuntimeError("HTTP Error 503"), None):
             self.assertEqual(self.look_for_a_release(fails)["detail"], why)
 
+    def test_when_an_update_ended_is_said_only_for_that_update(self):
+        before = "2020-01-01T00:00:00+00:00"
+        for ways in (("UPDATE_ROLLBACK_COMPLETE",), ("UPDATE_ROLLBACK_FAILED", "UPDATE_ROLLBACK_COMPLETE")):
+            self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_COMPLETE"
+            self.aws["s3"].files[("files", "updates/status.json")] = json.dumps({"state": "current", "finished_at": before}).encode()
+            status = self.ask("v1.1.0")
+            self.assertEqual((status["state"], status["finished_at"]), ("updating", None))
+            for where in ways:
+                self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = where
+                status = self.look_for_a_release()
+                # One that AWS could not undo has not ended yet.
+                self.assertEqual(status["finished_at"] is None, where == "UPDATE_ROLLBACK_FAILED", where)
+            self.assertGreaterEqual(status["finished_at"], status["started_at"])
+
     def test_a_look_that_fails_while_an_update_runs_does_not_hide_how_it_ended(self):
         self.ask("v1.1.0")
         self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_IN_PROGRESS"

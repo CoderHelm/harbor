@@ -107,7 +107,7 @@ def apply(release, by):
     wanted = [p["ParameterKey"] for p in stacks.get_template_summary(TemplateURL=url)["Parameters"]]
     # Settings stay as they are. One that is new in this release takes its default.
     change(f"harbor-{release['version'].replace('.', '-')}", current, [{"ParameterKey": p, "UsePreviousValue": True} for p in wanted if p in has], TemplateURL=url)
-    return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"))
+    return write_status(state="updating", target=release["version"], by=by, detail="", started_at=now().isoformat(timespec="seconds"), finished_at=None)
 
 
 class NeedsRights(RuntimeError):
@@ -223,7 +223,7 @@ def settle(status):
     if status["state"] == "stuck":
         if where == STUCK:
             print(json.dumps(trouble("update_stuck")))
-        return status if where == STUCK or BUSY in where else write_status(state="current", detail="")
+        return status if where == STUCK or BUSY in where else write_status(state="current", detail="", finished_at=now().isoformat(timespec="seconds"))
     if BUSY in where:
         return status
     if status.get("target") == os.environ["VERSION"] and "ROLLBACK" not in where:
@@ -231,7 +231,7 @@ def settle(status):
     if where == STUCK:
         print(json.dumps(trouble("update_stuck")))
         return write_status(state="stuck", detail=HALFWAY, failed=status.get("target"))
-    return write_status(state="taken_back", detail=f"The update to {status.get('target')} didn't work, so Harbor went back to {os.environ['VERSION']}.", failed=status.get("target"))
+    return write_status(state="taken_back", detail=f"The update to {status.get('target')} didn't work, so Harbor went back to {os.environ['VERSION']}.", failed=status.get("target"), finished_at=now().isoformat(timespec="seconds"))
 
 
 def address():
