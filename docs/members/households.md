@@ -31,6 +31,8 @@ If they are in another household, tick **Leaves the household they are in now**.
 
 A child whose parents live apart can be in one household, with both parents allowed to book and to pick up.
 
+Staff who know only one of the two, because the other belongs to another club, can take rights away and end them. To give more rights or a later last day, somebody has to work at both clubs or at every club.
+
 ## Troubleshooting
 
 | What it says | What to do |
