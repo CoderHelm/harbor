@@ -1,6 +1,6 @@
 ---
 menu: Weekly schedule
-description: Add a class that comes back every week, look over what is new, and publish it.
+description: Add a class that repeats every week, review the new dates, and publish them.
 order: 50
 who: Any role that can change the schedule
 also: weekly repeat recurring pattern publish timetable plan public
@@ -8,7 +8,7 @@ also: weekly repeat recurring pattern publish timetable plan public
 
 # Weekly schedule
 
-You set the time of a class once. Harbor puts it on the schedule each week, and you decide when people can see it.
+You set the time once. Harbor adds the class to the schedule each week, and you decide when people can see it.
 
 ## Add a weekly class
 
@@ -20,7 +20,7 @@ You set the time of a class once. Harbor puts it on the schedule each week, and 
 
 ![The usual week, each with its day, time, room and the dates it runs](../images/weekly-wide-light.webp)
 
-The time is the one on the club's own clock. It stays the same when the clocks change.
+The time is the club's local time. It stays the same when daylight saving time starts or ends.
 
 ## Publish new classes
 
@@ -28,14 +28,14 @@ New dates are **planned**. Only staff see them. To open them:
 
 1. Open **Calendar** and press **Publish**.
 2. Choose the days, and everything or one kind of class.
-3. Read the list. What needs a look, such as a class without a coach, comes first.
+3. Read the list. Anything that needs attention, such as a class without a coach, comes first.
 4. Press **Publish**.
 
 To publish only some classes, open **List**, tick them and press **Publish** in the bar below.
 
 ![What becomes public, day by day, with the room and the coach of each class](../images/publish-wide-light.webp)
 
-If you want each date to be open at once, tick **People can see and book each one at once** when you add the class.
+To open each date right away, tick **People can see and book each one at once** when you add the class.
 
 ## Change or end a weekly class
 
