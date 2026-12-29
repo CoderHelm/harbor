@@ -18591,6 +18591,7 @@ export interface components {
         };
         /** @enum {string} */
         PasskeyFor: "add" | "prove";
+        /** @description A passkey that does not count yet, for whoever can do something about it. */
         PasskeyNotice: {
             /** Format: date-time */
             added_at: string;

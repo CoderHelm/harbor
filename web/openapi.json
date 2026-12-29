@@ -79238,6 +79238,7 @@
       },
       "PasskeyNotice": {
         "type": "object",
+        "description": "A passkey that does not count yet, for whoever can do something about it.",
         "required": [
           "id",
           "staff_id",
