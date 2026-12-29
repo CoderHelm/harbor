@@ -1,4 +1,5 @@
 """The helper and the updater, with AWS replaced by small fakes."""
+import contextlib
 import datetime
 import hashlib
 import importlib.util
@@ -38,7 +39,11 @@ class Bucket:
 def load(name, **environment):
     made = {}
     boto3 = types.ModuleType("boto3")
-    boto3.client = lambda service, **_: made.setdefault(service, Bucket() if service == "s3" else mock.MagicMock())
+    def client(service, **given):
+        made.setdefault("given", []).append((service, given))
+        return made.setdefault(service, Bucket() if service == "s3" else mock.MagicMock())
+
+    boto3.client = client
     config = types.ModuleType("botocore.config")
     config.Config = lambda **_: None
     with mock.patch.dict(sys.modules, {"boto3": boto3, "botocore": types.ModuleType("botocore"), "botocore.config": config}):
@@ -214,31 +219,6 @@ class Helper(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stays one"):
             self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": {**made, "Hosting": "many"}, "OldResourceProperties": made})
 
-    def test_rights_that_the_update_role_cannot_change_are_refused_before_anything_begins(self):
-        made = {"Kind": "enough", "Rights": ["a" * 64, "harbor.example.com", "Z1"], "UpdateRole": "arn:aws:iam::1:role/harbor-update/prod/"}
-        cloud = mock.MagicMock()
-        self.it.boto3.client = lambda service, **_: cloud
-
-        def update(new, role, old=made, status="UPDATE_IN_PROGRESS"):
-            cloud.describe_stacks.return_value = {"Stacks": [{"StackStatus": status, **({"RoleARN": role} if role else {})}]}
-            self.it.act({"RequestType": "Update", "StackId": "arn:stack", "ResourceProperties": new, "OldResourceProperties": old})
-
-        own, theirs = f"{made['UpdateRole']}harbor-prod-DeployRole-X", "arn:aws:iam::1:role/company-cloudformation"
-        for rights in (["b" * 64, "harbor.example.com", "Z1"], ["a" * 64, "club.example.com", "Z1"], ["a" * 64, "harbor.example.com", "Z2"]):
-            changed = {**made, "Rights": rights}
-            with self.assertRaisesRegex(ValueError, "may not change its own rights.*Nothing was changed"):
-                update(changed, own)
-            # The way back, and somebody who came with a role of their own or none.
-            update(made, own, old=changed, status="UPDATE_ROLLBACK_IN_PROGRESS")
-            update(changed, theirs)
-            update(changed, None)
-        cloud.describe_stacks.reset_mock()
-        update(dict(made), own)
-        cloud.describe_stacks.assert_not_called()
-        # From a release that did not say it, and where another pipeline does the updates.
-        update(made, own, old={"Kind": "enough"})
-        update({**made, "Rights": [], "UpdateRole": ""}, own, old={**made, "UpdateRole": ""})
-
     def test_a_release_file_is_stored_only_when_it_is_the_right_one(self):
         with mock.patch.object(self.it.urllib.request, "urlopen", return_value=reply(b"something else")):
             with self.assertRaisesRegex(ValueError, "not the file"):
@@ -402,7 +382,13 @@ class Updater(unittest.TestCase):
         sns.get_paginator.return_value.paginate.side_effect = lambda **_: [{"Subscriptions": [{"SubscriptionArn": s} for s in self.subscribed]}]
         moment = datetime.datetime(2030, 1, 6, 8, 7, tzinfo=datetime.timezone.utc)
         rds.describe_db_clusters.return_value = {"DBClusters": [{"EarliestRestorableTime": moment, "LatestRestorableTime": moment, "BackupRetentionPeriod": 35}]}
-        self.aws.update(sns=sns, rds=rds)
+        sts, self.sessions = mock.MagicMock(), 0
+        sts.assume_role.side_effect = self.session
+        self.aws.update(sns=sns, rds=rds, sts=sts)
+
+    def session(self, **_):
+        self.sessions += 1
+        return {"Credentials": {"AccessKeyId": "id", "SecretAccessKey": "key", "SessionToken": f"session {self.sessions}"}}
 
     def installed(self):
         return json.loads(self.aws["s3"].files[("files", "updates/install.json")])
@@ -481,7 +467,11 @@ class Updater(unittest.TestCase):
         self.assertEqual(self.ask("v1.1.0")["state"], "updating")
         made = self.cfn.create_change_set.call_args.kwargs
         self.assertEqual(made["Parameters"], [{"ParameterKey": "AdminEmail", "UsePreviousValue": True}])
-        self.assertEqual(made["RoleARN"], "arn:role")
+        # A role that is handed over stays with the stack for good. A session does not.
+        self.assertNotIn("RoleARN", made)
+        sessions = [given["aws_session_token"] for service, given in self.aws["given"] if service == "cloudformation" and "aws_session_token" in given]
+        self.assertEqual(sessions, ["session 1", "session 2"])
+        self.assertEqual(self.aws["sts"].assume_role.call_args.kwargs["RoleArn"], "arn:role")
         self.assertEqual(made["RollbackConfiguration"]["MonitoringTimeInMinutes"], 10)
         self.cfn.execute_change_set.assert_called_once()
 
@@ -501,19 +491,73 @@ class Updater(unittest.TestCase):
         self.assertNotIn("TemplateURL", made)
         # Not there after AWS was done, so it was taken back.
         self.it.handler({}, None)
-        self.assertIn("AWS did not go through", self.it.read_status()["reader_address"]["detail"])
+        self.assertIn("AWS couldn't make this change", self.it.read_status()["reader_address"]["detail"])
         self.cfn.create_change_set.reset_mock()
         current["Parameters"][1]["ParameterValue"] = "on"
         self.assertEqual(self.fix("on")["detail"], "")
         self.cfn.create_change_set.assert_not_called()
         current["StackStatus"] = "UPDATE_IN_PROGRESS"
-        self.assertIn("already changing", self.fix("off")["detail"])
+        self.assertIn("Another change is in progress", self.fix("off")["detail"])
+
+    def look_for_a_release(self, fails=None):
+        """What the hourly look finds, or what goes wrong when it asks for the release."""
+        with mock.patch.object(self.it, "latest", side_effect=fails) if fails else contextlib.nullcontext():
+            self.it.handler({}, None)
+        return self.it.read_status()
+
+    def test_a_look_that_went_well_clears_the_error_of_an_earlier_look(self):
+        status = self.look_for_a_release(RuntimeError("HTTP Error 503"))
+        self.assertEqual(status["state"], "current")
+        self.assertIn("HTTP Error 503", status["detail"])
+        status = self.look_for_a_release()
+        self.assertEqual((status["state"], status["detail"]), ("available", ""))
+
+    def test_what_is_said_about_an_update_outlives_a_look_that_failed(self):
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_FAILED"
+        for state in ("needs_rights", "taken_back", "stuck"):
+            said = {"state": state, "detail": f"words of {state}", "failed": "v1.1.0", "target": "v1.1.0"}
+            for steps in ((None,), (RuntimeError("HTTP Error 503"),), (RuntimeError("HTTP Error 503"), None)):
+                self.aws["s3"].files[("files", "updates/status.json")] = json.dumps(said).encode()
+                for fails in steps:
+                    status = self.look_for_a_release(fails)
+                    self.assertEqual((status["state"], status["detail"]), (state, said["detail"]), (state, steps))
+
+    def test_why_an_update_did_not_go_in_outlives_the_looks_after_it(self):
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Database", "ResourceType": "AWS::RDS::DBCluster", "Action": "Modify", "Replacement": "True"}}]
+        why = self.ask("v1.1.0")["detail"]
+        self.assertIn("Database", why)
+        for fails in (None, RuntimeError("HTTP Error 503"), None):
+            self.assertEqual(self.look_for_a_release(fails)["detail"], why)
+
+    def test_when_an_update_ended_is_said_only_for_that_update(self):
+        before = "2020-01-01T00:00:00+00:00"
+        for ways in (("UPDATE_ROLLBACK_COMPLETE",), ("UPDATE_ROLLBACK_FAILED", "UPDATE_ROLLBACK_COMPLETE")):
+            self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_COMPLETE"
+            self.aws["s3"].files[("files", "updates/status.json")] = json.dumps({"state": "current", "finished_at": before}).encode()
+            status = self.ask("v1.1.0")
+            self.assertEqual((status["state"], status["finished_at"]), ("updating", None))
+            for where in ways:
+                self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = where
+                status = self.look_for_a_release()
+                # One that AWS could not undo has not ended yet.
+                self.assertEqual(status["finished_at"] is None, where == "UPDATE_ROLLBACK_FAILED", where)
+            self.assertGreaterEqual(status["finished_at"], status["started_at"])
+
+    def test_a_look_that_fails_while_an_update_runs_does_not_hide_how_it_ended(self):
+        self.ask("v1.1.0")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_IN_PROGRESS"
+        self.assertEqual(self.look_for_a_release(RuntimeError("HTTP Error 503"))["state"], "updating")
+        self.cfn.describe_stacks.return_value["Stacks"][0]["StackStatus"] = "UPDATE_ROLLBACK_COMPLETE"
+        for _ in range(2):
+            status = self.look_for_a_release()
+            self.assertEqual(status["state"], "taken_back")
+            self.assertIn("went back to v1.0.0", status["detail"])
 
     def test_a_changed_template_is_refused(self):
         self.latest["sha256"] = "0" * 64
         status = self.ask("v1.1.0")
         self.assertEqual(status["state"], "problem")
-        self.assertIn("not the one that was announced", status["detail"])
+        self.assertIn("doesn't match the one that was announced", status["detail"])
         self.cfn.create_change_set.assert_not_called()
 
     def test_an_update_that_would_replace_the_database_is_refused(self):
@@ -522,6 +566,17 @@ class Updater(unittest.TestCase):
         self.cfn.execute_change_set.assert_not_called()
         self.cfn.delete_change_set.assert_called_once()
 
+    def test_an_update_that_brings_a_new_place_for_data_waits_for_a_person(self):
+        """If it failed later, AWS would have to delete the new one, and the update role cannot."""
+        for part, kind in (("Kept", "AWS::S3::Bucket"), ("Second", "AWS::RDS::DBCluster"), ("Members", "AWS::Cognito::UserPool")):
+            self.cfn.reset_mock()
+            self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": part, "ResourceType": kind, "Action": "Add"}}]
+            self.assertEqual(self.ask("v1.1.0")["state"], "needs_rights", part)
+            self.cfn.execute_change_set.assert_not_called()
+            self.cfn.delete_change_set.assert_called_once()
+        self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "Mail", "ResourceType": "AWS::SQS::Queue", "Action": "Add"}}]
+        self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+
     def test_an_update_that_needs_more_rights_waits_for_a_person(self):
         """AWS would refuse it halfway, and could not put back what was there either."""
         for part, kind in (("DeployRole", "AWS::IAM::Role"), ("Boundary", "AWS::IAM::ManagedPolicy")):
@@ -529,7 +584,7 @@ class Updater(unittest.TestCase):
             self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": part, "ResourceType": kind, "Action": "Modify", "Replacement": "False"}}]
             status = self.ask("v1.1.0")
             self.assertEqual((status["state"], status["failed"]), ("needs_rights", "v1.1.0"), part)
-            self.assertIn("somebody with administrator rights in AWS", status["detail"])
+            self.assertIn("Ask an AWS administrator", status["detail"])
             self.cfn.execute_change_set.assert_not_called()
             self.cfn.delete_change_set.assert_called_once()
         # It is said until there is another release, and nothing tries it by itself.
@@ -541,6 +596,25 @@ class Updater(unittest.TestCase):
         # The other functions' roles change with a release like anything else.
         self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "ApiRole", "ResourceType": "AWS::IAM::Role", "Action": "Modify", "Replacement": "False"}}]
         self.assertEqual(self.ask("v1.1.0")["state"], "updating")
+
+    def test_a_stack_that_keeps_a_role_is_left_to_a_person(self):
+        """AWS would work with that role, whoever asks, and its rights may be wide."""
+        self.cfn.describe_stacks.return_value["Stacks"][0]["RoleARN"] = "arn:aws:iam::1:role/company-cloudformation"
+        status = self.ask("v1.1.0")
+        self.assertEqual(status["state"], "needs_rights")
+        self.assertIn("company-cloudformation", status["detail"])
+        self.cfn.create_change_set.assert_not_called()
+
+    def test_a_release_that_may_pass_the_hour_is_not_started(self):
+        # Every release in between counts. Those up to the one that runs do not.
+        for minutes, starts in (({"v1.0.0": 90, "v1.1.0": 5}, True), ({"v1.0.5": 9, "v1.1.0": 16}, True), ({"v1.0.5": 9, "v1.1.0": 17}, False), ({"v1.1.0": "long"}, True), (None, True)):
+            self.cfn.reset_mock()
+            self.it.write_status(state="current", failed=None, detail="")
+            self.latest["minutes"] = minutes
+            status = self.ask("v1.1.0")
+            self.assertEqual(status["state"], "updating" if starts else "needs_rights", minutes)
+            self.assertEqual(self.cfn.create_change_set.called, starts, minutes)
+        self.assertIn("26 minutes", status["detail"] if not starts else self.it.needs_time(26))
 
     def test_every_page_of_the_changes_is_read(self):
         data = {"ResourceChange": {"LogicalResourceId": "Files", "ResourceType": "AWS::S3::Bucket", "Action": "Remove"}}
@@ -556,6 +630,12 @@ class Updater(unittest.TestCase):
         status = self.it.read_status()
         self.assertEqual((status["state"], status["failed"]), ("stuck", "v1.1.0"))
         self.assertIn("Continue update rollback", status["detail"])
+        # The alarm for trouble rings each hour until somebody has mended it.
+        with mock.patch("builtins.print") as said:
+            self.it.handler({}, None)
+        lines = [json.loads(call.args[0]) for call in said.call_args_list]
+        counted = next(line for line in lines if "_aws" in line)
+        self.assertEqual((counted["alarms"], counted["what"], counted["_aws"]["CloudWatchMetrics"][0]["Namespace"]), (1, "update_stuck", "harbor-test"))
         self.cfn.create_change_set.reset_mock()
         self.assertIn("Continue update rollback", self.ask("v1.1.0")["detail"])
         self.cfn.create_change_set.assert_not_called()
@@ -571,7 +651,7 @@ class Updater(unittest.TestCase):
 
     def test_an_address_that_needs_more_rights_says_so(self):
         self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "DeployRole", "ResourceType": "AWS::IAM::Role", "Action": "Modify"}}]
-        self.assertIn("administrator rights in AWS", self.fix("on")["detail"])
+        self.assertIn("AWS administrator", self.fix("on")["detail"])
         self.cfn.execute_change_set.assert_not_called()
 
     def test_only_the_release_that_was_looked_at_is_applied(self):
@@ -592,7 +672,7 @@ class Updater(unittest.TestCase):
     def test_without_a_role_of_its_own_it_leaves_the_stack_alone(self):
         with mock.patch.dict(os.environ, DEPLOY_ROLE="", AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
             self.it.handler({}, None)
-            self.assertIn("people who run it", self.ask("v1.1.0")["detail"])
+            self.assertIn("people who run this Harbor", self.ask("v1.1.0")["detail"])
             self.assertIn("Ask them for the address", self.fix("on")["detail"])
         self.assertEqual(self.cfn.mock_calls, [])
 
