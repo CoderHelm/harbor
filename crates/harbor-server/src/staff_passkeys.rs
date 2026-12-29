@@ -220,7 +220,7 @@ pub async fn add(State(app): State<App>, Someone(caller): Someone, headers: Head
     let address = signin::own_origin(&app, &body.address)?;
     let made = passkeys::read_new(&address, taken(&app, *session).await?, &body.answer)?.ok_or_else(did_not_work)?;
     let mut tx = app.pool.begin().await?;
-    let wait = if counts_at_once(&mut tx, &caller, *session).await? { Duration::zero() } else { WAITS };
+    let wait = if counts_at_once(&mut tx, &caller, *session).await? { Duration::zero() } else { WAITS - WAITS };
     let device = signin::device(&headers);
     let id = Uuid::now_v7();
     let kept = sqlx::query(
