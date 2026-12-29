@@ -13,13 +13,13 @@ import { AnswerBand } from "./answer";
 import { hasCamera, ScanWithCamera } from "./camera";
 import { ChangeNow } from "./change";
 import { NextClasses } from "./classes";
-import { Clock, desksOf, POINT, pointsOf, useOneClub, usePoints } from "./common";
+import { Clock, clockThere, desksOf, POINT, pointsOf, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { Found, guestHit, type Hit, itemHit, personHit } from "./found";
 import { EndFreeze, FreezeNow } from "./freeze";
 import { putBack, useDeskKeys } from "./keys";
 import { useSample } from "./sample";
-import { Line, useFloor } from "./line";
+import { Line, type Sent, useFloor } from "./line";
 import { JoinNow, NewMember } from "./new-member";
 import { type Answer, GuestDialog, type Panel, PersonNow } from "./person-now";
 import { TakePhoto } from "./photo";
@@ -102,9 +102,9 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   /** Whose card is on its way. Nobody else's stands there meanwhile, so no key reaches the wrong person. */
   const [opening, setOpening] = useState<string>();
   const [error, setError] = useState<unknown>();
-  /** A card that was scanned and is nobody's yet. It stays in hand until somebody else is scanned. */
+  /** A card that was scanned and nobody has yet. It stays in hand until somebody else is scanned. */
   const [stray, setStray] = useState<string>();
-  /** What was scanned last and is nobody's. When the same comes once more, it was read whole. */
+  /** What was scanned last and nobody has. When the same comes once more, it was read whole. */
   const unread = useRef<string>(undefined);
   const [adding, setAdding] = useState(false);
   const [panel, setPanel] = useState<Panel | "drawer">();
@@ -185,13 +185,21 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     for (const w of floor.data?.waiting ?? []) if (w.mine) holds.current.add(w.person_id);
     for (const id of [...holds.current]) if (id !== person && id !== coming.current) leave(id);
   }, [person, opening, calling, floor.data, heard, leave]);
+  /** An unknown card is seen to once somebody here has opened it. */
+  const [opened, setOpened] = useState<string[]>([]);
+  // The server before an update does not say whom a screen sent here.
+  const came = floor.data?.sent ?? [], sent = came.filter((s) => !opened.includes(s.entry_id));
+  const openSent = (s: Sent) => {
+    if (s.guest) { guest(s.guest); return; }
+    safely(() => { show({ kind: "unknown", again: false, sent: s.happened_at }); setStray(undefined); setOpened((all) => [...all, s.entry_id]); });
+  };
   // Whoever is refused at a door or at a screen nobody stands at is heard here. One that another desk has already is heard there.
   const standing = useRef<Set<string>>(undefined), refused = useRef(new Set<string>());
   useEffect(() => {
     if (!floor.data) return;
     const all = floor.data.waiting, before = standing.current;
-    standing.current = new Set(all.map((w) => w.person_id));
-    if (before && all.some((w) => !before.has(w.person_id) && !w.taken_by && w.reason !== "ok" && !refused.current.has(w.person_id) && here.current !== w.person_id)) void play("no");
+    standing.current = new Set([...all.map((w) => w.person_id), ...came.map((s) => s.entry_id)]);
+    if (before && (came.some((s) => !before.has(s.entry_id)) || all.some((w) => !before.has(w.person_id) && !w.taken_by && w.reason !== "ok" && !refused.current.has(w.person_id) && here.current !== w.person_id))) void play("no");
     for (const id of [...refused.current]) if (before?.has(id) && !standing.current.has(id)) refused.current.delete(id);
   }, [floor.data]);
   const goNext = () => { if (!next.isPending) safely(() => next.mutate(person)); };
@@ -219,14 +227,14 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     // What is being filled in stays. The scan is still done, and is said.
     const others = sale.current && now !== undefined && a?.person_id !== person;
     if (dialogOpen() || adding || panel === "join" || (others && !answer.item)) {
-      toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Nothing matches that code." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
+      toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
     // Whatever was typed since is a name or the next scan, and keeps its letters.
     else { show({ ...answer, scan: ++answers.current, ofCode: cut }, true, true); setStray(!cut && answer.kind === "unknown" ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
   }, (e, { value }) => {
     answered();
     play("no");
-    // Without an answer nobody is let in, and the yes of the one before is not theirs.
+    // Without an answer nobody is checked in, and the answer of the one before is not theirs.
     if (!busy()) setNow(undefined);
     setError(e); setText((t) => t || value);
   });
@@ -298,11 +306,12 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const close = () => { if (ours()) setPanel(undefined); }, again = () => { close(); reread(); };
   const centre = () => {
     if (checking && !busy()) return <div className="desk-person" aria-busy="true"><AnswerBand look="wait" word="Checking" why="One moment." /></div>;
-    // Nobody's card. Its number stays in the field, and the letters of a name take its place.
-    if (now?.kind === "unknown" && typed === text.trim() && typed === stray && !hits.length) return <div className="desk-person"><AnswerBand key={now.scan} look="no" word="Don’t let in yet" why={`${now.words} Type a name to give it to somebody.`} /></div>;
+    // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
+    if (now?.kind === "unknown" && typed === text.trim() && typed === stray && !hits.length) return <div className="desk-person"><AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /></div>;
     if (typed.length > 1) return (
       <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
     );
+    if (now?.sent) return <div className="desk-person"><AnswerBand look="yet" word="Card not recognized" why={`Scanned at the entrance at ${clockThere(now.sent, club.time_zone)}. Scan the card here, or search for the member.`} /></div>;
     if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;
     if (opening) return <div className="desk-opening" aria-busy="true"><h2>{opening}</h2><Loading rows={4} /></div>;
     if (panel === "join" && card) return <JoinNow club={club} card={card} onClose={close} onDone={again} />;
@@ -352,7 +361,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       </header>
       <NotWorking club={club} />
       <div className={["desk-body", selling && "selling", basket.length > 0 && "has-sale"].filter(Boolean).join(" ")}>
-        <Line club={club} open={person} folds={adding || panel === "join" || Boolean(opening) || Boolean(now && now.kind !== "unknown") || typed.length > 1} onOpen={go} />
+        <Line club={club} open={person} sent={sent} onSent={openSent} folds={adding || panel === "join" || Boolean(opening) || Boolean(now && (now.kind !== "unknown" || now.sent)) || typed.length > 1} onOpen={go} />
         <div className="desk-now">
           {Boolean(error) && <Failed error={error} />}
           {centre()}

@@ -1,10 +1,11 @@
-//! What a scan says on a screen that stands apart from the desk: one word, and no more than whoever sees that screen may know.
+//! What a scan says on a screen that stands apart from the desk: one word, and no more than the people in front of it may know.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -13,39 +14,30 @@ use crate::access::{Club, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, begin_change};
-use crate::desk::{DeskCard, Scan, ScanAnswer, day_start, scanned};
+use crate::desk::{Scan, ScanAnswer, scanned};
+use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SeenBy {
-    /// Anybody who walks past can read it, so it holds a first name and nothing else about them.
-    Members,
-    Staff,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AtScreen {
     Yes,
+    /// They have to see the front desk. Why is said there and never here.
     No,
-    /// The code was not read whole, or is too old. It says nothing about the person.
+    /// The card could not be read, or the code has expired. Scan it again.
     Again,
-    /// Only the desk can say.
-    Ask,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct ScreenScan {
     pub club_id: Uuid,
-    /// The desk that sees to whoever is refused here.
+    /// The desk that helps when someone is not checked in here.
     pub point_id: Option<Uuid>,
     /// What the scanner typed, or the camera read.
     pub text: String,
     /// The same was read here a moment ago and nobody was found, so it is the whole number.
     #[serde(default)]
     pub again: bool,
-    pub seen_by: SeenBy,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -53,26 +45,12 @@ pub struct ScreenAnswer {
     pub answer: AtScreen,
     /// What was written in the entry log.
     pub entry_id: Option<Uuid>,
+    /// Empty when they are not checked in.
     pub first_name: Option<String>,
-    /// Only for a screen that staff look at.
-    pub staff: Option<ForStaff>,
-}
-
-/// What staff compare with whoever stands there.
-#[derive(Serialize, Deserialize, ToSchema)]
-pub struct ForStaff {
-    pub person_id: Option<Uuid>,
-    pub name: Option<String>,
-    /// Changes when the photo does. Empty when there is none.
-    pub photo: Option<i32>,
-    /// The plan that lets them in, or why they are not let in.
-    pub words: String,
-    /// The first class of today they are booked into and that is not over.
-    pub class: Option<String>,
-    /// Its start as the clock of the club shows it, such as `2030-01-31T18:00`.
-    pub class_starts_local: Option<String>,
-    /// They came in earlier today, at this time.
-    pub came_in_at: Option<DateTime<Utc>>,
+    /// What the photo is read with for two minutes. Empty when it is not shown there, as with anybody who may be under 18.
+    pub photo: Option<Uuid>,
+    /// They are checked in, and Harbor has no photo of them.
+    pub photo_missing: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -96,60 +74,31 @@ pub async fn setup(State(app): State<App>, caller: Caller, Query(q): Query<Scree
     Ok(Json(ScreenRule { card_lengths: rule(&mut db, club.id).await?.card_lengths }))
 }
 
-/// In words for a screen in a hall. Why somebody is blocked is read at the desk.
-fn why(card: &DeskCard) -> String {
-    match card.decision.reason.as_str() {
-        "blocked" => "Blocked from coming in.".into(),
-        "unsigned" => {
-            let papers: Vec<_> = card.todos.iter().filter(|t| t.code == "sign").map(|t| t.text.as_str()).collect();
-            if papers.is_empty() { card.decision.words.clone() } else { papers.join(" ") }
-        }
-        _ => card.decision.words.clone(),
+/// From this age a screen in a hall shows a photo.
+const ADULT: u32 = 18;
+
+/// Anyone who walks past reads this screen, whoever is signed in there. So a check-in has a first name and a photo, and every
+/// other answer is the same: without a name, and without a reason.
+fn short(of: ScanAnswer) -> ScreenAnswer {
+    let entry = of.entry.as_ref();
+    let answer = match entry.map(|e| (e.let_in, e.reason.as_str())) {
+        Some((true, _)) => AtScreen::Yes,
+        Some((false, "not_read" | "code_old")) => AtScreen::Again,
+        _ => AtScreen::No,
+    };
+    let came = of.card.as_ref().filter(|_| answer == AtScreen::Yes);
+    let photo = came.filter(|c| c.photo.is_some() && c.age.is_some_and(|a| a >= ADULT));
+    ScreenAnswer {
+        answer,
+        entry_id: entry.map(|e| e.id),
+        first_name: came.map(|c| c.goes_by.clone().unwrap_or_else(|| c.first_name.clone())),
+        photo: photo.and(entry).map(|e| e.id),
+        photo_missing: came.is_some_and(|c| c.photo.is_none()),
     }
 }
 
-fn short(of: ScanAnswer, club: &Club, seen_by: SeenBy) -> ScreenAnswer {
-    let entry = of.entry.as_ref();
-    let answer = match (entry.map(|e| (e.let_in, e.reason.as_str())), of.guest.is_some()) {
-        (_, true) => AtScreen::Ask,
-        (Some((true, _)), _) => AtScreen::Yes,
-        (Some((false, "not_read" | "code_old")), _) => AtScreen::Again,
-        _ => AtScreen::No,
-    };
-    let first_name = match (&of.card, &of.guest) {
-        (Some(c), _) => Some(c.goes_by.clone().unwrap_or_else(|| c.first_name.clone())),
-        (_, Some(g)) => g.name.split_whitespace().next().map(String::from),
-        _ => None,
-    };
-    let staff = (seen_by == SeenBy::Staff).then(|| match (&of.card, &of.guest) {
-        (Some(c), _) => {
-            // When a class lets them in, the words name it already.
-            let class = c.classes.iter().find(|k| k.state != "waiting" && c.decision.reason != "booked");
-            ForStaff {
-                person_id: Some(c.person_id),
-                name: Some(format!("{} {}", c.first_name, c.last_name)),
-                photo: c.photo,
-                words: why(c),
-                class: class.map(|k| k.name.clone()),
-                class_starts_local: class.map(|k| k.starts_local.clone()),
-                came_in_at: c.last_in.filter(|at| !of.again && *at >= day_start(club, club.today())),
-            }
-        }
-        (_, guest) => ForStaff {
-            person_id: None,
-            name: guest.as_ref().map(|g| g.name.clone()),
-            photo: None,
-            words: if guest.is_some() { "Guests check in at the desk.".into() } else { of.words.clone().unwrap_or_default() },
-            class: None,
-            class_starts_local: None,
-            came_in_at: None,
-        },
-    });
-    ScreenAnswer { answer, entry_id: entry.map(|e| e.id), first_name, staff }
-}
-
 /// Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is
-/// refused stands in line there. The barcode of an item is nobody's card here. Only a person can do this.
+/// not checked in is on the list there, with the reason. The barcode of an item is not a card here. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/screen/scan", operation_id = "scanAtScreen", tag = "Front desk", request_body = ScreenScan,
     responses((status = 200, body = ScreenAnswer), (status = 422, body = Problem)))]
 pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<ScreenScan>) -> Result<Answer> {
@@ -164,19 +113,51 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     let tx = &mut change.tx;
     let club = Club::read(tx, body.club_id).await?;
     let read = Scan { club_id: club.id, point_id: body.point_id, text: body.text, again: body.again, by_hand: false };
-    let answer = short(scanned(tx, &caller.actor(), &read, false).await?, &club, body.seen_by);
+    let mut actor = caller.actor();
+    actor["screen"] = json!(true);
+    let answer = short(scanned(tx, &actor, &read, false).await?);
     change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await
+}
+
+/// The photo of an adult who has just checked in at this club, by the entry their answer named.
+async fn just_came_in(app: &App, club: Uuid, entry: Uuid) -> Result<Response> {
+    let key: Option<String> = sqlx::query_scalar(
+        "SELECT ph.object_key FROM access.entry e JOIN people.person p ON p.id = e.person_id JOIN people.person_photo ph ON ph.person_id = p.id JOIN platform.club c ON c.id = e.club_id
+         WHERE e.id = $1 AND e.club_id = $2 AND e.let_in AND e.happened_at > now() - interval '2 minutes'
+           AND p.birth_date <= platform.local(now(), c.zone_moments, c.zone_offsets)::date - make_interval(years => $3)
+           AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",
+    )
+    .bind(entry)
+    .bind(club)
+    .bind(ADULT as i32)
+    .fetch_optional(&app.pool)
+    .await?;
+    let bytes = app.files.get(&key.ok_or_else(|| Error::not_found("photo"))?).await?.ok_or_else(|| Error::not_found("photo"))?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], documents::download("photo", documents::PICTURES, bytes)?).into_response())
+}
+
+/// The photo that belongs to an answer. It can be read for two minutes.
+#[utoipa::path(get, path = "/v1/desk/screen/photos/{id}", operation_id = "readScreenPhoto", tag = "Front desk", params(("id" = Uuid, Path)),
+    responses((status = 200, content_type = "image/jpeg", body = Vec<u8>), (status = 404, body = Problem)))]
+pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+    caller.need_any(&["desk.use"])?;
+    let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM access.entry WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
+    let club = club.ok_or_else(|| Error::not_found("photo"))?;
+    caller.need_of("desk.use", club, "photo")?;
+    just_came_in(&app, club, id).await
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct LetInSince {
-    /// They came in after they were refused, and it was not taken back.
+    /// They have been checked in since, and it was not undone.
     pub let_in: bool,
+    /// Whom the screen may greet now.
+    pub first_name: Option<String>,
 }
 
 async fn let_in_since(db: &mut PgConnection, entry: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM access.entry was JOIN access.entry e ON e.person_id = was.person_id AND e.club_id = was.club_id
+        "SELECT EXISTS (SELECT 1 FROM access.entry was JOIN access.entry e ON (e.person_id = was.person_id OR e.guest_pass_id = was.guest_pass_id) AND e.club_id = was.club_id
            WHERE was.id = $1 AND e.let_in AND (e.happened_at, e.id) > (was.happened_at, was.id)
              AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))",
     )
@@ -185,7 +166,7 @@ async fn let_in_since(db: &mut PgConnection, entry: Uuid) -> Result<bool> {
     .await?)
 }
 
-/// Whether somebody who was refused has been let in since, so that the screen can say so while they still stand in front of it.
+/// Whether someone who was not checked in has been checked in at the desk since, so that the screen can welcome them while they still stand there.
 #[utoipa::path(get, path = "/v1/desk/screen/entries/{id}", operation_id = "readScreenEntry", tag = "Front desk", params(("id" = Uuid, Path)),
     responses((status = 200, body = LetInSince), (status = 404, body = Problem)))]
 pub async fn since(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<LetInSince>> {
@@ -193,5 +174,12 @@ pub async fn since(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     let mut db = app.pool.acquire().await?;
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM access.entry WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     caller.need_of("desk.use", club.ok_or_else(|| Error::not_found("entry"))?, "entry")?;
-    Ok(Json(LetInSince { let_in: let_in_since(&mut db, id).await? }))
+    let let_in = let_in_since(&mut db, id).await?;
+    let first_name = if let_in {
+        let name = "SELECT coalesce(p.preferred_name, p.first_name, split_part(g.name, ' ', 1)) FROM access.entry e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id WHERE e.id = $1";
+        sqlx::query_scalar(name).bind(id).fetch_optional(&mut *db).await?
+    } else {
+        None
+    };
+    Ok(Json(LetInSince { let_in, first_name }))
 }

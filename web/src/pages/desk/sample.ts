@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import api, { ask } from "../../api";
 import { DEMO } from "../demo";
 
-/** Whom the next press brings. Most may come in, some may not, and now and then it is something from the shelf. */
+/** Whom the next press brings. Most can check in, some have something to settle, and now and then it is something from the shelf. */
 const turns = ["active", "frozen", "active", "shelf", "owes"] as const;
 
 async function code(club: string, n: number) {

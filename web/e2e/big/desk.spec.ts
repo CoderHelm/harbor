@@ -37,12 +37,12 @@ test("check-ins have a column for each fact, and are found by day, answer and re
   await expect(rows(page).first()).toContainText(/\d:\d\d [AP]M (GMT|[A-Z]{2,4})/);
   await expect(heads(page)).toContainText(["Name", "When", "Answer", "Reason", "Note", "Where", "With", "Club"]);
   await shot(page, "check-ins");
-  await page.getByRole("link", { name: "Not let in", exact: true }).click();
+  await page.getByRole("link", { name: "Not checked in", exact: true }).click();
   await expect(heads(page).filter({ hasText: "Answer" })).toHaveCount(0);
   await expect(rows(page).first()).toBeVisible();
   await shot(page, "check-ins-refused");
   await page.goto(`/entries?own=1&where=${encodeURIComponent("reason:any:owes")}&where=${encodeURIComponent(`happened_at:from:${NOW}`)}`);
-  await expect(rows(page).first()).toContainText("Overdue");
+  await expect(rows(page).first()).toContainText("Payment overdue");
   await rows(page).first().click();
   await expect(page.getByRole("complementary").getByText("Overdue: $89.00", { exact: true })).toBeVisible();
   await shot(page, "check-ins-open");
@@ -157,23 +157,23 @@ test("one club's stock is all it sells, by name, and the desk does not change wh
 test("between two people the desk names those who came in once, and who did not come in", async ({ page }) => {
   await desk(page, 12);
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
-  const not = page.getByRole("region", { name: "Not let in" });
+  const not = page.getByRole("region", { name: "Not checked in" });
   // Whoever waits or came in at the left is not named a second time.
   await expect(not.getByRole("listitem")).toHaveCount(2);
   await expect(not).toContainText("Card not read");
-  await expect(page.getByRole("region", { name: "Last entries" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Recent check-ins" })).toHaveCount(0);
   // Twelve for one reason need no heading of their own.
   await expect(page.locator(".line-group")).toHaveCount(0);
   await shot(page, "desk-empty");
   await desk(page, 12, ["ended", "owes"]);
-  await expect(page.locator(".line-group h3")).toHaveText(["Membership ended6", "Overdue6"]);
+  await expect(page.locator(".line-group h3")).toHaveText(["Membership ended6", "Payment overdue6"]);
 });
 
 test("one person fits above the buttons of the desk", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await desk(page, 3);
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
-  await expect(page.getByRole("region", { name: "Last entries" })).toBeVisible();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
+  await expect(page.getByRole("region", { name: "Recent check-ins" })).toBeVisible();
   await shot(page, "desk-person");
   const [last, bar] = [(await page.locator(".desk-last").boundingBox())!, (await page.locator(".desk-more").boundingBox())!];
   expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
@@ -190,7 +190,7 @@ test("two things in the basket are taken in cash or put on the account", async (
   await expect(basket.getByRole("button", { name: "On account" })).toHaveCount(0);
   await shot(page, "desk-basket-nobody");
   await desk(page, 3);
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
   await goods.getByRole("button", { name: /^Water/ }).click();
   await goods.getByRole("button", { name: /^Recovery shake/ }).click();
   await expect(basket.getByRole("button", { name: "On account" })).toBeVisible();
@@ -249,7 +249,7 @@ test("credit pays as far as it goes, and the rest is paid another way", async ({
   await desk(page, 3, ["ended"], 600);
   let sent: { payments: { method: string; amount_minor: number; payer_id?: string }[] } | undefined;
   await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "conflict", title: "Conflict", status: 409, detail: "Only 4.00 USD of this credit can be spent now. Look at the member again." }) }); });
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
   await page.getByRole("complementary", { name: "Sell" }).getByRole("button", { name: /^Recovery shake/ }).click();
   await page.getByRole("region", { name: "Basket" }).getByRole("button", { name: "Take $8.50" }).click();
   const take = page.getByRole("dialog");
@@ -277,7 +277,7 @@ test("a gift card pays as far as it goes, and its code is not kept", async ({ pa
   });
   await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.abort(); });
   await page.route("**/v1/desk/sales/ended", (route) => route.abort());
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
   await page.getByRole("complementary", { name: "Sell" }).getByRole("button", { name: /^Recovery shake/ }).click();
   await page.getByRole("region", { name: "Basket" }).getByRole("button", { name: "Take $8.50" }).click();
   const take = page.getByRole("dialog"), number = take.getByLabel("Code on the card");
@@ -319,7 +319,7 @@ test("a gift card pays as far as it goes, and its code is not kept", async ({ pa
 
 test("a file is added at the desk, and whoever may change a membership does it there", async ({ page }) => {
   await desk(page, 3);
-  const came = page.getByRole("region", { name: "Came in" }).getByRole("button").first(), more = page.getByRole("article").getByRole("button", { name: "More" }), item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  const came = page.getByRole("region", { name: "Checked in" }).getByRole("button").first(), more = page.getByRole("article").getByRole("button", { name: "More" }), item = (name: string) => page.getByRole("menuitem", { name, exact: true });
   await came.click();
   await more.click();
   // The front desk adds files. It does not end or change what somebody pays.
@@ -352,7 +352,7 @@ test("a file is added at the desk, and whoever may change a membership does it t
   await everywhere(page, "desk-plan");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/Checked in/)).toBeVisible();
+  await expect(page.locator(".answer-said")).toContainText("Checked in");
   await more.click();
   await item("End the membership").click();
   await dialog.getByRole("button", { name: "Choose One Club" }).click();

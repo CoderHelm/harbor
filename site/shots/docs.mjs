@@ -108,7 +108,7 @@ const heldUp = async (p) => {
   await p.getByText("Scan your card or phone").waitFor();
   await p.keyboard.type((await get(`/v1/people/${single.id}/entry-code`)).code);
   await p.keyboard.press("Enter");
-  await p.getByText("Come in", { exact: true }).waitFor();
+  await p.getByText(/^Welcome/).waitFor();
   await p.evaluate(() => { for (let n = setTimeout(() => undefined); n > 0; n--) clearTimeout(n); });
 };
 

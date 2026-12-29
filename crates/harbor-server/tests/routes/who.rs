@@ -577,6 +577,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "scanAtScreen",
             "readScreen",
             "readScreenEntry",
+            "readScreenPhoto",
             "findAtDesk",
             "readDeskCard",
             "listEntries",

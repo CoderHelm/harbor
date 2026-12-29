@@ -10400,7 +10400,7 @@ export interface components {
             reason: string;
         };
         /** @enum {string} */
-        AtScreen: "yes" | "no" | "again" | "ask";
+        AtScreen: "yes" | "no" | "again";
         Attachment: {
             added_by?: string | null;
             content_type: string;
@@ -12907,6 +12907,11 @@ export interface components {
              * @description Changes when the photo does. Empty when there is none.
              */
             photo?: number | null;
+            /**
+             * Format: date
+             * @description The day the photo was saved.
+             */
+            photo_from?: string | null;
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
@@ -13832,31 +13837,12 @@ export interface components {
             machines: number;
             /** @description What of them does not work now, machines that are quiet first. */
             not_working: components["schemas"]["NotWorking"][];
+            /** @description Guests who scanned at a screen, for two hours or until they are checked in, and cards that were not recognized there, for ten minutes. */
+            sent: components["schemas"]["SentHere"][];
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
         /** @description What staff compare with whoever stands there. */
-        ForStaff: {
-            /**
-             * Format: date-time
-             * @description They came in earlier today, at this time.
-             */
-            came_in_at?: string | null;
-            /** @description The first class of today they are booked into and that is not over. */
-            class?: string | null;
-            /** @description Its start as the clock of the club shows it, such as `2030-01-31T18:00`. */
-            class_starts_local?: string | null;
-            name?: string | null;
-            /** Format: uuid */
-            person_id?: string | null;
-            /**
-             * Format: int32
-             * @description Changes when the photo does. Empty when there is none.
-             */
-            photo?: number | null;
-            /** @description The plan that lets them in, or why they are not let in. */
-            words: string;
-        };
         /** @description Somebody asked for their papers to be deleted. */
         ForgetRequest: {
             /** Format: date-time */
@@ -15085,6 +15071,7 @@ export interface components {
         };
         LetInSince: {
             /** @description They came in after they were refused, and it was not taken back. */
+            first_name?: string | null;
             let_in: boolean;
         };
         LetMonthGo: {
@@ -21383,7 +21370,8 @@ export interface components {
              */
             entry_id?: string | null;
             first_name?: string | null;
-            staff?: components["schemas"]["ForStaff"] | null;
+            photo?: string | null;
+            photo_missing: boolean;
         };
         ScreenRule: {
             /** @description How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for. */
@@ -21399,7 +21387,6 @@ export interface components {
              * @description The desk that sees to whoever is refused here.
              */
             point_id?: string | null;
-            seen_by: components["schemas"]["SeenBy"];
             /** @description What the scanner typed, or the camera read. */
             text: string;
         };
@@ -21457,8 +21444,15 @@ export interface components {
         };
         /** @description Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept. */
         Secret: string;
-        /** @enum {string} */
-        SeenBy: "members" | "staff";
+        SentHere: {
+            /** Format: uuid */
+            entry_id: string;
+            guest?: components["schemas"]["Guest"] | null;
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `guest`, or why the card is nobody's here, as in `EntryDecision`. */
+            reason: string;
+        };
         SendTo: {
             name: string;
             url?: components["schemas"]["Secret"] | null;

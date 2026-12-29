@@ -149,7 +149,7 @@ pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result
     let rows = rows(db, ids).await?.into_iter().map(|e| {
         let at = at.get(&e.id).cloned();
         let point = e.point.clone().unwrap_or_else(|| "Front desk".into());
-        let name = e.name.clone().unwrap_or_else(|| if e.answer == "not_read" { "Card not read" } else { "Nobody's card" }.into());
+        let name = e.name.clone().unwrap_or_else(|| if e.answer == "not_read" { "Card not read" } else { "Unknown card" }.into());
         let mut row = serde_json::to_value(e)?;
         row["happened_at"] = at.into();
         row["point"] = point.into();

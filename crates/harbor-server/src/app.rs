@@ -839,6 +839,7 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(scan_screen::setup))
         .routes(routes!(scan_screen::scan))
         .routes(routes!(scan_screen::since))
+        .routes(routes!(scan_screen::photo))
         .routes(routes!(desk::find))
         .routes(routes!(desk::read_card))
         .routes(routes!(desk::entries, desk::record_entry))

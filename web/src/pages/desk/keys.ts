@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 /** A scanner is a keyboard that leaves less time than this between two letters. A hand does not. */
 const FAST = 35;
@@ -8,6 +8,8 @@ const ALONE = 80;
 const PAUSE = 500;
 /** A code of Harbor says where it begins, and of some cards the length is known, so the rest of those can take much longer. */
 const REST = 5_000;
+/** Where nothing can be typed by hand, a scan that has begun goes on after a longer pause too, so that no number loses its beginning. */
+const ONLY_SCANS = 2_000;
 /** The shortest thing worth scanning. Fewer letters were typed by hand. */
 const SCANNED = 4;
 /** Nobody types a code of Harbor this long, so its letters may come at any speed. */
@@ -57,7 +59,8 @@ export type DeskKeys = {
 export function useDeskKeys(its: DeskKeys) {
   const now = useRef(its);
   now.current = its;
-  useEffect(() => {
+  // From the first moment the page is seen, a scan counts.
+  useLayoutEffect(() => {
     let held = "", waits = 0;
     let run = "", last = -Infinity, before = "", at: EventTarget | null = null;
     // How many letters came as fast as from a scanner, and how many did not.
@@ -117,7 +120,7 @@ export function useDeskKeys(its: DeskKeys) {
         // The focus left a field in the middle of a scan, as when somebody's card opens. The letters go with it.
         if (!held && run && isField(at) && scanning() && gap < longest(run)) { held = run; putBack(at, at === now.current.search() ? "" : before); }
         run = "";
-        if (!now.current.search() && gap >= longest(held)) held = "";
+        if (!now.current.search() && gap >= Math.max(longest(held), ONLY_SCANS)) held = "";
         count(gap, held !== "");
         last = e.timeStamp;
         held += e.key;

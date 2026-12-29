@@ -3,12 +3,10 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useKeptEach } from "../../kept";
-import { inWords } from "../schedule/data";
-import { sayTime } from "../schedule/plan";
 import { Button, Icon, Loading, Tick, toast } from "../../ui";
-import { shapeOf } from "./answer";
+import { Sign } from "./answer";
 import { hasCamera, useCamera } from "./camera";
-import { Clock, clockThere, desksOf, Face, POINT, pointsOf, useOneClub } from "./common";
+import { Clock, desksOf, POINT, pointsOf, useOneClub } from "./common";
 import { useDeskKeys } from "./keys";
 import { demoCodes, useSamples } from "./sample";
 import { play, setSound, type Sound, soundOn, useHeard, useSpeaker } from "./sound";
@@ -16,19 +14,21 @@ import { useTurns } from "./turns";
 import "../desk.css";
 
 type Club = Schemas["Club"];
-type Setup = { seenBy: Schemas["SeenBy"]; camera: boolean };
-/** Without an answer nobody is let in and nobody is refused. */
+type Setup = { camera: boolean };
+/** Nobody knows whether they can check in. */
 type Said = Schemas["ScreenAnswer"] | "none";
 const KEPT = "harbor-scan-mode";
 const kept = (): Setup | undefined => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "") as Setup; } catch { return undefined; } };
 /** After this there is no answer. */
 const LIMIT = 10_000;
 const SHOWN: Record<Sound, number> = { yes: 4_000, no: 10_000, again: 3_000 };
-/** So often the screen asks whether somebody who was refused has been let in at the desk. */
+/** So often the screen asks whether somebody has been checked in at the desk since. */
 const LOOK = 2_000;
 const soundOf = (said: Said): Sound => (said !== "none" && (said.answer === "yes" || said.answer === "again") ? said.answer : "no");
+/** Everybody around can read this screen, so whoever has to see the desk gets the same one, whatever it is about. */
+const lookOf = (said: Said) => (said !== "none" && said.answer !== "no" ? said.answer : "counter");
 
-/** One screen for one thing: whether whoever has just scanned may come in, to be read from the other side of the hall. */
+/** One answer to one scan, to be read from the other side of the hall. */
 export function ScanMode() {
   const { clubs, club } = useOneClub();
   const [setup, setSetup] = useState(kept), [changing, setChanging] = useState(false);
@@ -44,23 +44,18 @@ const Back = () => <Link className="button plain" to="/desk"><Icon name="leave" 
 
 /** Asked once on a computer, which then keeps it. Pressing Start also lets the browser play sounds. */
 function Start({ was, onStart, onClose }: { was?: Setup; onStart: (setup: Setup) => void; onClose?: () => void }) {
-  const [seenBy, setSeenBy] = useState<Setup["seenBy"]>(was?.seenBy ?? "members"), [camera, setCamera] = useState(was?.camera ?? false);
-  const send = (e: FormEvent) => { e.preventDefault(); onStart({ seenBy, camera }); };
+  const [camera, setCamera] = useState(was?.camera ?? false);
+  const send = (e: FormEvent) => { e.preventDefault(); onStart({ camera }); };
   return (
     <div className="scan-mode starting">
       <header className="scan-top"><Back /></header>
       <form onSubmit={send}>
         <h1 tabIndex={-1}>Scan mode</h1>
-        <p>This screen shows one answer after each scan, large enough to read from across the room.</p>
-        <fieldset className="scan-kinds">
-          <legend>Who looks at this screen?</legend>
-          <label><input type="radio" name="seen" checked={seenBy === "members"} onChange={() => setSeenBy("members")} /><span><strong>Members</strong><span>Shows the first name. It never says why somebody has to go to the desk.</span></span></label>
-          <label><input type="radio" name="seen" checked={seenBy === "staff"} onChange={() => setSeenBy("staff")} /><span><strong>Staff</strong><span>Shows the photo, the full name and the reason.</span></span></label>
-        </fieldset>
+        <p>This screen shows one answer after each scan, large enough to read from across the room. It never shows why someone has to see the front desk.</p>
         {hasCamera() && <Tick label="Read codes with the camera of this device" checked={camera} onChange={(e) => setCamera(e.target.checked)} />}
         <div className="scan-sounds" role="group" aria-label="Try the sounds">
           <span>Try the sounds</span>
-          {([["yes", "Come in"], ["no", "Not yet"], ["again", "Scan again"]] as const).map(([sound, name]) => <Button key={sound} small onClick={() => { setSound(true); void play(sound); }}>{name}</Button>)}
+          {([["yes", "Checked in"], ["no", "See the front desk"], ["again", "Scan again"]] as const).map(([sound, name]) => <Button key={sound} small onClick={() => { setSound(true); void play(sound); }}>{name}</Button>)}
         </div>
         <footer>{onClose && <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="main">Start</Button></footer>
       </form>
@@ -84,7 +79,7 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
       try {
         const signal = AbortSignal.timeout(LIMIT), again = unread.current === text;
         const point_id = await atDesk();
-        const said = await each(`${++scans.current}`, (key) => ask(api.POST("/v1/desk/screen/scan", { signal, headers: key, body: { club_id: club.id, point_id, text, again, seen_by: setup.seenBy } })));
+        const said = await each(`${++scans.current}`, (key) => ask(api.POST("/v1/desk/screen/scan", { signal, headers: key, body: { club_id: club.id, point_id, text, again } })));
         unread.current = said.answer === "again" ? text : undefined;
         return said;
       } catch { return "none"; }
@@ -101,14 +96,14 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
   useEffect(() => {
     if (!entry || turn === undefined) return;
     const t = setInterval(() => {
-      ask(api.GET("/v1/desk/screen/entries/{id}", { params: { path: { id: entry } } })).then(({ let_in }) => { if (let_in) change(turn, { ...refused!, answer: "yes", entry_id: null }); }, () => undefined);
+      ask(api.GET("/v1/desk/screen/entries/{id}", { params: { path: { id: entry } } })).then(({ let_in, first_name }) => { if (let_in) change(turn, { ...refused!, answer: "yes", entry_id: null, first_name: first_name ?? null }); }, () => undefined);
     }, LOOK);
     return () => clearInterval(t);
   }, [entry, turn]);
 
-  const look = !now ? "waiting" : said === undefined ? "heard" : said === "none" || said.answer === "ask" ? "none" : said.answer;
+  const look = !now ? "waiting" : said === undefined ? "heard" : lookOf(said);
   return (
-    <div className={`scan-mode ${look} to-${setup.seenBy}`}>
+    <div className={`scan-mode ${look}`}>
       <header className="scan-top">
         <Back />
         <h1 tabIndex={-1}>{club.name}</h1>
@@ -118,40 +113,30 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
       <div className="scan-says" role="status" aria-atomic="true" key={now?.id ?? 0}>
         {!now ? <strong>Scan your card or phone</strong>
           : said === undefined ? now.slow && <><strong>Checking</strong><p>One moment</p></>
-          : setup.seenBy === "staff" ? <ToStaff said={said} zone={club.time_zone} /> : <ToMembers said={said} />}
+          : <Told said={said} />}
       </div>
       {setup.camera && <Eye hidden={now !== undefined} onRead={hear} />}
     </div>
   );
 }
 
-const Shape = ({ of }: { of: Sound }) => { const [path, wide] = shapeOf(of); return <svg viewBox="0 0 100 100" fill="none" stroke="currentColor" strokeWidth={wide} aria-hidden="true"><path d={path} /></svg>; };
+/** A person behind a desk. */
+const AtDesk = () => <svg className="at-counter" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d="M28 11a6 6 0 1 1 0 12a6 6 0 1 1 0-12M17 35c0-13 22-13 22 0zM10 38h36v5h-36z" /></svg>;
 
-/** Everybody in the hall can read this, so it says who and never why. */
-function ToMembers({ said }: { said: Said }) {
-  if (said === "none") return <><strong>No answer</strong><p>Please see the front desk</p></>;
-  const name = said.first_name && <b>{said.first_name}</b>;
-  switch (said.answer) {
-    case "yes": return <><Shape of="yes" /><div><strong>Come in</strong>{name}</div></>;
-    case "again": return <><Shape of="again" /><strong>Scan again</strong><p>Hold your card to the scanner once more, or open the app again</p></>;
-    case "no": return <><Shape of="no" /><strong className="long">Please see the front desk</strong>{name}</>;
-    case "ask": return <><strong className="long">Please see the front desk</strong>{name}</>;
-  }
-}
-
-function ToStaff({ said, zone }: { said: Said; zone: string }) {
-  if (said === "none") return <><strong>No answer</strong><p>Look them up at the desk</p></>;
-  const its = said.staff, why = its && inWords(its.words).replace(/\.$/, "");
-  if (said.answer === "again") return <><Shape of="again" /><strong>Scan again</strong><p>{why}</p></>;
-  const booked = its?.class && `${its.class} at ${sayTime(its.class_starts_local!.slice(11))}`;
-  const who = its && (
-    <div className="scan-who">
-      {its.person_id && <Face id={its.person_id} name={its.name ?? ""} photo={its.photo} large />}
-      <div>{its.name && <b>{its.name}</b>}{why && <p>{why}</p>}{booked && <p>{booked}</p>}{its.came_in_at && <p>Came in at {clockThere(its.came_in_at, zone)}</p>}</div>
-    </div>
+function Told({ said }: { said: Said }) {
+  const [lost, setLost] = useState(false);
+  if (said !== "none" && said.answer === "yes") return (
+    <>
+      {said.photo && !lost ? <img className="scan-photo" src={`/v1/desk/screen/photos/${said.photo}`} alt="" onError={() => setLost(true)} /> : <Sign of="yes" />}
+      <div>
+        <strong>Welcome{said.first_name && <>, <b>{said.first_name}</b></>}</strong>
+        {said.photo && !lost && <Sign of="yes" />}
+        {said.photo_missing && <p>Please stop by the front desk for a photo</p>}
+      </div>
+    </>
   );
-  if (said.answer === "ask") return <><strong className="long">See them at the desk</strong>{who}</>;
-  return <><div className="scan-word"><Shape of={said.answer} /><strong>{said.answer === "yes" ? "Let in" : "Don’t let in"}</strong></div>{who}</>;
+  if (said !== "none" && said.answer === "again") return <><Sign of="again" /><strong>Scan again</strong><p>Hold your card or phone to the scanner once more</p></>;
+  return <><AtDesk /><strong className="long">Please see the front desk</strong></>;
 }
 
 /** Crossed out when the next answer will not be heard: it was switched off, or the browser waits for a press or a scan. */

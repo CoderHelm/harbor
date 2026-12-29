@@ -51,6 +51,6 @@ test("the camera of the desk reads the code on a phone and the number on a card,
   await sees(page, club, "ean13", "4006381333931", info.outputPath("nobody.y4m"), async (desk) => {
     await expect(desk.getByText("Scan again", { exact: true })).toBeVisible();
     await desk.getByRole("button", { name: "Scan with the camera" }).click();
-    await expect(desk.getByText("Nothing matches that code.").first()).toBeVisible();
+    await expect(desk.getByText(/^Card not recognized/).first()).toBeVisible();
   });
 });
