@@ -48302,6 +48302,122 @@
         "security": []
       }
     },
+    "/v1/session/language": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "The language Harbor writes to you in.",
+        "operationId": "readOwnLanguage",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLanguage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Choose the language Harbor writes to you in. A message without a text in it comes in that of the club.",
+        "operationId": "changeOwnLanguage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLanguage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/session/lock": {
       "post": {
         "tags": [
@@ -59290,6 +59406,34 @@
             "type": "integer",
             "format": "int64",
             "description": "Payout lines and deposits that do not match, and payments that no payout has named in time."
+          }
+        }
+      },
+      "CoachNews": {
+        "type": "object",
+        "description": "Something that was told to a coach and is still so.",
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "said_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": "string",
+            "description": "In the language of the coach."
           }
         }
       },
@@ -72976,7 +73120,8 @@
           "sessions",
           "busy_days",
           "covers",
-          "away"
+          "away",
+          "news"
         ],
         "properties": {
           "away": {
@@ -73015,6 +73160,13 @@
                 "type": "null"
               }
             ]
+          },
+          "news": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoachNews"
+            },
+            "description": "What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day."
           },
           "sessions": {
             "type": "array",
@@ -87926,6 +88078,35 @@
               "$ref": "#/components/schemas/SettleClass"
             },
             "description": "1 to 50, each of them once. Send more in parts, so that what is done can be shown."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you send more than 50 in parts: what holds the parts together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SettleSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "more"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Any new id, the same in every part."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether another part follows. Coaches are told after the last one, or 5 minutes after the newest when none follows."
           }
         }
       },
