@@ -446,13 +446,13 @@ class Updater(unittest.TestCase):
         self.assertNotIn("TemplateURL", made)
         # Not there after AWS was done, so it was taken back.
         self.it.handler({}, None)
-        self.assertIn("AWS did not go through", self.it.read_status()["reader_address"]["detail"])
+        self.assertIn("AWS couldn't make this change", self.it.read_status()["reader_address"]["detail"])
         self.cfn.create_change_set.reset_mock()
         current["Parameters"][1]["ParameterValue"] = "on"
         self.assertEqual(self.fix("on")["detail"], "")
         self.cfn.create_change_set.assert_not_called()
         current["StackStatus"] = "UPDATE_IN_PROGRESS"
-        self.assertIn("already changing", self.fix("off")["detail"])
+        self.assertIn("Another change is in progress", self.fix("off")["detail"])
 
     def look_for_a_release(self, fails=None):
         """What the hourly look finds, or what goes wrong when it asks for the release."""
@@ -492,13 +492,13 @@ class Updater(unittest.TestCase):
         for _ in range(2):
             status = self.look_for_a_release()
             self.assertEqual(status["state"], "taken_back")
-            self.assertIn("taken back", status["detail"])
+            self.assertIn("went back to v1.0.0", status["detail"])
 
     def test_a_changed_template_is_refused(self):
         self.latest["sha256"] = "0" * 64
         status = self.ask("v1.1.0")
         self.assertEqual(status["state"], "problem")
-        self.assertIn("not the one that was announced", status["detail"])
+        self.assertIn("doesn't match the one that was announced", status["detail"])
         self.cfn.create_change_set.assert_not_called()
 
     def test_an_update_that_would_replace_the_database_is_refused(self):
@@ -525,7 +525,7 @@ class Updater(unittest.TestCase):
             self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": part, "ResourceType": kind, "Action": "Modify", "Replacement": "False"}}]
             status = self.ask("v1.1.0")
             self.assertEqual((status["state"], status["failed"]), ("needs_rights", "v1.1.0"), part)
-            self.assertIn("somebody with administrator rights in AWS", status["detail"])
+            self.assertIn("Ask an AWS administrator", status["detail"])
             self.cfn.execute_change_set.assert_not_called()
             self.cfn.delete_change_set.assert_called_once()
         # It is said until there is another release, and nothing tries it by itself.
@@ -548,14 +548,14 @@ class Updater(unittest.TestCase):
 
     def test_a_release_that_may_pass_the_hour_is_not_started(self):
         # Every release in between counts. Those up to the one that runs do not.
-        for minutes, starts in (({"v1.0.0": 90, "v1.1.0": 5}, True), ({"v1.0.5": 9, "v1.1.0": 6}, True), ({"v1.0.5": 9, "v1.1.0": 7}, False), ({"v1.1.0": "long"}, True), (None, True)):
+        for minutes, starts in (({"v1.0.0": 90, "v1.1.0": 5}, True), ({"v1.0.5": 9, "v1.1.0": 16}, True), ({"v1.0.5": 9, "v1.1.0": 17}, False), ({"v1.1.0": "long"}, True), (None, True)):
             self.cfn.reset_mock()
             self.it.write_status(state="current", failed=None, detail="")
             self.latest["minutes"] = minutes
             status = self.ask("v1.1.0")
             self.assertEqual(status["state"], "updating" if starts else "needs_rights", minutes)
             self.assertEqual(self.cfn.create_change_set.called, starts, minutes)
-        self.assertIn("16 minutes", status["detail"] if not starts else self.it.needs_time(16))
+        self.assertIn("26 minutes", status["detail"] if not starts else self.it.needs_time(26))
 
     def test_every_page_of_the_changes_is_read(self):
         data = {"ResourceChange": {"LogicalResourceId": "Files", "ResourceType": "AWS::S3::Bucket", "Action": "Remove"}}
@@ -592,7 +592,7 @@ class Updater(unittest.TestCase):
 
     def test_an_address_that_needs_more_rights_says_so(self):
         self.cfn.describe_change_set.return_value["Changes"] = [{"ResourceChange": {"LogicalResourceId": "DeployRole", "ResourceType": "AWS::IAM::Role", "Action": "Modify"}}]
-        self.assertIn("administrator rights in AWS", self.fix("on")["detail"])
+        self.assertIn("AWS administrator", self.fix("on")["detail"])
         self.cfn.execute_change_set.assert_not_called()
 
     def test_only_the_release_that_was_looked_at_is_applied(self):
@@ -613,7 +613,7 @@ class Updater(unittest.TestCase):
     def test_without_a_role_of_its_own_it_leaves_the_stack_alone(self):
         with mock.patch.dict(os.environ, DEPLOY_ROLE="", AUTO="on"), mock.patch.object(self.it, "window_is_open", return_value=True):
             self.it.handler({}, None)
-            self.assertIn("people who run it", self.ask("v1.1.0")["detail"])
+            self.assertIn("people who run this Harbor", self.ask("v1.1.0")["detail"])
             self.assertIn("Ask them for the address", self.fix("on")["detail"])
         self.assertEqual(self.cfn.mock_calls, [])
 

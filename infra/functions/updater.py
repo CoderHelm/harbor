@@ -62,7 +62,7 @@ def read_status():
 
 # AWS takes no update of a stack in this state.
 STUCK = "UPDATE_ROLLBACK_FAILED"
-HALFWAY = "AWS could not put everything back after the last update. Harbor goes on running, and cannot be updated until somebody with administrator rights in AWS chooses Continue update rollback in CloudFormation."
+HALFWAY = "AWS couldn't undo the last update completely. Harbor keeps running, but you can't update it yet. Ask an AWS administrator to choose Continue update rollback in CloudFormation."
 
 
 def stack():
@@ -92,14 +92,14 @@ def window_is_open(moment=None):
 def apply(release, by):
     current = stack()
     if BUSY in current["StackStatus"]:
-        return write_status(state="busy", detail="The stack is already changing. Try again when it is done.")
+        return write_status(state="busy", detail="Another change is in progress. Try again when it is finished.")
     if current["StackStatus"] == STUCK:
         return write_status(state="stuck", detail=HALFWAY)
     if release["minutes"] > LONGEST:
         raise NeedsRights(needs_time(release["minutes"]))
     body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
     if hashlib.sha256(body).hexdigest() != release["sha256"]:
-        raise ValueError("The new release is not the one that was announced. Nothing was changed.")
+        raise ValueError("The downloaded release doesn't match the one that was announced. Nothing was changed.")
     key = f"{release['version']}/harbor.json"
     s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
     url = f"https://{os.environ['RELEASE']}.s3.{os.environ['AWS_REGION']}.amazonaws.com/{key}"
@@ -114,13 +114,14 @@ class NeedsRights(RuntimeError):
     """Only a person with rights in AWS can do this one."""
 
 
-# A session of the update role lasts an hour at most. A usual update, the ten minutes it is watched and the way back
-# take about forty minutes, so this is what a long step may add.
-LONGEST = 15
+# How long the slow steps of an update may take, in minutes. A session of the update role lasts an hour, and AWS says
+# nothing about a stack that takes longer. On a trial stack it went on after the hour, forward and back, for 70 minutes.
+# With 25, an update that fails at the last moment needs about 62: one for the rest, 25, ten to watch, and 26 to go back.
+LONGEST = 25
 
 
 def needs_time(minutes):
-    return f"This update has steps that take about {minutes} minutes, and AWS lets Harbor work on itself for an hour at most. Ask somebody with administrator rights in AWS to do it. Nothing was changed."
+    return f"This update has steps that take about {minutes} minutes, and Harbor can only start shorter ones. Ask an AWS administrator to install it. Nothing was changed."
 
 
 def as_update_role():
@@ -133,7 +134,7 @@ def change(name, current, parameters, **template):
     """Changes the stack, unless that would take data away or could not be finished. CloudFormation goes back by itself when Harbor fails after it."""
     if current.get("RoleARN"):
         # CloudFormation would work with that role, whoever asks.
-        raise NeedsRights(f"Somebody gave this stack a role of its own, {current['RoleARN'].split('/')[-1]}, and AWS makes every change with it. Harbor leaves such a stack alone. Ask somebody with administrator rights in AWS to do the update.")
+        raise NeedsRights(f"This stack has its own role, {current['RoleARN'].split('/')[-1]}, and AWS uses that role for every change. Harbor doesn't update a stack like this. Ask an AWS administrator to install the update.")
     alarm = next(o["OutputValue"] for o in current["Outputs"] if o["OutputKey"] == "FailingAlarm")
     name = f"{name}-{int(time.time())}"
     as_update_role().create_change_set(
@@ -147,18 +148,18 @@ def change(name, current, parameters, **template):
         time.sleep(5)
     if made["Status"] != "CREATE_COMPLETE":
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
-        raise RuntimeError(f"AWS did not accept the update: {made.get('StatusReason', 'no reason given')[:400]}")
+        raise RuntimeError(f"AWS didn't accept the update: {made.get('StatusReason', 'no reason given')[:400]}")
     changes, more = list(made.get("Changes", [])), made.get("NextToken")
     while more:
         page = stacks.describe_change_set(StackName=os.environ["STACK"], ChangeSetName=name, NextToken=more)
         changes, more = changes + page.get("Changes", []), page.get("NextToken")
     if any(passes_rights(c.get("ResourceChange", {})) for c in changes):
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
-        raise NeedsRights("This needs more rights than Harbor may give itself. Ask somebody with administrator rights in AWS to do it once. Nothing was changed.")
+        raise NeedsRights("This needs more permissions than Harbor has. Ask an AWS administrator to do it once. Nothing was changed.")
     lost = [c["ResourceChange"]["LogicalResourceId"] for c in changes if holds_data(c.get("ResourceChange", {}))]
     if lost:
         stacks.delete_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
-        raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so it was not applied.")
+        raise RuntimeError(f"This update would replace {', '.join(lost)}, which holds your data, so Harbor didn't install it.")
     # A new session, so that the hour begins here.
     as_update_role().execute_change_set(StackName=os.environ["STACK"], ChangeSetName=name)
 
@@ -174,7 +175,7 @@ def fix_address(want):
             raise ValueError("The address can only be on or off.")
         current = stack()
         if BUSY in current["StackStatus"]:
-            raise RuntimeError("The install is already changing. Try again in half an hour.")
+            raise RuntimeError("Another change is in progress. Try again in half an hour.")
         has = settings(current)
         if has.get("ReaderAddress") != want:
             change(f"harbor-address-{want}", current, [{"ParameterKey": p, **({"ParameterValue": want} if p == "ReaderAddress" else {"UsePreviousValue": True})} for p in has], UsePreviousTemplate=True)
@@ -191,7 +192,7 @@ def settle_address(status):
         return
     current = stack()
     if BUSY not in current["StackStatus"] and settings(current).get("ReaderAddress", "off") != asked["want"]:
-        write_status(reader_address={**asked, "detail": "AWS did not go through with it, and everything is as it was. Try again."})
+        write_status(reader_address={**asked, "detail": "AWS couldn't make this change, so nothing changed. Try again."})
 
 
 HOLD_DATA = ("AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool")
@@ -230,7 +231,7 @@ def settle(status):
     if where == STUCK:
         print(json.dumps(trouble("update_stuck")))
         return write_status(state="stuck", detail=HALFWAY, failed=status.get("target"))
-    return write_status(state="taken_back", detail=f"The update to {status.get('target')} did not go well and was taken back. Harbor is running {os.environ['VERSION']}.", failed=status.get("target"))
+    return write_status(state="taken_back", detail=f"The update to {status.get('target')} didn't work, so Harbor went back to {os.environ['VERSION']}.", failed=status.get("target"))
 
 
 def address():
@@ -303,7 +304,7 @@ def handler(event, _context):
         return
     if not os.environ["DEPLOY_ROLE"]:
         # A pipeline outside this stack does it, and this function may not touch the stack.
-        by_others = "This Harbor is kept up to date by the people who run it for you."
+        by_others = "The people who run this Harbor for you also update it."
         if addresses:
             write_status(reader_address={"want": addresses[-1], "detail": f"{by_others} Ask them for the address.", "asked_at": now().isoformat(timespec="seconds")})
         if asked:
@@ -331,7 +332,7 @@ def handler(event, _context):
             changing = True
             apply(release, "Automatic")
         elif asked:
-            write_status(state="available", detail="A newer release came out. Look at it and press Update again.")
+            write_status(state="available", detail="There is a newer release. Check what is new, then press Update again.")
     except NeedsRights as error:
         # Marked as failed, so that it is not tried again by itself. It stays on the page.
         write_status(state="needs_rights", failed=release["version"], detail=str(error))
@@ -343,4 +344,4 @@ def handler(event, _context):
             write_status(state="problem" if asked else status.get("state", "current"), detail=str(error)[:500], look_failed=not changing)
         elif status.get("state", "current") in ("current", "available", "problem") and (status.get("look_failed") or not status.get("detail")):
             # Only until a look goes well, and never in place of what is said about an update.
-            write_status(state=status.get("state", "current"), detail=f"Harbor tries again in an hour. The reason: {error}"[:500], look_failed=True)
+            write_status(state=status.get("state", "current"), detail=f"Harbor will try again in an hour. The reason: {error}"[:500], look_failed=True)
