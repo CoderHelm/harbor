@@ -382,6 +382,73 @@ async fn a_bucket_that_cannot_say_who_was_first_stops_the_question(pool: PgPool)
     assert_eq!(names().iter().filter(|n| *n == "payments/begun").count(), 2);
 }
 
+/// A question about money in a bucket where somebody has left thousands of notices that fit no key.
+#[cfg(feature = "aws")]
+async fn beside_unread_notices(b: &Bucket) -> (Files, s3::Shared, String) {
+    let (_, key) = b.charge().await;
+    let bytes = b.files().get(&key).await.unwrap().unwrap();
+    let account = serde_json::from_slice::<Ask>(&bytes).unwrap().provider_account;
+    let (files, kept) = s3::start().await;
+    files.put(&key, bytes).await.unwrap();
+    let mut held = kept.lock().unwrap();
+    held.files.extend((0..5_000).map(|n| (format!("notices/unread/{account}/tidewater/0123456789abcdef-{n:05}.json"), "{}".into())));
+    drop(held);
+    (files, kept, key)
+}
+
+#[cfg(feature = "aws")]
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_answer_about_money_is_stored_before_anybody_looks_at_unread_notices(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (files, kept, key) = beside_unread_notices(&b).await;
+    tell(&files, &HashMap::new(), &key).await.unwrap();
+    assert_eq!(b.fake.taken().len(), 1);
+    let kept = kept.lock().unwrap();
+    let looked: Vec<usize> = kept.listed.iter().filter(|(folder, _)| folder.starts_with("notices/")).map(|(_, answers)| *answers).collect();
+    assert!(!looked.is_empty() && looked.iter().all(|answers| *answers == 1), "{looked:?}");
+}
+
+#[cfg(feature = "aws")]
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn unread_notices_that_cannot_be_listed_hold_up_no_payment(pool: PgPool) {
+    let b = bucket(pool).await;
+    let (files, kept, key) = beside_unread_notices(&b).await;
+    kept.lock().unwrap().hangs = vec!["notices/"];
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(60), tell(&files, &HashMap::new(), &key)).await;
+    let (answers, waits) = {
+        let kept = kept.lock().unwrap();
+        (kept.files.keys().filter(|k| k.starts_with("payments/answers/") || k.starts_with("jobs/")).count(), kept.files.contains_key(&key))
+    };
+    assert_eq!((b.fake.taken().len(), answers, waits), (1, 2, false));
+    assert!(matches!(ended, Ok(Ok(()))), "the question is over, whatever became of the notices");
+}
+
+#[cfg(feature = "aws")]
+#[tokio::test]
+async fn no_more_than_a_number_of_unread_notices_is_kept_for_an_account() {
+    let (files, kept) = s3::start().await;
+    let (account, other) = (Uuid::now_v7(), Uuid::now_v7());
+    let unread = |of: Uuid| kept.lock().unwrap().files.keys().filter(|k| k.starts_with("notices/unread/") && k.contains(&of.to_string())).count();
+    let made_up = async |of: Uuid| {
+        let what = What::Notice { headers: HashMap::new(), body: String::new() };
+        let ask = Ask { id: Uuid::now_v7(), provider_account: of, provider: "stripe".into(), key_name: "tidewater".into(), settings: json!({}), what };
+        let key = format!("payments/asks/{}.json", ask.id);
+        files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        tell(&files, &HashMap::new(), &key).await.unwrap();
+        assert!(!kept.lock().unwrap().files.contains_key(&key));
+    };
+    kept.lock().unwrap().files.extend((0..19_999).map(|n| (format!("notices/unread/{account}/tidewater/none-{n:05}.json"), "{}".into())));
+    made_up(account).await;
+    assert_eq!(unread(account), 20_000);
+    made_up(account).await;
+    assert_eq!(unread(account), 20_000, "the first ones stay, and no other is kept");
+    let pages = kept.lock().unwrap().listed.len();
+    made_up(account).await;
+    assert_eq!((unread(account), kept.lock().unwrap().listed.len()), (20_000, pages), "nobody counts them again for each");
+    made_up(other).await;
+    assert_eq!(unread(other), 1, "another account has its own room");
+}
+
 /// The question as Harbor wrote it down.
 async fn question(b: &Bucket, what: &str) -> Ask {
     let body: Value = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE what = $1 LIMIT 1").bind(what).fetch_one(&b.w.pool).await.unwrap();
@@ -1049,7 +1116,9 @@ async fn nobody_lets_go_of_a_payment_while_the_provider_is_asked(pool: PgPool) {
     let (wait, asking) = b.while_it_asks(&key).await;
     let no = b.let_go(payment).await;
     assert_eq!(no.status, StatusCode::CONFLICT);
-    assert!(no.body.to_string().contains("five minutes"), "{}", no.body);
+    let why =
+        "Harbor asked the provider about this a few minutes ago, so the money can still be taken. Try again in five minutes, and look at the provider first.";
+    assert_eq!(no.body["detail"], why);
     wait.1.notify_one();
     asking.await.unwrap();
     b.record().await;
@@ -1504,8 +1573,12 @@ async fn a_question_that_never_comes_back_holds_nobody_for_good(pool: PgPool) {
     b.files().put(&mark, key.clone().into_bytes()).await.unwrap();
     b.after(21).await;
     assert!(b.look(payment).await.is_some(), "it is listed for a person");
-    common::marks_are(b.files(), 119 * 60);
-    assert_eq!(b.let_go(payment).await.status, StatusCode::CONFLICT);
+    let why = "A question to the provider stopped halfway and will be asked again, within two hours at most. Until then this cannot be let go.";
+    for minutes in [6, 119] {
+        common::marks_are(b.files(), minutes * 60);
+        let no = b.let_go(payment).await;
+        assert_eq!((no.status, no.body["detail"].as_str()), (StatusCode::CONFLICT, Some(why)), "after {minutes} minutes");
+    }
     common::marks_are(b.files(), 121 * 60);
     let gone = b.let_go(payment).await;
     assert_eq!((gone.status, gone.body["state"].as_str()), (StatusCode::OK, Some("missed")), "{}", gone.body);

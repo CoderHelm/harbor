@@ -44,7 +44,7 @@ The list has every payer of such a bill, with the number, what they pay and how 
 | Ada Moss pays for Cy Moss, who stays in Harbor. | Both systems would charge Ada. End that part in Harbor first, or let Cy go back first. |
 | Something changed on the list of shared bills since you read it. | Go through the list again, and tick it again. |
 | Harbor runs the whole club now. Go back with the club. | You cannot give back some people of a club that has switched. |
-| This move is closed, so there is no way back from here. | You can still [take everything out of Harbor](../taking-data-out.md). |
+| This move is closed, so there is no way back from here. | You can still [export your records from Harbor](../taking-data-out.md). |
 
 ## Next steps
 

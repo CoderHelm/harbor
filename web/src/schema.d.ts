@@ -6869,7 +6869,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`. */
+        /** Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`. */
         get: operations["findPayments"];
         put?: never;
         /**
@@ -7018,7 +7018,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and without that wait when a card reader says that it does not know the payment. In every case five minutes have to pass after the last question to the provider, or two hours at most when a question waits to be asked again. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
@@ -7763,7 +7763,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it. Only a person can.
+         * Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -8849,6 +8849,24 @@ export interface paths {
         put?: never;
         /** Go to a sign-in page. The browser is remembered, and only it can come back. */
         post: operations["beginSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The language Harbor writes to you in. */
+        get: operations["readOwnLanguage"];
+        /** Choose the language Harbor writes to you in. A message without a text in it comes in that of the club. */
+        put: operations["changeOwnLanguage"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11787,6 +11805,17 @@ export interface components {
              */
             to_match: number;
         };
+        /** @description Something that was told to a coach and is still so. */
+        CoachNews: {
+            /** Format: uuid */
+            id: string;
+            /** @description `cover_given`, `cover_lost` or `cover_taken`. */
+            kind: string;
+            /** Format: date-time */
+            said_at: string;
+            /** @description In the language of the coach. */
+            text: string;
+        };
         Coming: {
             /** @description They pay, so whoever brings them cannot come without them. */
             must: boolean;
@@ -12802,7 +12831,8 @@ export interface components {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
              *     `collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge
-             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today.
+             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today. For a dispute with `no_end`,
+             *     `won` or `lost`, as it stands at the provider.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -13572,10 +13602,17 @@ export interface components {
             tax_included_minor?: number | null;
         };
         Export: {
+            /**
+             * Format: date-time
+             * @description When it was asked for first. One about a person keeps this when it is asked for again because the one before never came.
+             */
+            asked_at: string;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
             id: string;
+            /** @description Why there is none, once Harbor has given up. */
+            reason?: string | null;
             /** Format: int64 */
             rows?: number | null;
             /** Format: int64 */
@@ -13649,6 +13686,16 @@ export interface components {
             missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
+            /**
+             * @description Set when the provider should have said how a dispute ended and has not: `ended` when the time to answer is over,
+             *     `answered` when it was answered long ago, or `open` when neither is known.
+             */
+            no_end?: string | null;
+            /**
+             * Format: date-time
+             * @description The day the time to answer ended, the dispute was answered, or it was opened.
+             */
+            no_end_since?: string | null;
             payer?: string | null;
             /** Format: uuid */
             payment_id: string;
@@ -14516,6 +14563,11 @@ export interface components {
             by: string;
             cadence: string;
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             currency?: string | null;
@@ -14538,6 +14590,8 @@ export interface components {
             reason: string;
             /** Format: int64 */
             refused: number;
+            /** @description Why it stands still. Harbor began it three times, and a person has to go on with it. */
+            stands_still?: string | null;
             /** @description `draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it. */
             state: string;
             /** Format: int32 */
@@ -15398,7 +15452,7 @@ export interface components {
             words: string;
         };
         ListedIncrease: components["schemas"]["IncreaseRow"] & {
-            /** @description `draft`, `scheduling`, `planned`, or `in_effect` from its day on. */
+            /** @description `draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on. */
             status: string;
         };
         ListedIncreases: components["schemas"]["ListPlace"] & {
@@ -16485,6 +16539,8 @@ export interface components {
             /** Format: date */
             date: string;
             instructor?: components["schemas"]["Instructor"] | null;
+            /** @description What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day. */
+            news: components["schemas"]["CoachNews"][];
             sessions: components["schemas"]["ClassSession"][];
         };
         MyFreeze: {
@@ -21745,6 +21801,16 @@ export interface components {
         SettleMany: {
             /** @description 1 to 50, each of them once. Send more in parts, so that what is done can be shown. */
             classes: components["schemas"]["SettleClass"][];
+            set?: components["schemas"]["SettleSet"] | null;
+        };
+        SettleSet: {
+            /**
+             * Format: uuid
+             * @description Any new id, the same in every part.
+             */
+            id: string;
+            /** @description Whether another part follows. Coaches are told after the last one, or 5 minutes after the newest when none follows. */
+            more: boolean;
         };
         SettleUnseen: {
             reason: string;
@@ -23326,6 +23392,8 @@ export interface components {
         };
         Upcoming: components["schemas"]["MembershipEntry"] & {
             club: string;
+            /** Format: uuid */
+            club_id: string;
             person?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -23352,7 +23420,7 @@ export interface components {
             latest?: components["schemas"]["Release"] | null;
             /** @description The release running now. */
             running?: string;
-            /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
+            /** @description `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
             /** @description The rules of the time zones Harbor goes by. */
@@ -55392,6 +55460,104 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readOwnLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonLanguage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeOwnLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonLanguage"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonLanguage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     lockSession: {
@@ -55586,6 +55752,15 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -56560,7 +56735,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description See the problem */
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
                 headers: {
                     [name: string]: unknown;

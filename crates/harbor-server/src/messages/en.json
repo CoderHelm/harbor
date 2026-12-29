@@ -776,6 +776,52 @@
     ],
     "sms": ""
   },
+  "cover_asked": {
+    "subject": "You are asked to cover {{what}}",
+    "preview": "The first coach to take it teaches it.",
+    "body": [
+      "Hello {{first_name}},",
+      "A coach is needed here. You are qualified and free, and the first to take a class teaches it.",
+      "{{classes}}",
+      "[Take it](cover)",
+      "If you cannot, you do not need to do anything."
+    ],
+    "sms": "{{club}}: you are asked to cover {{what}}. Take it in Harbor, under My day."
+  },
+  "cover_given": {
+    "subject": "You are teaching {{what}}",
+    "preview": "You were put on the schedule.",
+    "body": [
+      "Hello {{first_name}},",
+      "You were put on the schedule to teach:",
+      "{{classes}}",
+      "[See your day](cover)",
+      "If you cannot, tell the person who runs the schedule at your club."
+    ],
+    "sms": "{{club}}: you are teaching {{what}}."
+  },
+  "cover_lost": {
+    "subject": "{{what}}: given to {{coach}}",
+    "preview": "You do not teach this any more.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you were going to teach was given to {{coach}}. You do not need to do anything.",
+      "{{classes}}",
+      "[See your day](cover)"
+    ],
+    "sms": "{{club}}: {{what}} was given to {{coach}}. You do not need to do anything."
+  },
+  "cover_taken": {
+    "subject": "{{coach}} teaches {{what}} now",
+    "preview": "Cover is not needed any more.",
+    "body": [
+      "Hello {{first_name}},",
+      "Cover was found, so you do not need to do anything. {{coach}} teaches now:",
+      "{{classes}}",
+      "[See your day](cover)"
+    ],
+    "sms": "{{club}}: {{coach}} teaches {{what}} now. You do not need to do anything."
+  },
   "staff_dispute": {
     "subject": "A payment of {{amount}} is disputed",
     "preview": "The bank needs a response.",
