@@ -234,7 +234,13 @@ const asks = {
     await page.getByRole("option", { name: person.last_name }).click();
     const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
     await expect(card.getByText(blocked ? "Can’t check in" : /^(Can’t check in|Not checked in yet)$/)).toBeVisible();
-    await expect(card.getByText("Unpaid damage")).toHaveCount(blocked ? 1 : 0);
+    // Why is between them and the club, so it is said once a manager asks for it.
+    await expect(card.getByText("Unpaid damage")).toHaveCount(0);
+    if (blocked) {
+      await expect(card.getByText("Please ask a manager.")).toBeVisible();
+      await card.getByRole("button", { name: "Why", exact: true }).click();
+      await expect(card.getByText("Unpaid damage")).toBeVisible();
+    }
     // Whoever is blocked is not let in with a reason either.
     await expect(card.getByRole("button", { name: "Check in anyway" })).toHaveCount(blocked ? 0 : 1);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
