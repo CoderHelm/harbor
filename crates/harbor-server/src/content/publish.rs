@@ -14,14 +14,23 @@ use super::check::{first_day, look, pass};
 use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, said, who};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
-/// Publishes these drafts as one. The caller holds them, and has checked nothing yet.
-pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], asked: Option<NaiveDate>, release: Option<Uuid>) -> Result<NaiveDate> {
-    let on = first_day(tx, set, asked).await?;
+/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the larger work they belong to,
+/// when that is no release.
+pub(super) async fn go(
+    tx: &mut PgConnection,
+    caller: &Caller,
+    set: &[Stored],
+    asked: Option<NaiveDate>,
+    release: Option<Uuid>,
+    part: Option<Part>,
+) -> Result<NaiveDate> {
     let kinds = by_code(tx).await?;
+    let on = first_day(tx, &kinds, set, asked).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
     let actor = caller.actor();
     for d in set {
@@ -56,7 +65,7 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
         .await?;
         sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(d.item_id).execute(&mut *tx).await?;
         let what = if d.retires { "content.taken_away" } else { "content.published" };
-        let more = json!({ "number": number, "starts_on": on, "part_of": release, "count": release.map(|_| set.len()) });
+        let more = json!({ "number": number, "starts_on": on, "part_of": part.map(|p| p.of).or(release), "count": part.map(|p| p.count).or(release.map(|_| set.len() as i64)) });
         audit(tx, &actor, what, ("content", d.item_id), None, None, Some(said(&d.kind, &d.title, &d.body, more))).await?;
         event(
             tx,
@@ -67,6 +76,9 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
             json!({ "kind": d.kind, "version_id": version, "number": number, "starts_on": on, "retires": d.retires }),
         )
         .await?;
+    }
+    if set.iter().any(|d| matches!(d.kind.as_str(), "plan" | "price")) {
+        super::new_members::tidy(tx).await?;
     }
     arrived(tx).await?;
     Ok(on)
@@ -82,7 +94,7 @@ pub(super) async fn alone(tx: &mut PgConnection) -> Result<()> {
 pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
     // The row goes with the event in one transaction, so nobody else can say it again.
     let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= (now() AT TIME ZONE c.time_zone)::date RETURNING d.version_id, d.club_id",
+        "DELETE FROM catalog.due d USING platform.club c WHERE c.id = d.club_id AND d.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date RETURNING d.version_id, d.club_id",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -134,8 +146,9 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
 /// Needs `If-Match` with the version of the draft you read.
 #[utoipa::path(post, path = "/v1/content/{id}/publish", operation_id = "publishContent", tag = "Content", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = Going,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Going>) -> Result<Answer> {
+pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Going>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/publish {expected}")).await? {
         Begin::New(change) => change,
@@ -149,7 +162,7 @@ pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path
         let name: String = sqlx::query_scalar("SELECT name FROM catalog.release WHERE id = $1").bind(release).fetch_one(&mut **tx).await?;
         return Err(Error::conflict(format!("This goes out with the release {name}. Publish that, or take this out of it first.")));
     }
-    go(tx, &caller, &[draft], body.starts_on, None).await?;
+    go(tx, &caller, &[draft], body.starts_on, None, None).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::unversioned(StatusCode::OK, &made)?;
     change.finish(&app, answer).await
@@ -164,8 +177,9 @@ pub struct CallOff {
 /// Call off a published version before its day. What is in effect stays.
 #[utoipa::path(post, path = "/v1/content/{id}/call-off", operation_id = "callOffContent", tag = "Content", params(("id" = Uuid, Path)), request_body = CallOff,
     responses((status = 200, body = ItemAnswer), (status = 409, body = Problem)))]
-pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CallOff>) -> Result<Answer> {
+pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CallOff>) -> Result<Answer> {
     caller.need_any(&["content.publish"])?;
+    let Json(body) = body?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/content/{id}/call-off")).await? {
         Begin::New(change) => change,
         Begin::Repeat(answer) => return Ok(answer),
@@ -180,7 +194,7 @@ pub async fn call_off(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     covers(&caller, "content.publish", &old.clubs)?;
     // Its day may have come at one club and not yet at another. From then on it stands.
     let begun: bool = sqlx::query_scalar(
-        "SELECT v.starts_on IS NULL OR EXISTS (SELECT 1 FROM platform.club c WHERE (v.clubs = '{}' OR c.id = ANY(v.clubs)) AND v.starts_on <= (now() AT TIME ZONE c.time_zone)::date)
+        "SELECT v.starts_on IS NULL OR EXISTS (SELECT 1 FROM platform.club c WHERE (v.clubs = '{}' OR c.id = ANY(v.clubs)) AND v.starts_on <= platform.local(now(), c.zone_moments, c.zone_offsets)::date)
          FROM catalog.version v WHERE v.id = $1",
     )
     .bind(old.version_id)

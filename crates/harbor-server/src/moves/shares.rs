@@ -15,12 +15,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::turn::{Turn, turn};
-use super::{MoveRow, Why, csv_file, hold, joins, one};
+use super::{MoveRow, Why, csv_file, handed_out, hold, joins, noted, one};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::invoices::{self, Invoice, Line, New};
 use crate::billing::{payments, settings};
-use crate::change::{Answer, audit, begin_change};
+use crate::change::{Answer, begin_change};
 use crate::error::{Error, Problem, Result, Sent};
 
 /// The shared bills of a switch, and a mark that is another one as soon as anything on the list is.
@@ -128,11 +128,11 @@ pub(super) async fn told(db: &mut PgConnection, about: &MoveRow, turn: &Turn) ->
          SELECT * FROM (
            SELECT w.membership_id, c.name AS plan, w.payer, w.person_id, w.name, w.own, w.sorted_by, w.company_share, w.rest, w.made_at, w.split_id, w.share_ppm, w.fixed_minor, w.starts_on, w.ends_on,
              (SELECT source_key FROM platform.import_record r WHERE r.source = $3 AND r.file = 'people' AND r.target_id = w.person_id LIMIT 1) AS old_id,
-             coalesce((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.starts_on <= (SELECT platform.today($1)) AND (l.ends_on IS NULL OR l.ends_on >= (SELECT platform.today($1)))), 0)::bigint AS whole,
+             coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, (SELECT platform.today($1))) x), 0) AS whole,
              o.currency::text AS currency, (SELECT platform.today($1)) AS today, count(*) OVER (PARTITION BY m.id) > 1 AS shared, lower(p.last_name || ' ' || p.first_name) AS member
            FROM w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id JOIN catalog.plan c ON c.id = m.plan_id
            LEFT JOIN people.person p ON p.id = o.person_id
-           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), ($4::timestamptz AT TIME ZONE (SELECT time_zone FROM platform.club WHERE id = $1))::date))
+           WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= least((SELECT platform.today($1)), (SELECT platform.local($4::timestamptz, zone_moments, zone_offsets)::date FROM platform.club WHERE id = $1)))
              AND CASE WHEN $2 = 'people' THEN EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id = o.person_id)
                ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = o.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END) x
          WHERE shared ORDER BY member, membership_id, own DESC, sorted_by, payer, starts_on",
@@ -184,18 +184,68 @@ pub async fn list(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
 /// The same as a spreadsheet, for whoever types them in there.
 #[utoipa::path(get, path = "/v1/moves/{id}/turns/{turn}/shares.csv", operation_id = "sharedBillsFile", tag = "Moving data", params(("id" = Uuid, Path), ("turn" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn file(State(app): State<App>, caller: Caller, Path((id, at)): Path<(Uuid, Uuid)>) -> Result<Response> {
+    caller.need("billing.read")?;
+    caller.proved_person()?;
     let mut db = app.pool.acquire().await?;
     let about = one(&mut db, &caller, "billing.read", id).await?;
     let at = turn(&mut db, id, at).await?;
     let day = |d: Option<NaiveDate>| d.map(|d| d.to_string()).unwrap_or_default();
+    let shares = told(&mut db, &about, &at).await?.shares;
+    handed_out(&mut db, &caller, id, "shared bills", Some(shares.len())).await?;
     csv_file(
         "shared-bills.csv",
         &["membership", "plan", "number", "payer", "pays", "amount", "of", "currency", "from", "to"],
-        told(&mut db, &about, &at).await?.shares.into_iter().map(|s| {
+        shares.into_iter().map(|s| {
             let (part, whole) = (money::format(s.amount_minor, &s.currency), money::format(s.whole_minor, &s.currency));
             vec![s.membership_id.to_string(), s.plan, s.old_id.unwrap_or_default(), s.payer, s.pays, part, whole, s.currency, day(s.from), day(s.to)]
         }),
     )
+}
+
+/// What has to happen before Harbor may bill from the files of a system, because it is still open who shares a bill.
+/// Nothing when that is settled. A reason this does not know counts as open.
+pub(super) async fn unsettled(db: &mut PgConnection, source: Option<&str>) -> Result<Option<String>> {
+    let why: Option<String> = sqlx::query_scalar("SELECT platform.shares_open($1)").bind(source).fetch_one(&mut *db).await?;
+    let Some(why) = why else { return Ok(None) };
+    Ok(Some(match why.as_str() {
+        "no_import" => "Harbor does not know who shares a bill, because no complete import is in. Load all files of your current system.".into(),
+        "not_checked" => "The last import is from before Harbor looked at shared bills. Load all files of your current system again.".into(),
+        "not_said" => {
+            "No file says who shares a bill. If somebody does, send membership_payers.csv with all other files. If nobody does, open the last import and say so there.".into()
+        }
+        "file_missing" => {
+            "An earlier import said who shares a bill, and the last one does not. Load all files again, with membership_payers.csv.".into()
+        }
+        "shown" => {
+            let seen: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT a.id FROM platform.import_batch b CROSS JOIN LATERAL jsonb_array_elements_text(b.shares -> 'against') a(id)
+                 WHERE b.source = $1 AND b.state = 'done' AND b.finished_at >= (SELECT max(finished_at) FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole) ORDER BY 1",
+            )
+            .bind(source)
+            .fetch_all(db)
+            .await?;
+            let some = seen.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+            let more = if seen.len() > 5 { format!(" and {} more", seen.len() - 5) } else { String::new() };
+            format!("Payments or invoices show more than one payer for these memberships: {some}{more}. Load all files again, with membership_payers.csv, which says who pays how much.")
+        }
+        other => format!("Harbor cannot tell who shares a bill ({other}). Load all files of your current system again before you go on."),
+    }))
+}
+
+/// The import under which a person can write that nobody shares a bill, when that is what is missing.
+pub(super) async fn where_to_say(db: &mut PgConnection, source: Option<&str>) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM platform.import_batch WHERE source = $1 AND state = 'done' AND whole AND platform.shares_open($1) = 'not_said'
+         ORDER BY finished_at DESC, id DESC LIMIT 1",
+    )
+    .bind(source)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Refuses until it is settled who shares a bill. After the switch no file changes who pays any more.
+pub(super) async fn settled(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
+    unsettled(db, about.source.as_deref()).await?.map_or(Ok(()), |why| Err(Error::conflict(why)))
 }
 
 /// Refuses to go back until a person has said that the current system knows of every shared bill.
@@ -398,8 +448,9 @@ pub async fn bill(
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id });
-    audit(tx, &actor, "move.part_billed", ("move", id), open.person_id, None, Some(what)).await?;
+    let what =
+        json!({ "part": part, "invoice_id": made.id, "membership_id": open.membership_id, "amount_minor": open.amount_minor, "currency": open.currency });
+    noted(tx, &actor, "move.part_billed", id, open.person_id, None, Some(what)).await?;
     let invoice = invoices::one(tx, made.id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &invoice)?;
     change.finish(&app, answer).await
@@ -426,8 +477,8 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path((id, part)): Pat
         .bind(&actor)
         .execute(&mut **tx)
         .await?;
-    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "membership_id": open.membership_id });
-    audit(tx, &actor, "move.part_waived", ("move", id), open.person_id, None, Some(what)).await?;
+    let what = json!({ "part": part, "reason": why, "amount_minor": open.amount_minor, "currency": open.currency, "membership_id": open.membership_id });
+    noted(tx, &actor, "move.part_waived", id, open.person_id, None, Some(what)).await?;
     let now: OpenPart = sqlx::query_as(crate::db::fixed(format!("{PARTS} AND x.id = $2"))).bind(id).bind(part).fetch_one(&mut **tx).await?;
     let answer = Answer::new(StatusCode::OK, 1, &now)?;
     change.finish(&app, answer).await

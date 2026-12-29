@@ -18,11 +18,14 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::{self, Caller, Cookie, PROOF_LASTS, Someone, hash, secret};
+use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
+use crate::list_kinds::KINDS;
 use crate::providers;
+use crate::setup;
+use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
 const ASK_AFTER: Duration = Duration::minutes(40);
@@ -60,6 +63,10 @@ pub struct SignInOptions {
     pub ways: Vec<Way>,
     /// Whether one time links are used here.
     pub links: bool,
+    /// How the emergency administrator comes in, where staff use the company directory only: `password` or `link`.
+    pub emergency: Option<String>,
+    /// The names of directories that do not answer at the moment.
+    pub not_answering: Vec<String>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
 }
@@ -77,15 +84,61 @@ fn password_way() -> Way {
     Way { id: PASSWORD.into(), name: "Email and password".into(), kind: PASSWORD.into() }
 }
 
-#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", responses((status = 200, body = SignInOptions)))]
+#[utoipa::path(get, path = "/v1/session/options", operation_id = "signInOptions", tag = "Session", security(()), responses((status = 200, body = SignInOptions)))]
 pub async fn options(State(app): State<App>) -> Result<Json<SignInOptions>> {
-    let on: Vec<(Uuid, String, String)> =
-        sqlx::query_as("SELECT id, name, kind FROM platform.sign_in_provider WHERE on_at IS NOT NULL ORDER BY on_at, id").fetch_all(&app.pool).await?;
-    let mut ways: Vec<Way> = on.into_iter().map(|(id, name, kind)| Way { id: id.to_string(), name, kind }).collect();
-    if app.sign_in.password.is_some() {
+    let (only, needed): (bool, bool) =
+        sqlx::query_as("SELECT directory_only, directory_only OR EXISTS (SELECT 1 FROM platform.role WHERE needs_directory) FROM platform.sign_in_setting")
+            .fetch_one(&app.pool)
+            .await?;
+    if needed {
+        look(&app).await?;
+    }
+    let on: Vec<(Uuid, String, String, bool)> =
+        sqlx::query_as("SELECT id, name, kind, silent_since IS NOT NULL FROM platform.sign_in_provider WHERE on_at IS NOT NULL ORDER BY on_at, id")
+            .fetch_all(&app.pool)
+            .await?;
+    let not_answering = on.iter().filter(|p| p.3).map(|p| p.1.clone()).collect();
+    let mut ways: Vec<Way> = on.into_iter().map(|(id, name, kind, _)| Way { id: id.to_string(), name, kind }).collect();
+    let password = app.sign_in.password.is_some();
+    if password && !only {
         ways.push(password_way());
     }
-    Ok(Json(SignInOptions { ways, links: app.sign_in.links, team: app.team.as_ref().map(|t| t.name.clone()) }))
+    let emergency = only.then(|| if password { PASSWORD } else { "link" }.to_string());
+    Ok(Json(SignInOptions { ways, links: app.sign_in.links && !only, emergency, not_answering, team: app.team.as_ref().map(|t| t.name.clone()) }))
+}
+
+/// Finds out whether the directories answer, at most once a minute however many ask. The answer is there for the next one.
+async fn look(app: &App) -> Result<()> {
+    let waiting: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("SELECT id, looked FROM platform.sign_in_provider WHERE on_at IS NOT NULL AND looked IS NOT NULL").fetch_all(&app.pool).await?;
+    for (id, looked) in waiting {
+        if let Some(answer) = directory::answer_to(&app.files, looked).await? {
+            sqlx::query("UPDATE platform.sign_in_provider SET looked = NULL WHERE id = $1 AND looked = $2").bind(id).bind(looked).execute(&app.pool).await?;
+            heard(app, Some(id), &answer).await?;
+            directory::forget_answer(&app.files, looked).await?;
+        }
+    }
+    let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "UPDATE platform.sign_in_provider SET looked = gen_random_uuid(), looked_at = now()
+         WHERE on_at IS NOT NULL AND (looked_at IS NULL OR looked_at < now() - interval '1 minute') RETURNING id, looked",
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    for (id, looked) in due {
+        app.ask(looked, Question::Reach { way: id.to_string() }).await?;
+    }
+    Ok(())
+}
+
+/// Keeps since when a directory is silent. Any answer of it ends that, also one that refuses.
+async fn heard(app: &App, provider: Option<Uuid>, answer: &Answer) -> Result<()> {
+    let silent = answer.trouble.as_ref().is_some_and(|t| t.kind == TroubleKind::Unreachable);
+    sqlx::query("UPDATE platform.sign_in_provider SET silent_since = CASE WHEN $2 THEN now() END WHERE id = $1 AND (silent_since IS NOT NULL) <> $2")
+        .bind(provider)
+        .bind(silent)
+        .execute(&app.pool)
+        .await?;
+    Ok(())
 }
 
 // ------------------------------------------------------------------ the trip
@@ -156,6 +209,12 @@ async fn provider(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
     .ok_or_else(|| Error::because(404, "way_off", "This way to sign in is not on any more. Choose another."))
 }
 
+/// Where a directory sends people back to: the address this install knows as its own, which can change after a
+/// directory was connected. Where it knows none, the one that was saved then.
+pub fn back_at<'a>(app: &'a App, saved: &'a str) -> &'a str {
+    app.address.as_deref().unwrap_or(saved)
+}
+
 /// An address Harbor can be opened at: https, or this machine.
 pub fn origin(address: &str) -> Result<String> {
     let bad = || Error::invalid("address", "Send the address Harbor is open at, such as https://harbor.example.com.");
@@ -183,7 +242,7 @@ fn link_used_up(app: &App) -> &'static str {
 }
 
 /// Go to a sign-in page. The browser is remembered, and only it can come back.
-#[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", request_body = Begin,
+#[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", security(()), request_body = Begin,
     responses((status = 200, body = Trip), (status = 401, body = Problem), (status = 404, body = Problem)))]
 pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Begin>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
@@ -204,6 +263,9 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             }
             caller.person()?;
             caller.just_proved()?;
+            if body.purpose == Purpose::Link && caller.in_an_emergency() {
+                return Err(sign_in_rule::not_in_an_emergency());
+            }
             providers::settle(&app).await?;
             Some(here(&mut db, &app, &headers).await?.id)
         }
@@ -229,8 +291,9 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             return Err(Error::because(404, "way_off", "This way to sign in is not on. Choose another."));
         }
         let url = p.authorize_url.ok_or_else(|| Error::conflict("Check this provider first."))?;
-        // Where people come back to was saved with the provider, and is never taken from the request.
-        (p.client_id, Some(p.id), p.address, (url, p.scopes, p.kind, p.proof_claim.is_some()))
+        // Never taken from the request.
+        let address = back_at(&app, &p.address).to_string();
+        (p.client_id, Some(p.id), address, (url, p.scopes, p.kind, p.proof_claim.is_some()))
     };
     let (authorize_url, scopes, kind, proof) = page;
     let mut url = url::Url::parse(&authorize_url).map_err(|e| Error::Broken(e.into()))?;
@@ -302,7 +365,7 @@ struct Attempt {
 }
 
 /// Come back from a sign-in page.
-#[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", request_body = Return,
+#[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", security(()), request_body = Return,
     responses((status = 200, body = Arrived), (status = 202, body = Arrived), (status = 401, body = Problem), (status = 403, body = Problem)))]
 pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Return>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
@@ -350,6 +413,7 @@ pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMa
     let Some(answer) = wait(&app, attempt.id).await? else {
         return Ok((StatusCode::ACCEPTED, Json(arrived(false))).into_response());
     };
+    heard(&app, attempt.provider_id, &answer).await?;
     let done = arrive(&app, &headers, &attempt, &way, answer).await;
     directory::forget_answer(&app.files, attempt.id).await?;
     let session = done?;
@@ -513,7 +577,7 @@ async fn settle_arrival(
                 .execute(&mut *db)
                 .await?;
         }
-        return start(db, staff, Some(identity), &device(headers)).await.map(Some);
+        return start(app, db, staff, Some(identity), &device(headers)).await.map(Some);
     }
 
     // Everything else happens inside a session that is still there, in this same browser.
@@ -522,6 +586,9 @@ async fn settle_arrival(
         return Err(Error::because(401, "trip_over", "You signed in again in the meantime. Start over."));
     }
     let actor = json!({ "kind": "staff", "id": session.staff, "name": session.name });
+    if attempt.purpose == "link" {
+        may_add(db, &session, attempt, who).await?;
+    }
     match attempt.purpose.as_str() {
         "again" => {
             if known.is_none_or(|(id, _)| Some(id) != session.identity) {
@@ -550,8 +617,10 @@ async fn settle_arrival(
             Ok(None)
         }
         _ => {
-            // Trying a provider also gives the administrator that way in, so they are never locked out by it.
-            if known.is_none_or(|(_, staff)| staff == session.staff) {
+            // Trying a provider also gives the administrator that way in, so they are never locked out by it. Not where
+            // that would open more than the way they came in with.
+            let free = known.is_some() || may_add(db, &session, attempt, who).await.is_ok();
+            if free && known.is_none_or(|(_, staff)| staff == session.staff) {
                 keep_identity(db, session.staff, attempt.provider_id, who, sealed.clone()).await?;
             }
             let trial = json!({
@@ -567,6 +636,31 @@ async fn settle_arrival(
             Ok(None)
         }
     }
+}
+
+/// Whether a new directory account may be added from this session. A role that counts only with the directory would be worth
+/// nothing if whoever has the password could bring an account of their own.
+async fn may_add(db: &mut PgConnection, session: &Here, attempt: &Attempt, who: &Who) -> Result<()> {
+    if session.came == Came::Emergency {
+        return Err(sign_in_rule::not_in_an_emergency());
+    }
+    if session.came == Came::Directory || attempt.provider_id.is_none() || who.email.eq_ignore_ascii_case(&session.email) {
+        return Ok(());
+    }
+    let (waits,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND h.identity_id IS NULL AND r.needs_directory)",
+    )
+    .bind(session.staff)
+    .fetch_one(db)
+    .await?;
+    if !waits {
+        return Ok(());
+    }
+    Err(Error::because(
+        403,
+        "refused",
+        format!("Your role needs the company directory, so only the account of {} can be added here. Use that one, or ask an administrator.", session.email),
+    ))
 }
 
 /// The staff member for someone this directory has not sent before.
@@ -655,26 +749,32 @@ pub(crate) fn device(headers: &HeaderMap) -> String {
 }
 
 /// Starts a session for a staff member whose identity has been proven. Gives its token and how long it lasts.
-pub(crate) async fn start(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, device: &str) -> Result<(String, i64)> {
+pub(crate) async fn start(app: &App, db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, device: &str) -> Result<(String, i64)> {
     let token = secret();
     let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now() WHERE id = $1 AND disabled_at IS NULL RETURNING name")
         .bind(staff)
         .fetch_optional(&mut *db)
         .await?;
     let (name,) = row.ok_or_else(|| Error::because(403, "refused", "Your access to Harbor was switched off. Ask an administrator."))?;
+    let emergency = matches!(sign_in_rule::entry(db, staff, identity).await?, Entry::Emergency);
     let (hours,): (i32,) = sqlx::query_as(
-        "INSERT INTO platform.staff_session (token_hash, staff_user_id, identity_id, device, expires_at)
-         SELECT $1, $2, $3, $4, now() + make_interval(hours => session_hours) FROM platform.sign_in_setting
-         RETURNING (extract(epoch FROM expires_at - now()) / 3600)::int",
+        "INSERT INTO platform.staff_session (token_hash, staff_user_id, identity_id, device, emergency, expires_at)
+         SELECT $1, $2, $3, $4, $5, now() + make_interval(hours => CASE WHEN $5 THEN LEAST(session_hours, $6) ELSE session_hours END)
+         FROM platform.sign_in_setting RETURNING (extract(epoch FROM expires_at - now()) / 3600)::int",
     )
     .bind(hash(&token))
     .bind(staff)
     .bind(identity)
     .bind(device)
+    .bind(emergency)
+    .bind(EMERGENCY_HOURS)
     .fetch_one(&mut *db)
     .await?;
     let actor = json!({ "kind": "staff", "id": staff, "name": name });
     audit(db, &actor, "session.started", ("staff_user", staff), None, None, Some(json!({ "device": device }))).await?;
+    if emergency {
+        sign_in_rule::used(app, db, "signed_in", staff, &actor).await?;
+    }
     Ok((token, i64::from(hours) * 3600))
 }
 
@@ -685,7 +785,7 @@ pub struct LinkSignIn {
 }
 
 /// Sign in with a link that works once.
-#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", request_body = LinkSignIn,
+#[utoipa::path(post, path = "/v1/session", operation_id = "signInWithLink", tag = "Session", security(()), request_body = LinkSignIn,
     responses((status = 204), (status = 401, body = Problem)))]
 pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Json<LinkSignIn>) -> Result<Response> {
     // A team gives none out itself. The front door makes one for whoever made the team, and the
@@ -709,7 +809,7 @@ pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Jso
     if let Some(old) = Cookie::Session.read(&app, &headers) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL").bind(hash(&old)).execute(&mut *tx).await?;
     }
-    let (token, seconds) = start(&mut tx, staff, None, &device(&headers)).await?;
+    let (token, seconds) = start(&app, &mut tx, staff, None, &device(&headers)).await?;
     tx.commit().await?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, Cookie::Session.set(&app, &token, seconds)?)]).into_response())
 }
@@ -729,15 +829,29 @@ struct Row {
     checked_at: Option<DateTime<Utc>>,
     asked: Option<Uuid>,
     groups_claim: Option<String>,
+    emergency: bool,
 }
 
+impl Row {
+    fn came(&self) -> Came {
+        match (self.emergency, self.provider_id) {
+            (true, _) => Came::Emergency,
+            (false, Some(_)) => Came::Directory,
+            (false, None) => Came::Otherwise,
+        }
+    }
+}
+
+/// Reads the session behind a token. Whoever needs the directory and came in another way has none, whenever that rule began.
 async fn row(db: &mut PgConnection, token: &str) -> Result<Row> {
     sqlx::query_as(
         "SELECT s.id, s.staff_user_id, s.identity_id, i.provider_id, u.name, u.email, s.proved_at, s.last_seen_at, s.locked_at, c.idle_minutes,
-           i.checked_at, i.asked, p.groups_claim
+           i.checked_at, i.asked, p.groups_claim, s.emergency
          FROM platform.staff_session s JOIN platform.staff_user u ON u.id = s.staff_user_id CROSS JOIN platform.sign_in_setting c
          LEFT JOIN platform.staff_identity i ON i.id = s.identity_id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id
-         WHERE s.token_hash = $1 AND s.ended_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL AND (p.id IS NULL OR p.on_at IS NOT NULL)",
+         WHERE s.token_hash = $1 AND s.ended_at IS NULL AND s.expires_at > now() AND u.disabled_at IS NULL AND (p.id IS NULL OR p.on_at IS NOT NULL)
+           AND CASE WHEN s.emergency THEN c.emergency_id = u.id AND EXISTS (SELECT 1 FROM platform.administrator WHERE id = u.id)
+             ELSE NOT c.directory_only OR u.support OR p.id IS NOT NULL END",
     )
     .bind(hash(token))
     .fetch_optional(db)
@@ -750,6 +864,8 @@ struct Here {
     staff: Uuid,
     identity: Option<Uuid>,
     name: String,
+    email: String,
+    came: Came,
     /// The way they came in, unless it was a link.
     way: Option<String>,
 }
@@ -758,7 +874,7 @@ struct Here {
 async fn here(db: &mut PgConnection, app: &App, headers: &HeaderMap) -> Result<Here> {
     let r = row(db, &Cookie::Session.read(app, headers).ok_or_else(Error::signed_out)?).await?;
     let way = r.identity_id.map(|_| r.provider_id.map_or(PASSWORD.into(), |p| p.to_string()));
-    Ok(Here { id: r.id, staff: r.staff_user_id, identity: r.identity_id, name: r.name, way })
+    Ok(Here { id: r.id, staff: r.staff_user_id, identity: r.identity_id, came: r.came(), name: r.name, email: r.email, way })
 }
 
 pub struct Live {
@@ -768,6 +884,7 @@ pub struct Live {
     pub name: String,
     pub email: String,
     pub proved_at: DateTime<Utc>,
+    pub came: Came,
 }
 
 fn locked() -> Error {
@@ -803,6 +920,7 @@ pub async fn live(app: &App, token: &str) -> Result<Live> {
                 // An answer that still counts leaves time. One that does not has to be waited for.
                 let answer = if old { wait(app, asked).await? } else { directory::answer_to(&app.files, asked).await? };
                 if let Some(answer) = answer {
+                    heard(app, r.provider_id, &answer).await?;
                     settle(app, identity, asked, answer).await?;
                 }
             }
@@ -815,7 +933,7 @@ pub async fn live(app: &App, token: &str) -> Result<Live> {
             return Err(Error::because(401, "checking", "Harbor is checking with your directory. This takes a moment."));
         }
     }
-    Ok(Live { id: r.id, staff: r.staff_user_id, identity: r.identity_id, name: r.name, email: r.email, proved_at: r.proved_at })
+    Ok(Live { id: r.id, staff: r.staff_user_id, identity: r.identity_id, came: r.came(), name: r.name, email: r.email, proved_at: r.proved_at })
 }
 
 /// Asks whether the directory still knows this person. Nothing when it was asked just now, or cannot be asked.
@@ -889,17 +1007,38 @@ pub struct Session {
     pub expires_at: Option<DateTime<Utc>>,
     /// How this person signed in. Null for a one time link.
     pub way: Option<Way>,
+    /// Whether this is the emergency administrator, who can only repair how staff sign in.
+    pub emergency: bool,
+    /// Roles this person holds that count only after a sign in with the company directory.
+    pub waiting_roles: Vec<String>,
+    /// What happened with the emergency account since this administrator last read it.
+    pub notices: Vec<EmergencyNotice>,
     /// The name of the team, on a server that holds many.
     pub team: Option<String>,
+    /// How far this Harbor is set up, only for somebody who may do it. Null also until it is known.
+    pub setup: Option<setup::SetupLeft>,
     /// Whether this person teaches, so that they have a day of their own.
     pub coach: bool,
+    /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
+    pub has: Vec<String>,
+    /// The lists a view can be saved of, and that can be written to a file, among those this person sees.
+    pub lists: Vec<String>,
 }
 
 /// Who is signed in, and what they may do.
 #[utoipa::path(get, path = "/v1/session", operation_id = "readSession", tag = "Session", responses((status = 200, body = Session), (status = 401, body = Problem)))]
 pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result<Json<Session>> {
     let permissions = caller.access().list();
+    let waiting_roles = caller.access().waiting();
+    let emergency = caller.in_an_emergency();
+    let notices = match &caller {
+        Caller::Staff { id, .. } if caller.is_administrator() && !emergency => sign_in_rule::unread(&mut *app.pool.acquire().await?, *id).await?,
+        _ => vec![],
+    };
     let team = app.team.as_ref().map(|t| t.name.clone());
+    let has = ["bulk", "views"].map(String::from).to_vec();
+    let kept = KINDS.iter().filter(|k| caller.person().is_ok() && k.mine(&caller).is_ok());
+    let lists = kept.map(|k| (k.list)().name.to_string()).collect();
     match caller {
         Caller::Key { id, name, .. } => Ok(Json(Session {
             id,
@@ -911,8 +1050,14 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             proved_until: None,
             expires_at: None,
             way: None,
+            emergency,
+            waiting_roles,
+            notices,
             team,
+            setup: None,
             coach: false,
+            has,
+            lists,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
@@ -929,6 +1074,11 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 _ if by_link => None,
                 _ => Some(password_way()),
             };
+            let setup = match permissions.get("settings.manage") {
+                // The emergency administrator only repairs how staff sign in.
+                Some(None) if !emergency => setup::left(&mut *app.pool.acquire().await?).await?,
+                _ => None,
+            };
             Ok(Json(Session {
                 id,
                 name,
@@ -939,8 +1089,14 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 proved_until: Some(proved_at + PROOF_LASTS),
                 expires_at: Some(expires_at),
                 way,
+                emergency,
+                waiting_roles,
+                notices,
                 team,
+                setup,
                 coach,
+                has,
+                lists,
             }))
         }
     }
@@ -963,7 +1119,7 @@ pub struct SignedOut {
     pub go_to: Option<String>,
 }
 
-#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", responses((status = 200, body = SignedOut)))]
+#[utoipa::path(delete, path = "/v1/session", operation_id = "signOut", tag = "Session", security(()), responses((status = 200, body = SignedOut)))]
 pub async fn sign_out(State(app): State<App>, method: Method, headers: HeaderMap) -> Result<Response> {
     auth::same_site(&method, &headers)?;
     // A locked session can be signed out of as well.
@@ -1019,6 +1175,8 @@ pub struct OwnRole {
     pub about: String,
     /// Null is every club.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region it is over, which these clubs are in.
+    pub region: Option<String>,
     /// The directory group it came from.
     pub group: Option<String>,
 }
@@ -1040,10 +1198,9 @@ pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result
     let staff = caller.person()?;
     let Caller::Staff { session, name, email, .. } = caller else { return Err(Error::signed_out()) };
     let roles = sqlx::query_as(
-        "SELECT r.name, r.about, g.clubs, NULL::text AS \"group\" FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
-         UNION ALL SELECT r.name, r.about, g.clubs, COALESCE(NULLIF(g.label, ''), g.group_value) FROM platform.staff_session s
-         JOIN platform.staff_identity i ON i.id = s.identity_id JOIN platform.group_rule g ON g.provider_id = i.provider_id AND g.group_value = ANY(i.groups)
-         JOIN platform.role r ON r.id = g.role_id WHERE s.id = $2 ORDER BY 1",
+        "SELECT r.name, r.about, h.clubs, g.name AS region, h.by_group AS \"group\" FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id
+         LEFT JOIN platform.region g ON g.id = h.region_id WHERE h.staff_user_id = $1
+           AND (h.identity_id IS NULL OR h.identity_id = (SELECT identity_id FROM platform.staff_session WHERE id = $2)) ORDER BY 1, 4 NULLS FIRST, 5 NULLS FIRST",
     )
     .bind(staff)
     .bind(session)
@@ -1114,11 +1271,12 @@ pub async fn settings(State(app): State<App>, caller: Caller) -> Result<Response
 
 #[utoipa::path(put, path = "/v1/sign-in/settings", operation_id = "saveSignInSettings", tag = "Administration", request_body = SignInSettings,
     params(("If-Match" = String, Header)), responses((status = 200, body = SignInSettings), (status = 412, body = Problem)))]
-pub async fn save_settings(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<SignInSettings>) -> Result<crate::change::Answer> {
+pub async fn save_settings(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SignInSettings>) -> Result<crate::change::Answer> {
     use crate::change::{self, Begin};
     caller.need("settings.manage")?;
     caller.person()?;
     caller.just_proved()?;
+    let Json(body) = body?;
     if !(5..=240).contains(&body.idle_minutes) {
         return Err(Error::invalid("idle_minutes", "Choose from 5 to 240 minutes."));
     }

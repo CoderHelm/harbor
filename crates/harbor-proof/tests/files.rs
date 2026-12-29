@@ -154,7 +154,6 @@ async fn a_yes_holds_for_the_same_file() -> Result<()> {
 
 /// Dee's membership is in Harbor, and Ada2 pays 129.00 a month for it. Before March is billed another file has it
 /// otherwise. That waits for a person who sees the old and the new, and until then Harbor charges what it did.
-/// These wait for the change that asks about it.
 async fn changed_by_a_file(row: &str, was: &str, is: &str) -> Result<()> {
     for over in [false, true] {
         let w = World::with_three_payers().await?;

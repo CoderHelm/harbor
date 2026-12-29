@@ -42,6 +42,8 @@ pub enum Question {
     Exchange { way: String, code: String, verifier: String, back_to: String, nonce: String, groups_claim: Option<String> },
     /// Does the directory still know this person?
     Still { way: String, sealed: String, groups_claim: Option<String> },
+    /// Does this provider answer at all?
+    Reach { way: String },
     /// Throw a provider's secret away.
     Forget { provider: Uuid },
     /// Change a password account.
@@ -156,7 +158,7 @@ pub enum Keep {
 
 impl Keep {
     /// The part that belongs to one team.
-    fn within(&self, team: Uuid) -> Self {
+    pub(crate) fn within(&self, team: Uuid) -> Self {
         match self {
             Keep::Folder(folder) => Keep::Folder(folder.join("teams").join(team.to_string())),
             #[cfg(feature = "aws")]
@@ -212,7 +214,7 @@ impl Keep {
     }
 
     /// Throws away everything in this part.
-    async fn clear(&self) -> anyhow::Result<()> {
+    pub(crate) async fn clear(&self) -> anyhow::Result<()> {
         match self {
             Keep::Folder(folder) => match tokio::fs::remove_dir_all(folder).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("secrets could not be thrown away"),
@@ -233,7 +235,7 @@ impl Keep {
         }
     }
 
-    async fn remove(&self, name: &str) -> anyhow::Result<()> {
+    pub(crate) async fn remove(&self, name: &str) -> anyhow::Result<()> {
         match self {
             Keep::Folder(folder) => match tokio::fs::remove_file(folder.join(name)).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("a secret could not be thrown away"),
@@ -245,6 +247,19 @@ impl Keep {
                 _ => Ok(()),
             },
         }
+    }
+
+    /// The key that seals things for whoever holds these secrets. Made when there is none.
+    pub(crate) async fn key(&self) -> anyhow::Result<Key> {
+        let text = match self.get("key").await? {
+            Some(text) => text,
+            None => {
+                let made = Key::new()?.text()?;
+                // Two at once make one key: the second finds the first one's.
+                if self.put("key", &made, false).await.is_err() { self.get("key").await?.context("the sealing key could not be kept")? } else { made }
+            }
+        };
+        Key::from_text(&text)
     }
 }
 
@@ -297,7 +312,7 @@ impl Resolve for PublicOnly {
     }
 }
 
-fn public(ip: IpAddr) -> bool {
+pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();
@@ -391,6 +406,7 @@ impl Directory {
                     answer.sealed = Some(self.seal_pass(&way, &pass.subject, refresh).await?);
                 }
             }
+            Question::Reach { way } => self.reach(&way).await?,
             Question::Forget { provider } => self.keep.remove(&provider.to_string()).await?,
             Question::Account { act, username, name } => self.account(act, &username, &name).await?,
             Question::Open { origin, name } => {
@@ -412,31 +428,19 @@ impl Directory {
 
     // ------------------------------------------------------------- the sealing key
 
-    async fn key(&self) -> anyhow::Result<Key> {
-        let text = match self.keep.get("key").await? {
-            Some(text) => text,
-            None => {
-                let made = Key::new()?.text()?;
-                // Two at once make one key: the second finds the first one's.
-                if self.keep.put("key", &made, false).await.is_err() { self.keep.get("key").await?.context("the sealing key could not be kept")? } else { made }
-            }
-        };
-        Key::from_text(&text)
-    }
-
     async fn ready(&self, files: &Files) -> anyhow::Result<()> {
-        let public = self.key().await?.public()?;
+        let public = self.keep.key().await?.public()?;
         files.put(PUBLIC_KEY, serde_json::to_vec(&public)?).await
     }
 
     async fn open(&self, what: &str, sealed: &str) -> Told<Vec<u8>> {
         // Sealed for an install that is gone, such as one this was restored from.
-        self.key().await?.open(what, sealed).ok_or_else(|| trouble(TroubleKind::Refused, "Sign in again. This was sealed by another install."))
+        self.keep.key().await?.open(what, sealed).ok_or_else(|| trouble(TroubleKind::Refused, "Sign in again. This was sealed by another install."))
     }
 
     async fn seal_pass(&self, way: &str, subject: &str, refresh: String) -> anyhow::Result<String> {
         let pass = Pass { subject: subject.into(), refresh };
-        sealed::seal(&self.key().await?.public()?, &pass_of(self.team, way), &serde_json::to_vec(&pass)?)
+        sealed::seal(&self.keep.key().await?.public()?, &pass_of(self.team, way), &serde_json::to_vec(&pass)?)
     }
 
     // --------------------------------------------------------------- the provider
@@ -519,6 +523,18 @@ impl Directory {
         let kept = Kept { kind, issuer, client_id, authorize_url: authorize_url.clone(), token_url, keys_url, person_url, in_form, secret: Some(secret) };
         self.keep.put(&name, &serde_json::to_string(&kept).map_err(anyhow::Error::from)?, true).await?;
         Ok((authorize_url, scopes))
+    }
+
+    /// Its keys have to be there, and its sign-in page has to say something, whatever that is.
+    async fn reach(&self, way: &str) -> Told<()> {
+        let silent = || trouble(TroubleKind::Unreachable, "The provider did not answer.");
+        let kept = self.kept(way).await?;
+        let (status, keys) = self.read(self.http.get(self.address(&kept.keys_url, "The provider's address")?)).await?;
+        if status != 200 || !keys["keys"].is_array() {
+            return Err(silent());
+        }
+        let page = self.http.get(self.address(&kept.authorize_url, "The provider's address")?).send().await.map_err(|_| silent())?;
+        if page.status().is_server_error() { Err(silent()) } else { Ok(()) }
     }
 
     async fn kept(&self, way: &str) -> Told<Kept> {

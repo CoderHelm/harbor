@@ -13,9 +13,11 @@ pub struct Allowance {
     /// How long one question to the database may take: for a page, and for a job.
     pub page_seconds: u32,
     pub job_seconds: u32,
+    /// Emails in a day from the address all teams share.
+    pub emails_a_day: i64,
 }
 
-const EVERYONE: Allowance = Allowance { jobs: 2, connections: 20, page_seconds: 25, job_seconds: 840 };
+const EVERYONE: Allowance = Allowance { jobs: 2, connections: 20, page_seconds: 25, job_seconds: 840, emails_a_day: 5000 };
 
 /// Teams one person can have made.
 const TEAMS_EACH: i64 = 5;

@@ -116,6 +116,16 @@ impl Waits {
         Ok(self.w.get(&format!("/v1/payments/{}", self.payment)).await?["look"].as_str().map(Into::into))
     }
 
+    /// Nobody can take cash for it, whatever they say about it, and a refused press writes nothing down.
+    async fn no_cash_meanwhile(&self) -> Result<()> {
+        let before = self.w.payments(0).await?.len();
+        let cash = json!({ "account_id": self.w.account(0), "amount_minor": LOCKER, "how": "cash", "invoice_id": self.bill, "even_if_open": true });
+        let said = self.w.at_the_desk("/v1/payments", cash).await?;
+        ensure!(said.status == 409 && said.body["type"] == "being_asked", "cash was answered {} while the card is asked: {}", said.status, said.body);
+        ensure!(self.w.payments(0).await?.len() == before, "a refused press wrote a payment down");
+        Ok(())
+    }
+
     async fn lets_go(&self) -> Result<(u16, String)> {
         let who = self.w.sign_in().await?;
         let said = self.w.press(&who, &Press::let_go(&self.payment)).await?;
@@ -312,18 +322,42 @@ async fn an_answer_that_waits_is_recorded_before_anybody_lets_go() -> Result<()>
     x.w.proven().await
 }
 
-/// The first two requests get lost, and the member pays in cash before the function asks once more.
+/// The provider said that it was paid, and Harbor cannot write that down. As long as that is so, the desk takes nothing.
 #[tokio::test]
-async fn a_request_is_not_repeated_after_the_bill_was_paid_in_cash() -> Result<()> {
-    let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
+async fn no_cash_is_taken_while_an_answer_cannot_be_written_down() -> Result<()> {
+    let Some(x) = a_charge_waits().await? else { return Ok(()) };
+    causes_between("the disk is full", 1, 30)?;
+    let never = "CREATE FUNCTION not_paid() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the disk is full'; END $$;
+         CREATE TRIGGER not_paid BEFORE UPDATE ON billing.payment FOR EACH ROW WHEN (NEW.state = 'paid') EXECUTE FUNCTION not_paid()";
+    sqlx::raw_sql(never).execute(&x.w.pool).await?;
+    x.question_comes().await?;
+    ensure!(x.cloud.answers_saved() == 1, "no answer waits, so this story shows nothing");
+    // A long time after the last question, so that only the answer holds the desk up.
+    for _ in 0..2 {
+        x.w.minutes(10)?;
+        x.no_cash_meanwhile().await?;
+    }
+    sqlx::raw_sql("DROP TRIGGER not_paid ON billing.payment; DROP FUNCTION not_paid()").execute(&x.w.pool).await?;
+    let cash = json!({ "account_id": x.w.account(0), "amount_minor": LOCKER, "how": "cash", "invoice_id": x.bill, "even_if_open": true });
+    let said = x.w.at_the_desk("/v1/payments", cash).await?;
+    ensure!(said.status == 409 && x.state().await? == "paid", "the card had paid it, and the desk was answered {}: {}", said.status, said.body);
+    x.w.deliver().await?;
+    x.locker_was_taken(1, "it was asked for once").await?;
+    x.w.proven().await
+}
+
+/// The first two requests get lost, and the member wants to pay in cash before the function asks once more. The desk hears
+/// that the card is being asked, and the card pays it.
+#[tokio::test]
+async fn no_cash_is_taken_between_two_requests() -> Result<()> {
+    let Some(x) = a_charge_waits().await? else { return Ok(()) };
     x.w.next(0, vec![Next::LoseRequest, Next::LoseRequest]).await?;
     x.cloud.arrives();
     until("the first request", async || Ok(!x.cloud.files("payments/asking/").is_empty())).await?;
-    let bill = x.bill.clone();
-    let said = x.w.cash_all_the_same(0, LOCKER, &bill).await?;
-    ensure!(said["note"].is_string(), "nobody is told that the charge may still go through: {said}");
-    x.w.quiet().await?;
-    x.ends(0, "the bill was paid in cash before the function asked again").await
+    x.no_cash_meanwhile().await?;
+    x.w.until_asked_to_the_end(&x.payment).await?;
+    x.w.deliver().await?;
+    x.ends(1, "the function asked until it was taken, and the desk took nothing").await
 }
 
 #[tokio::test]
@@ -333,6 +367,7 @@ async fn a_question_comes_after_the_bill_was_paid_in_cash() -> Result<()> {
     let said = x.w.cash_all_the_same(0, LOCKER, &bill).await?;
     ensure!(said["note"].is_null(), "nothing was asked for yet, and the desk is told that it was: {said}");
     x.question_comes().await?;
+    ensure!(x.state().await? == "missed", "nothing was ever asked for, and it still waits: {}", x.state().await?);
     x.ends(0, "the bill had been paid in cash").await
 }
 
@@ -345,26 +380,36 @@ async fn a_question_comes_after_the_bill_was_taken_off() -> Result<()> {
     x.ends(0, "the bill had been taken off").await
 }
 
-/// The provider is being asked, and the member pays in cash as well. Both count, a person is shown it, and what is too
-/// much stays apart from the next bill until that person has looked.
-#[tokio::test]
-async fn what_was_taken_beside_cash_waits_for_a_person() -> Result<()> {
+/// The provider took the money, and the function ended before it could save that. Five minutes later the desk takes cash,
+/// which a person says yes to. The question comes back, once or twice, and is stopped. Nobody asks any more, but it was asked
+/// once, so it never counts as never sent, and the provider's word still counts.
+async fn the_question_comes_back_after_cash(times: usize) -> Result<()> {
     let Some(mut x) = a_charge_waits().await? else { return Ok(()) };
-    x.is_being_asked().await?;
+    x.cloud.stop_before_saving(1, true);
+    x.cloud.arrives();
+    until("the end of the function", async || Ok(x.cloud.stopped_before_saving() == 1)).await?;
+    x.locker_was_taken(1, "the provider was asked").await?;
+    x.no_cash_meanwhile().await?;
+    x.w.minutes(6)?;
     let bill = x.bill.clone();
-    let said = x.w.cash_all_the_same(0, LOCKER, &bill).await?;
-    ensure!(said["note"].is_string(), "nobody is told that the charge may still go through: {said}");
+    x.w.cash_all_the_same(0, LOCKER, &bill).await?;
     x.w.paid_late(0, LOCKER);
-    x.w.bank(Event::AnswersWait { on: false }).await?;
-    x.w.quiet().await?;
+    for _ in 0..times {
+        x.cloud.hand_on();
+        x.question_comes().await?;
+        ensure!(x.state().await? != "missed", "PAID TWICE and nobody is told: it was asked for, and Harbor says that nothing was taken");
+        x.w.ask_again(&x.payment).await?;
+    }
     x.w.deliver().await?;
-    ensure!(x.state().await? == "paid" && x.look().await?.is_some(), "nobody is asked to look at what was paid beside the cash");
-    ensure!(!x.w.to_look_at(0).await?.is_empty(), "the payer is on no list");
-    x.w.rents_a_locker(0, LOCKER).await?;
-    ensure!(x.w.owes(0).await? == LOCKER, "a new bill was paid with what nobody has looked at yet");
-    x.w.at_the_desk(&format!("/v1/payments/{}/looked", x.payment), Value::Null).await?.done()?;
+    ensure!(x.state().await? == "paid" && !x.w.to_look_at(0).await?.is_empty(), "they paid twice, and no list says so");
     x.locker_was_taken(1, "it was asked for once").await?;
     x.w.proven().await
+}
+
+#[tokio::test]
+async fn what_was_taken_and_not_saved_is_not_called_never_sent_after_cash() -> Result<()> {
+    the_question_comes_back_after_cash(1).await?;
+    the_question_comes_back_after_cash(2).await
 }
 
 /// Without its marks nobody can know who was first. So nothing is sent and nothing is let go, and it goes on afterwards.
@@ -552,16 +597,15 @@ async fn a_late_question_comes_after_the_bill_was_paid_in_cash_with_stripe() -> 
 }
 
 #[tokio::test]
-async fn a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe() -> Result<()> {
-    let Some(mut x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
+async fn no_cash_is_taken_between_two_requests_with_stripe() -> Result<()> {
+    let Some(x) = a_charge_waits_at(At::Stripe).await? else { return Ok(()) };
     x.w.next(0, vec![Next::LoseRequest, Next::LoseRequest]).await?;
     x.cloud.arrives();
     until("the first request", async || Ok(!x.cloud.files("payments/asking/").is_empty())).await?;
-    let bill = x.bill.clone();
-    let said = x.w.cash_all_the_same(0, LOCKER, &bill).await?;
-    ensure!(said["note"].is_string(), "nobody is told that the charge may still go through: {said}");
-    x.w.quiet().await?;
-    x.ends(0, "the bill was paid in cash before the function asked again").await
+    x.no_cash_meanwhile().await?;
+    x.w.until_asked_to_the_end(&x.payment).await?;
+    x.w.deliver().await?;
+    x.ends(1, "the function asked until it was taken, and the desk took nothing").await
 }
 
 /// This guards the rule of two days and proves no mark: nobody may let go for as long as Stripe would take a repeat.
@@ -934,7 +978,7 @@ async fn a_dispute_stops_the_next_debit_of_an_account_saved_on_a_page() -> Resul
     let cloud = w.cloud().context("the functions were not started")?;
     w.open_page(w.account(0), "bank").await?;
     let token = "SAVED0".to_string();
-    w.bank(Event::StoredOnPage { token: token.clone(), method: "ach".into(), last_four: "3000".into() }).await?;
+    w.bank(Event::StoredOnPage { token: token.clone(), method: "sepadirectdebit".into(), last_four: "3000".into() }).await?;
     w.deliver().await?;
     let bill = w.rents_a_locker(0, LOCKER).await?;
     w.charge(0, LOCKER, Some(&bill)).await?.done()?;

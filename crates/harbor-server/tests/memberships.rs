@@ -5,7 +5,7 @@ mod common;
 
 use chrono::Datelike;
 use common::club::*;
-use common::{Browser, with_key, with_person};
+use common::{Browser, list_file, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -21,14 +21,8 @@ async fn rows_agree(c: &Club) {
         let (state, ends, _) = c.row(&id.to_string()).await;
         assert_eq!(held["state"], json!(state));
         assert_eq!(held["outlook"]["ends_on"], json!(ends));
-        let (price,): (i64,) = sqlx::query_as(
-            "SELECT coalesce(sum(amount_minor), 0)::bigint FROM memberships.membership_price_line WHERE membership_id = $1 AND starts_on <= $2::date AND (ends_on IS NULL OR ends_on >= $2::date)",
-        )
-        .bind(id)
-        .bind(day(0))
-        .fetch_one(&c.pool)
-        .await
-        .unwrap();
+        let (price,): (i64,) =
+            sqlx::query_as("SELECT amount_minor FROM memberships.price_on($1, $2::date)").bind(id).bind(day(0)).fetch_one(&c.pool).await.unwrap();
         if ["active", "frozen"].contains(&state.as_str()) {
             assert_eq!(held["price_minor"], json!(price), "{held}");
         }
@@ -41,12 +35,12 @@ async fn joining_shows_the_price_first_and_then_sells_it(pool: PgPool) {
     let ask = json!({ "plan_id": FAMILY, "club_id": NORTH, "holder_id": ADA, "covers": [BEN, DOT], "payer_id": ADA, "starts_on": day(0), "reason": "Moved to the area" });
     let quote = c.desk.send("POST", "/v1/memberships/preview", Some(ask.clone())).await;
     assert_eq!(quote.status, 200, "{}", quote.body);
-    assert_eq!((quote.body["price_minor"].as_i64(), quote.body["list_minor"].as_i64()), (Some(12900), Some(12900)));
+    assert_eq!((quote.body["price_minor"].as_i64(), quote.body["plan_price"]["price_minor"].as_i64()), (Some(12900), Some(12900)));
     assert!(quote.body["warnings"].to_string().contains("Dot Moss is under 18 and nobody"), "{}", quote.body);
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership").await, 3, "a preview saves nothing");
     assert_eq!(c.count("SELECT count(*) FROM billing.account").await, 1, "not even an account");
 
-    let r = c.post("/v1/memberships", None, ask).await;
+    let r = c.sell(ask).await;
     assert_eq!((r.status.as_u16(), r.body["state"].as_str()), (201, Some("active")), "{}", r.body);
     let held = c.read(r.body["id"].as_str().unwrap()).await;
     assert_eq!(held["people"].as_array().unwrap().len(), 3);
@@ -211,6 +205,23 @@ async fn buying_out_costs_what_the_terms_say(pool: PgPool) {
     // 70 days at 49.00 a month is between 105 and 125, and half of that is owed.
     assert!((5_250..6_250).contains(&fee), "{seen}");
     c.refused(&id, json!({ "kind": "buy_out", "last_day": day(30), "fee_minor": 100 }), "Leaving before").await;
+    // More than what is left takes a person who may go against the terms. So does a freeze that costs more than a month.
+    for (wrong, says) in [
+        (json!({ "kind": "buy_out", "last_day": day(30), "fee_minor": 49_000 }), "at most, which is what is left until"),
+        (json!({ "kind": "freeze", "freeze_kind": "medical", "until": day(20), "fee_minor": 15_000 }), "can cost 49.00 USD at most"),
+    ] {
+        let r = c.change(&id, wrong.clone()).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str()), (422, Some("fee_minor")), "{}", r.body);
+        assert!(r.body["detail"].as_str().unwrap().contains(says), "{}", r.body);
+    }
+    // A day that has passed takes the same person, for one that was wrong and is entered again.
+    let late = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-20), "until": day(-10) });
+    let past = c.old(SOLO, BEN, 4900, -200, None).await;
+    let r = c.change(&past, late).await;
+    assert_eq!((r.status.as_u16(), r.body["type"].as_str()), (409, Some("terms")), "{}", r.body);
+    let early = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-70), "until": day(-10), "waive": true });
+    assert_eq!(c.change(&past, early).await.status, 422, "that is before the first of last month");
+    c.made(&past, json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": day(-20), "until": day(-10), "waive": true })).await;
     c.made(&id, ask).await;
     let (from, to) = (day(0).parse().unwrap(), day(60).parse().unwrap());
     let due = harbor::memberships::due(&mut c.pool.acquire().await.unwrap(), from, to, 1, None, 100).await.unwrap();
@@ -294,11 +305,14 @@ async fn transfers_move_who_pays_and_where(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
-    let mut c = open(pool).await;
+async fn a_change_of_who_pays_takes_somebody_who_just_signed_in(pool: PgPool) {
+    let c = open(pool).await;
     let id = c.join(FAMILY, ADA, &[], 0).await;
-    let person = std::mem::replace(&mut c.desk, with_key(&c.app, harbor::auth::PERMISSIONS).await);
-    let refused = |r: common::Reply| assert!(r.status == 403 && r.body.to_string().contains("person"), "{} {}", r.status, r.body);
+    let proved = async |how: &'static str| sqlx::query(how).execute(&c.pool).await.unwrap();
+    let (long_ago, now) =
+        ("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'", "UPDATE platform.staff_session SET proved_at = now()");
+    let refused = |r: common::Reply| assert!(r.status == 403 && r.body["type"] == "prove_again", "{} {}", r.status, r.body);
+    proved(long_ago).await;
     // Now or later, by itself or because somebody else holds it from then on.
     for change in [
         json!({ "kind": "change_payer", "payer_id": EVE }),
@@ -313,20 +327,13 @@ async fn only_a_person_changes_whose_card_is_charged(pool: PgPool) {
     c.made(&id, json!({ "kind": "transfer_person", "person_id": BEN, "payer_id": ADA })).await;
 
     // Taking it back would charge the other one again.
-    let key = std::mem::replace(&mut c.desk, person);
+    proved(now).await;
     let made = c.made(&id, json!({ "kind": "change_payer", "payer_id": EVE, "on": day(20) })).await;
     let undo = format!("/v1/membership-changes/{}/undo", made["id"].as_str().unwrap());
-    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.pool).await.unwrap();
-    let r = c.post(&undo, made["version"].as_i64(), json!({})).await;
-    assert!(r.status == 403 && r.body.to_string().contains("prove_again"), "{} {}", r.status, r.body);
-    c.desk = key;
+    proved(long_ago).await;
     refused(c.post(&undo, made["version"].as_i64(), json!({})).await);
-
-    // A key sells with a payer who is not the holder only when they pay for the holder already. Ada pays for Ben.
-    let sell = |payer: &str| json!({ "plan_id": SOLO, "club_id": NORTH, "holder_id": BEN, "payer_id": payer, "starts_on": day(0), "reason": "Walked in" });
-    refused(c.post("/v1/memberships", None, sell(EVE)).await);
-    let r = c.post("/v1/memberships", None, sell(ADA)).await;
-    assert_eq!(r.status, 201, "{}", r.body);
+    proved(now).await;
+    assert_eq!(c.post(&undo, made["version"].as_i64(), json!({})).await.status, 200);
 }
 
 #[sqlx::test]
@@ -450,14 +457,19 @@ async fn only_those_who_may_and_only_their_clubs(pool: PgPool) {
     let reader = with_key(&c.app, &["memberships.read", "people.read"]).await;
     assert_eq!(reader.get(&format!("/v1/memberships/{id}")).await.status, 200);
     let ask = json!({ "kind": "cancel", "reason": "x" });
-    assert_eq!(reader.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask)).await.status, 403);
+    let look = format!("/v1/memberships/{id}/changes/preview");
+    assert_eq!(reader.send("POST", &look, Some(ask.clone())).await.status, 200, "whoever may read a membership may look at a change");
+    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change").await, 0, "and changes nothing by it");
     let other = with_key(&c.app, &["export.read"]).await;
+    assert_eq!(other.send("POST", &look, Some(ask)).await.status, 403);
     for path in [
         format!("/v1/memberships/{id}"),
         format!("/v1/people/{ADA}/memberships"),
         format!("/v1/people/{ADA}/timeline"),
         "/v1/membership-changes".into(),
+        "/v1/membership-changes/page".into(),
         "/v1/price-increases".into(),
+        "/v1/price-increases/page".into(),
         "/v1/companies".into(),
         format!("/v1/people/{ADA}/family"),
     ] {
@@ -582,6 +594,11 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
     let coming = desk.get("/v1/membership-changes").await.body;
     assert_eq!((&coming["changes"], &coming["kinds"]), (&json!([]), &json!([])));
     assert_eq!(desk.get("/v1/price-increases").await.body, json!([]));
+    for list in ["membership-changes", "price-increases"] {
+        let none = desk.get(&format!("/v1/{list}/page")).await.body;
+        assert_eq!((&none["rows"], &none["total"]["count"]), (&json!([]), &json!(0)), "{list}");
+        assert_eq!(desk.get(&format!("/v1/{list}/page?scope=club:{SOUTH}")).await.status, 422, "{list}");
+    }
 
     // At their own club the same person does all of it.
     let sold = desk.post("/v1/memberships", sell(NORTH, ADA, CAM)).await;
@@ -589,6 +606,8 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
     assert_eq!(desk.get(&format!("/v1/memberships/{}", id(&sold.body))).await.status, 200);
     assert_eq!(desk.post("/v1/households", json!({ "name": "Moss", "person_id": ADA })).await.status, 201);
     assert_eq!(desk.post("/v1/price-increases", rise(Some(NORTH))).await.status, 201);
+    let theirs = desk.get("/v1/price-increases/page").await.body;
+    assert_eq!((&theirs["total"]["count"], &theirs["rows"][0]["club"]), (&json!(1), &json!("Tidewater North")));
     let stop = desk.post(&format!("/v1/people/{ADA}/blocks"), block(Some(NORTH))).await;
     assert_eq!(stop.status, 201, "{}", stop.body);
     assert_eq!(desk.send("POST", &format!("/v1/blocks/{}/lift", id(&stop.body)), Some(1), Some(json!({}))).await.status, 200);
@@ -615,11 +634,57 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
     assert_eq!((next["changes"][0]["kind"].as_str(), next["next"].clone()), (Some("cancel"), Value::Null));
     assert_eq!(c.desk.get("/v1/membership-changes?kind=cancel").await.body["changes"].as_array().unwrap().len(), 1);
 
+    // The same as a long list. Leaving stands under the last day, also when a day is asked for.
+    let kinds = async |ask: String| -> Vec<String> {
+        let page = c.desk.get(&format!("/v1/membership-changes/page?{ask}")).await.body;
+        let rows = page["rows"].as_array().unwrap_or_else(|| panic!("{ask} is answered with rows"));
+        assert_eq!(page["total"], json!({ "count": rows.len(), "exact": true }), "{ask}");
+        rows.iter().map(|r| r["kind"].as_str().unwrap().to_string()).collect()
+    };
+    let boss = Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
+    let file = list_file(&c.app, &boss, json!({ "list": "membership-changes", "columns": ["name", "club", "kind", "on", "reason"] })).await;
+    let line = |kind: &str, on: String, reason: &str| ["Ada Moss", "Tidewater North", kind, &on, "", reason].map(String::from).to_vec();
+    assert_eq!(file[1..], [line("Person joins", day(9), "Asked at the desk"), line("Leaving", day(20), "Moving away")]);
+    let first = &c.desk.get("/v1/membership-changes/page?limit=1").await.body;
+    assert!(first["rows"][0] == list["changes"][0], "a row says the same in both");
+    let after = c.desk.get(&format!("/v1/membership-changes/page?limit=1&after={}", first["next"].as_str().unwrap())).await.body;
+    assert_eq!((&after["rows"][0]["kind"], &after["next"]), (&json!("cancel"), &Value::Null));
+    for (ask, is) in [
+        (String::new(), &["add_person", "cancel"][..]),
+        ("sort=-on".into(), &["cancel", "add_person"]),
+        ("sort=name,on".into(), &["add_person", "cancel"]),
+        ("sort=club,-on".into(), &["cancel", "add_person"]),
+        ("where=kind:any:cancel".into(), &["cancel"]),
+        (format!("where=on:from:{0}&where=on:to:{0}", day(20)), &["cancel"]),
+        (format!("where=on:from:{}", day(21)), &[]),
+        (format!("where=person_id:any:{ADA}"), &["add_person", "cancel"]),
+        (format!("where=person_id:any:{DOT}"), &[]),
+        ("search=ada%20moss".into(), &["add_person", "cancel"]),
+        ("search=nobody%20here".into(), &[]),
+        (format!("where=club_id:any:{SOUTH}"), &[]),
+        (format!("scope=club:{NORTH}"), &["add_person", "cancel"]),
+    ] {
+        assert_eq!(kinds(ask.clone()).await, is, "{ask}");
+    }
+    assert_eq!(c.desk.get("/v1/membership-changes/marks").await.body["marks"][0]["position"], 0);
+
     let t = c.desk.get(&format!("/v1/people/{ADA}/timeline")).await.body;
     let ahead: Vec<&str> = t["ahead"].as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap()).collect();
     assert_eq!(ahead, ["add_person", "cancel"]);
     let past = t["past"].to_string();
     assert!(past.contains("\"undone\"") && past.contains("Walked in") && past.contains("Knee"), "{past}");
+
+    // What undoing would do is said without doing it, and holds once it is done.
+    let leaving = after["rows"][0]["id"].as_str().unwrap();
+    let path = format!("/v1/membership-changes/{leaving}/undo");
+    assert!(c.read(&id).await["outlook"]["ends_on"].is_string());
+    let said = c.desk.get(&path).await.body;
+    assert_eq!((&said["currency"], &said["outlook"]["ends_on"]), (&json!("USD"), &Value::Null));
+    assert!(said["outlook"]["next_payment"]["amount_minor"].as_i64() > Some(0));
+    assert_eq!(kinds("where=kind:any:cancel".into()).await, ["cancel"]);
+    assert_eq!(c.post(&path, after["rows"][0]["version"].as_i64(), json!({})).await.status, 200);
+    assert!(c.read(&id).await["outlook"]["next_payment"] == said["outlook"]["next_payment"], "it is as it was said");
+    assert_eq!(c.desk.get(&path).await.status, 409);
 }
 
 /// Said at the desk and owed for the month are one sum. What was billed too much is said beside it and is no part of it.
@@ -702,6 +767,23 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     let r = c.post(&format!("{path}/members"), Some(1), json!({ "membership_id": ids[2], "left_out": true, "why": "Promised last year" })).await;
     assert_eq!((r.status.as_u16(), r.body["waiting"].as_i64()), (200, Some(2)), "{}", r.body);
     assert_eq!(c.post(&format!("{path}/commit"), Some(1), json!({})).await.status, 412);
+    let listed = async |ask: &str| c.desk.get(&format!("/v1/price-increases/page?{ask}")).await.body["rows"].as_array().map(Vec::len);
+    for (ask, n) in [
+        ("where=status:any:draft", 1),
+        ("where=status:any:planned,in_effect", 0),
+        ("search=yearly", 1),
+        ("search=weekly", 0),
+        ("where=club_id:empty:yes&sort=-effective_on,name", 1),
+        (&format!("scope=club:{NORTH}&sort=club"), 1),
+        (&format!("where=plan_id:any:{FAMILY}&where=effective_on:from:{}", day(41)), 0),
+    ] {
+        assert_eq!(listed(ask).await, Some(n), "{ask}");
+    }
+    let boss = Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
+    let columns = json!({ "list": "price-increases", "columns": ["name", "club", "how", "effective_on", "status", "members", "more"] });
+    let file = list_file(&c.app, &boss, columns).await;
+    assert_eq!(file[0], ["Product", "Club", "Increase", "From", "Status", "Members", "More in all", "Currency", "Billed"]);
+    assert_eq!(file[1], ["Family", "Every club", "5% more", &day(40), "Not decided", "2", "12.90", "USD", "Monthly"]);
     // One member's price is changed between looking and committing.
     c.made(&ids[0], json!({ "kind": "price", "price_minor": 12000, "price_reason": "staff_override" })).await;
     assert_eq!(c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);
@@ -713,6 +795,8 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert!(a.unwrap() && b.unwrap());
     let done = c.desk.get(&path).await.body;
     assert_eq!((done["state"].as_str(), done["done"].as_i64(), done["refused"].as_i64()), (Some("done"), Some(1), Some(1)), "{done}");
+    assert_eq!((listed("where=status:any:planned").await, listed("where=status:any:draft,in_effect").await), (Some(1), Some(0)));
+    assert_eq!(c.desk.get("/v1/price-increases/page").await.body["rows"][0]["status"], "planned");
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change WHERE kind = 'price' AND increase_id IS NOT NULL").await, 1);
     c.settle(75).await;
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership_price_line WHERE amount_minor = 13545").await, 1);
@@ -791,7 +875,12 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     let files = |price: &str| {
         folder(&[
             ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-            ("memberships", &format!("id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,{price},USD\n")),
+            (
+                "memberships",
+                &format!(
+                    "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,{price},USD\n"
+                ),
+            ),
             ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
         ])
     };
@@ -803,7 +892,10 @@ async fn an_import_never_undoes_what_was_changed_here(pool: PgPool) {
     assert_eq!(c.read(&id.to_string()).await["price_minor"], json!(9900));
     let more = folder(&[
         ("plans", "id,name,billing_cadence,people_covered\nL1,Family,monthly,4\n"),
-        ("memberships", "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency\nM1,P1,C1,L1,active,2024-01-01,129.00,USD\n"),
+        (
+            "memberships",
+            "id,payer_person_id,club_id,plan_id,state,starts_on,billed_through,amount,currency\nM1,P1,C1,L1,active,2024-01-01,2024-01-31,129.00,USD\n",
+        ),
         ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\nX2,M1,P2,covered\n"),
     ]);
     let done = run_folder(&a, &more, "new person", true, &actor()).await.unwrap();
@@ -911,7 +1003,12 @@ async fn a_freeze_that_nothing_ends_is_on_a_list(pool: PgPool) {
         let mut names: Vec<&str> = found["people"].as_array().unwrap().iter().map(|p| p["first_name"].as_str().unwrap()).collect();
         names.sort();
         assert_eq!(names, ["Ada", "Cam"]);
-        assert!(c.desk.get("/v1/overview").await.body["attention"].as_array().unwrap().contains(&json!({ "code": "endless_freeze", "count": 2 })));
+        assert!(
+            c.desk.get("/v1/overview").await.body["attention"]
+                .as_array()
+                .unwrap()
+                .contains(&json!({ "code": "endless_freeze", "list": "people", "filters": ["needs:any:no_end"], "filter": "needs:any:no_end", "count": 2 }))
+        );
         c.settle(0).await;
     }
     c.made(&undated, json!({ "kind": "unfreeze", "on": day(0) })).await;

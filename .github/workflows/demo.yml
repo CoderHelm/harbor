@@ -81,7 +81,7 @@ jobs:
         with:
           version: 0.15.2
           use-cache: false
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-zigbuild@0.25.1
       - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-musl && rustup default stable
@@ -128,7 +128,7 @@ jobs:
         env:
           VERSION: ${{ needs.choose.outputs.version }}
           GH_TOKEN: ${{ github.token }}
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_ROLE }}
           role-duration-seconds: 7200

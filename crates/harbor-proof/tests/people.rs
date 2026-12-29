@@ -108,7 +108,7 @@ async fn nothing_moves_money_without_the_key_of_one_press() -> Result<()> {
 }
 
 /// Everything a key can be given for money. What it may not do with it, it may never do.
-const ALL: [&str; 4] = ["billing.read", "billing.write", "billing.refund", "settings.manage"];
+const ALL: [&str; 3] = ["billing.read", "billing.write", "settings.manage"];
 
 #[tokio::test]
 async fn a_key_never_lets_a_run_go() -> Result<()> {
@@ -162,6 +162,12 @@ async fn a_key_does_with_money_only_what_it_was_given() -> Result<()> {
     let path = format!("/v1/clubs/{}/billing", w.club);
     let version = w.get(&path).await?["settings"]["version"].as_i64().context("the settings have no version")?;
     w.limit_refunds(version, 5_000).await?;
+    // What gives money back is in the hands of people, so no key can be made for it.
+    for never in ["billing.refund", "memberships.sell", "memberships.write"] {
+        let said = w.key(&["billing.read", never]).await;
+        let why = said.err().with_context(|| format!("a key was made that has {never}"))?;
+        ensure!(format!("{why:#}").contains(&format!("A key cannot be given {never}")), "no key was made, and not because of {never}: {why:#}");
+    }
     // Whoever could move the limit would have none.
     let all = w.key(&ALL).await?;
     w.refused_to_a_key(&all, &Press::changes(path.clone(), version + 1, json!({ "refund_limit_minor": 1_000_000 }))).await?;
@@ -169,19 +175,13 @@ async fn a_key_does_with_money_only_what_it_was_given() -> Result<()> {
     let payment = paid_by_first(&w).await?;
     let reads = w.key(&["billing.read"]).await?;
     w.refused_to_a_key(&reads, &Press::cash(w.account(0), PRICE)).await?;
-    w.refused_to_a_key(&reads, &Press::part_of_a_refund(&payment, 4_000)).await?;
-    let takes = w.key(&["billing.read", "billing.write"]).await?;
-    w.refused_to_a_key(&takes, &Press::part_of_a_refund(&payment, 4_000)).await?;
-    ensure!(w.book().await?.refunds.is_empty(), "a key that takes payments gave money back");
-    let gives = w.key(&ALL).await?;
-    ensure!(!w.press_with_key(&gives, &Press::refund(&payment)).await?.went()?, "a key gave back more than the limit");
-    // The second one would be within the limit by itself, and is not together with the first.
-    w.press_with_key(&gives, &Press::part_of_a_refund(&payment, 4_000)).await?.done()?;
-    ensure!(!w.press_with_key(&gives, &Press::part_of_a_refund(&payment, 4_000)).await?.went()?, "a key went past the limit in two steps");
+    // Within the limit and above it.
+    for back in [Press::part_of_a_refund(&payment, 4_000), Press::refund(&payment)] {
+        w.refused_to_a_key(&reads, &back).await?;
+        w.refused_to_a_key(&all, &back).await?;
+    }
     w.days(1).await?;
-    let back: i64 = w.book().await?.refunds.iter().map(|r| r.amount).sum();
-    ensure!(back == 4_000, "{back} went back");
-    // The limit is for keys. Somebody who just signed in gives back the rest.
+    ensure!(w.book().await?.refunds.is_empty(), "a key gave money back");
     let who = w.sign_in().await?;
     w.press_twice(&who, &Press::refund(&payment)).await?;
     w.days(1).await?;

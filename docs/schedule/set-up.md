@@ -30,13 +30,17 @@ A rule says when people can book and what it costs to change one's mind. Several
 
 A fee goes on the member's next bill.
 
+![Three booking rules, with who may book, when booking opens and what it costs to cancel late](../images/booking-rules-wide-light.webp)
+
 ## Qualifications for coaches
 
 Add what a coach needs for a class, such as lifeguard. Harbor then offers cover only to coaches who have it, and asks for a reason when you choose somebody without it.
 
-## Classes
+## Class types
 
-1. Press **Add a class**.
+A class type says once what a class is, such as Ride 45. The calendar and the usual week use it.
+
+1. Press **Add a class type**.
 2. Give the name, the group, how long it takes and how many can come.
 3. Choose the booking rule, and what a coach needs.
 4. If only some memberships cover it, choose that. If there is an age, add it.

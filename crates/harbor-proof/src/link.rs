@@ -9,7 +9,7 @@ use crate::bank::{Event, Next, State};
 use crate::page::{Habits, OnPage};
 use crate::relay::Cut;
 use crate::stands::Asked;
-use crate::world::{Reply, World, list, string};
+use crate::world::{Reply, World, list, number, string};
 
 impl World {
     /// Staff make a link for a member who owes something. Gives what follows the # in it.
@@ -96,6 +96,33 @@ impl World {
         let now = self.open_link(secret).await?;
         ensure!(now["state"] == "ready", "there is no page to go to: {now}");
         Ok(string(&now, "/url"))
+    }
+
+    /// The page they have open asks for all that is owed, although this much came twice before and is their credit.
+    pub async fn opened_beside_undecided(&mut self, n: usize, amount: i64) -> Result<()> {
+        let all = self.payments(n).await?;
+        let pages: Vec<_> = all.iter().filter(|p| p["cause"] == "link").collect();
+        ensure!(pages.len() == 1, "{} payments belong to one page", pages.len());
+        self.asked_beside_undecided(n, &string(pages[0], "/id"), amount).await
+    }
+
+    /// This payment asks for all that is owed, although this much came twice before and is their credit. That is right only while
+    /// a list shows it, no more and no less, and nobody has said what becomes of it. No other payment is excused.
+    pub async fn asked_beside_undecided(&mut self, n: usize, payment: &str, amount: i64) -> Result<()> {
+        let listed = self.get(&format!("/v1/payments?club_id={}&account_id={}&state=look&limit=200", self.club, self.account(n))).await?;
+        let shown: i64 = list(&listed["payments"]).iter().map(|p| number(p, "/twice_minor")).sum();
+        ensure!(shown == amount, "{amount} came twice and waits for a person, they are asked for all of the next bill, and the list shows {shown}");
+        self.undecided.insert(payment.into(), (amount, self.clock.now()?));
+        Ok(())
+    }
+
+    /// The same where other money of theirs lies there as well: only what this one payment brought twice waits.
+    pub async fn asked_beside_this(&mut self, n: usize, payment: &str, twice: &str, amount: i64) -> Result<()> {
+        let listed = self.get(&format!("/v1/payments?club_id={}&account_id={}&state=look&limit=200", self.club, self.account(n))).await?;
+        let shown = list(&listed["payments"]).iter().find(|p| p["id"] == twice).map(|p| number(p, "/twice_minor"));
+        ensure!(shown == Some(amount), "{amount} came twice and waits for a person, and the list shows {shown:?} for it");
+        self.undecided.insert(payment.into(), (amount, self.clock.now()?));
+        Ok(())
     }
 
     pub async fn comes_back(&self, secret: &str) -> Result<Value> {

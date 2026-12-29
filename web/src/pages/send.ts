@@ -1,4 +1,5 @@
 import api, { ask, Failure, type Schemas } from "../api";
+import { fetch } from "../release";
 
 /** Sends files straight to storage and has them checked. `delivery` is for exports that come again and again. */
 export async function send(files: File[], onPart: (done: number) => void, delivery?: Schemas["FeedDelivery"]) {

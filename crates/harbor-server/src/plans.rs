@@ -1,16 +1,16 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::FromRow;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Club {
@@ -19,12 +19,15 @@ pub struct Club {
     pub time_zone: String,
     pub currency: String,
     pub state: String,
+    /// The region it is in.
+    pub region_id: Option<Uuid>,
 }
 
 #[utoipa::path(get, path = "/v1/clubs", operation_id = "listClubs", tag = "Clubs", responses((status = 200, body = [Club])))]
 pub async fn clubs(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Club>>> {
     // Names of clubs, for whoever has anything to do there.
-    let sql = "SELECT id, name, time_zone, currency::text AS currency, state FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY name, id";
+    let sql = "SELECT c.id, c.name, c.time_zone, c.currency::text AS currency, c.state, x.region_id FROM platform.club c
+      LEFT JOIN platform.club_region x ON x.club_id = c.id WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY c.name, c.id";
     Ok(Json(sqlx::query_as(sql).bind(caller.any_clubs()).fetch_all(&app.pool).await?))
 }
 
@@ -42,13 +45,14 @@ pub struct NewClub {
 /// Add a club. The first one is how a new Harbor begins when nothing is brought from another system.
 #[utoipa::path(post, path = "/v1/clubs", operation_id = "addClub", tag = "Clubs", request_body = NewClub,
     responses((status = 201, body = Club), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewClub>) -> Result<Answer> {
+pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewClub>) -> Result<Answer> {
     caller.need("settings.manage")?;
+    let Json(body) = body?;
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 200 {
         return Err(Error::invalid("name", "Give the club a name."));
     }
-    if body.time_zone.parse::<chrono_tz::Tz>().is_err() {
+    if body.time_zone.parse::<harbor_core::zone::Zone>().is_err() {
         return Err(Error::invalid("time_zone", "Choose a time zone, such as Europe/Amsterdam."));
     }
     let letters = |text: &str, n: usize| text.len() == n && text.bytes().all(|b| b.is_ascii_uppercase());
@@ -69,7 +73,7 @@ pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap
         return Err(Error::conflict("There is already a club with that name."));
     }
     let club: Club = sqlx::query_as(
-        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, time_zone, currency::text AS currency, state",
+        "INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, $2, $3, $4, $5) RETURNING id, name, time_zone, currency::text AS currency, state, NULL::uuid AS region_id",
     )
     .bind(Uuid::now_v7())
     .bind(name)
@@ -100,25 +104,39 @@ pub struct Plan {
     /// The price most live memberships pay.
     pub usual_minor: Option<i64>,
     pub currency: Option<String>,
+    /// Its number in the system it came from.
+    pub old_id: Option<String>,
 }
 
-#[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", responses((status = 200, body = [Plan])))]
-pub async fn plans(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Plan>>> {
-    let clubs = caller.clubs("people.read")?;
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AtClub {
+    /// Only plans that somebody at this club is or was on, with the numbers and the usual price of this club.
+    pub club_id: Option<Uuid>,
+}
+
+#[utoipa::path(get, path = "/v1/plans", operation_id = "listPlans", tag = "Catalog", params(AtClub), responses((status = 200, body = [Plan])))]
+pub async fn plans(State(app): State<App>, caller: Caller, Query(at): Query<AtClub>) -> Result<Json<Vec<Plan>>> {
+    let mut clubs = caller.clubs("people.read")?;
+    if let Some(club) = at.club_id {
+        caller.need_of("people.read", club, "club")?;
+        clubs = Some(vec![club]);
+    }
     let plans = sqlx::query_as(
-        "WITH held AS (
-           SELECT m.plan_id, m.state, l.amount_minor, l.currency FROM memberships.membership m
-           LEFT JOIN memberships.membership_price_line l ON l.membership_id = m.id AND (l.ends_on IS NULL OR l.ends_on >= current_date)
-           WHERE $1::uuid[] IS NULL OR m.club_id = ANY($1)),
+        "WITH priced AS MATERIALIZED (SELECT * FROM memberships.prices_on($1, NULL)),
+         held AS (
+           SELECT m.plan_id, x.usual_minor AS amount_minor, x.currency FROM memberships.membership m JOIN priced x ON x.membership_id = m.id
+           WHERE m.state IN ('active', 'frozen')),
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
          SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered,
-           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency
+           coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency,
+           (SELECT min(r.source_key) FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'plans') AS old_id
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
-         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND state IN ('active', 'frozen') AND amount_minor IS NOT NULL
+         LEFT JOIN LATERAL (SELECT amount_minor, currency FROM held WHERE plan_id = p.id AND amount_minor IS NOT NULL
            GROUP BY amount_minor, currency ORDER BY count(*) DESC, amount_minor LIMIT 1) u ON true
-         ORDER BY live DESC, p.name, p.id",
-    ).bind(clubs).fetch_all(&app.pool).await?;
+         WHERE NOT $2 OR n.plan_id IS NOT NULL ORDER BY live DESC, p.name, p.id",
+    ).bind(clubs).bind(at.club_id.is_some()).fetch_all(&app.pool).await?;
     Ok(Json(plans))
 }

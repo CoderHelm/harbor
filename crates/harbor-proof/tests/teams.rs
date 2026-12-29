@@ -113,7 +113,7 @@ async fn links_and_old_payments_are_only_at_the_address_of_their_own_team() -> R
     assert_eq!(address, format!("http://{}/pay", one.host()), "the link leads somewhere else");
     let read = one.payer_sends("read", json!({ "secret": secret })).await?.done()?;
     assert_eq!((&read["what"], &read["state"], read["words"]["version"].is_string()), (&json!("store"), &json!("new"), true), "{read}");
-    // No team can use a provider yet, and the payer has to be told so.
+    // Neither team has connected a provider, and the payer has to be told so.
     let opened = one.payer_sends("open", json!({ "secret": secret, "agreed": read["words"]["version"] })).await?;
     assert_eq!(opened.status, 409, "{}", opened.body);
     let there = other.payer_sends("read", json!({ "secret": secret })).await?;

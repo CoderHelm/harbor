@@ -11,21 +11,24 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 
 ## Front desk
 
+- **Coming in.** Scan a card or a phone, and the screen says **Come in** or what to settle first. Sales and the cash drawer are on the same screen.
 - **Members and families.** One record for each person at all your clubs, with who pays for whom.
 - **Memberships.** Sell, freeze, change and end. You see what each change does to the next bill before you save it.
 - **Classes.** Book people, check them in, and keep a waitlist.
+- **Papers.** Waivers and contracts, signed on a phone or at the desk.
 
 ## Back office
 
 - **The schedule.** Classes, coaches, rooms, lessons, camps and leagues, planned weeks ahead.
-- **The monthly bills.** You see who will pay what, and why it is not the same as last month, before the run starts.
+- **The monthly bills.** Harbor bills every payer on the billing day of the club. Three days before you can see who will pay what, and why it is not the same as last month.
+- **Messages.** Email and texts about bookings, payments and changes, in your own words.
 - **Who did it.** Every change says who made it, and when.
 
 [Try the demo](look-around.md) to see all of this in an invented club. It works on a phone.
 
 ## Costs
 
-Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $56 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
+Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $57 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
 
 ## Requirements
 

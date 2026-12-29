@@ -24,24 +24,41 @@ use crate::imports::zip_up;
 pub(crate) fn query(file: &str) -> &'static str {
     match file {
         "clubs" => "SELECT id::text, name, time_zone, currency::text, country::text FROM platform.club ORDER BY platform.club.id",
-        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
+        "people" => "SELECT id::text, first_name, last_name, preferred_name, birth_date::text, adult_said::text, category, home_club_id::text, status, joined_on::text FROM people.person ORDER BY person.id",
+        // A company is about nobody in particular, which is what the empty person says to whoever looks for one.
+        "companies" => "SELECT c.id::text, NULL::text AS person_id, c.name, c.tax_number, c.address, c.contact_name, c.contact_email, c.bill_email, a.collect, a.terms_days::text, a.po_number
+            FROM people.company c LEFT JOIN LATERAL (SELECT collect, terms_days, po_number FROM billing.account WHERE company_id = c.id ORDER BY created_at, id LIMIT 1) a ON true ORDER BY c.id",
         "old_ids" => "SELECT id::text, person_id::text, system, value FROM people.person_external_ref ORDER BY person_external_ref.id",
         "contacts" => "SELECT id::text, person_id::text, kind, value, label, line1, line2, city, region, postal_code, country::text, is_primary::text FROM people.person_contact WHERE ended_at IS NULL ORDER BY person_contact.id",
         "households" => "SELECT id::text, name, primary_person_id::text FROM people.household ORDER BY household.id",
         "household_members" => "SELECT id::text, household_id::text, person_id::text, role, joined_on::text, left_on::text FROM people.household_member ORDER BY household_member.id",
         "relationships" => "SELECT id::text, from_person_id::text, to_person_id::text, kind, array_to_string(rights, ' ') AS rights, starts_on::text, ends_on::text FROM people.relationship ORDER BY relationship.id",
         "plans" => "SELECT id::text, name, description, billing_cadence, commitment_months::text, notice_days::text, people_covered::text FROM catalog.plan ORDER BY plan.id",
-        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, m.billed_through::text,
-            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND NOT for_a_while
-              ORDER BY reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id) DESC, starts_on DESC LIMIT 1), 0)::text AS amount, a.currency::text,
+        "memberships" => "SELECT m.id::text, m.plan_id::text, m.club_id::text, a.person_id::text AS payer_person_id, m.state, m.starts_on::text, m.ends_on::text, m.commitment_ends_on::text, CASE WHEN m.billed_through IS NOT NULL THEN m.billed_through::text
+              WHEN NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM platform.import_record WHERE target_id = m.id AND file = 'memberships') THEN 'never' END AS billed_through,
+            coalesce((SELECT amount_minor FROM memberships.membership_price_line WHERE membership_id = m.id AND reason = 'imported' AND NOT EXISTS (SELECT 1 FROM memberships.membership_start WHERE membership_id = m.id)),
+              (SELECT x.usual_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0)::text AS amount, a.currency::text,
             CASE WHEN m.payment_method_id IS NULL THEN m.payment_method_was ELSE (SELECT id::text FROM billing.payment_method WHERE id = m.payment_method_id AND ended_at IS NULL) END AS payment_method_id
             FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id ORDER BY m.id",
+        "membership_payers" => "SELECT x.id::text, x.membership_id::text, x.person_id::text, x.company_id::text, x.pays, x.amount::text, x.currency, x.percent, x.starts_on::text, x.ends_on::text, x.note FROM (
+              SELECT s.id, s.membership_id, a.person_id, a.company_id, CASE WHEN s.rest THEN 'rest' WHEN s.share_ppm IS NOT NULL THEN 'percent' ELSE 'amount' END AS pays, s.amount_minor AS amount,
+                CASE WHEN s.amount_minor IS NOT NULL THEN a.currency::text END AS currency, CASE WHEN NOT s.rest THEN trim_scale(s.share_ppm / 10000.0)::text END AS percent,
+                CASE WHEN NOT s.rest THEN s.starts_on END AS starts_on, CASE WHEN NOT s.rest THEN s.ends_on END AS ends_on, s.note, s.created_at AS made_at
+              FROM billing.split s JOIN billing.account a ON a.id = s.account_id
+              UNION ALL
+              SELECT s.id, s.membership_id, NULL, s.company_id, 'percent', NULL, NULL, trim_scale(s.basis_points / 100.0)::text, s.starts_on, s.ends_on, NULL, NULL FROM memberships.membership_share s
+              UNION ALL
+              SELECT m.id, m.id, a.person_id, NULL, 'rest', NULL, NULL, NULL, NULL, NULL, NULL, 'infinity' FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
+              WHERE NOT EXISTS (SELECT 1 FROM billing.split WHERE membership_id = m.id AND rest)
+                AND (EXISTS (SELECT 1 FROM billing.split WHERE membership_id = m.id) OR EXISTS (SELECT 1 FROM memberships.membership_share WHERE membership_id = m.id))
+            ) x ORDER BY x.membership_id, x.made_at NULLS FIRST, x.id",
         "membership_people" => "SELECT id::text, membership_id::text, person_id::text, role, starts_on::text, ends_on::text FROM memberships.membership_person ORDER BY membership_person.id",
         "freezes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, reason FROM memberships.membership_freeze WHERE NOT undated ORDER BY membership_freeze.id",
-        "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text,
+        "payment_methods" => "SELECT p.id::text, a.person_id::text AS payer_person_id, a.company_id::text AS payer_company_id, a.club_id::text, provider, token_ref, payer_ref, kind, label, expires_on::text, is_default::text,
             last_four, agreed_on::text, ended_on::text, merchant_account
             FROM billing.payment_method p JOIN billing.account a ON a.id = p.account_id WHERE p.ended_at IS NULL ORDER BY p.id",
-        "balances" => "SELECT o.id::text, a.person_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
+        "balances" => "SELECT o.id::text, a.person_id::text, a.company_id::text, a.club_id::text, coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable'), 0)::text AS amount,
             a.currency::text, o.as_of::text FROM billing.opening_balance o JOIN billing.account a ON a.id = o.account_id ORDER BY o.id",
         "price_changes" => "SELECT id::text, membership_id::text, starts_on::text, ends_on::text, amount_minor::text AS amount, currency, reason FROM (
               SELECT b.id, b.membership_id, b.starts_on, b.ends_on, b.amount_minor, a.currency::text, b.reason
@@ -87,7 +104,7 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
             let mut record = Vec::with_capacity(file.columns.len());
             for c in file.columns {
                 let mut value: String = row.try_get::<Option<String>, _>(c.name)?.unwrap_or_default();
-                if c.kind == Kind::Money {
+                if c.kind == Kind::Money && !value.is_empty() {
                     value = money::format(value.parse()?, &row.try_get::<String, _>("currency")?);
                 }
                 record.push(value);
@@ -102,7 +119,12 @@ pub async fn folder(pool: &PgPool) -> anyhow::Result<(Folder, i64)> {
 
 pub async fn run(app: &App, id: Uuid) -> Result<()> {
     let made = async {
-        let (folder, rows) = folder(&app.pool).await?;
+        let person: Option<Uuid> =
+            sqlx::query_scalar("SELECT person_id FROM platform.export_person WHERE export_id = $1").bind(id).fetch_optional(&app.pool).await?;
+        let (folder, rows) = match person {
+            Some(person) => crate::keeping::everything(app, person).await?,
+            None => folder(&app.pool).await?,
+        };
         let bytes = tokio::task::spawn_blocking(move || zip_up(&folder)).await??;
         let key = format!("exports/{id}.zip");
         let size = bytes.len() as i64;
@@ -143,7 +165,7 @@ pub struct Export {
 /// Write everything out as a zip in the import format.
 #[utoipa::path(post, path = "/v1/exports", operation_id = "startExport", tag = "Moving data", responses((status = 202, body = Export)))]
 pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) -> Result<Answer> {
-    caller.need("export.read")?;
+    caller.may_take_all()?;
     caller.just_proved()?;
     let mut change = match change::begin(&app, &caller, &headers, &json!({}), "POST /v1/exports").await? {
         Begin::New(change) => change,
@@ -170,7 +192,12 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap) 
 #[utoipa::path(get, path = "/v1/exports/{id}", operation_id = "readExport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Export), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Export>> {
     caller.need("export.read")?;
-    let r = sqlx::query("SELECT * FROM platform.export WHERE id = $1").bind(id).fetch_optional(&app.pool).await?.ok_or_else(|| Error::not_found("export"))?;
+    let r = sqlx::query("SELECT e.*, p.person_id FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1")
+        .bind(id)
+        .fetch_optional(&app.pool)
+        .await?;
+    may_see(&caller, r.as_ref().and_then(|r| r.get("person_id")))?;
+    let r = r.ok_or_else(|| Error::not_found("export"))?;
     let ready = r.get::<String, _>("state") == "done" && r.get::<Option<DateTime<Utc>>, _>("file_removed_at").is_none();
     Ok(Json(Export {
         id,
@@ -182,21 +209,77 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     }))
 }
 
-/// The zip itself.
-#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
-    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 404, body = Problem)))]
-pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+/// The copy of everything takes one permission, and what Harbor holds about one person another.
+fn may_see(caller: &Caller, person: Option<Uuid>) -> Result<()> {
+    if person.is_some() { caller.need("health.read") } else { caller.may_take_all() }
+}
+
+struct Zip {
+    id: Uuid,
+    key: String,
+    name: String,
+    /// Whose it is, when it is about one person.
+    person: Option<Uuid>,
+}
+
+/// Finds the zip for whoever may have it now. A key fetches the copy of everything, and never what is about one person.
+async fn zip(app: &App, caller: &Caller, id: Uuid) -> Result<Zip> {
     caller.need("export.read")?;
-    let key: Option<(String,)> = sqlx::query_as("SELECT object_key FROM platform.export WHERE id = $1 AND state = 'done' AND file_removed_at IS NULL")
-        .bind(id)
-        .fetch_optional(&app.pool)
-        .await?;
-    let (key,) = key.ok_or_else(|| Error::not_found("export"))?;
+    let found: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT CASE WHEN e.state = 'done' AND e.file_removed_at IS NULL THEN e.object_key END, p.person_id
+         FROM platform.export e LEFT JOIN platform.export_person p ON p.export_id = e.id WHERE e.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&app.pool)
+    .await?;
+    let (key, person) = found.unwrap_or_default();
+    may_see(caller, person)?;
+    if person.is_some() {
+        caller.proved_person()?
+    } else {
+        caller.just_proved()?
+    }
     let name = format!("harbor-{}-{}.zip", app.team.as_ref().map_or("export", |t| &t.address), Utc::now().format("%Y-%m-%d"));
-    if let Some(url) = app.files.link(&key, &name).await? {
+    Ok(Zip { id, key: key.ok_or_else(|| Error::not_found("export"))?, name, person })
+}
+
+/// Written down before anything is handed out.
+async fn fetched(app: &App, caller: &Caller, zip: &Zip) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    if let Caller::Key { id, .. } = caller {
+        sqlx::query("UPDATE platform.api_key SET last_copy_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    }
+    audit(&mut tx, &caller.actor(), "export.fetched", ("export", zip.id), zip.person, None, None).await?;
+    Ok(tx.commit().await?)
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FileLink {
+    /// Open it at once. It is good for a minute.
+    pub url: String,
+}
+
+/// Where a browser can download the zip from.
+#[utoipa::path(get, path = "/v1/exports/{id}/link", operation_id = "linkExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, body = FileLink), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn link(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<FileLink>> {
+    let zip = zip(&app, &caller, id).await?;
+    let Some(url) = app.files.link(&zip.key, &zip.name).await? else { return Ok(Json(FileLink { url: format!("/v1/exports/{id}/file") })) };
+    fetched(&app, &caller, &zip).await?;
+    Ok(Json(FileLink { url }))
+}
+
+/// The zip itself. A person needs a sign in from the last ten minutes.
+#[utoipa::path(get, path = "/v1/exports/{id}/file", operation_id = "downloadExport", tag = "Moving data", params(("id" = Uuid, Path)),
+    responses((status = 200, content_type = "application/zip", body = Vec<u8>), (status = 303, description = "Where the zip is"), (status = 403, body = Problem), (status = 404, body = Problem)))]
+pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
+    let zip = zip(&app, &caller, id).await?;
+    if let Some(url) = app.files.link(&zip.key, &zip.name).await? {
+        fetched(&app, &caller, &zip).await?;
         return Ok((StatusCode::SEE_OTHER, [(header::LOCATION, url)]).into_response());
     }
-    let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("export"))?;
-    let named = format!("attachment; filename=\"{name}\"");
+    let bytes = app.files.get(&zip.key).await?.ok_or_else(|| Error::not_found("export"))?;
+    fetched(&app, &caller, &zip).await?;
+    let named = format!("attachment; filename=\"{}\"", zip.name);
     Ok(([(header::CONTENT_TYPE, "application/zip".to_string()), (header::CONTENT_DISPOSITION, named)], bytes).into_response())
 }

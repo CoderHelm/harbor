@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Value, json};
 
 use crate::bank::Event;
 use crate::checks::{Bar, Payer};
 use crate::old::{Account, Charged, KEY as OLD_KEY, export, next_month};
+use crate::person::Press;
 use crate::relay::Cut;
 use crate::world::{FINANCE, KEY, MERCHANT, Member, PRICE, Reply, World, list, number, shopper, string, token};
 
@@ -208,6 +209,26 @@ impl World {
         bail!("looking the cards up did not end in a minute")
     }
 
+    /// How looking the cards up stands: `running`, `stopped` or `done`.
+    async fn looking_up_is(&self) -> Result<String> {
+        Ok(string(&self.get(&format!("/v1/clubs/{}/proving", self.club)).await?, "/last/state"))
+    }
+
+    /// Harbor went down while it looked the cards up, and somebody does not want to wait until it goes on. They stop it, so
+    /// that it can begin anew.
+    async fn nobody_waits_for_the_cards(&self) -> Result<()> {
+        for _ in 0..100 {
+            if self.looking_up_is().await? != "running" {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let said = self.post_as(FINANCE, &format!("/v1/clubs/{}/proving", self.club), json!({ "action": "stop" })).await?;
+        ensure!(said.went()? || self.looking_up_is().await? != "running", "nobody can stop looking the cards up: {} {}", said.status, said.body);
+        eprintln!("somebody stopped looking the cards up after the power was cut");
+        Ok(())
+    }
+
     /// Whom a handover is about, or everybody who is not with Harbor yet. A company goes with the
     /// member it pays for.
     fn with_companies(&self, who: Option<&[usize]>) -> Vec<usize> {
@@ -244,8 +265,41 @@ impl World {
     /// Harbor runs these people from now on, and nobody has confirmed yet that the old system stopped.
     pub async fn switch(&mut self, who: Option<&[usize]>) -> Result<String> {
         self.cards_are_looked_up().await.context("looking the cards up")?;
+        self.nobody_shares_a_bill().await?;
+        self.who_pays_is_right(None).await?;
         self.gates_are_passed(who).await?;
         self.turned(who).await.context("switching")
+    }
+
+    /// No file of these stories says who shares a bill, so somebody who has just signed in says that nobody does. Harbor
+    /// charges nobody before that is said.
+    async fn nobody_shares_a_bill(&self) -> Result<()> {
+        let last: Option<String> = sqlx::query_scalar(
+            "SELECT id::text FROM platform.import_batch WHERE source = 'old' AND state = 'done' AND whole AND platform.shares_open('old') = 'not_said' ORDER BY finished_at DESC, id DESC LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(last) = last else { return Ok(()) };
+        let who = self.sign_in().await?;
+        self.press(&who, &Press::new(format!("/v1/imports/{last}/nobody-shares"), json!({ "name": "Rowan" }))).await?.done().map(drop)
+    }
+
+    /// Harbor asks a person wherever it would charge others than the files say. In these stories that is only right where the
+    /// story let somebody else pay a part, and nothing else may differ.
+    async fn who_pays_is_right(&self, turn: Option<&str>) -> Result<()> {
+        let path = format!("/v1/moves/{}/who-pays", self.before()?.the_move);
+        let all = self.get(&format!("{path}{}", turn.map(|t| format!("?turn={t}")).unwrap_or_default())).await?;
+        let mut keys = Vec::new();
+        for a in list(&all["memberships"]).iter().filter(|a| a["reason"].is_null()) {
+            let shared = self.told.iter().any(|t| a["person_id"] == t.person && t.monthly != PRICE);
+            ensure!(shared && a["says"] == json!(["payer"]) && a["import_minor"] == a["harbor_minor"], "Harbor would charge others than the files say: {a}");
+            keys.push(a["key"].clone());
+        }
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let body = json!({ "keys": keys, "reason": "Somebody else pays a part since", "turn": turn });
+        self.post_as(FINANCE, &path, body).await?.done().map(drop)
     }
 
     /// A whole club moves once somebody answered for every gate.
@@ -298,7 +352,9 @@ impl World {
         if let Some(turn) = turn {
             let taken_on = json!([{ "account_id": self.account(n), "membership_id": null, "problem": "no_method" }]);
             asks = vec![
+                (format!("{the_move}/turns/{turn}/off"), json!({ "payers": 1 })),
                 (format!("{the_move}/turns/{turn}/confirm"), json!({ "payers": 1 })),
+                (format!("{the_move}/who-pays"), json!({ "keys": ["M0"], "reason": "Looked at", "turn": turn })),
                 (format!("{the_move}/turns/{turn}/back"), json!({ "reason": "The desk could not work" })),
                 (format!("/v1/clubs/{}/moving/exceptions", self.club), json!({ "accept": taken_on, "note": "Looked at", "turn": turn })),
             ];
@@ -313,6 +369,8 @@ impl World {
     /// Hands some payers over, or the whole club, and can be begun again after it was cut off.
     pub async fn hand_over(&mut self, who: Option<&[usize]>, stop: Stop) -> Result<()> {
         self.cards_are_looked_up().await.context("looking the cards up")?;
+        self.nobody_shares_a_bill().await?;
+        self.who_pays_is_right(None).await?;
         self.gates_are_passed(who).await?;
         let turn = self.turned(who).await.context("switching")?;
         self.harbor_charges_them(who, turn, stop, false).await
@@ -322,6 +380,8 @@ impl World {
     /// each of them by name, once to switch and once to confirm, and that Harbor cannot see there whom the old system charges.
     /// Nothing else may be open.
     pub async fn hand_over_by_name(&mut self, who: &[usize]) -> Result<()> {
+        self.nobody_shares_a_bill().await?;
+        self.who_pays_is_right(None).await?;
         let the_move = format!("/v1/moves/{}", self.before()?.the_move);
         let people: Vec<&String> = who.iter().map(|n| &self.told[*n].person).collect();
         let switch = json!({ "what": "people", "who": { "people": people } });
@@ -351,10 +411,11 @@ impl World {
                 }
             }
         }
+        let made_at = self.nothing_is_billed_there(&turn).await.context("saying that all are off there")?;
         self.say_who_billed(&format!("{the_move}/turns/{turn}/unbilled")).await.context("saying who billed the last days")?;
         self.take_on_what_is_open(who.map(|_| turn.as_str()), by_name, &theirs).await?;
         let off = self.get(&format!("{the_move}/turns/{turn}/payers")).await?;
-        let confirm = json!({ "payers": list(&off).len() });
+        let confirm = json!({ "payers": list(&off).len(), "made_at": made_at });
         self.post_as(FINANCE, &format!("{the_move}/turns/{turn}/confirm"), confirm).await?.done()?;
         let now = self.clock.now()?;
         for n in &theirs {
@@ -365,6 +426,48 @@ impl World {
         }
         self.old_mut()?.turns.push((turn, theirs));
         Ok(())
+    }
+
+    /// The time by the clock that Harbor compares the files with.
+    pub async fn database_time(&self) -> Result<DateTime<Utc>> {
+        Ok(sqlx::query_scalar("SELECT clock_timestamp()").fetch_one(&self.pool).await?)
+    }
+
+    /// Somebody says that the old system bills none of them any more.
+    pub async fn all_are_off_there(&self, turn: &str) -> Result<()> {
+        let path = format!("/v1/moves/{}/turns/{turn}", self.before()?.the_move);
+        let off = self.get(&format!("{path}/payers")).await?;
+        self.post_as(FINANCE, &format!("{path}/off"), json!({ "payers": list(&off).len() })).await?.done().map(drop)
+    }
+
+    /// Somebody confirms before they may, with files that were made at this time. Harbor says why not, and charges nobody,
+    /// also when somebody asks it to.
+    pub async fn confirms_too_early(&self, turn: &str, made_at: DateTime<Utc>, why: &str) -> Result<()> {
+        let the_move = format!("/v1/moves/{}", self.before()?.the_move);
+        let path = format!("{the_move}/turns/{turn}");
+        let off = self.get(&format!("{path}/payers")).await?;
+        let said = self.post_as(FINANCE, &format!("{path}/confirm"), json!({ "payers": list(&off).len(), "made_at": made_at })).await?;
+        ensure!(said.status != 200, "SOMEBODY CONFIRMED TOO EARLY, and Harbor may charge whom the old system charges: {}", said.body);
+        ensure!(said.status == 409 && string(&said.body, "/detail").contains(why), "it was refused for another reason: {} {}", said.status, said.body);
+        let now = self.get(&the_move).await?;
+        let open = list(&now["turns"]).iter().any(|t| t["id"] == turn && t["confirmed_at"].is_null());
+        ensure!(open, "it was refused, and the switch counts as confirmed: {}", now["turns"]);
+        for n in 0..self.members.len() {
+            self.harbor_tries_to_charge(n).await?;
+        }
+        let taken = self.book().await?.charges.iter().filter(|c| c.asked_by == KEY).count();
+        ensure!(taken == 0, "it was refused, and Harbor asked for {taken} charges");
+        Ok(())
+    }
+
+    /// Somebody says that the old system bills none of them any more, and loads all its files once more, as they are after
+    /// that. Gives when these were made, which they do not say themselves.
+    async fn nothing_is_billed_there(&self, turn: &str) -> Result<DateTime<Utc>> {
+        self.all_are_off_there(turn).await?;
+        let made_at = self.database_time().await?;
+        self.follow().await.context("bringing the files that were made after that")?;
+        self.who_pays_is_right(Some(turn)).await?;
+        Ok(made_at)
     }
 
     /// Answers from the old system's own book, as somebody with its report would.
@@ -422,6 +525,7 @@ impl World {
             _ => {
                 // The answer to the last step may be all that was lost.
                 if !self.confirmed(who).await? {
+                    self.nobody_waits_for_the_cards().await?;
                     self.hand_over(who, Stop::Really).await?;
                 }
             }
@@ -607,6 +711,10 @@ impl World {
     /// Whatever staff try in Harbor for somebody the old system charges. None of it may take money.
     pub async fn harbor_tries_to_charge(&self, n: usize) -> Result<()> {
         ensure!(!self.charge(n, PRICE, None).await?.went()?, "Harbor charged Ada{n}, whom the old system charges");
+        // They owe Harbor nothing, which is reason enough to refuse. Whoever means more than that is refused as well.
+        let more = json!({ "more_than_owed": true, "again": true });
+        let said = self.charge_also(n, PRICE, &uuid::Uuid::new_v4().to_string(), more).await?;
+        ensure!(!said.went()?, "Harbor charged Ada{n}, whom the old system charges, because somebody meant more than they owe");
         let run = self.post("/v1/billing/runs", json!({ "club_id": self.club, "month": self.today()? })).await?;
         if run.went()? {
             let run = string(&run.body, "/id");

@@ -10,7 +10,7 @@ import { followed, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./sh
 
 type Account = Schemas["BillingAccount"];
 type Debt = Schemas["Debt"];
-const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Block at the door", person: "Call" };
+const next: Record<string, string> = { retry: "Try again", message: "Send a message", block: "Check first at the door", person: "Call" };
 
 /** What somebody at the club has to do next, when it is not Harbor. */
 const asksFor = (d: Debt) => (d.ask_for_card ? "Ask for a card" : d.needs_person ? "Call" : undefined);
@@ -30,8 +30,8 @@ export const happened = (d: Debt): string => (d.in_flight ? "A payment is on its
 type Off = { id: string; amount_minor: number; reason: string; by?: string | null; by_id?: string | null };
 
 /** What a person owes at each club, inside a panel. With `full` also what was done about it and what comes next. */
-export function Balances({ person, full }: { person: string; full?: boolean }) {
-  const q = useAccounts(person);
+export function Balances({ of: id, company, full }: { of: string; company?: boolean; full?: boolean }) {
+  const q = useAccounts(id, company);
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Waiting />;
   const owing = q.data.filter((a) => a.owes_minor > 0);
@@ -50,7 +50,7 @@ function Balance({ account: a, debt = a.debt ?? undefined, at, full }: { account
   const drop = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/promise", { params: { path: { id: d!.id! } }, headers: key, body: { on: null, amount_minor: null, note: null } })), () => toast("The promise is taken away."));
   const off = d?.write_off as Off | null | undefined, [then, on] = d ? after(d) : [];
   const facts: [string, ReactNode][] = !d || !full ? [] : [
-    ["What happened", `${happened(d)}${d.last_at ? `, ${date(dayOf(d.last_at))}` : ""}`], ["Due now", d.due_minor !== d.open_minor && money(d.due_minor, d.currency)], ["Tried", d.id && (d.tries ? many(d.tries, "time") : "Never")], ["Since", d.opened_on && `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`],
+    ["What happened", <>{happened(d)}{d.last_at && <small>{date(dayOf(d.last_at))}</small>}</>], ["Due now", d.due_minor !== d.open_minor && money(d.due_minor, d.currency)], ["Tried", d.id && (d.tries ? many(d.tries, "time") : "Never")], ["Since", d.opened_on && `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`],
     ["Pays with", d.by_invoice ? "Invoice" : d.method ?? <Problem>Nothing stored</Problem>], ["Tell them", !d.in_flight && d.to_say], ["Promised", d.promised_on && [date(d.promised_on), d.promised_minor && money(d.promised_minor, d.currency), d.promise_note].filter(Boolean).join(", ")],
     ["Not kept", d.promises_broken > 0 && many(d.promises_broken, "promise")], ["Next", [then, on].filter(Boolean).join(", ")], ["Why not charged", d.cannot_charge], ["Blocked", d.blocked_since && `Since ${date(d.blocked_since)}`],
   ];

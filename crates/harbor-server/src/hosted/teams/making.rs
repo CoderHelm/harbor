@@ -243,6 +243,7 @@ impl Teams {
             let actor = json!({ "kind": "harbor", "name": "Harbor" });
             audit(&mut own, &actor, "team.made", ("team", id), None, None, Some(json!({ "name": team.name, "address": team.origin }))).await?;
         }
+        sqlx::query("UPDATE messages.setup SET address = $1").bind(&team.origin).execute(&mut *own).await?;
         own.commit().await?;
         sqlx::query("INSERT INTO platform.team_person (team_id, email_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING")
             .bind(id)

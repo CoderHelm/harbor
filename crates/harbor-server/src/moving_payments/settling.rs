@@ -10,14 +10,14 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::billing::owed::{Before, billed_before};
-use crate::db::fixed;
+use crate::db::{Held, fixed};
 use crate::error::{Error, Result};
 use crate::imports::follow;
 
 const AT_A_TIME: i64 = 500;
 
 /// Settles what was loaded from one source. False when time ran out, and then it is done again.
-pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Result<bool> {
+pub(crate) async fn settle(app: &App, source: &str, deadline: Option<Instant>, lock: &mut Held) -> Result<bool> {
     // `harbor` is the name for what is billed here.
     let called = if source == HARBOR_SOURCE { "another Harbor" } else { source };
     let mut tx = app.pool.begin().await?;
@@ -46,6 +46,9 @@ pub async fn settle(app: &App, source: &str, deadline: Option<Instant>) -> Resul
     // that was turned down was billed too: what is owed for it is in the balance.
     let mut after = (Uuid::nil(), NaiveDate::MIN, NaiveDate::MIN);
     loop {
+        if !lock.still().await {
+            return Ok(false);
+        }
         let mut tx = app.pool.begin().await?;
         follow(&mut tx).await?;
         let days: Vec<(Uuid, NaiveDate, NaiveDate, String, i64)> = sqlx::query_as(

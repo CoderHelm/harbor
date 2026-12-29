@@ -15,6 +15,28 @@ use tokio::sync::{Mutex, MutexGuard};
 use crate::person::AT_THE_DESK;
 use crate::world::{Clock, LANE, Member, World, begun, empty_database, program, setting, string};
 
+/// What a server keeps for each of its teams by itself, beside the seals of the audit log.
+const KINDS: [&str; 18] = [
+    "imports",
+    "exports",
+    "jobs",
+    "moves",
+    "photos",
+    "images",
+    "documents",
+    "outbox",
+    "events",
+    "outgoing",
+    "sent",
+    "directory/requests",
+    "directory/answers",
+    "directory/public",
+    "reading/requests",
+    "reading/answers",
+    "reading/public",
+    "incoming",
+];
+
 pub(crate) struct House {
     /// The database with the list of teams.
     database: String,
@@ -103,8 +125,8 @@ impl House {
         Ok(cookie.split(';').next().unwrap_or_default().to_string())
     }
 
-    /// Makes a team as its owner would, and gives the name of its database.
-    async fn team(&self, address: &str, owner: &str, cookie: &str) -> Result<String> {
+    /// Makes a team as its owner would, and gives its id and the name of its database.
+    async fn team(&self, address: &str, owner: &str, cookie: &str) -> Result<(String, String)> {
         let what = json!({ "name": address, "country": "US", "address": address, "your_name": owner, "agreed": true });
         let mut team: Value = done(self.front("POST", "/v1/hosting/teams", cookie)?.json(&what)).await?.json().await?;
         let id = string(&team, "/id");
@@ -119,7 +141,19 @@ impl House {
         let main = PgPool::connect(&self.database).await?;
         let database = sqlx::query_scalar("SELECT database FROM platform.team WHERE id = $1::uuid").bind(&id).fetch_one(&main).await?;
         main.close().await;
-        Ok(database)
+        Ok((id, database))
+    }
+
+    /// The commands that a story runs for one team work in the part of the files that the server keeps for it.
+    fn shares_its_files(&self, team: &str, with: &Path) -> Result<()> {
+        let links = KINDS.iter().map(|kind| (*kind, format!("{kind}/{team}"))).chain([("seals", format!("kept/{team}/seals"))]);
+        for (name, there) in links {
+            let (from, to) = (with.join(name), self.files.path().join(there));
+            std::fs::create_dir_all(&to)?;
+            std::fs::create_dir_all(from.parent().context("a file stands in a folder")?)?;
+            std::os::unix::fs::symlink(&to, &from).with_context(|| format!("leading {} to {}", from.display(), to.display()))?;
+        }
+        Ok(())
     }
 }
 
@@ -133,8 +167,9 @@ impl World {
         let (server, _) = house.database.rsplit_once('/').context("the database has no name")?;
         let mut worlds = Vec::new();
         for (address, members) in clubs {
-            let database = house.team(address, name, &cookie).await.with_context(|| format!("making the team {address}"))?;
+            let (id, database) = house.team(address, name, &cookie).await.with_context(|| format!("making the team {address}"))?;
             let mut w = Self::at(format!("{server}/{database}"), Clock::open()?, members).await?;
+            house.shares_its_files(&id, &w.files.path().join("files"))?;
             w.host = Some(format!("{address}.{}", house.base));
             w.house = Some(house.clone());
             w.settle_in().await.with_context(|| format!("bringing the team {address} in"))?;

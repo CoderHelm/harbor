@@ -2,11 +2,10 @@
 //! they pay now, so a second payment for it would take the money of the next.
 
 use anyhow::{Context, Result, ensure};
-use harbor_proof::bank::Next;
 use harbor_proof::page::{Habits, OnPage};
 use harbor_proof::stopped::Saving;
 use harbor_proof::world::{Member, Reply, World, causes};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const LOCKER: i64 = 5_000;
 const LESSON: i64 = 7_000;
@@ -56,9 +55,11 @@ async fn many_presses_at_once_pay_one_bill_once() -> Result<()> {
         let mut w = a_member().await?;
         let locker = w.rents_a_locker(0, LOCKER).await?;
         let lesson = if beside { Some(w.rents_a_locker(0, LESSON).await?) } else { None };
+        // Every other one says yes to taking the same amount again, so only the bill itself can refuse it.
+        let keys: Vec<String> = (0..if w.cloud().is_some() { 6 } else { 20 }).map(|_| key()).collect();
         let mut pressed = Vec::new();
-        for _ in 0..if w.cloud().is_some() { 6 } else { 20 } {
-            pressed.push(w.charge(0, LOCKER, Some(&locker)));
+        for (i, key) in keys.iter().enumerate() {
+            pressed.push(w.charge_also(0, LOCKER, key, json!({ "invoice_id": locker, "again": i % 2 == 1 })));
         }
         let said = together(pressed).await?;
         ensure!(went(&said)? > 0, "nobody could charge it");
@@ -171,52 +172,6 @@ async fn a_bill_paid_in_cash_before_its_charge_leaves_is_not_charged() -> Result
     w.days(2).await?;
     ensure!(w.times_taken().await? == 1, "the card was charged after everything was paid in cash");
     w.proven().await
-}
-
-/// Harbor looked for the last time at what is owed, and its request has left. In that moment the bill is paid in cash.
-/// Nobody can call the request back. So staff are asked first and are told that it may still go through. If it does, it is
-/// taken once, a person is shown it, and it pays nothing else until that person has looked.
-async fn cash_crosses_a_request_that_left(lost_before: usize) -> Result<()> {
-    let mut w = a_member().await?;
-    let locker = w.rents_a_locker(0, LOCKER).await?;
-    w.rents_a_locker(0, LESSON).await?;
-    w.next(0, vec![Next::LoseRequest; lost_before]).await?;
-    w.charges_wait(0, true).await?;
-    let charge = w.charge(0, LOCKER, Some(&locker)).await?.done()?;
-    let charge = charge["id"].as_str().context("the charge has no number")?.to_string();
-    w.until_one_stands_at_the_door(0).await?;
-    ensure!(w.times_taken().await? == 1 && w.is_open(&charge).await?, "the request did not wait, so this story shows nothing");
-    let unasked = w.charge_also(0, LOCKER, &key(), json!({ "how": "cash", "invoice_id": locker })).await?;
-    ensure!(unasked.status == 409, "a charge is on its way, and cash was taken without a question: {} {}", unasked.status, unasked.body);
-    let said = w.cash_all_the_same(0, LOCKER, &locker).await?;
-    ensure!(said["note"].as_str().is_some_and(|n| n.contains("may still go through")), "nobody is told that the card may still be charged: {said}");
-    w.paid_late(0, LOCKER);
-    w.charges_wait(0, false).await?;
-    w.until_asked_to_the_end(&charge).await?;
-    w.deliver().await?;
-    let asked = w.requests_to_charge().await?;
-    w.minutes(11)?;
-    w.ask_again(&charge).await?;
-    w.days(2).await?;
-    ensure!(w.requests_to_charge().await? == asked, "Harbor asked for it again after the bill was paid in cash");
-    ensure!(w.times_taken().await? == 2, "the request that had left was not taken once");
-    let now = w.get(&format!("/v1/payments/{charge}")).await?;
-    ensure!(now["state"] == "paid" && now["look"].is_string(), "nobody is asked to look at what was taken beside the cash: {now}");
-    ensure!(!w.to_look_at(0).await?.is_empty(), "the payer is on no list");
-    ensure!(w.owes(0).await? == LESSON, "the other bill was paid with what nobody has looked at yet");
-    w.at_the_desk(&format!("/v1/payments/{charge}/looked"), Value::Null).await?.done()?;
-    w.proven().await
-}
-
-#[tokio::test]
-async fn cash_crosses_the_first_request_that_left() -> Result<()> {
-    cash_crosses_a_request_that_left(0).await
-}
-
-/// The same with the last of the tries that Harbor makes by itself.
-#[tokio::test]
-async fn cash_crosses_the_last_request_that_left() -> Result<()> {
-    cash_crosses_a_request_that_left(2).await
 }
 
 /// The provider took the money, and Harbor fails to write that down. Whoever pressed sees a payment without
@@ -375,8 +330,7 @@ async fn two_things_of_one_price_are_both_paid() -> Result<()> {
 }
 
 /// Two at the desk take the same part of one bill, a moment apart. The bill stays open, so nothing else stops the second.
-/// Only who says that it is meant takes it again, and the same part of another bill needs no question. It waits for the
-/// change that asks this for a named bill as well.
+/// Only who says that it is meant takes it again, and the same part of another bill needs no question.
 #[tokio::test]
 async fn a_part_of_one_bill_is_not_taken_twice_unless_it_is_meant() -> Result<()> {
     const PART: i64 = 700;

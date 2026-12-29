@@ -4,6 +4,7 @@ stories beside each of them turn red.
 
   crates/harbor-proof/breaks.py --on server|aws   builds Harbor for each one, which takes hours
   crates/harbor-proof/breaks.py --on aws --only bucket   only the ones with this in their name
+  crates/harbor-proof/breaks.py --on server --share 2/5   only the second of five parts of the list
   crates/harbor-proof/breaks.py --look            only looks whether every line is still there
   crates/harbor-proof/breaks.py --took <log> --run <number> --product <commit>   keeps what a run elsewhere showed
   crates/harbor-proof/breaks.py --list --product <commit>   prints when each break last ran, and whether that still counts
@@ -225,6 +226,7 @@ def main():
 def show(folder):
     ask = argparse.ArgumentParser()
     ask.add_argument("--on", choices=["server", "aws"])
+    ask.add_argument("--share", default="1/1", help="2/5 is the second of five parts of the list")
     ask.add_argument("--look", action="store_true")
     ask.add_argument("--only", action="append", help="can be given more than once")
     ask.add_argument("--list", action="store_true")
@@ -268,6 +270,8 @@ def show(folder):
         return 0
 
     mine = [b for b in breaks if b["on"] == given.on]
+    share, of = map(int, given.share.split("/"))
+    mine = mine[len(mine) * (share - 1) // of : len(mine) * share // of]
     if not mine:
         print("there is no such break")
         return 1

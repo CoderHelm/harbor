@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Event;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{Member, PRICE, World, causes};
 use serde_json::Value;
 
 /// A month is billed and paid out. The thirty days are not waited for, as another month would be billed in them.
@@ -54,11 +54,19 @@ async fn the_refund_is_back(told: bool) -> Result<()> {
     w.proven().await
 }
 
+/// What Harbor logs every night while a notice it could not act on waits for a person.
+const UNREAD: &str = "news about a payment that could not be read";
+
 /// The club has the amount again for now, and the payer has the refund. So it is neither credit nor given once more, also
 /// when the refund is processed after all and booked a second time.
 async fn the_payer_has_it(told: bool) -> Result<()> {
     let (mut w, refund) = refund_paid_out().await?;
     let owed = w.owes(0).await?;
+    if told {
+        // Nobody looks at it here: four nights after each of the two events, and one after the servers were started again.
+        causes(UNREAD, 9)?;
+        w.grumbles = &[UNREAD];
+    }
     for late in [Event::RefundNotCleared { refund: refund.clone(), told }, Event::RefundClearedLate { refund }] {
         let what = format!("with a notice: {told}, after {late:?}");
         w.bank(late).await?;

@@ -5,7 +5,7 @@ mod common;
 mod town;
 
 use chrono::Duration;
-use common::{Client, with_key};
+use common::{Client, with_person};
 use harbor::schedule::outside::{self, OutsideBooking, Ref};
 use harbor::schedule::sessions::Make;
 use harbor::schedule::{By, time};
@@ -22,7 +22,7 @@ struct Desk {
 impl Desk {
     async fn open(pool: PgPool) -> Self {
         let town = Town::new(pool).await;
-        let desk = with_key(&town.app, &["people.read", "people.write"]).await;
+        let desk = with_person(&town.app, &["people.read", "people.write"]).await;
         Self { town, desk }
     }
     async fn look(&self, keep: Uuid, gone: Uuid) -> Value {

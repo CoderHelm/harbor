@@ -1,17 +1,19 @@
 //! Somebody who signs in, as a browser does it. The rest of the stories come in with a key, and a
 //! key is never asked to prove who holds it.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use chrono::TimeDelta;
 use serde_json::{Value, json};
 
-use crate::world::{FINANCE, Reply, World, list, number, string};
+use crate::world::{FINANCE, Kept, Reply, World, list, number, string};
 
 pub(crate) const AT_THE_DESK: [(&str, &str); 2] = [("Finance", "finance@example.com"), ("Manager", "manager@example.com")];
 
 pub struct Person {
     cookie: String,
 }
+
+const COLLEAGUE: (&str, &str) = ("Evening desk", "desk@example.com");
 
 /// Something serious that somebody does, with the key of their one press of the button.
 pub struct Press {
@@ -88,11 +90,25 @@ impl World {
 
     /// Somebody whose role lets them do only this, who has just signed in.
     pub async fn a_colleague_who_may(&self, may: &[&str]) -> Result<Person> {
-        let (name, email) = ("Evening desk", "desk@example.com");
+        let (name, email) = COLLEAGUE;
         let role = self.at_the_desk("/v1/roles", json!({ "name": name, "about": "", "permissions": may })).await?.done()?;
         let who = json!({ "name": name, "email": email, "way": "link", "roles": [{ "role_id": role["id"], "clubs": null }] });
         self.at_the_desk("/v1/staff", who).await?.done()?;
         self.comes_in_with_a_link(name, email).await
+    }
+
+    /// Harbor locks itself when nobody uses it for a while. The colleague shows that it is them and goes on.
+    pub async fn the_colleague_is_back(&self) -> Result<Person> {
+        let (name, email) = COLLEAGUE;
+        self.comes_in_with_a_link(name, email).await
+    }
+
+    /// The front desk's own button: what a member owes on the screen, from the card on file that was named to them.
+    pub async fn press_at_the_front_desk(&self, n: usize, owed: i64) -> Result<Press> {
+        let account = self.get(&format!("/v1/billing/accounts/{}", self.account(n))).await?;
+        let card = list(&account["methods"]).iter().find(|m| m["is_default"] == true).context("they have no card on file")?;
+        let body = json!({ "club_id": self.club, "person_id": self.told[n].person, "method_id": card["id"], "amount_minor": owed, "owed_minor": owed });
+        Ok(Press::new("/v1/desk/charges".into(), body))
     }
 
     async fn comes_in_with_a_link(&self, name: &str, email: &str) -> Result<Person> {
@@ -143,7 +159,17 @@ impl World {
     }
 
     pub async fn press(&self, who: &Person, press: &Press) -> Result<Reply> {
-        self.send_press(who, press, true).await
+        let Some(payment) = press.path.strip_suffix("/keep-credit") else { return self.send_press(who, press, true).await };
+        let pressed = self.clock.now()?;
+        let before = self.get(payment).await?;
+        let said = self.send_press(who, press, true).await?;
+        if said.status < 300 {
+            // Where Harbor does not say how much it was, all of it counts as kept, and nothing is excused any more.
+            let amount = before["twice_minor"].as_i64().unwrap_or(i64::MAX);
+            let kept = Kept { at: pressed, account: string(&before, "/account_id"), amount };
+            self.kept.lock().map_err(|_| anyhow!("nobody knows what was kept"))?.push(kept);
+        }
+        Ok(said)
     }
 
     pub async fn press_from_another_site(&self, who: &Person, press: &Press) -> Result<Reply> {

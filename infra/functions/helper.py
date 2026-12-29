@@ -107,7 +107,7 @@ def empty(bucket):
 
 
 def forget_secrets(path):
-    """Takes the secrets of company directories away with the install."""
+    """Takes the secrets Harbor kept away with the install."""
     ssm = boto3.client("ssm")
     for page in ssm.get_paginator("get_parameters_by_path").paginate(Path=path, Recursive=True, WithDecryption=False):
         names = [item["Name"] for item in page["Parameters"]]
@@ -207,6 +207,27 @@ def enough():
         raise ValueError(f"This account has {max(free, 0)} of Lambda's concurrent executions to spare in this region, and a server with many teams needs {MANY}. Ask AWS for more under Service Quotas, Lambda, Concurrent executions. The database was not made.")
 
 
+# What names or fills the database and the files. AWS would make new, empty ones for another value.
+MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
+
+
+def going_back(event):
+    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
+    try:
+        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]["StackStatus"].startswith("UPDATE_ROLLBACK")
+    except Exception as error:
+        print(json.dumps({"unknown": "stack", "why": str(error)}))
+        return False
+
+
+def stays(event):
+    """Refuses an update that would replace the data. Everything else in the stack waits for this."""
+    old, new = event["OldResourceProperties"], event["ResourceProperties"]
+    changed = [name for name in MADE_WITH if name in old and old[name] != new.get(name)]
+    if changed and not going_back(event):
+        raise ValueError(" ".join(f"{name} is chosen when Harbor is installed and stays {old[name] or 'empty'}." for name in changed) + " Nothing was replaced, and Harbor goes on with the settings it had.")
+
+
 def act(event):
     """Answers with True when it has to be called once more for the same thing, or with what the stack may read."""
     props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
@@ -222,7 +243,9 @@ def act(event):
     elif kind == "room":
         # What was set goes with the function.
         return {"Says": ""} if deleting else room(props)
-    elif kind == "enough" and event["RequestType"] == "Create" and props["Hosting"] == "many":
+    elif kind == "enough" and event["RequestType"] == "Update":
+        stays(event)
+    elif kind == "enough" and not deleting and props["Hosting"] == "many":
         enough()
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
