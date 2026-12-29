@@ -121,7 +121,7 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
 }
 
 /** A person behind a desk. */
-const AtDesk = () => <svg className="at-counter" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d="M28 11a6 6 0 1 1 0 12a6 6 0 1 1 0-12M17 35c0-13 22-13 22 0zM10 38h36v5h-36z" /></svg>;
+const AtDesk = () => <svg className="at-counter" viewBox="0 0 56 56" overflow="visible" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d="M28 11a6 6 0 1 1 0 12a6 6 0 1 1 0-12M17 35c0-13 22-13 22 0zM10 38h36v5h-36z" /></svg>;
 
 function Told({ said }: { said: Said }) {
   const [lost, setLost] = useState(false);
