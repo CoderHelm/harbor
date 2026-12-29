@@ -7,6 +7,7 @@ back by itself if it goes off.
 It also looks at what only AWS and the internet can say about the install, for the setup
 guide in Harbor: whether the address answers, whether alarms reach anybody, and the backups.
 """
+import base64
 import datetime
 import hashlib
 import http.client
@@ -15,6 +16,7 @@ import os
 import re
 import ssl
 import time
+import urllib.error
 import urllib.request
 import zoneinfo
 
@@ -27,6 +29,20 @@ INSTALL = "updates/install.json"
 LATEST = "https://github.com/CoderHelm/harbor/releases/latest/download/latest.json"
 FROM = "https://github.com/CoderHelm/harbor/releases/download/"
 BUSY = "_IN_PROGRESS"
+
+# A release goes in only when all of this holds. Anything else, and any doubt or error on the way, refuses it:
+# - the certificate is signed by the one authority named here, on P-384, and by nobody else
+# - it is a certificate for signing code, not an authority of its own, with no part twice and none that is not understood
+# - it names exactly this workflow on the tag of exactly this version, and nothing more, and GitHub is who said so
+# - its key, on P-256, signed the list of files, and the template is on that list
+# - every number and length stands in the one form DER allows, and nothing follows it
+# The authority is "sigstore-intermediate" from trusted_root.json in github.com/sigstore/root-signing, good until October 2031.
+# If it changes, a release has to bring the new key before one is signed with it.
+SIGNER = "https://github.com/CoderHelm/harbor/.github/workflows/release.yml@refs/tags/"
+TOLD_BY = "https://token.actions.githubusercontent.com"
+AUTHORITY = bytes.fromhex(
+    "04f11552ff2b07f8d3afb836723c866d8a581417d3656ab62901df473f5bc1047d54e4257becb492eecd19887e2713b1ef"
+    "ee9b52e8bbef47f49393bf7c2d580cccb949e077887c5ded1d269ec4b718a52012af5912d0dfd1801273ffd8d60a25e7")
 
 
 def number(version):
@@ -52,6 +68,169 @@ def latest():
     minutes = sum(m for v, m in (found.get("minutes") or {}).items() if (number(v) or running) > running and type(m) is int)
     restarts = [s for v, s in (found.get("restarts") or {}).items() if (number(v) or running) > running and type(s) is int]
     return {"version": found["version"], "minutes": minutes, "sha256": found["sha256"], "notes": str(found.get("notes", ""))[:4000], "restart_seconds": max(restarts, default=None)}
+
+
+class Curve:
+    """Checks ECDSA signatures. Python on Lambda brings nothing for it, and there is no secret in checking one."""
+
+    def __init__(self, p, b, n, x, y):
+        self.p, self.b, self.n, self.base, self.size = p, b, n, (x, y), (p.bit_length() + 7) // 8
+
+    def add(self, one, two):
+        if one is None or two is None:
+            return one or two
+        (x1, y1), (x2, y2), p = one, two, self.p
+        if x1 == x2 and (y1 + y2) % p == 0:
+            return None
+        slope = ((3 * x1 * x1 - 3) * pow(2 * y1, -1, p) if one == two else (y2 - y1) * pow(x2 - x1, -1, p)) % p
+        x = (slope * slope - x1 - x2) % p
+        return x, (slope * (x1 - x) - y1) % p
+
+    def times(self, k, point):
+        total = None
+        while k:
+            if k & 1:
+                total = self.add(total, point)
+            point, k = self.add(point, point), k >> 1
+        return total
+
+    def signed(self, key, digest, signature):
+        """Whether the holder of this key, an uncompressed point, signed what has this digest."""
+        if len(key) != 1 + 2 * self.size or key[0] != 4:
+            return False
+        x, y = (int.from_bytes(part) for part in (key[1:1 + self.size], key[1 + self.size:]))
+        if max(x, y) >= self.p or (y * y - x * x * x + 3 * x - self.b) % self.p:
+            return False
+        r, s = (whole_number(number) for _, _, number in inside(signature))
+        if not (0 < r < self.n and 0 < s < self.n):
+            return False
+        # The digests used here are as long as the curve's numbers.
+        e, w = int.from_bytes(digest), pow(s, -1, self.n)
+        at = self.add(self.times(e * w % self.n, self.base), self.times(r * w % self.n, (x, y)))
+        return at is not None and at[0] % self.n == r
+
+
+P256 = Curve(
+    0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff, 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b,
+    0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551, 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+    0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+P384 = Curve(
+    0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff,
+    0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef,
+    0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973,
+    0xaa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7,
+    0x3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f)
+
+
+def pieces(data):
+    """The values that stand one after another in DER: kind, content, and the whole with its head."""
+    found, at = [], 0
+    while at < len(data):
+        kind, size, start = data[at], data[at + 1], at + 2
+        if size >= 0x80:
+            start += size - 0x80
+            size = int.from_bytes(data[at + 2:start])
+            if size < 0x80 or data[at + 2] == 0:
+                raise ValueError("a length that is not in its shortest form")
+        if start + size > len(data):
+            raise ValueError("cut off")
+        found.append((kind, data[start:start + size], data[at:start + size]))
+        at = start + size
+    return found
+
+
+def one(data, wanted):
+    """What is in the only value there is, which has to be of this kind."""
+    (kind, content, _), = pieces(data)
+    if kind != wanted:
+        raise ValueError("another kind of value")
+    return content
+
+
+def inside(data):
+    return pieces(one(data, 0x30))
+
+
+def whole_number(data):
+    value = one(data, 2)
+    if not value or (len(value) > 1 and value[0] == 0 and value[1] < 0x80):
+        raise ValueError("a number that is not in its shortest form")
+    return int.from_bytes(value, signed=True)
+
+
+def bits(data):
+    value = one(data, 3)
+    if value[0] != 0:
+        raise ValueError("not whole bytes")
+    return value[1:]
+
+
+KEY_P256 = bytes.fromhex("301306072a8648ce3d020106082a8648ce3d030107")
+SHA384 = bytes.fromhex("300a06082a8648ce3d040303")
+YES = bytes.fromhex("0101ff")
+SIGNS = bytes.fromhex("03020780")
+CODE = bytes.fromhex("300a06082b06010505070303")
+USES, NAMES, AUTHORITY_ITSELF, PURPOSE = (bytes.fromhex(f"551d{n}") for n in ("0f", "11", "13", "25"))
+ISSUER = bytes.fromhex("2b0601040183bf300108")
+
+
+def extensions(fields):
+    """What a certificate says about itself. Each part once, and those it calls critical have to be known here."""
+    says, listed = {}, [content for kind, content, _ in fields if kind == 0xa3]
+    if len(listed) != 1:
+        raise ValueError("no extensions")
+    for _, _, whole in inside(listed[0]):
+        name, *critical, value = (part for _, _, part in inside(whole))
+        name = one(name, 6)
+        if critical not in ([], [YES]) or (critical and name not in (USES, NAMES, AUTHORITY_ITSELF, PURPOSE)) or name in says:
+            raise ValueError("an extension that is not understood")
+        says[name] = one(value, 4)
+    return says
+
+
+def holds(sums, bundle, version):
+    bundle = json.loads(bundle)
+    leaf = base64.b64decode(bundle["verificationMaterial"]["certificate"]["rawBytes"], validate=True)
+    (_, _, body), (_, _, how), (_, _, seal) = inside(leaf)
+    if how != SHA384 or not P384.signed(AUTHORITY, hashlib.sha384(body).digest(), bits(seal)):
+        return False
+    fields = inside(body)
+    # Version 3, a number, how it is signed, by whom, from when to when, for whom, the key, and what it says about itself.
+    if fields[0][2] != bytes.fromhex("a003020102") or fields[2][2] != SHA384 or len(fields) != 8:
+        return False
+    (_, _, kind), (_, _, key) = inside(fields[6][2])
+    says = extensions(fields)
+    # An empty list there says that it is no authority.
+    if kind != KEY_P256 or says.get(AUTHORITY_ITSELF, b"\x30\x00") != b"\x30\x00" or says[USES] != SIGNS or says[PURPOSE] != CODE:
+        return False
+    if [(kind, value) for kind, value, _ in inside(says[NAMES])] != [(0x86, f"{SIGNER}{version}".encode())] or one(says[ISSUER], 12) != TOLD_BY.encode():
+        return False
+    return P256.signed(bits(key), hashlib.sha256(sums).digest(), base64.b64decode(bundle["messageSignature"]["signature"], validate=True))
+
+
+def signed_by_release(sums, bundle, version):
+    """Whether Harbor's release workflow signed this list of files for this version. What cannot be read was not signed."""
+    try:
+        return holds(sums, bundle, version) is True
+    except Exception:
+        return False
+
+
+def released(version):
+    """The template of a release, when its own workflow signed it."""
+    at = f"{FROM}{version}"
+    try:
+        sums, bundle = fetch(f"{at}/SHA256SUMS", 20_000), fetch(f"{at}/SHA256SUMS.sigstore.json", 100_000)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        raise ValueError(f"{version} is not signed. Nothing was changed.") from error
+    if not signed_by_release(sums, bundle, version):
+        raise ValueError(f"The signature of {version} is not the one of Harbor's releases. Nothing was changed.")
+    body = fetch(f"{at}/harbor.json", 900_000)
+    if f"{hashlib.sha256(body).hexdigest()}  harbor.json" not in sums.decode().splitlines():
+        raise ValueError("The new release is not the one that was signed. Nothing was changed.")
+    return body
 
 
 def read_status():
@@ -98,7 +277,7 @@ def apply(release, by):
         return write_status(state="stuck", detail=HALFWAY)
     if release["minutes"] > LONGEST:
         raise NeedsRights(needs_time(release["minutes"]))
-    body = fetch(f"{FROM}{release['version']}/harbor.json", 900_000)
+    body = released(release["version"])
     if hashlib.sha256(body).hexdigest() != release["sha256"]:
         raise ValueError("The downloaded release doesn't match the one that was announced. Nothing was changed.")
     key = f"{release['version']}/harbor.json"

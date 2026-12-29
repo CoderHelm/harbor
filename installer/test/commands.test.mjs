@@ -147,8 +147,10 @@ test("options that make no sense are refused", () => {
 test("a template that is not the released one is refused", async () => {
   const files = (sum) => async (url) => new Response(url.endsWith("latest.json") ? '{"version":"v1.2.3"}' : url.endsWith("SHA256SUMS") ? `${sum}  harbor.json\n` : "{}");
   const right = createHash("sha256").update("{}").digest("hex");
-  assert.equal((await fetchRelease("latest", files(right))).version, "v1.2.3");
-  await assert.rejects(fetchRelease("latest", files("0".repeat(64))), /not the one that was released/);
+  const signed = (_sums, _bundle, version) => version === "v1.2.3";
+  assert.equal((await fetchRelease("latest", files(right), signed)).version, "v1.2.3");
+  await assert.rejects(fetchRelease("latest", files("0".repeat(64)), signed), /not the one that was released/);
+  await assert.rejects(fetchRelease("latest", files(right)), /The signature of v1\.2\.3 is not/);
   await assert.rejects(fetchRelease("../../evil", files(right)), /not a release/);
 });
 
