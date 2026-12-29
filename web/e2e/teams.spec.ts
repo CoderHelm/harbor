@@ -105,7 +105,7 @@ test("the page that waits says how far it is", async () => {
   await page.route("**/v1/hosting/session", (route) => route.fulfill({ json: { email: "cleo@example.com", base: "teams.localhost", teams: [team], may_make: true, terms: null } }));
   await page.goto(base);
   await page.getByRole("button", { name: "Saltmarsh" }).click();
-  await expect(heading("Making Saltmarsh")).toBeVisible();
+  await expect(heading("Setting up Saltmarsh")).toBeVisible();
   await expect(page.getByRole("listitem").nth(1)).toHaveAttribute("aria-current", "step");
   await works("waiting");
   await page.unrouteAll();

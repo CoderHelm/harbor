@@ -89,7 +89,7 @@ function Bills({ shares: s, before }: { shares: Shares; /** The bills without wh
       <Sum lines={b.payers.map((p): [ReactNode, ReactNode] => [
         <>{p.payer ?? "Unknown"}{(p.lines.length > 1 || p.tax_minor !== 0) && <small>{[...p.lines.map((l) => `${local(l.description)} ${money(l.net_minor, s.currency)}`), p.tax_minor !== 0 && `Tax ${money(p.tax_minor, s.currency)}`].filter(Boolean).join(", ")}</small>}</>,
         money(p.total_minor, s.currency),
-      ])} total={["Together", money(b.total_minor, s.currency)]} />
+      ])} total={["Total", money(b.total_minor, s.currency)]} />
       {less !== 0 && <p className="quiet">Tax is rounded on each bill, so the total is {money(Math.abs(less), s.currency)} {less > 0 ? "less" : "more"} than one bill.</p>}
     </div>;
   });
