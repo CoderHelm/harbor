@@ -9,9 +9,9 @@ const unread = (reason: string) => reason === "not_read";
 const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
 
 /** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry the answer above speaks of. */
-export function LastEntries({ id, last, most = 3 }: { id: string; last?: string; most?: number }) {
+export function LastEntries({ id, last }: { id: string; last?: string }) {
   const q = useQuery({ queryKey: ["entries", "last", id, last], queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { person_id: id, limit: 4 } } })) });
-  const before = q.data?.entries.filter((e) => e.id !== last).slice(0, most);
+  const before = q.data?.entries.filter((e) => e.id !== last).slice(0, 3);
   return (
     <section className="desk-last" aria-label="Recent check-ins">
       <h2>Recent check-ins</h2>

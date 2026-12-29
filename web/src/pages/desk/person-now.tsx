@@ -168,7 +168,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
         ...card.todos.filter((t) => ["pay_expired", "ending", "birthday", "no_guardian"].includes(t.code)).map((t): [string, ReactNode] => [t.code === "pay_expired" ? "Card" : t.code === "ending" ? "Ends soon" : t.code === "birthday" ? "Birthday" : "Guardian", inWords(t.text)]),
       ]} />
       <NextClasses club={club} card={card} most={4} onFresh={reread} />
-      <LastEntries key={entry?.id} id={id} last={entry?.id} most={card.household.length ? 2 : 3} />
+      <LastEntries key={entry?.id} id={id} last={entry?.id} />
       <footer className="desk-more">
         <Key k={selling || others || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) && !others ? "main" : undefined} onClick={onNext}>Next in line</Key>
         {debt && !owing && pays}
