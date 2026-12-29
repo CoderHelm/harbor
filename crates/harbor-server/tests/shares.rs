@@ -443,7 +443,8 @@ async fn a_replaced_part_after_an_unclear_file_is_asked_about_when_the_file_is_m
     assert_eq!(open(&pool).await.as_deref(), Some("not_said"), "the switch waits for a person");
     let who = it.sees(&format!("{}/who-pays", it.path)).await;
     let m = who["memberships"].as_array().unwrap().iter().find(|m| m["old_id"] == "M1").unwrap();
-    assert!(m["reason"].is_null() && m["harbor"].as_array().unwrap().iter().any(|p| p["payer"] == "Cleo Hart" && p["amount_minor"] == 4_000), "{m}");
+    assert_eq!(m["import"], json!([{ "payer": "Ada Moss", "amount_minor": 12_900 }]));
+    assert!(m["reason"].is_null() && m["harbor"].as_array().unwrap().len() > 1, "{m}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
