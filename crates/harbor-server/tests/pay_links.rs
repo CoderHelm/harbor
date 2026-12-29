@@ -512,12 +512,14 @@ async fn a_link_asks_for_what_is_due_when_it_is_opened(pool: PgPool) {
     assert!(w.get(&format!("/v1/payments/{page}")).await["look"].is_string());
     assert_eq!((w.owes(0).await, w.credit(0).await.abs()), (0, 10_000));
 
-    // Whatever comes later, their credit is taken off first.
+    // What came twice pays nothing by itself. Once somebody keeps it as credit, it is taken off first.
     assert_eq!(state(&w, &secret).await, "done");
     let bill = json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 50_000 }] });
     w.done("POST", "/v1/invoices", bill).await;
-    let owed = on_page(&w, "read", &secret).await["amount_minor"].as_i64().unwrap();
-    assert!(owed <= 40_000, "{owed}");
+    let asked = async || on_page(&w, "read", &secret).await["amount_minor"].as_i64().unwrap();
+    assert_eq!(asked().await, 50_000);
+    w.done("POST", &format!("/v1/payments/{page}/keep-credit"), json!({ "reason": "They asked for it" })).await;
+    assert_eq!((asked().await, w.credit(0).await), (40_000, 0));
     w.sound().await;
 }
 
@@ -1245,6 +1247,73 @@ async fn credit_from_money_that_came_twice_closes_no_page_and_pays_no_bill(pool:
     minutes_later(&w, 5).await;
     assert_eq!((state(&w, &secret).await.as_str(), closing(&w, page).await), ("ready", (false, false)));
     w.sound().await;
+}
+
+/// Money that came twice by a link pays nothing by itself, stands first on the list, and is never named as more than what is left.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_payment_by_link_pays_nothing_until_somebody_decides(pool: PgPool) {
+    let (w, m, _, page) = at_adyen(pool).await;
+    let month = the_bill(&w).await;
+    w.done("POST", &format!("/v1/invoices/{month}/credit"), json!({ "reason": "Closed for the month" })).await;
+    minutes_later(&w, 5).await;
+    assert_eq!(m.notice(&[authorised(page, "YES1", true)]).await, StatusCode::OK);
+    let account = format!("/v1/billing/accounts/{}", w.accounts[0]);
+    let stands = async || {
+        let (a, p) = (w.get(&account).await, w.get(&format!("/v1/payments/{page}")).await);
+        ([&a["owes_minor"], &a["credit_minor"], &a["still_owed_minor"]].map(|v| v.as_i64().unwrap()), p["twice_minor"].as_i64())
+    };
+    let locker = bill(&w, LOCKER).await;
+    assert_eq!(stands().await, ([LOCKER, PRICE, LOCKER], Some(PRICE)), "the bill did not use it");
+    w.done("POST", "/v1/payments", for_bill(&w, locker, "cash")).await;
+    // A newer payment that somebody has to look at stands after it, also when the list is read in parts.
+    sqlx::query("UPDATE billing.payment SET look = 'Look at this.' WHERE id <> $1").bind(page).execute(&w.pool).await.unwrap();
+    let list = format!("/v1/payments?account_id={}&state=look", w.accounts[0]);
+    let mut seen = Vec::new();
+    let mut after = String::new();
+    loop {
+        let part = w.get(&format!("{list}&limit=1{after}")).await;
+        seen.extend(part["payments"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()));
+        let Some(next) = part["next"].as_str() else { break };
+        after = format!("&after={next}");
+    }
+    let whole: Vec<String> = w.get(&list).await["payments"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!((seen[0].as_str(), seen.len()), (page.to_string().as_str(), whole.len()));
+    assert!(seen.len() > 1 && seen == whole);
+    // It is first on the page as well.
+    let (tab, mut there) = ("/v1/payments/page?where=status:any:look&sort=-paid_twice,-on&limit=1", Vec::new());
+    let mut after = String::new();
+    loop {
+        let part = w.get(&format!("{tab}{after}")).await;
+        there.extend(part["rows"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().to_string()));
+        let Some(next) = part["next"].as_str() else { break };
+        after = format!("&after={next}");
+    }
+    let (first, mut all) = (there[0] == whole[0], whole.clone());
+    there.sort_unstable();
+    all.sort_unstable();
+    assert!(first && there == all, "{} of {}", there.len(), all.len());
+
+    // A release before this one let a bill use it. What somebody gives later is not taken for it.
+    let used = async |amount: i64| {
+        let actor = common::actor();
+        let on = harbor::billing::settings::today("America/New_York");
+        let p = ledger::Post { club: w.club, kind: "credit_used", source: Uuid::now_v7(), on, currency: "USD", memo: "Account credit used", actor: &actor };
+        let mut tx = w.pool.begin().await.unwrap();
+        ledger::post(&mut tx, p, &[("credit", Some(w.accounts[0]), amount), ("goodwill", None, -amount)]).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let given = json!({ "amount_minor": 2_000, "reason": "Broken shower", "something_else": true });
+    used(PRICE - 1_000).await;
+    w.done("POST", &format!("{account}/credit"), given.clone()).await;
+    assert_eq!(stands().await, ([0, 3_000, 0], Some(1_000)));
+    let more = w.ask("POST", &format!("/v1/payments/{page}/looked"), json!({})).await;
+    assert!(more.body["detail"].as_str().unwrap().contains("10.00 USD is still on this account"), "{}", more.status);
+    bill(&w, LOCKER).await;
+    assert_eq!(stands().await, ([LOCKER - 2_000, 1_000, LOCKER - 2_000], Some(1_000)), "what was given pays the bill, and the rest stays");
+    used(1_000).await;
+    assert_eq!(stands().await.1, None);
+    w.done("POST", &format!("{account}/credit"), given).await;
+    assert_eq!(stands().await.1, None, "nothing of it is left");
 }
 
 /// A member whose month was paid in cash and came from the provider as well, so 129.00 waits for a decision.

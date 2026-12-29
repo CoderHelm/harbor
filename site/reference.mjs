@@ -76,7 +76,7 @@ export const REFERENCE = [
       ["draftPriceIncrease", "Draft a price increase", "Counts and prices the change for everyone on a plan. Nothing changes until it is scheduled."],
       ["listPriceIncreaseMembers", "List the members in a price increase", "Lists the members a price increase is for."],
       ["leaveOutOfPriceIncrease", "Leave a member out of a price increase", "Leaves one member out of a drafted increase, or puts them back."],
-      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it."],
+      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it, or goes on with one that stands still."],
       ["dropPriceIncrease", "Delete a drafted price increase", "Drops a drafted increase. Nothing changes for anyone."],
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
@@ -280,7 +280,7 @@ export const REFERENCE = [
   ] },
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
-      ["findPayments", "List payments", "Lists payments, newest first."],
+      ["findPayments", "List payments", "Lists payments, newest first. Among those to look at, money that came twice stands first."],
       ["pagePayments", "List payments by page", "Returns one page of the payments, newest first, with the filters you ask for."],
       ["markPayments", "Get places in the list of payments", "Returns places spread over the list, for moving through it quickly."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],

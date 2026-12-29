@@ -510,6 +510,32 @@ async fn ten_thousand_are_looked_up_once_each_with_a_stop_and_two_at_once(pool: 
     assert_eq!((looks.len() as i64, looks.values().max()), (MORE + 1, Some(&1)), "nobody was asked about twice");
 }
 
+/// The program stopped while it waited for an answer. The work of each minute goes on, and leaves a question that may still be answered alone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lookup_that_was_cut_off_goes_on_by_itself(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    m.done("POST", &m.at("proving"), json!({ "action": "start" })).await;
+    let app = crate::common::program(&App { work: Work::Here, ..m.app.clone() }).await;
+    let stands = async || m.get(&m.at("proving")).await["last"]["state"].as_str().unwrap().to_string();
+    for (minutes, asked) in [(14, 0), (16, 3)] {
+        sqlx::query("UPDATE billing.proof_item SET state = 'asked', ask_id = $1, asked_at = now() - $2 * interval '1 minute'")
+            .bind(Uuid::now_v7())
+            .bind(minutes)
+            .execute(&m.pool)
+            .await
+            .unwrap();
+        app.run(Job::Follow, None).await.unwrap();
+        for _ in 0..if asked == 0 { 40 } else { 600 } {
+            if stands().await == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!((stands().await == "done", m.fake.books.lock().unwrap().looks.len()), (asked > 0, asked), "after {minutes} minutes");
+    }
+    assert_eq!(m.findings().await, list(&[("matched", 3)]));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_provider_that_is_down_stops_the_lookup_and_nobody_is_called_missing(pool: PgPool) {
     let m = moved(app(pool), files(3), 3).await;
