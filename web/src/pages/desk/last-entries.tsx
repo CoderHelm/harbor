@@ -8,17 +8,18 @@ import { inColumn, isForManager, shortWhy } from "./why";
 const unread = (reason: string) => reason === "not_read";
 const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
 
-/** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry that was just written. */
+/** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry the answer above speaks of. */
 export function LastEntries({ id, last }: { id: string; last?: string }) {
-  const q = useQuery({ queryKey: ["entries", "last", id, last], queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { person_id: id, limit: 3 } } })) });
+  const q = useQuery({ queryKey: ["entries", "last", id, last], queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { person_id: id, limit: 4 } } })) });
+  const before = q.data?.entries.filter((e) => e.id !== last).slice(0, 3);
   return (
     <section className="desk-last" aria-label="Recent check-ins">
       <h2>Recent check-ins</h2>
       {q.error && <Failed error={q.error} again={() => q.refetch()} />}
       {!q.data && !q.error && <Loading rows={2} />}
-      {q.data && !q.data.entries.length && <p className="quiet">This is the first visit.</p>}
+      {before && !before.length && <p className="quiet">This is the first visit.</p>}
       <ul>
-        {q.data?.entries.map((e) => (
+        {before?.map((e) => (
           <li key={e.id}>
             <time dateTime={e.happened_at}>{when(e.happened_at, e.time_zone)}</time>
             <span>{e.point ?? "Front desk"}</span>

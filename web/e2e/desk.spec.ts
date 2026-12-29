@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { type Browser, type BrowserContext, expect, type Page, type Request, type Response, test } from "@playwright/test";
+import { type Browser, type BrowserContext, expect, type Locator, type Page, type Request, type Response, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createServer, request as forward } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -99,6 +99,8 @@ const cameIn = () => page.getByRole("region", { name: "Checked in" });
 /** The rows of a long list. */
 const rows = (on = page) => on.locator(".row:not(.wait)");
 const personAt = (name: string, on = page) => on.getByRole("article", { name, exact: true });
+/** The answer says that they are checked in, and since when. */
+const isIn = (on: Page | Locator = page) => expect(on.locator(".answer-said")).toHaveText(/^Checked in(Already checked in at )?\d{1,2}:\d\d\s[AP]M/);
 const codeOf = async (c: Card) => (await get<{ code: string }>(`/v1/people/${c.person_id}/entry-code`)).code;
 /** The number of somebody who came in today. */
 async function somePhone() {
@@ -143,13 +145,15 @@ test("a scan shows the person at once, wherever the focus is", async () => {
   const took = Date.now() - before;
   test.info().annotations.push({ type: "scan to name", description: `${took} ms` });
   expect(took).toBeLessThan(1_000);
-  await expect(personAt(nameOf(member)).getByText(/^Checked in at /)).toBeVisible();
+  await isIn(personAt(nameOf(member)));
   await expect(cameIn().getByRole("button", { name: new RegExp(nameOf(member)) }).first()).toBeVisible();
   await axe();
   await pictures("desk-came-in", page, large);
-  // What happened before is on the card: when, where and with what answer.
+  // What happened before is on the card: when, where and with what answer. This visit is in the answer already.
   const last = personAt(nameOf(member)).getByRole("region", { name: "Recent check-ins" });
-  await expect(last.getByRole("listitem").first()).toContainText("Checked in");
+  await expect(last.getByRole("listitem").first()).toContainText(/checked in|Undone|Not read/i);
+  const [{ happened_at }] = (await get<{ entries: [{ happened_at: string }] }>(`/v1/desk/entries?person_id=${member.person_id}&limit=1`)).entries;
+  await expect(last.locator(`time[datetime="${happened_at}"]`)).toHaveCount(0);
   // The same person again a moment later is one visit.
   await scan(await codeOf(member));
   await expect(page.getByText(/^Already checked in at /)).toBeVisible();
@@ -516,7 +520,7 @@ test("the desk keeps the clock and the day of its club, wherever the device is",
 test("a visit written by mistake is taken back", async () => {
   await openDesk();
   await cameIn().getByRole("button", { name: new RegExp(nameOf(member)) }).first().click();
-  await expect(page.getByText(/^Checked in at /)).toBeVisible();
+  await isIn();
   await personAt(nameOf(member)).getByRole("button", { name: "Undo" }).click();
   await expect(personAt(nameOf(member)).getByRole("button", { name: "Check in", exact: true })).toBeVisible();
 });
@@ -547,7 +551,7 @@ test("somebody without a card is found by name and checked in with the keyboard 
   await axe();
   await pictures("desk-let-in");
   await page.keyboard.press("Enter");
-  await expect(now.getByText("Checked in", { exact: true })).toBeVisible();
+  await isIn(now);
   await expect(cameIn()).toContainText("Checked in anyway: A parent is on the way");
   // Coming in changes nothing about the paper, so it is still there to do.
   await expect(now.getByRole("button", { name: "Sign here" })).toBeVisible();
@@ -864,7 +868,7 @@ test("a guest is added and checked in", async () => {
   await dialog.getByRole("button", { name: "Add guest" }).click();
   await expect(personAt("Wren Osei")).toBeVisible();
   await personAt("Wren Osei").getByRole("button", { name: "Check in" }).click();
-  await expect(page.getByText(/^Checked in at /)).toBeVisible();
+  await isIn();
 });
 
 test("a class is booked for whoever stands there, and the basket stays with one person", async () => {
@@ -1178,7 +1182,7 @@ test("what was just bought on account stops nobody, and the same balance does on
   await expect(page.getByText("Sold for $26.13")).toBeVisible();
 
   await scan(await codeOf(buyer!));
-  await expect(now.getByText(/^Checked in at /)).toBeVisible();
+  await isIn(now);
   await expect(now.getByText("$26.13", { exact: true })).toBeVisible();
   await expect(now.getByText("Not checked in yet")).toHaveCount(0);
   await axe();
@@ -1191,7 +1195,6 @@ test("what was just bought on account stops nobody, and the same balance does on
   const moved = execFileSync("psql", [process.env.DATABASE_URL ?? "postgres://harbor:harbor@127.0.0.1:5432/harbor", "-qAtc", `SET session_replication_role = replica; UPDATE billing.ledger_entry SET entry_date = entry_date - 1 WHERE txn_id = (SELECT id FROM billing.ledger_txn WHERE source_id = '${id}') RETURNING 1`]);
   expect(moved.toString().trim()).toMatch(/^1/);
   await scan(await codeOf(buyer!));
-  // The band says it, and the last entries below repeat it.
   await expect(now.locator(".answer-said")).toHaveText(/^Not checked in yetPayment overdue, \$26\.13 since .+\.$/);
   await expect(now.locator(".button.main")).toHaveText([/\$26\.13/]);
   await axe();
@@ -1202,7 +1205,7 @@ test("what was just bought on account stops nobody, and the same balance does on
   const back = await page.request.post(`/v1/desk/sales/${id}/returns`, { headers: { "x-harbor-request": "1", "idempotency-key": `goggles back ${Date.now()}` }, data: { reason: "Not opened", lines: [{ line_id: whole.lines[0]!.id, quantity: 1, to_shelf: true }], payments: whole.payments.map(({ method, amount_minor, payer_id }) => ({ method, amount_minor, payer_id })) } });
   expect(back.status()).toBe(201);
   await scan(await codeOf(buyer!));
-  await expect(now.getByText(/^Checked in at /)).toBeVisible();
+  await isIn(now);
 });
 
 test("a return whose answer is lost gives the money back once", async () => {
@@ -1451,7 +1454,7 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
 
   // A member comes in.
   await scan(await codeOf(member));
-  await expect(page.getByText(/^(Checked|Came) in at /)).toBeVisible();
+  await isIn();
 
   // The next one owes something, pays it in cash and comes in.
   const [owes] = await refused("owes", 1);
@@ -1480,7 +1483,7 @@ test("a whole morning at the desk, from the first scan to a line of ten", async 
   await page.keyboard.press("l");
   await next.getByRole("radio").first().check();
   await next.getByRole("button", { name: "Check in anyway" }).click();
-  await expect(personAt(young!.name).getByText("Checked in", { exact: true })).toBeVisible();
+  await isIn(personAt(young!.name));
 
   // Somebody new joins, and freezes before the first month is over.
   await page.getByRole("button", { name: "New member", exact: true }).click();
