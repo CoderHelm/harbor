@@ -394,10 +394,16 @@ async fn every_list_answers_in_time() {
     let all: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club").fetch_all(&pool).await.unwrap();
     // Where there is no list of plans, nothing is asked of it.
     let plans = everywhere.get("/v1/plans/page?").await.status != 404;
+    // Another club than their own is refused.
+    let refused =
+        |ask: &str, clubs: &[Uuid]| ["scope=club:", "club_id="].iter().any(|at| ask.contains(at)) && !clubs.iter().any(|club| ask.contains(&club.to_string()));
+    let there: Vec<Uuid> =
+        sqlx::query_scalar("SELECT unnest(platform.region_clubs(id)) FROM platform.region WHERE name = 'United States'").fetch_all(&pool).await.unwrap();
     let mut people = Vec::new();
-    for (who, name, theirs) in [(everywhere, "everywhere", all), (one, "one club", vec![club]), (country, "a country", vec![])] {
-        let mut asks = questions(&pool, &theirs).await;
-        asks.retain(|ask| plans || !ask.starts_with("/v1/plans/"));
+    for (who, name, clubs) in [(everywhere, "everywhere", all), (one, "one club", vec![club]), (country, "a country", there)] {
+        // The opening hours are not for whoever manages the clubs of a country.
+        let mut asks = questions(&pool, if name == "a country" { &[] } else { &clubs }).await;
+        asks.retain(|ask| (plans || !ask.starts_with("/v1/plans/")) && !(ask.starts_with("/v1/payments") && refused(ask, &clubs)));
         people.push((who, name, asks));
     }
     if !plans {
@@ -406,8 +412,7 @@ async fn every_list_answers_in_time() {
     for (clubs, name) in [(vec![large], "large club"), (vec![small], "small club"), (vec![old], "old club"), (vec![small, old], "two clubs")] {
         let who = Browser::staff(&app, &format!("{}@example.com", name.replace(' ', ".")), &[("Club manager", Some(clubs.clone()))]).await;
         let mut asks = payments(&pool).await;
-        // Another club than their own is refused.
-        asks.retain(|ask| !["scope=club:", "club_id="].iter().any(|at| ask.contains(at)) || clubs.iter().any(|club| ask.contains(&club.to_string())));
+        asks.retain(|ask| !refused(ask, &clubs));
         people.push((who, name, asks));
     }
     let mut slow = Vec::new();
