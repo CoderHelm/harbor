@@ -608,7 +608,7 @@ async fn someone_at_one_club_learns_nothing_of_another(pool: PgPool) {
     assert_eq!(desk.post("/v1/households", json!({ "name": "Moss", "person_id": ADA })).await.status, 201);
     assert_eq!(desk.post("/v1/price-increases", rise(Some(NORTH))).await.status, 201);
     let theirs = desk.get("/v1/price-increases/page").await.body;
-    assert_eq!((&theirs["total"]["count"], &theirs["rows"][0]["club"]), (&json!(1), &json!("Tidewater North")));
+    assert_eq!((&theirs["total"]["count"], &theirs["rows"][0]["club"], &theirs["rows"][0]["club_id"]), (&json!(1), &json!("Tidewater North"), &json!(NORTH)));
     let stop = desk.post(&format!("/v1/people/{ADA}/blocks"), block(Some(NORTH))).await;
     assert_eq!(stop.status, 201, "{}", stop.body);
     assert_eq!(desk.send("POST", &format!("/v1/blocks/{}/lift", id(&stop.body)), Some(1), Some(json!({}))).await.status, 200);
@@ -631,6 +631,7 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
     c.made(&id, json!({ "kind": "cancel", "last_day": day(20), "reason": "Moving away" })).await;
     let list = c.desk.get("/v1/membership-changes?limit=1").await.body;
     assert_eq!((list["changes"][0]["kind"].as_str(), list["changes"][0]["person"].as_str()), (Some("add_person"), Some("Ada Moss")), "{list}");
+    assert_eq!((&list["changes"][0]["club_id"], &list["changes"][0]["club"]), (&json!(NORTH), &json!("Tidewater North")));
     let next = c.desk.get(&format!("/v1/membership-changes?limit=1&after={}", list["next"].as_str().unwrap())).await.body;
     assert_eq!((next["changes"][0]["kind"].as_str(), next["next"].clone()), (Some("cancel"), Value::Null));
     assert_eq!(c.desk.get("/v1/membership-changes?kind=cancel").await.body["changes"].as_array().unwrap().len(), 1);
@@ -761,6 +762,7 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert_eq!(draft.status, 201, "{}", draft.body);
     let (id, d) = (draft.body["id"].as_str().unwrap().to_string(), &draft.body);
     assert_eq!((d["waiting"].as_i64(), d["left_out"].as_i64(), d["more_minor"].as_i64()), (Some(3), Some(1), Some(3 * 645)), "{d}");
+    assert_eq!((d.get("club_id"), d.get("club")), (Some(&Value::Null), Some(&Value::Null)), "it is for every club");
     assert_eq!(d["steps"][0], json!({ "from_minor": 12900, "to_minor": 13545, "count": 3 }));
     let path = format!("/v1/price-increases/{id}");
     let r = c.post(&format!("{path}/members"), Some(1), json!({ "membership_id": ids[1], "left_out": false })).await;

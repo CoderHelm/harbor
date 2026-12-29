@@ -17,7 +17,7 @@ import { clockThere, pointsOf, useOneClub, usePoints } from "./common";
 import { DrawerDialog } from "./drawer";
 import { Found, guestHit, type Hit, itemHit, personHit } from "./found";
 import { EndFreeze, FreezeNow } from "./freeze";
-import { useDeskKeys } from "./keys";
+import { putBack, useDeskKeys } from "./keys";
 import { useSample } from "./sample";
 import { Line, useFloor } from "./line";
 import { JoinNow, NewMember } from "./new-member";
@@ -228,6 +228,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const send = (value: string, hand?: boolean) => {
     if (!asked.current++) late.current = window.setTimeout(() => setChecking(true), CHECKING);
     scan({ value, hand }); setText(""); setError(undefined);
+    // At once, so that the next key finds an empty field however busy the page is.
+    if (field.current?.value) putBack(field.current, "");
   };
   useEffect(() => () => clearTimeout(late.current), []);
   /** To another page. What is in the basket is asked about first. */
@@ -251,12 +253,17 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const hand = Math.max(0, Math.min(at, hits.length - 1));
   // A name has no digits, and every card, code and barcode has some.
   const isName = !/\d/.test(text);
+  const enter = (value: string) => {
+    if (!value) { if (!now && !adding && !sale.current) goNext(); }
+    // Which hit was chosen belongs to the letters it was found for.
+    else if (/\d/.test(value) && (at === 0 || typed !== value)) send(value, true); else if (ready && typed === value) hits[hand]?.do(); else setEager(value);
+  };
   const press = (e: Press) => {
     const to = { ArrowDown: Math.min(hand + 1, hits.length - 1), ArrowUp: Math.max(hand - 1, 0) }[e.key];
     if (to !== undefined) { e.preventDefault(); setAt(to); return; }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    if (!text.trim()) { if (!now && !adding && !sale.current) goNext(); } else if (!isName && at === 0) send(text.trim(), true); else if (ready) hits[hand]?.do(); else setEager(text.trim());
+    enter(field.current!.value.trim());
   };
   // Enter was pressed before the answer came.
   useEffect(() => {
@@ -266,7 +273,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   });
   useDeskKeys({
     search: () => field.current, live: Boolean(opening || (now && now.kind !== "unknown")) && !typed && !adding && panel !== "join", lengths: floor.data?.card_lengths, onScan: send, onEscape: () => safely(clear),
-    onType: (letters) => { if (adding || panel === "join") return; setText((t) => t + letters); field.current?.focus(); },
+    onType: (letters) => { if (adding || panel === "join") return; if (field.current) { putBack(field.current, field.current.value + letters); field.current.focus(); } },
+    onEnter: (value) => { if (adding || panel === "join") return; field.current?.focus(); enter(value.trim()); },
   });
   useEffect(() => {
     if (!now) return;

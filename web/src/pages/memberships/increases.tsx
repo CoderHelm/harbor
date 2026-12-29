@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useDeferredValue, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { todayAt, useClub, useToday } from "../../club";
+import { dayAt, todayAt, useClub, useToday } from "../../club";
 import { count, date, every, many, money } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
 import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
@@ -13,10 +13,15 @@ import { Ask, useSave, wrongIn } from "./saving";
 type Row = Schemas["IncreaseRow"];
 export const standings: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", stands_still: "Stands still", planned: "Planned", in_effect: "In effect" };
 export const how = (r: Row) => (r.how === "percent" ? `${r.amount / 100}% more` : r.currency ? (r.how === "to" ? `To ${money(r.amount, r.currency)}` : `${money(r.amount, r.currency)} more`) : "");
+/** The day it was made at its club. One for every club was made on the earliest day at any of them, as in the file of the list. */
+export function MadeOn({ of: r }: { of: Row }) {
+  const { clubs } = useClub();
+  return <>{date(dayAt(r.created_at, clubs, clubs.find((c) => c.id === r.club_id)))}</>;
+}
 /** The day it is for has come, so it is no longer only planned. */
 function useStanding() {
   const { clubs } = useClub();
-  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.name === r.club)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : r.stands_still ? standings.stands_still : standings[r.state] ?? r.state);
+  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.id === r.club_id)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : r.stands_still ? standings.stands_still : standings[r.state] ?? r.state);
 }
 
 export function New({ onClose }: { onClose: () => void }) {
@@ -92,7 +97,7 @@ export function Increase() {
           ["Together", `${money(r.more_minor, currency)} more ${every[r.cadence] ?? ""}`],
           ["Left out", r.left_out > 0 && r.left_out_because.map((l) => <div key={l.why}>{count(l.count)}: {l.why}</div>)],
           ["Could not be planned", r.refused > 0 && count(r.refused)],
-          ["Club", r.club ?? "Every club"], ["Reason", r.reason], ["By", `${r.by}, ${date(r.created_at.slice(0, 10))}`],
+          ["Club", r.club ?? "Every club"], ["Reason", r.reason], ["By", <>{r.by}, <MadeOn of={r} /></>],
         ]} />
       </Section>
       <Section title="Members">

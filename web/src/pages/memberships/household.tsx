@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
+import { useDay } from "../../club";
 import { age, date } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Empty, Failed, Field, Loading, Menu, PersonField, Section, type Someone, stateWord, TextButton, Tick, toast } from "../../ui";
@@ -17,7 +18,7 @@ const can = (all: string[]) => (all.length ? list.format(all.map((r) => (rights[
 
 /** Who somebody lives with, and who may do what for whom. */
 export function Household({ person, name }: { person: string; name: string }) {
-  const q = useFamily(person), writes = useMay("people.write"), companies = useMay("memberships.write", "billing.read");
+  const q = useFamily(person), writes = useMay("people.write"), companies = useMay("memberships.write", "billing.read"), day = useDay();
   const [doing, setDoing] = useState<"start" | "tie">();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={6} />;
@@ -31,7 +32,7 @@ export function Household({ person, name }: { person: string; name: string }) {
           : <p className="quiet">Nobody may book, pay or sign for {name}, and {name} may not for anyone.</p>}
       </Section>
       {f.companies.length > 0 && <Section title="Works at"><ul className="plain-rows">{f.companies.map((c) => <li key={c.company_id}>{companies ? <Link className="link" to={`/companies/${c.company_id}`}>{c.company}</Link> : c.company}{c.number && <small>Number {c.number}</small>}</li>)}</ul></Section>}
-      {f.merged.length > 0 && <Section title="Other records of this person"><ul className="plain-rows">{f.merged.map((m) => <li key={m.id}>{m.name}<small>Made one on {date(m.at.slice(0, 10))} by {m.by}. {m.reason}</small></li>)}</ul></Section>}
+      {f.merged.length > 0 && <Section title="Other records of this person"><ul className="plain-rows">{f.merged.map((m) => <li key={m.id}>{m.name}<small>Made one on {date(day(m.at))} by {m.by}. {m.reason}</small></li>)}</ul></Section>}
       {doing === "start" && <Start person={person} name={name} onClose={() => setDoing(undefined)} />}
       {doing === "tie" && <NewTie person={person} name={name} family={f} onClose={() => setDoing(undefined)} />}
     </>

@@ -733,7 +733,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let file: Option<(String, Value, Option<Value>)> = sqlx::query_as(
             "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', documents.day_of(created_at, club_id), 'file_sha256', file_sha256),
-               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
+               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', documents.day_of(removed_at, club_id)) END
              FROM documents.attachment WHERE id = $1 AND NOT documents.held(person_id)",
         )
         .bind(id)

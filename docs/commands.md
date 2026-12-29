@@ -21,7 +21,7 @@ Every command prints its own help with `--help`.
 | `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
 | `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
 | `harbor import ...` | Moves data in. See below |
-| `harbor export <folder>` | Writes everything out to a new folder |
+| `harbor export <folder>` | Exports the records of your clubs to a new folder |
 | `harbor openapi` | Prints the API description |
 | `harbor tidy` | Does the hourly work once. A running Harbor does it by itself, so this is only needed while none runs |
 

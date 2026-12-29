@@ -823,6 +823,26 @@ async fn a_paper_is_reminded_of_once_and_the_copy_comes_by_mail(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_link_is_reminded_of_once_whatever_day_it_was_kept_under(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
+    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
+    sql(&p, "UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await;
+    // Eight in the evening, five days ago at the club. In UTC it was the next day.
+    sql(&p, "UPDATE documents.sign_link SET created_at = ((now() AT TIME ZONE 'America/New_York')::date - 5 + time '20:00') AT TIME ZONE 'America/New_York'")
+        .await;
+    let told = async || p.one::<i64>("SELECT count(*) FROM platform.outbox_event WHERE type = 'sign_link.waiting'").await;
+    p.app.run(Job::Remind, None).await.unwrap();
+    assert_eq!(told().await, 1);
+    assert!(p.one::<bool>("SELECT due::date = platform.today(NULL) - 5 FROM messages.reminded WHERE kind = 'paper_reminder'").await);
+    sql(&p, "UPDATE messages.reminded SET due = (due::date + 1)::text WHERE kind = 'paper_reminder'").await;
+    p.app.run(Job::Remind, None).await.unwrap();
+    assert_eq!(told().await, 1);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_test_goes_to_nobody_but_yourself(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;
