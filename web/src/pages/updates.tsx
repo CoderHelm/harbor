@@ -6,7 +6,7 @@ import { Button, Facts, Failed, Loading, Now, Page, Section } from "../ui";
 const FEW = 5;
 const some = (clubs: string[]) => clubs.length > FEW + 1 ? `${clubs.slice(0, FEW).join(", ")} and ${clubs.length - FEW} other clubs` : clubs.join(", ");
 
-/** Rounded up, so that nobody is promised too little. */
+/** Rounded up, so that the restart never takes longer than the page says. */
 const lasts = (seconds: number) => seconds < 90 ? `about ${seconds} seconds` : `about ${Math.ceil(seconds / 60)} minutes`;
 
 export function Updates() {
@@ -26,7 +26,7 @@ export function Updates() {
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !u ? <Loading rows={4} /> : (
         <>
           {start.error && <Failed error={start.error} />}
-          {u.state === "updating" ? <Now title={`Updating to ${u.target}`}><p role="status">You can keep working{restart ? `, except for ${lasts(restart)} while the database restarts` : ""}. It takes about fifteen minutes, and is taken back if anything goes wrong.</p></Now>
+          {u.state === "updating" ? <Now title={`Updating to ${u.target}`}><p role="status">You can keep working{restart ? `, except for ${lasts(restart)} while the database restarts` : ""}. The update takes about 15 minutes. If anything goes wrong, Harbor goes back to the version you had.</p></Now>
             : step ? <Now problem title={u.state === "stuck" ? "AWS could not finish the last update" : `${u.latest?.version ?? "The update"} needs an administrator of AWS`}><p role="status">{u.detail} <a href={`https://harborforclubs.com/docs/updating/#${step}`}>The steps</a></p></Now>
             : u.detail ? <Now problem title="The last update did not go through"><p role="status">{u.detail}</p></Now> : null}
           {!!u.time_zones?.unsure.length && <Now problem title="The clock is not certain everywhere"><p role="status">Harbor and its database do not agree on the time at {some(u.time_zones.unsure)}. Nothing is billed there until they do. Install the newest update. If there is none, <a href="https://github.com/CoderHelm/harbor/issues">open an issue</a>.</p></Now>}
@@ -36,8 +36,8 @@ export function Updates() {
           {newer && u.state !== "updating" && (
             <Section title={`New in ${newer.version}`}>
               {newer.notes && <p className="release">{newer.notes}</p>}
-              {restart && <p><b>This update restarts the database: {lasts(restart)} without answers.</b> Choose a moment when nobody is at the front desk.</p>}
-              <p className="quiet">{restart ? "The rest of the time Harbor keeps running." : "Harbor keeps running while it updates."} If requests start to fail in the ten minutes after, the update is taken back.</p>
+              {restart && <p><b>This update restarts the database. Harbor won't respond for {lasts(restart)}.</b> Choose a time when the front desk is quiet.</p>}
+              <p className="quiet">{restart ? "The rest of the time Harbor keeps running." : "Harbor keeps running while it updates."} If requests start to fail within 10 minutes, Harbor goes back to the version you have now.</p>
               {!step && <p><Button kind="main" busy={start.isPending} onClick={() => start.mutate(newer.version)}>Update to {newer.version}</Button></p>}
             </Section>
           )}
