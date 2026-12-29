@@ -22,6 +22,8 @@ pub fn routes() -> Vec<Route> {
         ("addPasskey", SignedIn, json!({})),
         ("proveWithPasskey", SignedIn, json!({})),
         ("removeOwnPasskey", SignedIn, none()),
+        ("readOwnLanguage", SignedIn, none()),
+        ("changeOwnLanguage", SignedIn, json!({ "language": "es" })),
         ("listClubs", AnyRole, none()),
         ("pageClubs", AnyRole, none()),
         ("markClubs", AnyRole, none()),

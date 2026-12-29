@@ -676,6 +676,8 @@ pub const ANYONE: &[&str] = &[
     "signOut",
     "readSession",
     "readProfile",
+    "readOwnLanguage",
+    "changeOwnLanguage",
     "lockSession",
     "endSession",
     "askForPasskey",

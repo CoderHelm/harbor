@@ -216,7 +216,7 @@ function RuleForm({ r, currency, onClose }: { r?: Rule; currency: string; onClos
           <Choose label="Cancelling late costs" value={f.late} onChange={(e) => set({ late: e.target.value })}>{choices}</Choose>
           <Choose label="Not coming costs" value={f.missed} onChange={(e) => set({ missed: e.target.value })}>{choices}</Choose>
         </div>
-        {pays && <MoneyField label="Fee" hint="Noted on the booking. Nothing is charged by itself." currency={currency} value={fee} onChange={setFee} error={wrong(save.error, "fee_minor")} />}
+        {pays && <MoneyField label="Fee" hint="Goes on the member's next bill." currency={currency} value={fee} onChange={setFee} error={wrong(save.error, "fee_minor")} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!f.name.trim() || (pays && fee === null)}>{r ? "Save changes" : "Add rule"}</Button></footer>
       </form>
     </Dialog>
