@@ -11,7 +11,7 @@ import { price, seen, usePlans } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
 
 type Row = Schemas["IncreaseRow"];
-export const standings: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", planned: "Planned", in_effect: "In effect" };
+export const standings: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", stands_still: "Stands still", planned: "Planned", in_effect: "In effect" };
 export const how = (r: Row) => (r.how === "percent" ? `${r.amount / 100}% more` : r.currency ? (r.how === "to" ? `To ${money(r.amount, r.currency)}` : `${money(r.amount, r.currency)} more`) : "");
 /** The day it was made at its club. One for every club was made on the earliest day at any of them, as in the file of the list. */
 export function MadeOn({ of: r }: { of: Row }) {
@@ -21,7 +21,7 @@ export function MadeOn({ of: r }: { of: Row }) {
 /** The day it is for has come, so it is no longer only planned. */
 function useStanding() {
   const { clubs } = useClub();
-  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.id === r.club_id)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : standings[r.state] ?? r.state);
+  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.id === r.club_id)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : r.stands_still ? standings.stands_still : standings[r.state] ?? r.state);
 }
 
 export function New({ onClose }: { onClose: () => void }) {
@@ -70,7 +70,7 @@ export function Increase() {
   const [text, setText] = useState("");
   const search = useDeferredValue(text.trim());
   const [state, setState] = useState(""), standing = useStanding();
-  const q = useQuery({ queryKey: ["increases", id], queryFn: () => ask(api.GET("/v1/price-increases/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.state === "scheduling" ? 1500 : false) });
+  const q = useQuery({ queryKey: ["increases", id], queryFn: () => ask(api.GET("/v1/price-increases/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.state === "scheduling" && !x.state.data.stands_still ? 1500 : false) });
   const people = useInfiniteQuery({
     queryKey: ["increases", id, "people", search, state, q.data?.state, q.data?.version], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData, enabled: q.data !== undefined,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/price-increases/{id}/members", { params: { path: { id }, query: { search: search || undefined, state: state || undefined, after: pageParam, limit: 50 } } })),
@@ -114,6 +114,7 @@ export function Increase() {
         )}
       </Section>
       {error && <Failed error={error} />}
+      {r.stands_still && <Finish actions={writes && <Button kind="blue" busy={commit.isPending} onClick={() => commit.mutate()}>Go on</Button>}>{r.stands_still}</Finish>}
       {draft && (
         <Finish actions={<><Button busy={drop.isPending} onClick={() => drop.mutate()}>Drop it</Button><Button kind="blue" busy={commit.isPending} disabled={r.waiting === 0} onClick={() => commit.mutate()}>Plan the increase</Button></>}>
           {many(r.waiting, "member")} will pay more from their next payment on or after {date(r.effective_on)}. Any one of them can be undone until then.
