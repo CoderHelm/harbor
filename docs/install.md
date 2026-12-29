@@ -64,7 +64,7 @@ You need Node.js 20 or newer and the AWS CLI, version 2.
 npx -y github:CoderHelm/harbor
 ```
 
-It asks a few questions, shows what it is about to do and waits for a yes. It installs only a release that Harbor's own workflow signed. To have the installer itself checked too before it runs, use this instead. It needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) or the [GitHub CLI](https://cli.github.com/):
+It asks a few questions, shows what it will do and waits for you to confirm. It only installs releases signed by Harbor's own workflow. To check the installer itself before it runs, use this instead. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) or the [GitHub CLI](https://cli.github.com/):
 
 ```sh
 curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.sh | sh
@@ -120,7 +120,7 @@ These stay as they were on the first day:
 - the install name, `Stage`
 - `AccountInNames`, `Hosting` and `RestoreFromSnapshot`
 
-Another value would mean a new, empty database or a new bucket. An update that has one is refused before the database or a bucket is touched, and AWS puts the stack back as it was. For another `Stage` the reason AWS gives is **Modifying service token is not allowed**. One policy with the new name can then stay in IAM under the path `/harbor-update/`. It is attached to nothing and costs nothing, and you can delete it. To have another name, [install Harbor a second time from a snapshot](backups.md#restore-from-a-snapshot) and read what a snapshot leaves out.
+A different value would mean a new, empty database or a new bucket. AWS stops such an update before it changes the database or a bucket, and puts the stack back as it was. If you changed `Stage`, the reason is **Modifying service token is not allowed**. A policy with the new name can stay in IAM under the path `/harbor-update/`. It isn't used and costs nothing, and you can delete it. To use another name, [install Harbor again from a snapshot](backups.md#restore-from-a-snapshot). That page also says what a snapshot leaves out.
 
 ### Give Harbor a new address
 
