@@ -56,7 +56,7 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
     await still(page);
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      for (const [width, height] of [[1440, 900], [1260, 800], [1024, 768], [1920, 1080], [2560, 1300], [820, 1180], [390, 844]] as const) {
+      for (const [width, height] of [[1440, 900], [1380, 800], [1260, 800], [1200, 800], [1024, 768], [1920, 1080], [2560, 1300], [820, 1180], [390, 844]] as const) {
         await page.setViewportSize({ width, height });
         await still(page);
         // Taken in one look, since the page still moves a little after the window has changed.
@@ -69,6 +69,12 @@ test("each answer has its word, its colour and its sound, on every screen", asyn
         expect(letters.x - shape.right, `${name}: the word stands beside its sign, on a phone under it, at ${width}`).toBeLessThanOrEqual(30);
         expect(word.height, `${name} is one line, on a phone two, at ${width}`).toBeLessThanOrEqual(width < 621 ? 76 : 40);
         expect((await page.getByRole("combobox").first().boundingBox())!.width, `a name fits the search at ${width}`).toBeGreaterThanOrEqual(200);
+        const spare = await page.getByRole("combobox").first().evaluate((e: HTMLInputElement) => {
+          const pen = new OffscreenCanvas(1, 1).getContext("2d")!, { font, paddingLeft, paddingRight } = getComputedStyle(e);
+          pen.font = font;
+          return e.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight) - pen.measureText(e.placeholder).width;
+        });
+        expect(spare, `what the search asks for is read whole at ${width}`).toBeGreaterThanOrEqual(0);
         expect(await said(page).evaluate((e) => Number.parseFloat(getComputedStyle(e).fontSize)), `${name} at ${width}`).toBeGreaterThanOrEqual(28);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
         await page.screenshot({ path: `shots/answer-${name}-${width}-${colorScheme}.png` });
