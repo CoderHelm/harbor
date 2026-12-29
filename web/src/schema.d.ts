@@ -8855,6 +8855,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/session/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The language Harbor writes to you in. */
+        get: operations["readOwnLanguage"];
+        /** Choose the language Harbor writes to you in. A message without a text in it comes in that of the club. */
+        put: operations["changeOwnLanguage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/session/lock": {
         parameters: {
             query?: never;
@@ -11787,6 +11805,17 @@ export interface components {
              */
             to_match: number;
         };
+        /** @description Something that was told to a coach and is still so. */
+        CoachNews: {
+            /** Format: uuid */
+            id: string;
+            /** @description `cover_given`, `cover_lost` or `cover_taken`. */
+            kind: string;
+            /** Format: date-time */
+            said_at: string;
+            /** @description In the language of the coach. */
+            text: string;
+        };
         Coming: {
             /** @description They pay, so whoever brings them cannot come without them. */
             must: boolean;
@@ -14516,6 +14545,11 @@ export interface components {
             by: string;
             cadence: string;
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             currency?: string | null;
@@ -16485,6 +16519,8 @@ export interface components {
             /** Format: date */
             date: string;
             instructor?: components["schemas"]["Instructor"] | null;
+            /** @description What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day. */
+            news: components["schemas"]["CoachNews"][];
             sessions: components["schemas"]["ClassSession"][];
         };
         MyFreeze: {
@@ -21745,6 +21781,16 @@ export interface components {
         SettleMany: {
             /** @description 1 to 50, each of them once. Send more in parts, so that what is done can be shown. */
             classes: components["schemas"]["SettleClass"][];
+            set?: components["schemas"]["SettleSet"] | null;
+        };
+        SettleSet: {
+            /**
+             * Format: uuid
+             * @description Any new id, the same in every part.
+             */
+            id: string;
+            /** @description Whether another part follows. Coaches are told after the last one, or 5 minutes after the newest when none follows. */
+            more: boolean;
         };
         SettleUnseen: {
             reason: string;
@@ -23352,6 +23398,8 @@ export interface components {
         };
         Upcoming: components["schemas"]["MembershipEntry"] & {
             club: string;
+            /** Format: uuid */
+            club_id: string;
             person?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -23378,7 +23426,7 @@ export interface components {
             latest?: components["schemas"]["Release"] | null;
             /** @description The release running now. */
             running?: string;
-            /** @description `current`, `available`, `updating`, `taken_back`, `busy` or `problem`. */
+            /** @description `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`. */
             state?: string | null;
             target?: string | null;
             /** @description The rules of the time zones Harbor goes by. */
@@ -55422,6 +55470,95 @@ export interface operations {
             };
             /** @description Too many requests. `Retry-After` says how many seconds to wait */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readOwnLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonLanguage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeOwnLanguage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonLanguage"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonLanguage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

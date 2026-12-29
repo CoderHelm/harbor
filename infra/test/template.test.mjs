@@ -162,6 +162,14 @@ test("the function that calls providers marks a question before it asks, where n
   assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
 });
 
+test("a notice that could not be read is kept for a month, and put back by the function that reads it", () => {
+  const may = (action) => statements(t.Resources.TellerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) for (const folder of ["notices", "payments/asks"]) assert.ok(may(action).includes(`/${folder}/*`), `${action} ${folder}`);
+  const rules = t.Resources.Files.Properties.LifecycleConfiguration.Rules;
+  assert.equal(rules.find((r) => r.Prefix === "notices/").ExpirationInDays, 30);
+  assert.ok(!text(t.Resources.Files.Properties.NotificationConfiguration).includes("notices/"));
+});
+
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
   const may = (role, action) => statements(t.Resources[role]).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
   for (const role of ["ApiRole", "WorkerRole"]) {
@@ -238,6 +246,31 @@ test("staff are invited, and sign in with two steps", () => {
   assert.equal(pool.MfaConfiguration, "ON");
   // A passkey stands for both steps only while it has to check the person.
   assert.deepEqual([pool.UserPoolTier, pool.WebAuthnUserVerification, pool.WebAuthnFactorConfiguration], ["ESSENTIALS", "required", "MULTI_FACTOR_WITH_USER_VERIFICATION"]);
+});
+
+test("the update role is asked about before it, or anything after it, is touched", () => {
+  const { Enough, DeployRole } = t.Resources;
+  assert.ok([DeployRole.DependsOn].flat().includes("Enough"));
+  const { Rights, UpdateRole } = Enough.Properties;
+  assert.match(Rights[0], /^[0-9a-f]{64}$/);
+  assert.deepEqual(UpdateRole["Fn::If"][0], "UpdatesItself");
+  // Everything in the two texts that an administrator can change on a stack that stands. A new one has to be said there too.
+  const settings = Object.keys(t.Parameters), found = new Set();
+  const look = (v) => {
+    if (Array.isArray(v)) return v.forEach(look);
+    if (!v || typeof v !== "object") return;
+    const inText = [v["Fn::Sub"]].flat().filter((x) => typeof x === "string").flatMap((x) => [...x.matchAll(/\$\{(\w+)\}/g)].map((m) => m[1]));
+    for (const n of [v.Ref, ...inText]) if (settings.includes(n)) found.add(n);
+    if (v["Fn::If"]) look(t.Conditions[v["Fn::If"][0]]);
+    if (v.Condition && typeof v.Condition === "string") look(t.Conditions[v.Condition]);
+    Object.values(v).forEach(look);
+  };
+  look([t.Resources.Boundary.Properties, DeployRole.Properties]);
+  const fixed = ["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"];
+  assert.deepEqual([...found].filter((n) => !fixed.includes(n)).toSorted(), Rights.slice(1).map((r) => r.Ref).toSorted());
+  // Another text gives another mark, and another version alone does not.
+  const next = build({ version: "v9.9.9", program: "b".repeat(64) });
+  assert.equal(next.Resources.Enough.Properties.Rights[0], Rights[0]);
 });
 
 test("the database and the files outlive the stack", () => {

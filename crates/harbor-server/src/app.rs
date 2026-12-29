@@ -956,6 +956,7 @@ fn message_routes() -> OpenApiRouter<App> {
         .routes(routes!(messages::setup::read_rule, messages::setup::save_rule))
         .routes(routes!(messages::prices::waiting, messages::prices::answer))
         .routes(routes!(messages::setup::person_language, messages::setup::save_person_language))
+        .routes(routes!(messages::setup::own_language, messages::setup::save_own_language))
         .routes(routes!(messages::setup::stops))
         .routes(routes!(messages::setup::lift))
         .routes(routes!(messages::setup::read_stop, messages::setup::stop_news))

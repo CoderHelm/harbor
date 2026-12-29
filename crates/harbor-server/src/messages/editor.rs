@@ -409,8 +409,11 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(key): Path<String
     };
     let versions = versions_of(&mut db, &key, q.club_id, &asked).await?;
     let draft = draft_of(&mut db, &k, q.club_id, &asked).await?;
-    let ours: Vec<&str> =
-        [("office", setup.address.is_some()), ("stop", setup.address.is_some()), ("sign", true)].iter().filter(|l| l.1).map(|l| l.0).collect();
+    let ours: Vec<&str> = [("office", setup.address.is_some()), ("cover", setup.address.is_some()), ("stop", setup.address.is_some()), ("sign", true)]
+        .iter()
+        .filter(|l| l.1)
+        .map(|l| l.0)
+        .collect();
     let words = kinds::words(k.about)
         .map(|w| MessageWordHint { name: w.name.into(), label: w.label.into(), example: w.example.into(), needed: k.needs.contains(&w.name) })
         .collect();
@@ -420,6 +423,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(key): Path<String
             "sign" => k.about == kinds::About::Paper,
             "stop" => key == "footer",
             "office" => k.staff,
+            "cover" => k.about == kinds::About::Cover,
             _ => !k.staff,
         })
         .map(|(name, label)| MessageLinkHint {

@@ -27,6 +27,8 @@ pub enum About {
     Code,
     Staff,
     Day,
+    /// Classes that go from one coach to another.
+    Cover,
 }
 
 pub struct Kind {
@@ -261,6 +263,27 @@ pub static KINDS: &[Kind] = &[
         .only(|d| d["changed"].as_array().is_some_and(|c| c.iter().any(|w| w == "roles")))
         .urgent(),
     kind("staff_day", STAFF, "Daily to do list", "Every morning when something needs attention", "staff.day_began", About::Day).needs(&["to_do"]).off(),
+    kind("cover_asked", STAFF, "Asked to cover a class", "When a coach is asked to take over a class", "cover.asked", About::Cover)
+        .needs(&["classes", "link:cover"])
+        .urgent(),
+    kind("cover_given", STAFF, "Put on a class", "When a coach is given a class", "session.covered", About::Cover)
+        .needs(&["classes"])
+        .only(|d| d["took_it"] != true)
+        .urgent(),
+    kind("cover_lost", STAFF, "Class given to another coach", "When a class of theirs goes to another coach", "session.covered", About::Cover)
+        .needs(&["classes", "coach"])
+        .only(|d| d["took_it"] != true)
+        .urgent(),
+    kind(
+        "cover_taken",
+        STAFF,
+        "Class is covered",
+        "When another coach takes a class they asked about, or were asked to cover",
+        "session.covered",
+        About::Cover,
+    )
+    .needs(&["classes", "coach"])
+    .urgent(),
     kind("staff_dispute", STAFF, "Payment disputed", "When a payer disputes a payment with their bank", "dispute.open", About::Payment).needs(&["amount"]),
     kind("gathered", AROUND, "Daily summary", "The morning after a day with many messages", "", About::Frame).needs(&["messages"]),
     kind("footer", AROUND, "Footer", "Always", "", About::Frame).needs(&["link:stop"]),
@@ -351,6 +374,11 @@ const FRAME: &[Word] = &[
     w("phone", "Phone of the club", "+1 212 555 0134"),
     w("why_you", "Why they get it", "You are getting this because you are a member of Tidewater North."),
 ];
+const COVER: &[Word] = &[
+    w("what", "The class, or how many there are", "Junior swim on Thursday, March 4 at 4:30 PM"),
+    w("classes", "The classes, one on each line", "- Junior swim, Thursday, March 4 at 4:30 PM, Pool"),
+    w("coach", "Who teaches now", "Marta Reyes"),
+];
 const STAFF_WORDS: &[Word] = &[w("role", "Role", "Front desk")];
 
 /// The words there are for something.
@@ -370,6 +398,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Code => &[CODE],
         About::Staff => &[STAFF_WORDS],
         About::Day => &[DAY],
+        About::Cover => &[COVER],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
 }

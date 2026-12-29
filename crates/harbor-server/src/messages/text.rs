@@ -50,6 +50,7 @@ pub const LINKS: &[(&str, &str)] = &[
     ("card", "Adding a way to pay"),
     ("website", "The club's website"),
     ("office", "Harbor, for staff"),
+    ("cover", "The coach's own day in Harbor"),
     ("sign", "The papers to sign"),
     ("stop", "Unsubscribing from news"),
 ];
@@ -146,6 +147,7 @@ pub fn wrongs(text: &MessageText, about: About, needs: &[&str]) -> Vec<Wrong> {
                 say(&field, "The unsubscribe link is already at the bottom of every news message.".into())
             }
             Block::Button { link, .. } if link == "sign" && about != About::Paper => say(&field, "There is nothing to sign in this message.".into()),
+            Block::Button { link, .. } if link == "cover" && about != About::Cover => say(&field, "There is no class to cover in this message.".into()),
             Block::Details { rows } if rows.is_empty() || rows.iter().any(|r| r.label.trim().is_empty() || r.value.trim().is_empty()) => {
                 say(&field, "Fill in each row, or remove it.".into());
             }
