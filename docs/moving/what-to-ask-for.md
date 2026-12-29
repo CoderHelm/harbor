@@ -63,7 +63,7 @@ A family number for each member, the role of each person in the family, and the 
 
 Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
 
-**Why:** The price each member pays often differs from the price list. The last day already billed tells Harbor where to begin. Without it a person has to look up each membership before Harbor may charge. When nothing was billed yet, ask for the day before the membership began.
+**Why:** The price each member pays often differs from the price list. The last day already billed tells Harbor where to begin. Without it a person has to look up each membership before Harbor may charge.
 
 Every membership that costs money needs that day. When nobody was ever billed for one, ask for the word `never` there. Harbor [refuses](matching.md#the-last-day-already-billed) an empty one.
 
