@@ -1,0 +1,64 @@
+name: Any day
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+  FILES: --test by_itself --test moves --test unbilled_months --test billing_days
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  tests:
+    name: By itself on other days
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: mkdir -p web/dist && test -e web/dist/index.html || echo '<!doctype html>' > web/dist/index.html
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc && df -h /
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked -p harbor-server --no-run $FILES
+      - name: Run at other times
+        run: |
+          sudo timedatectl set-ntp false || true; sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          real=$(date +%s); up=$(cut -d. -f1 /proc/uptime); bad=0; mkdir -p /tmp/kept
+          for at in 2026-12-28T12:00 2026-12-30T05:57 2026-12-31T21:30 2027-01-01T00:02 2027-01-01T05:57 2027-01-02T12:00 2027-02-26T06:01 2027-03-01T05:57 2027-06-15T12:00; do
+            f=/tmp/kept/$(echo $at | tr -d ':').txt
+            sudo date -s "@$(TZ=America/New_York date -d "$at" +%s)" > /dev/null
+            echo "begins $(TZ=America/New_York date)" > $f
+            cargo test --locked -p harbor-server --no-fail-fast $FILES >> $f 2>&1 || bad=1
+            echo "ended $(TZ=America/New_York date), database $(docker exec $(docker ps -q | head -1) date)" >> $f
+          done
+          sudo date -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"
+          exit $bad
+      - name: What came of it
+        if: always()
+        run: |
+          cd /tmp/kept
+          for f in *.txt; do
+            short=$(grep -aE "^begins|^ended|Running tests|test result|FAILED|panicked|^assertion|^  left|^ right" $f | cut -c1-300)
+            printf '### %s\n```\n%s\n```\n' "$f" "$short" | tee -a $GITHUB_STEP_SUMMARY
+            echo "::notice title=$f::$(grep -aE "^test result|\.\.\. FAILED" $f | cut -c1-120 | tr '\n' ' ')"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: kept
+          path: /tmp/kept
