@@ -163,11 +163,11 @@ fn post(url: &str, headers: &[(String, String)], body: &str, allow_private: bool
                 408 | 425 | 429 | 500..=599 => End::Later,
                 _ => End::Never,
             };
-            let problem = (end != End::Taken).then(|| format!("It answered {status}."));
+            let problem = (end != End::Taken).then(|| format!("The server answered {status}."));
             (end, Some(status.as_u16().into()), problem)
         }
         Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::PermissionDenied => (End::Never, None, Some(PRIVATE.into())),
-        Err(ureq::Error::HostNotFound) => (End::Later, None, Some("Nothing has that name.".into())),
+        Err(ureq::Error::HostNotFound) => (End::Later, None, Some("That address doesn't exist.".into())),
         Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => (End::Later, None, Some("Nothing answers at that address.".into())),
         Err(ureq::Error::Timeout(_)) => (End::Unsure, None, Some("No answer within 10 seconds.".into())),
         Err(e) => (End::Unsure, None, Some(format!("The connection failed: {e}"))),
