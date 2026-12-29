@@ -23,7 +23,7 @@ const toBring = (m: Schemas["Matching"]): Bring[] => [
 const say = (c: ClubLine) => [c.unmatched > 0 && `${many(c.unmatched, "line")} that ${c.unmatched === 1 ? "does" : "do"} not match`, c.late > 0 && `${many(c.late, "payment")} in no payout yet`].filter(Boolean).join(", ");
 const unmatched = {
   sort: "-to_match,name",
-  views: [{ id: "all", name: "All" }, { id: "look", name: "To look at", where: ["to_match:empty:no"] }],
+  views: [{ id: "all", name: "All" }, { id: "look", name: "To look at", empty: "No payouts need a look", where: ["to_match:empty:no"] }],
   columns: [
     { key: "to_match", name: "To look at", width: 360, sort: "to_match", cell: (c) => say(c) || <span className="quiet">Nothing</span>, phone: "below" },
     { key: "last_payout", name: "Last payout", width: 140, sort: "last_payout", held: (c) => c.last_payout_on, cell: (c) => c.last_payout_on && date(c.last_payout_on) },

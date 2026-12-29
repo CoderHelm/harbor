@@ -62,7 +62,7 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.goto("/coming?own=1&where=state:any:passed_over");
   await expect(row(page, 1)).toContainText("Will not happen");
   await page.goto("/coming?own=1&where=person_id:any:nobody");
-  await expect(page.getByText("No change fits")).toBeVisible();
+  await expect(page.getByText("No changes match")).toBeVisible();
 
   // A freeze is undone at once.
   await page.goto("/coming?view=freezes");

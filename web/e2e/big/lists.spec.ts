@@ -461,6 +461,26 @@ for (const all of [false, true]) test(`work on ${all ? "all rows that match" : "
   expect(Object.keys((sent[0]!.body as { select: object }).select).includes("except")).toBe(all);
 });
 
+test("a view with nothing in it says so, and only a search or a filter can be cleared", async ({ page }) => {
+  await world(page);
+  await page.route((url) => url.pathname === "/v1/club-hours/page", (r) => r.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.goto("/settings/club-hours?view=missing");
+  const clear = page.getByRole("button", { name: "Clear search and filters" });
+  await expect(page.locator(".state").getByRole("heading", { name: "No club is missing its hours" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search clubs" }).fill("harbour");
+  await expect(page.locator(".state").getByRole("heading", { name: "No clubs match" })).toBeVisible();
+  await clear.click();
+  // The view stays, and only what was typed is gone.
+  await expect(page.locator(".state").getByRole("heading", { name: "No club is missing its hours" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  // One without words of its own.
+  await page.route((url) => url.pathname === "/v1/invoices/page", (r) => r.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.goto("/invoices?view=written_off");
+  await expect(page.locator(".state").getByRole("heading", { name: "No invoices here" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+});
+
 test("prices are one row a product, and the clubs without one are named", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await world(page);

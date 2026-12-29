@@ -24,7 +24,7 @@ import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayo
 import { toast } from "./toast";
 
 const ofKind = "kind:any:";
-export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean; /** The kinds of records it is about, instead of those of the page. */ kinds?: string };
+export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean; /** What to say when nothing is in it. */ empty?: string; /** The kinds of records it is about, instead of those of the page. */ kinds?: string };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string; /** Fields that were taken out of it for this person. */ left_out: string[]; version: number };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
 export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
@@ -123,7 +123,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const field = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null);
   useKeys([{ key: "/", says: "Search this list", run: () => field.current?.focus() }]);
   const [saving, setSaving] = useState(false);
-  const asked = where.length > 0 || search !== "", keeps = kinds ? [...always.filter((h) => h.startsWith(ofKind)), ...where] : where;
+  const asked = where.length > 0 || search !== "", narrowed = said.length > 0 || search !== "", keeps = kinds ? [...always.filter((h) => h.startsWith(ofKind)), ...where] : where;
   const [taking, setTaking] = useState(false), [changing, setChanging] = useState<"name" | "remove">();
   const shares = everywhere(session, "settings.manage"), exportsAt = session?.permissions["export.read"];
   const exports = Array.isArray(can) && can.includes("export") && (exportsAt === null || scope.clubs.some((c) => exportsAt?.includes(c.id)));
@@ -163,7 +163,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       {without && <p className="view-note" role="status">This view also asks for {without}. That part is left out, because your role or this list no longer has it.</p>}
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
-          : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
+          : list.ready && !total ? (narrowed ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => { setTyped(""); set({ where: meant, search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State>
+              // A view with nothing in it is no search that went wrong.
+              : where.length ? <State title={view.empty ?? `No ${noun[1]} here`}>{scope.kind === "all" ? undefined : `This is for ${scope.name} only.`}</State> : <State {...empty} />)
           : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
       {openId && panel && (beside ?? elsewhere) && <Guard turn={openId} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => (beside ? panel(beside, () => show()) : elsewhere?.(openId, () => show()))} /></Guard>}

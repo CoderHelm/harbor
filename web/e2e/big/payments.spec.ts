@@ -50,7 +50,7 @@ test("payments are filtered by name, without the words of the search", async ({ 
   await expect(row(page, 1)).toContainText("Check");
   await expect(row(page, 1)).toContainText(/Dec \d+, 2026/);
   await page.getByRole("searchbox", { name: "Search payments" }).fill("nobody at all");
-  await expect(page.getByText("No payment fits")).toBeVisible();
+  await expect(page.getByText("No payments match")).toBeVisible();
   await page.getByRole("button", { name: "Clear search and filters" }).click();
   await shown(page);
 });
