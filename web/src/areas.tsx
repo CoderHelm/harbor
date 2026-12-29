@@ -104,7 +104,7 @@ const oneMember = ["accounts.read"];
 export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
-  { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read"], also: "jobs exports files download progress", linked: true },
+  { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read", "content.publish"], also: "jobs exports files download progress", linked: true },
   { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in not let in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },

@@ -409,7 +409,8 @@ pub enum About {
         amount_minor: i64,
         /// `open`, `won` or `lost`. `back` when the money came back and the bank can still object,
         /// `lost_again` when it had come back before it was lost, or `ended` when only the time to
-        /// answer is over.
+        /// answer is over. `answered` when the bank has the answer and has not decided. Without an
+        /// amount that opens no dispute.
         state: String,
         reason: Option<String>,
         #[serde(default)]
@@ -882,6 +883,8 @@ pub(super) struct Asked {
     pub answers: Vec<Uuid>,
     /// It is being asked for, or the question that may have moved the money can still come back.
     pub open: bool,
+    /// The last question about it was less than five minutes ago.
+    pub lately: bool,
     /// Somebody may be asking for it at this moment, so more can leave without another look at the mark that stops it.
     pub now: bool,
     /// It was asked for at some time and did not get a clear answer then.
@@ -889,7 +892,7 @@ pub(super) struct Asked {
 }
 
 pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> anyhow::Result<Asked> {
-    let mut found = Asked { answers: Vec::new(), open: false, now: false, ever: false };
+    let mut found = Asked { answers: Vec::new(), open: false, lately: false, now: false, ever: false };
     for asking in files.list(&format!("payments/asking/{of}")).await? {
         let Some(names) = files.get(&asking).await? else { continue };
         found.ever = true;
@@ -903,6 +906,7 @@ pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> an
             continue;
         }
         let Some(at) = files.stored_at(&asking).await? else { continue };
+        found.lately |= now - at < SURELY_OVER;
         found.open |= now - at < if is_there { COMES_BACK } else { SURELY_OVER };
         // Whoever stopped halfway sends nothing any more, and a question that comes back reads the mark that stops it.
         found.now |= !over && now - at < SURELY_OVER;
@@ -998,26 +1002,96 @@ async fn asked(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask, gate: &Ga
 
 /// Each provider is boxed, so that what waits for an answer is no larger for having several.
 async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer {
-    let with_keys = |name: &str| keys.get(name).filter(|k| !k.api_key.is_empty()).cloned();
     match ask.provider.as_str() {
         "demo" => {
             let key = ask.settings.get(PRETEND_KEY).and_then(Value::as_str).unwrap_or_default();
             Box::pin(demo::Demo { files, key }.ask(&ask.what)).await
         }
-        "adyen" => match (with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)), adyen::Place::read(&ask.settings)) {
+        "adyen" => match (keys_of(keys, ask), adyen::Place::read(&ask.settings)) {
             (Some(keys), Some(place)) => Box::pin(adyen::Adyen { keys, http: http(), place }.ask(&ask.what)).await,
             (None, _) => no_keys(&ask.key_name),
             (_, None) => Answer::refused_club("The merchant account is missing, or the prefix of the live address is not right."),
         },
-        "stripe" => match with_keys(&ask.key_name).or_else(|| pretend_keys(&ask.settings)) {
+        "stripe" => match keys_of(keys, ask) {
             Some(keys) => {
                 let host = pretend_host(&ask.settings).unwrap_or_else(|| stripe::HOST.into());
-                Box::pin(stripe::Stripe { keys, http: http(), host, files }.ask(&ask.what)).await
+                Box::pin(stripe::Stripe { keys, http: http(), host, files, came_at: came_at(ask) }.ask(&ask.what)).await
             }
             None => no_keys(&ask.key_name),
         },
         other => Answer::refused_club(format!("There is no payment provider called {other}.")),
     }
+}
+
+fn keys_of(keys: &HashMap<String, Keys>, ask: &Ask) -> Option<Keys> {
+    keys.get(&ask.key_name).filter(|k| !k.api_key.is_empty()).cloned().or_else(|| pretend_keys(&ask.settings))
+}
+
+/// When Harbor was given a notice, in seconds. Its id is made in that moment. It can be read much later, and is no older for that.
+fn came_at(ask: &Ask) -> i64 {
+    ask.id.get_timestamp().map_or_else(|| Utc::now().timestamp(), |t| i64::try_from(t.to_unix().0).unwrap_or(i64::MAX))
+}
+
+/// Tells one set of notice keys from another and gives none of them away.
+fn print_of(keys: Option<&Keys>) -> String {
+    let Some(k) = keys else { return "none".into() };
+    hex::encode(hmac_sha256(k.notice_secret.as_bytes(), &[b"harbor notices ".as_slice(), k.token_secret.as_bytes()].concat()))[..16].into()
+}
+
+/// Where notices wait that could not be read with the keys there were: `<account>/<name of the keys>/<print of the keys>-<question>.json`.
+pub(super) const UNREAD: &str = "notices/unread";
+
+/// How many of them are kept for one account. Whoever knows the address of an account can send any number that is made up.
+pub(super) const KEEPS: usize = 20_000;
+
+/// How long somebody looks for notices to read again after a question was answered.
+pub(super) const LOOKS_FOR: Duration = Duration::from_secs(20);
+
+fn this_hour() -> i64 {
+    Utc::now().timestamp() / 3600
+}
+
+/// Keeps a notice that was refused. Its provider was told that Harbor has it and does not send it again, and the reason can be
+/// that Harbor had the wrong key. Anybody can send one that is made up, so it is read again only once the keys have changed.
+/// When there is no more room the first ones stay, and whether there is room again is looked at once an hour.
+pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
+    let (account, hour) = (ask.provider_account, this_hour().to_string());
+    let full = format!("notices/full/{account}");
+    if files.get(&full).await?.is_some_and(|at| at == hour.as_bytes()) {
+        return Ok(());
+    }
+    if files.list_up_to(&format!("{UNREAD}/{account}"), KEEPS).await?.len() >= KEEPS {
+        tracing::error!(%account, most = KEEPS, "too many notices fit no key, and from now on none is kept");
+        return files.put(&full, hour.into_bytes()).await;
+    }
+    let with = print_of(keys_of(keys, ask).as_ref());
+    files.put(&format!("{UNREAD}/{account}/{}/{with}-{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await
+}
+
+/// Puts the notices of an account back that were refused with other keys than there are now. Whatever is left when time runs out
+/// is put back with the next question.
+pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
+    let (now, seen) = (print_of(keys_of(keys, ask).as_ref()), format!("notices/keys/{}", ask.provider_account));
+    // One that was being refused while the keys changed is stored a moment later, so it is looked for once more in the next hour.
+    let looked = format!("{} {now} {}", ask.key_name, this_hour());
+    if files.get(&seen).await?.is_some_and(|before| before == looked.as_bytes()) {
+        return Ok(());
+    }
+    // Several can be stored at the same moment, so there may be a few more than are kept.
+    let unread = files.list_up_to(&format!("{UNREAD}/{}", ask.provider_account), 2 * KEEPS).await?;
+    if unread.is_empty() {
+        return Ok(());
+    }
+    for file in unread.iter().filter(|file| file.rsplit('/').next().is_some_and(|name| !name.starts_with(&now))) {
+        let Some(bytes) = files.get(file).await? else { continue };
+        let Ok(mut notice) = serde_json::from_slice::<Ask>(&bytes) else { continue };
+        notice.key_name.clone_from(&ask.key_name);
+        notice.settings.clone_from(&ask.settings);
+        // Stored first, so that one that is stopped here comes twice and not never.
+        files.put(&question_file(notice.id), serde_json::to_vec(&notice)?).await?;
+        files.remove(file).await?;
+    }
+    files.put(&seen, looked.into_bytes()).await
 }
 
 fn no_keys(name: &str) -> Answer {

@@ -164,6 +164,8 @@ const FREE: &[&str] = &[
     "POST /v1/cover/{id}/take",
     "POST /v1/cover/{id}/withdraw",
     "POST /v1/exports",
+    // The mark of a look is used once, so a repeat does nothing.
+    "POST /v1/bulk/{action}",
     "DELETE /v1/jobs/{id}",
     "POST /v1/list-exports",
     "POST /v1/views",
@@ -315,6 +317,7 @@ const FREE: &[&str] = &[
     "POST /v1/people/{id}/hold",
     "POST /v1/people/{id}/hold/end",
     "PUT /v1/people/{id}/language",
+    "PUT /v1/session/language",
     "POST /v1/people/{id}/papers/forget",
     "POST /v1/people/{id}/papers/forget/agree",
     "POST /v1/people/{id}/papers/forget/stop",

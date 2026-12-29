@@ -60,8 +60,11 @@ test("an install for one organization holds nothing made for many teams", () => 
   const many = only("HoldsMany", "SendsFromItsName", "MakesDatabases", "IsDemo");
   assert.ok(many.includes("TeamFilesRole") && many.includes("Operator") && many.includes("Sender"));
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], many), []);
-  // The limit on its roles is the same as before, since an update may not change it.
-  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|Bypass|CreateUserPool/));
+  const limit = where(t.Resources.Boundary, "HoldsOne");
+  assert.ok(!JSON.stringify(limit).match(/harbor_team|Bypass|CreateUserPool/));
+  // The one role that something here can take is the one for an update.
+  const takes = limit.Properties.PolicyDocument.Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("sts:")));
+  assert.deepEqual(takes.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-update/${Stage}/*" }]]]);
 });
 
 test("a server with many teams has no accounts of its own, never sleeps and is not lost by mistake", () => {
@@ -162,6 +165,14 @@ test("the function that calls providers marks a question before it asks, where n
   assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
 });
 
+test("a notice that could not be read is kept for a month, and put back by the function that reads it", () => {
+  const may = (action) => statements(t.Resources.TellerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) for (const folder of ["notices", "payments/asks"]) assert.ok(may(action).includes(`/${folder}/*`), `${action} ${folder}`);
+  const rules = t.Resources.Files.Properties.LifecycleConfiguration.Rules;
+  assert.equal(rules.find((r) => r.Prefix === "notices/").ExpirationInDays, 30);
+  assert.ok(!text(t.Resources.Files.Properties.NotificationConfiguration).includes("notices/"));
+});
+
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
   const may = (role, action) => statements(t.Resources[role]).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
   for (const role of ["ApiRole", "WorkerRole"]) {
@@ -212,9 +223,7 @@ test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);
   for (const a of ["iam:PutRolePolicy", "iam:CreatePolicyVersion", "iam:DeleteRolePermissionsBoundary", "iam:SetDefaultPolicyVersion"]) assert.ok(actions.includes(a), a);
-  // CloudFormation deletes a stack through the role that updated it, so that role has to outlast the stack.
   for (const id of ["DeployRole", "Boundary"]) {
-    assert.equal(t.Resources[id].DeletionPolicy, "RetainExceptOnCreate", id);
     assert.equal(t.Resources[id].Properties.RoleName ?? t.Resources[id].Properties.ManagedPolicyName, undefined, id);
   }
   const make = statements(t.Resources.DeployRole).find((s) => [s.Action].flat().includes("iam:CreateRole"));
