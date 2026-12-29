@@ -31,7 +31,7 @@ pub(super) async fn overdue(db: &mut PgConnection, account: Uuid, before: NaiveD
 }
 
 /// The days a club waits after a bill was due, when it has not said otherwise. The same as in its settings.
-const GRACE: i32 = 3;
+pub(super) const GRACE: i32 = 3;
 
 /// What a payer should have paid by yesterday and has not.
 #[derive(FromRow)]

@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::covered::{self, Share};
 use crate::billing::debts::{self, Overdue};
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
 use crate::db::fixed;
@@ -146,6 +147,8 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         freezes.entry(id).or_default().push((from, to));
     }
     let opens = opens(&mut *db).await?;
+    // The memberships somebody can come in on today, as far as they are paid.
+    let mut usable: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
     for c in covered {
         let hours = hours_at(&opens, c.plan_id, c.club_id == club.id);
         let yesterday = today - Days::new(1);
@@ -154,6 +157,9 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         let from = if c.state == "pending" { c.from_day.max(today + Days::new(1)) } else { c.from_day };
         let own = freezes.get(&c.membership_id).cloned().unwrap_or_default();
         let covers_today = own.iter().any(|(f, t)| *f <= today && t.is_none_or(|t| t >= today));
+        if from <= today && to.is_none_or(|t| t >= today) && c.state != "frozen" && !covers_today && !hours.is_empty() {
+            usable.entry(c.person_id).or_default().push(c.membership_id);
+        }
         if let Some(f) = out.get_mut(&c.person_id) {
             f.holds.push(Hold { plan: c.plan, from, to, frozen: c.state == "frozen" && !covers_today, freezes: own, hours });
         }
@@ -170,15 +176,29 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     // Only what is late after the days of grace counts: over the club's limit, or any of it once the steps for a debt came to the
     // door, for as long as the club has that step.
     let limit = rule(&mut *db, club.id).await?.owes_limit_minor;
-    let rows: Vec<(Uuid, Uuid, String, bool)> = sqlx::query_as(
-        "SELECT who.person_id, who.account_id, min(l.currency)::text,
-             bool_or(a.blocked_since IS NOT NULL) AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $2 AND action = 'block' AND ended_at IS NULL)
-           FROM (
-             SELECT person_id, id AS account_id FROM billing.account WHERE person_id = ANY($1)
-             UNION SELECT mp.person_id, m.account_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-               WHERE mp.person_id = ANY($1) AND m.state <> 'ended') who
-           JOIN billing.account a ON a.id = who.account_id AND a.club_id = $2 JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
-           GROUP BY who.person_id, who.account_id HAVING sum(l.amount_minor) > 0",
+    #[derive(FromRow)]
+    struct Owing {
+        person_id: Uuid,
+        account_id: Uuid,
+        currency: String,
+        /// The steps for a debt came to the door.
+        asked: bool,
+        pays: bool,
+        /// The memberships of this payer that cover them.
+        memberships: Vec<Uuid>,
+    }
+    let mut rows: Vec<Owing> = sqlx::query_as(
+        "WITH who AS MATERIALIZED (
+             SELECT person_id, id AS account_id, NULL::uuid AS membership_id FROM billing.account WHERE person_id = ANY($1) AND club_id = $2
+             UNION SELECT mp.person_id, m.account_id, m.id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+               WHERE mp.person_id = ANY($1) AND m.state <> 'ended'),
+           owing AS (SELECT a.id, a.person_id, a.blocked_since IS NOT NULL AS blocked, min(l.currency)::text AS currency
+             FROM billing.account a JOIN billing.ledger_entry l ON l.account_id = a.id AND l.ledger_code = 'receivable'
+             WHERE a.club_id = $2 AND a.id IN (SELECT account_id FROM who) GROUP BY a.id HAVING sum(l.amount_minor) > 0)
+         SELECT who.person_id, o.id AS account_id, o.currency,
+             o.blocked AND EXISTS (SELECT 1 FROM billing.debt_step WHERE club_id = $2 AND action = 'block' AND ended_at IS NULL) AS asked,
+             who.person_id IS NOT DISTINCT FROM o.person_id AS pays, array_remove(array_agg(who.membership_id), NULL) AS memberships
+           FROM who JOIN owing o ON o.id = who.account_id GROUP BY who.person_id, o.id, o.currency, o.blocked, o.person_id",
     )
     .bind(people)
     .bind(club.id)
@@ -186,17 +206,42 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     .await?;
     // A club without a limit asks only about those whose steps came to the door.
     // Whether something is late depends on the day, so nobody is asked while that is not certain.
-    let accounts: Vec<Uuid> = rows.iter().filter(|r| !clock_unsure && (r.3 || limit.is_some())).map(|r| r.1).collect();
+    rows.retain(|r| !clock_unsure && (r.asked || limit.is_some()));
+    let accounts: Vec<Uuid> = rows.iter().map(|r| r.account_id).collect();
     let overdue: HashMap<Uuid, Overdue> = debts::overdue_of(&mut *db, club.id, &accounts, today).await?.into_iter().map(|l| (l.account_id, l)).collect();
+    // The payer answers for all of it. Whoever is covered answers for the membership and for the classes they booked.
+    let split: Vec<Uuid> = rows.iter().filter(|r| !r.pays && overdue.get(&r.account_id).is_some_and(|l| l.late_minor > 0)).map(|r| r.account_id).collect();
+    let shares = covered::shares_of(&mut *db, club.id, &split, today).await?;
+    let stops = |asked: bool, late: i64| (asked && late > 0) || limit.is_some_and(|m| late > m);
+    let late_for = |r: &Owing, m: Uuid| shares.get(&r.account_id).into_iter().flatten().filter(|s| s.membership == Some(m)).map(|s| s.late_minor).sum::<i64>();
+    let unpaid: std::collections::HashSet<(Uuid, Uuid)> = rows
+        .iter()
+        .filter(|r| !r.pays)
+        .flat_map(|r| r.memberships.iter().map(move |m| (r, *m)))
+        .filter(|(r, m)| stops(r.asked, late_for(r, *m)))
+        .map(|(r, m)| (r.person_id, m))
+        .collect();
     let mut most: HashMap<Uuid, i64> = HashMap::new();
-    for (person, account, currency, asked) in rows {
-        let Some(l) = overdue.get(&account).filter(|l| (asked && l.late_minor > 0) || limit.is_some_and(|m| l.late_minor > m)) else { continue };
-        if let Some(f) = out.get_mut(&person)
-            && most.get(&person).is_none_or(|m| l.minor > *m)
-        {
-            most.insert(person, l.minor);
-            let since = l.since.map(|d| format!(" since {d}")).unwrap_or_default();
-            f.owes = Some(format!("Overdue: {} {currency}{since}.", harbor_core::money::format(l.minor, &currency)));
+    for r in &rows {
+        let Some(l) = overdue.get(&r.account_id) else { continue };
+        let (minor, late, since) = if r.pays {
+            (l.minor, l.late_minor, l.since)
+        } else {
+            // One membership that is paid is enough to come in on.
+            let paid = usable.get(&r.person_id).is_some_and(|all| all.iter().any(|m| !unpaid.contains(&(r.person_id, *m))));
+            let theirs = |s: &&Share| s.booked_by == Some(r.person_id) || (!paid && s.membership.is_some_and(|m| r.memberships.contains(&m)));
+            let own: Vec<&Share> = shares.get(&r.account_id).into_iter().flatten().filter(theirs).collect();
+            // While the payer has nothing to do about it, neither has anybody else.
+            let late = own.iter().map(|s| s.late_minor).sum::<i64>().min(l.late_minor);
+            (own.iter().map(|s| s.minor).sum::<i64>().min(l.minor), late, own.iter().map(|s| s.due_on).min())
+        };
+        if !stops(r.asked, late) || most.get(&r.person_id).is_some_and(|m| minor <= *m) {
+            continue;
+        }
+        if let Some(f) = out.get_mut(&r.person_id) {
+            most.insert(r.person_id, minor);
+            let since = since.map(|d| format!(" since {d}")).unwrap_or_default();
+            f.owes = Some(format!("Overdue: {} {}{since}.", harbor_core::money::format(minor, &r.currency), r.currency));
         }
     }
     for (person, papers) in documents::needed(&mut *db, club, people, None, today).await? {

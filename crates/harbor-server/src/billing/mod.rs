@@ -7,6 +7,7 @@ pub mod by_itself;
 pub mod check;
 pub mod compare;
 pub mod corrections;
+pub(crate) mod covered;
 pub mod debts;
 pub mod demo;
 pub(crate) mod desk;
