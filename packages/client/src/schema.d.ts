@@ -15201,7 +15201,7 @@ export interface components {
             payers: number;
             /**
              * Format: uuid
-             * @description The run that left them out. Empty when later bills passed over the month, so that no run bills it any more.
+             * @description The run that left them out. Empty when no run waits for an answer about them.
              */
             run_id?: string | null;
         };
@@ -23378,7 +23378,8 @@ export interface components {
             raised: components["schemas"]["RaisedPrice"][];
             /**
              * Format: uuid
-             * @description The run that left it out. Empty when later months were billed since, so that no run bills this one any more.
+             * @description The run that left it out. Empty when no run waits for an answer about it, because later months were billed since or the days opened
+             *     afterwards. The next run still bills it when it is at most one month back.
              */
             run_id?: string | null;
             /** Format: date */

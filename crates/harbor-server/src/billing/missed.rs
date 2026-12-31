@@ -22,12 +22,14 @@ use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_ther
 use super::runs::{Ways, books, dues, payers};
 use super::settings::{self, Club};
 use super::slips::{self, RaisedPrice};
-use super::{stops, tries};
+use super::stops;
+use super::tries::{self, Reach};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::memberships::known;
 
 /// So many are shown. How many there are is told as well.
 const SHOWN: usize = 500;
@@ -55,11 +57,10 @@ impl Month {
 async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<Month>> {
     let mut asked: Vec<(Uuid, NaiveDate, Uuid)> = Vec::new();
     let mut runs: Vec<Uuid> = Vec::new();
-    let mut seen = HashSet::new();
-    // The newest run that left a membership out is asked about, as in the number beside it.
+    let mut reach = Reach::default();
     for h in tries::held(db, clubs, only).await? {
         for m in h.memberships.iter().filter(|m| only.is_none_or(|o| o == **m)) {
-            if seen.insert((h.club_id, *m)) {
+            if reach.asks(h.club_id, *m, h.month) {
                 asked.push((h.club_id, h.month, *m));
                 runs.push(h.run_id);
             }
@@ -72,9 +73,9 @@ async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>)
         out.entry((month, club_id, membership_id)).or_insert_with(new).owed.push((row, o));
     };
     let kept = owed::kept(db, clubs, only).await?;
-    let waits: HashSet<(Uuid, For, NaiveDate)> = kept.iter().flat_map(|k| &k.1).map(|o| (o.membership_id, o.what, o.from)).collect();
+    let mut seen: HashSet<(Uuid, For, NaiveDate)> = kept.iter().flat_map(|k| &k.1).map(|o| (o.membership_id, o.what, o.from)).collect();
     for ((a, run), found) in asked.iter().zip(runs).zip(owed::each(db, &asked).await?) {
-        for o in found.into_iter().filter(|o| o.amount() != 0 && !waits.contains(&(o.membership_id, o.what, o.from))) {
+        for o in found.into_iter().filter(|o| o.amount() != 0 && seen.insert((o.membership_id, o.what, o.from))) {
             add(a.0, Some(run), None, o);
         }
     }
@@ -106,7 +107,8 @@ pub struct UnbilledMonth {
     /// What the days cost by what is known now, whoever pays it and without tax that is added.
     pub amount_minor: i64,
     pub currency: String,
-    /// The run that left it out. Empty when later months were billed since, so that no run bills this one any more.
+    /// The run that left it out. Empty when no run waits for an answer about it, because later months were billed since or the days opened
+    /// afterwards. The next run still bills it when it is at most one month back.
     pub run_id: Option<Uuid>,
     /// Why it cannot be billed right now. Empty when it can.
     pub cannot_bill: Option<String>,
@@ -348,8 +350,12 @@ async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, 
     .bind(m.membership_id)
     .bind(m.month)
     .bind(if how == "billed" { "Somebody billed this month by hand." } else { "Somebody decided not to bill this month." })
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    // What is left of its months is on the list by itself from here on.
+    for k in known(tx, &[m.membership_id]).await? {
+        owed::opened(tx, &k).await?;
+    }
     Ok(())
 }
 

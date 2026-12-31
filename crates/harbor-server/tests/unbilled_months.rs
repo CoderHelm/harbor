@@ -116,6 +116,25 @@ async fn a_month_that_later_bills_passed_over_is_still_named(pool: PgPool) {
     w.sound().await;
 }
 
+/// Three runs in a row left somebody out, and none came after them.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_month_that_runs_left_out_is_named(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    through(&w, 0, Some(ago(3) - Days::new(1))).await;
+    for months in [3, 2, 1] {
+        left_out(&w, 0, months).await;
+    }
+    assert_eq!(listed(&w).await, [3, 2, 1].map(|months| (ago(months), w.accounts[0], PRICE)));
+    for (settled, left) in [(2, vec![3, 1]), (1, vec![3]), (3, vec![])] {
+        let path = address(&w, 0, ago(settled), "let-go").await;
+        w.done("POST", &path, json!({ "amount_minor": PRICE, "reason": "On us" })).await;
+        let left: Vec<_> = left.into_iter().map(|months| (ago(months), w.accounts[0], PRICE)).collect();
+        assert_eq!(listed(&w).await, left);
+        assert_eq!(waits(&w).await.0, left.len().min(1) as i64);
+    }
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn no_month_is_billed_by_hand_while_the_clock_is_not_certain(pool: PgPool) {
     migrate(&pool).await.unwrap();

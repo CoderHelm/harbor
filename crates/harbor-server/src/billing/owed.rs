@@ -12,6 +12,7 @@ use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::corrections::{Again, made_of};
+use super::payments::may_charge;
 use super::settings::{Club, Rates};
 use crate::error::{Error, Result};
 use crate::memberships::{Known, known};
@@ -155,6 +156,11 @@ fn floor_of(first: NaiveDate) -> NaiveDate {
     first - Months::new(1)
 }
 
+/// Whether a run for the one month also looks at the other.
+pub(super) fn reaches(run: NaiveDate, month: NaiveDate) -> bool {
+    floor_of(run) <= month && month <= run
+}
+
 /// What each membership of a club owes for the month that `month` is in. `only` narrows it to some memberships.
 pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Since, only: Option<&[Uuid]>) -> Result<Vec<Owed>> {
     let (first, last) = month_of(month);
@@ -175,12 +181,7 @@ pub async fn owed(db: &mut PgConnection, club: Uuid, month: NaiveDate, since: Si
     Ok(out)
 }
 
-/// For each club, month and membership that is asked about, whether [`owed`] finds something there. All of them in one go.
-pub(super) async fn owe(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]) -> Result<Vec<bool>> {
-    Ok(each(db, asked).await?.iter().map(|found| found.iter().any(|o| o.amount() != 0)).collect())
-}
-
-/// The same, with everything that is owed there.
+/// For each club, month and membership that is asked about, what [`owed`] finds there. All of them in one go.
 pub(super) async fn each(db: &mut PgConnection, asked: &[(Uuid, NaiveDate, Uuid)]) -> Result<Vec<Vec<Owed>>> {
     let mut out: Vec<Vec<Owed>> = Vec::new();
     out.resize_with(asked.len(), Vec::new);
@@ -325,6 +326,27 @@ async fn behind(db: &mut PgConnection, all: &[Known]) -> Result<(HashMap<Uuid, V
     Ok((days, once))
 }
 
+/// The days nobody asks for any more, with all that came before Harbor.
+fn closed(life: &Life, billed: &[Billed], ours: NaiveDate) -> Vec<Billed> {
+    let mut closed = billed.to_vec();
+    if let Some(to) = ours.pred_opt() {
+        closed.extend(std::iter::once(None).chain(life.addons.iter().map(|a| Some(a.id))).map(|addon_id| Billed { addon_id, from: NaiveDate::MIN, to }));
+    }
+    closed
+}
+
+/// The rest of a year that began over there and is not on record may be paid already. The check after the run names it.
+fn paid_there(life: &Life, p: &harbor_core::membership::Owed, billed: &[Billed], ours: NaiveDate) -> bool {
+    let on_record = || billed.iter().any(|b| b.addon_id == p.addon_id && b.from < ours && ours.pred_opt().is_some_and(|day| b.to >= day));
+    let begins_there = || harbor_core::membership::owed(life, ours, ours, 1).iter().any(|b| b.addon_id == p.addon_id);
+    p.cadence == Cadence::Yearly && p.from == ours && !on_record() && !begins_there()
+}
+
+/// The first day of a membership, or of an extra of it.
+fn begins(life: &Life, addon_id: Option<Uuid>) -> NaiveDate {
+    addon_id.and_then(|id| life.addons.iter().find(|a| a.id == id)).map_or(life.starts_on, |a| a.from.max(life.starts_on))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn of(
     k: &Known,
@@ -340,16 +362,10 @@ fn of(
     let life = &k.life;
     // Days before Harbor took over are never billed here. When nobody billed them, somebody has to look.
     let ours = harbor_from.unwrap_or(NaiveDate::MIN);
-    let mut closed = billed.to_vec();
-    if let Some(to) = ours.pred_opt() {
-        closed.extend(std::iter::once(None).chain(life.addons.iter().map(|a| Some(a.id))).map(|addon_id| Billed { addon_id, from: NaiveDate::MIN, to }));
-    }
-    let begins_there = harbor_core::membership::owed(life, ours, ours, 1);
+    let closed = closed(life, billed, ours);
     let mut elsewhere = None;
     for p in unbilled(life, floor, last, 1, &closed) {
-        let on_record = || billed.iter().any(|b| b.addon_id == p.addon_id && b.from < ours && ours.pred_opt().is_some_and(|day| b.to >= day));
-        // The rest of a year that began over there and is not on record may be paid already. The check after the run names it.
-        if p.cadence == Cadence::Yearly && p.from == ours && !on_record() && !begins_there.iter().any(|b| b.addon_id == p.addon_id) {
+        if paid_there(life, &p, billed, ours) {
             continue;
         }
         let what = p.addon_id.map_or(For::Plan, For::Extra);
@@ -359,7 +375,7 @@ fn of(
             }
             continue;
         }
-        let begins = p.addon_id.and_then(|id| life.addons.iter().find(|a| a.id == id)).map_or(life.starts_on, |a| a.from.max(life.starts_on));
+        let begins = begins(life, p.addon_id);
         let before = billed.iter().filter(|b| b.addon_id == p.addon_id && b.from < floor).map(|b| b.to).max();
         let open_since = before.map_or(begins, |b| begins.max(b.succ_opt().unwrap_or(b)));
         let older = open_since.max(ours);
@@ -406,7 +422,7 @@ fn left_of(life: &Life) -> i64 {
     due(&stays, next, end, 1).iter().map(|l| l.amount_minor).sum()
 }
 
-/// Days that no run bills any more, and that nobody has decided about.
+/// Days of months whose run is over, and that nobody has decided about.
 #[derive(FromRow)]
 pub(super) struct Kept {
     pub id: Uuid,
@@ -530,6 +546,59 @@ pub(super) async fn keep(tx: &mut PgConnection, o: &Owed, club: Uuid) -> Result<
         For::Once(_) => return Ok(()),
     };
     miss(tx, o.membership_id, &Missed { addon_id, club_id: club, from: o.from, to: o.to, known: true }).await
+}
+
+/// Keeps the days that are open in a month whose run is over, so that they are listed at once. Asked after a membership was changed and
+/// after a person decided about some of its days. When a run still bills them, nothing is left of what is kept here.
+pub(crate) async fn opened(tx: &mut PgConnection, k: &Known) -> Result<()> {
+    let life = &k.life;
+    let clubs: Vec<Uuid> = life.terms.iter().map(|t| t.club_id).collect();
+    // A run that has not come to this payer yet still looks at what changed.
+    let runs: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT DISTINCT r.club_id, r.period_start FROM billing.run r WHERE r.club_id = ANY($1) AND r.kind = 'bill' AND r.started_at IS NOT NULL AND r.state <> 'dropped'
+           AND NOT (r.state IN ('running', 'paused') AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'new' AND $2 = ANY(i.memberships)))",
+    )
+    .bind(clubs)
+    .bind(k.membership_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let Some(last) = runs.iter().map(|r| r.1).max() else { return Ok(()) };
+    let billed = behind(tx, std::slice::from_ref(k)).await?.0.remove(&k.membership_id).unwrap_or_default();
+    let from_day = harbor_from(tx, &[k.membership_id]).await?.remove(&k.membership_id);
+    let ours = from_day.unwrap_or(NaiveDate::MIN);
+    let known = from_day.is_some() || billed.iter().any(|b| b.addon_id.is_none());
+    let mut open = Vec::new();
+    for p in unbilled(life, life.starts_on.max(ours), month_of(last).1, 1, &closed(life, &billed, ours)) {
+        let (club, month) = (life.term_on(p.from).club_id, month_of(p.from).0);
+        let over = runs.iter().any(|r| r.0 == club && reaches(r.1, month));
+        if over && p.lines.iter().any(|l| l.amount_minor + l.company_minor != 0) && !paid_there(life, &p, &billed, ours) {
+            open.push((club, month, p));
+        }
+    }
+    if open.is_empty() {
+        return Ok(());
+    }
+    let left_out = super::tries::held(tx, None, Some(k.membership_id)).await?;
+    let decided: Vec<(NaiveDate, NaiveDate)> =
+        sqlx::query_as("SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = $1 AND settled_at IS NOT NULL AND change_id IS NULL")
+            .bind(k.membership_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    for (club, month, p) in open {
+        // These are on the list with the run that left them out, or belong to another system.
+        if left_out.iter().any(|h| h.club_id == club && reaches(h.month, month)) || !may_charge(tx, life.term_on(p.from).account_id).await? {
+            continue;
+        }
+        // The first days of something new were never in a run. The next one bills them.
+        let newest = runs.iter().filter(|r| r.0 == club).map(|r| r.1).max();
+        let last = month_of(month).1;
+        if p.from == begins(life, p.addon_id) && newest == Some(month) && !decided.iter().any(|d| d.0 <= last && d.1 >= month) {
+            continue;
+        }
+        let to = if p.cadence == Cadence::Once { p.from } else { p.to };
+        miss(tx, k.membership_id, &Missed { addon_id: p.addon_id, club_id: club, from: p.from, to, known }).await?;
+    }
+    Ok(())
 }
 
 /// Keeps days that nobody was billed for until a person decides. Days that are kept already stay as they are, and only the others
