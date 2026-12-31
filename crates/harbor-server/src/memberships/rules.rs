@@ -67,6 +67,8 @@ pub struct FreezeTerms {
     pub back_days: i64,
     /// Whether the shortest stay gets longer by the same time.
     pub extends_commitment: bool,
+    /// Members ask for it at the front desk and cannot do it by themselves.
+    pub desk_only: bool,
     /// The rule this is from.
     pub rule_id: Uuid,
     pub rule: String,
@@ -88,6 +90,8 @@ pub struct LeavingTerms {
     /// What staff offer first: `freeze` and `plan`.
     pub offer: Vec<String>,
     pub cooling_days: i64,
+    /// Members leave at the front desk and cannot do it by themselves.
+    pub desk_only: bool,
     /// The rule this is from. Missing at a club that has none.
     pub rule_id: Option<Uuid>,
     pub rule: Option<String>,
@@ -156,6 +160,7 @@ pub struct ChangingTerms {
     pub begins_with_month: bool,
     pub times_a_year: Option<i64>,
     pub no_cheaper: bool,
+    pub desk_only: bool,
 }
 
 impl Rules {
@@ -222,6 +227,7 @@ impl Rules {
             paper: rule.text("paper").map(str::trim).filter(|p| !p.is_empty()).map(Into::into),
             back_days: rule.number("back_days").unwrap_or(0),
             extends_commitment: rule.yes("extends_commitment") && signed.yes("extends_commitment"),
+            desk_only: rule.yes("desk_only"),
             rule_id: rule.item_id,
             rule: rule.title.clone(),
             why: rule.why("products").into(),
@@ -257,6 +263,7 @@ impl Rules {
             offer: rule.map(|v| v.words("offer").into_iter().map(Into::into).collect()).unwrap_or_default(),
             costs,
             cooling_days: of("cooling_days", 0).into_iter().max().unwrap_or(COOLING_DAYS),
+            desk_only: rule.is_some_and(|v| v.yes("desk_only")),
             rule_id: rule.map(|v| v.item_id),
             rule: rule.map(|v| v.title.clone()),
             why: rule.map(|v| v.why("products").into()),
@@ -269,6 +276,7 @@ impl Rules {
             begins_with_month: v.text("begins") == Some("month"),
             times_a_year: v.number("times_a_year"),
             no_cheaper: v.yes("no_cheaper"),
+            desk_only: v.yes("desk_only"),
         })
     }
 }

@@ -146,18 +146,31 @@ fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, nam
     if !gone.is_empty() {
         out.push(format!("{} will no longer be covered.", gone.join(", ")));
     }
+    match after.state_on(on) {
+        State::Ended => {
+            let people = before.people_on(was).count();
+            if people > 1 {
+                out.push(format!("All {people} people lose their access."));
+            }
+        }
+        State::Frozen => out.push("Nobody on it can come in while it is frozen.".into()),
+        _ => {}
+    }
+    out.extend(lost_beside(before, after, what, on, r, "Their"));
+    out
+}
+
+/// What else goes, besides who can come in. `whose` is "Their" for staff and "Your" for the member.
+pub(super) fn lost_beside(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, whose: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let was = on.max(before.starts_on);
     let ended = after.state_on(on) == State::Ended;
     if ended {
-        let people = before.people_on(was).count();
-        if people > 1 {
-            out.push(format!("All {people} people lose their access."));
-        }
         out.extend(before.addons_on(was).filter(|a| a.to.is_none()).map(|a| format!("{} ends with it.", a.name)));
         if let Some(c) = before.commitment().filter(|c| *c >= on && !matches!(what, What::CoolOff)) {
             out.push(format!("The commitment until {c} is given up."));
         }
     } else if after.state_on(on) == State::Frozen {
-        out.push("Nobody on it can come in while it is frozen.".into());
         out.extend(before.addons_on(was).filter(|a| !a.while_frozen).map(|a| format!("{} stops during the freeze.", a.name)));
     }
     if let Some(x) = before.extra_on(was).filter(|x| after.extra_on(was) != Some(*x) || ended)
@@ -169,7 +182,7 @@ fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, nam
         && let Some(p) = before.base_on(was)
         && ["staff_override", "person_category", "complimentary", "employee"].contains(&p.reason.as_str())
     {
-        out.push(format!("Their own price of {} is lost.", amount(p.amount_minor, &r.row.currency)));
+        out.push(format!("{whose} own price of {} is lost.", amount(p.amount_minor, &r.row.currency)));
     }
     out
 }

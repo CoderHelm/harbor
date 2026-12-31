@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::error::Result;
 
+pub(crate) mod alone;
 pub mod changes;
 pub mod effect;
 pub mod exceptions;

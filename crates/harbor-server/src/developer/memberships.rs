@@ -2,18 +2,18 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::{Extension, Json};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::door::{Member, refuse};
 use super::me::{acts_for, back_to, begun, may};
-use super::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
+use super::parts::{AgreedChange, Asker, ChangeAsk, ChangeEffect, ChangeOptions, JoinAsk, JoinQuote, JoinedPlan, Money, Shared};
 use super::public::club_today;
 use crate::app::App;
 use crate::change::{self, Answer, Begin};
@@ -129,7 +129,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
 }
 
 /// Only the member who pays may change a membership. For anybody else there is no such membership.
-async fn mine(db: &mut PgConnection, me: &Member, id: Uuid) -> Result<()> {
+pub(super) async fn mine(db: &mut PgConnection, me: &Member, id: Uuid) -> Result<()> {
     let pays: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = $1 AND a.person_id = $2 AND m.state <> 'ended')",
     )
@@ -194,17 +194,31 @@ pub async fn join(State(app): State<App>, Extension(parts): Extension<Shared>, m
 
 // -------------------------------------------------------------------- changing
 
-/// What the member may change about a membership by themselves. The plan decides.
-#[utoipa::path(get, path = "/v1/me/memberships/{id}/options", operation_id = "readMembershipOptions", tag = "Me", params(("id" = Uuid, Path)),
-    responses((status = 200, body = ChangeOptions), (status = 404, body = Problem)))]
-pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member, Path(id): Path<Uuid>) -> Result<Json<ChangeOptions>> {
-    me.asks("membership")?;
-    let mut db = app.pool.acquire().await?;
-    mine(&mut db, &me, id).await?;
-    Ok(Json(parts.options(&mut db, id).await?))
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OnDay {
+    /// The day a freeze or another plan would begin. Limits and prices are given for it. Leave out for the first possible day.
+    pub on: Option<NaiveDate>,
 }
 
-/// See what a freeze or a cancellation does. Nothing is saved.
+/// What the member may change about a membership by themselves. The club's rules decide.
+#[utoipa::path(get, path = "/v1/me/memberships/{id}/options", operation_id = "readMembershipOptions", tag = "Me", params(("id" = Uuid, Path), OnDay),
+    responses((status = 200, body = ChangeOptions), (status = 404, body = Problem)))]
+pub async fn options(
+    State(app): State<App>,
+    Extension(parts): Extension<Shared>,
+    me: Member,
+    Path(id): Path<Uuid>,
+    Query(q): Query<OnDay>,
+) -> Result<Json<ChangeOptions>> {
+    me.asks("membership")?;
+    let mut tx = app.pool.begin().await?;
+    mine(&mut tx, &me, id).await?;
+    let actor = me.actor();
+    Ok(Json(parts.options(&mut tx, Asker { person: me.id, actor: &actor }, id, q.on).await?))
+}
+
+/// See what a change does. Nothing is saved.
 #[utoipa::path(post, path = "/v1/me/memberships/{id}/changes/preview", operation_id = "previewMyChange", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
     responses((status = 200, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn preview(
@@ -217,11 +231,12 @@ pub async fn preview(
     me.asks("membership")?;
     let mut tx = app.pool.begin().await?;
     mine(&mut tx, &me, id).await?;
-    Ok(Json(parts.preview_change(&mut tx, id, &body).await?))
+    let actor = me.actor();
+    Ok(Json(parts.preview_change(&mut tx, Asker { person: me.id, actor: &actor }, id, &body).await?))
 }
 
-/// Freeze or cancel, where the plan allows it.
-#[utoipa::path(post, path = "/v1/me/memberships/{id}/changes", operation_id = "changeMyMembership", tag = "Me", params(("id" = Uuid, Path)), request_body = ChangeAsk,
+/// Make a change that was shown, where the club's rules allow it.
+#[utoipa::path(post, path = "/v1/me/memberships/{id}/changes", operation_id = "changeMyMembership", tag = "Me", params(("id" = Uuid, Path)), request_body = AgreedChange,
     responses((status = 201, body = ChangeEffect), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(
     State(app): State<App>,
@@ -229,7 +244,7 @@ pub async fn change(
     me: Member,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(body): Json<ChangeAsk>,
+    Json(body): Json<AgreedChange>,
 ) -> Result<Answer> {
     me.asks("membership")?;
     let mut change = begun!(app, me, headers, &body, &format!("POST /v1/me/memberships/{id}/changes"));

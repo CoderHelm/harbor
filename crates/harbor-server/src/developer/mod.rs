@@ -2,6 +2,7 @@
 //! their own sign-in, and nothing that staff can do. See docs/spec/11-developers.md.
 
 pub mod apps;
+pub mod changing;
 pub mod demo;
 pub mod describe;
 pub mod door;

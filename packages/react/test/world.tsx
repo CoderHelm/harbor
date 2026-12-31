@@ -45,7 +45,7 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
         return [[{ id: "m1", plan: "Family", club_id: "club-1", club: CLUB.name, state: "active", starts_on: "2024-01-01", ends_on: null, freeze: null, covers: ["Ada", "Ben"], pays: true, price: usd(28900), billing_cadence: "monthly", commitment_ends_on: null, notice_days: 30 }]];
       case "GET /v1/me/memberships/ID/options": return [{ freeze: { first_day: "2030-01-08", least_days: 14, most_days: 90, fee: null }, cancel: { first_last_day: "2030-02-06", notice_days: 30 }, note: null }];
       case "POST /v1/me/memberships/ID/changes/preview":
-      case "POST /v1/me/memberships/ID/changes": return [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null }];
+      case "POST /v1/me/memberships/ID/changes": return [{ says: ["Your last day is February 6."], from: "2030-02-06", fee: null, sign_first: [], seen: "as-shown" }];
       case "POST /v1/me/memberships/quote": return [{ plan: "Family", starts_on: "2030-01-07", due_now: usd(14900), then: usd(28900), billing_cadence: "monthly", commitment_ends_on: "2031-01-07", notice_days: 30, cool_off_until: "2030-01-10" }];
       case "POST /v1/me/memberships": return [{ membership_id: "m2", state: "pending", starts_on: "2030-01-07", pay_url: "https://pay.example.com/1" }, 201];
       case "POST /v1/me/payment-pages":

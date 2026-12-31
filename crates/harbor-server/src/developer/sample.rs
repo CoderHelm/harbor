@@ -186,7 +186,7 @@ async fn standing(db: &mut PgConnection, membership: Uuid) -> Result<(Uuid, Stri
 async fn effect(db: &mut PgConnection, membership: Uuid, ask: &ChangeAsk) -> Result<ChangeEffect> {
     let (_, _, notice, now) = standing(db, membership).await?;
     match ask {
-        ChangeAsk::Freeze { from, until } => {
+        ChangeAsk::Freeze { from, until, .. } => {
             let days = (*until - *from).num_days() + 1;
             if *from <= now {
                 return Err(Error::invalid("from", "Choose a day from tomorrow on."));
@@ -198,16 +198,25 @@ async fn effect(db: &mut PgConnection, membership: Uuid, ask: &ChangeAsk) -> Res
                 says: vec![format!("Frozen from {} to {}.", day(*from), day(*until)), "You pay nothing for those days.".into()],
                 from: *from,
                 fee: None,
+                sign_first: vec![],
+                seen: "sample".into(),
             })
         }
-        ChangeAsk::Cancel { last_day } => {
+        ChangeAsk::Cancel { last_day, .. } => {
             let first = now + Days::new(notice as u64);
             let last = last_day.unwrap_or(first);
             if last < first {
                 return Err(Error::invalid("last_day", format!("With {notice} days of notice the first last day is {}.", day(first))));
             }
-            Ok(ChangeEffect { says: vec![format!("Your last day is {}.", day(last)), "You can use the club until then.".into()], from: last, fee: None })
+            Ok(ChangeEffect {
+                says: vec![format!("Your last day is {}.", day(last)), "You can use the club until then.".into()],
+                from: last,
+                fee: None,
+                sign_first: vec![],
+                seen: "sample".into(),
+            })
         }
+        _ => Err(Error::conflict("This is not in the sample.")),
     }
 }
 
@@ -393,25 +402,55 @@ impl Parts for Sample {
         })
     }
 
-    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, ChangeOptions> {
+    fn options<'a>(&'a self, db: &'a mut PgConnection, _by: Asker<'a>, membership: Uuid, _on: Option<NaiveDate>) -> Later<'a, ChangeOptions> {
         Box::pin(async move {
-            let Ok((_, state, notice_days, now)) = standing(db, membership).await else {
+            let Ok((club, state, notice_days, now)) = standing(db, membership).await else {
                 return Ok(ChangeOptions { note: Some("Ask the club to change this membership.".into()), ..Default::default() });
             };
-            let freeze = (state == "active").then(|| FreezeOption { first_day: now + Days::new(1), least_days: 14, most_days: 90, fee: None, fee_once: false });
-            Ok(ChangeOptions { freeze, cancel: Some(CancelOption { first_last_day: now + Days::new(notice_days as u64), notice_days }), note: None })
+            let freeze = (state == "active").then(|| FreezeOption {
+                kind: "ordinary".into(),
+                name: "Freeze".into(),
+                first_day: now + Days::new(1),
+                least_days: 14,
+                most_days: 90,
+                fee: None,
+                fee_once: false,
+                days_left: None,
+                times_left: None,
+                needs_document: None,
+                ask_desk: false,
+                no: None,
+            });
+            let cancel = CancelOption {
+                first_last_day: now + Days::new(notice_days as u64),
+                notice_days,
+                commitment_ends_on: None,
+                early: None,
+                offer: vec![],
+                reasons: vec![],
+                free_for: vec![],
+                ask_desk: false,
+            };
+            Ok(ChangeOptions {
+                freeze: freeze.clone(),
+                freezes: freeze.into_iter().collect(),
+                cancel: Some(cancel),
+                club: super::changing::contact(db, club).await?,
+                ..Default::default()
+            })
         })
     }
 
-    fn preview_change<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn preview_change<'a>(&'a self, db: &'a mut PgConnection, _by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
         Box::pin(effect(db, membership, ask))
     }
 
-    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, body: &'a AgreedChange) -> Later<'a, ChangeEffect> {
         Box::pin(async move {
+            let ask = &body.ask;
             let done = effect(tx, membership, ask).await?;
             let version: i32 = match ask {
-                ChangeAsk::Freeze { from, until } => {
+                ChangeAsk::Freeze { from, until, .. } => {
                     sqlx::query("INSERT INTO memberships.membership_freeze (id, membership_id, starts_on, ends_on) VALUES ($1, $2, $3, $4)")
                         .bind(Uuid::now_v7())
                         .bind(membership)
@@ -424,7 +463,7 @@ impl Parts for Sample {
                         .fetch_one(&mut *tx)
                         .await?
                 }
-                ChangeAsk::Cancel { .. } => {
+                _ => {
                     sqlx::query_scalar("UPDATE memberships.membership SET ends_on = $2, version = version + 1 WHERE id = $1 RETURNING version")
                         .bind(membership)
                         .bind(done.from)

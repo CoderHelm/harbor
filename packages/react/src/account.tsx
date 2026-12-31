@@ -230,7 +230,7 @@ function Change({ id, body, label, doIt, onClose, children }: { id: string; body
     if (!effect) {
       const made = await preview.run(body);
       if (made) setSeen({ body: now, effect: made });
-    } else if (await change.run(body)) onClose(true);
+    } else if (await change.run({ ...body, seen: effect.seen })) onClose(true);
   }
   const error = change.error ?? preview.error;
   return (

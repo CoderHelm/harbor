@@ -9,7 +9,7 @@ use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, PgConnection};
+use sqlx::{Connection, FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -216,6 +216,19 @@ pub(crate) async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, clu
         }
     }
     Ok(out)
+}
+
+/// What a plan asks this payer to have signed, beyond what waits anyway, before a membership changes to it.
+pub(crate) async fn added_by_plan(tx: &mut PgConnection, signer: Uuid, membership: Uuid, plan: Uuid) -> Result<Vec<Covered>> {
+    let club: Uuid = sqlx::query_scalar("SELECT club_id FROM memberships.membership WHERE id = $1").bind(membership).fetch_one(&mut *tx).await?;
+    let club = Club::read(&mut *tx, club).await?;
+    let now: Vec<(Uuid, Uuid)> = covers(&mut *tx, signer, signer, &club).await?.into_iter().map(|p| (p.person, p.version)).collect();
+    // Asked as if it was on that plan already. It never is outside of this look.
+    let mut look = tx.begin().await?;
+    sqlx::query("UPDATE memberships.membership SET plan_id = $2 WHERE id = $1").bind(membership).bind(plan).execute(&mut *look).await?;
+    let then = covers(&mut look, signer, signer, &club).await?;
+    look.rollback().await?;
+    Ok(then.into_iter().filter(|p| !now.contains(&(p.person, p.version))).collect())
 }
 
 /// A link as it is kept. Its code is only ever kept hashed.

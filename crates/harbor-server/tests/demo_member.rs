@@ -25,6 +25,12 @@ fn limits() -> Limits {
     Limits { copies: 4, from_one_address: 4, ready: 2, people: 300, ..Limits::default() }
 }
 
+/// A change with what its preview gave, as the page sends it.
+fn agreed(mut ask: Value, shown: &Reply) -> Value {
+    ask["seen"] = shown.body["seen"].clone();
+    ask
+}
+
 /// A browser with its cookies, and the token its page holds while it shows the member.
 struct Visitor {
     demo: Arc<Demo>,
@@ -417,7 +423,7 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     }
     let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
     let most = options["freeze"]["most_days"].as_u64().unwrap();
-    assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409);
+    assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409, "longer than the rules allow");
     let shown = a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(30)).await;
     assert_eq!(shown.status, 200, "{:?}", shown.body);
     // Nobody else pays a part of it, so the price on the page is what this member pays.
@@ -430,19 +436,22 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     .unwrap();
     assert_eq!(shared, 0);
     assert_eq!(a.get(&format!("/memberships/{id}/options")).await, options);
-    let saved = a.mine("POST", &format!("/memberships/{id}/changes"), freeze(30)).await;
+    assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes"), freeze(30)).await.status, 422, "nothing is saved unseen");
+    let saved = a.mine("POST", &format!("/memberships/{id}/changes"), agreed(freeze(30), &shown)).await;
     assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));
     let after = a.get(&format!("/memberships/{id}/options")).await;
-    assert!(after["freeze"].is_null() && !after["note"].is_null(), "{after:?}");
+    assert!(after["freeze"].is_null() && after["freezes"] == json!([]), "{after:?}");
+    assert_eq!((after["take_back"][0]["kind"].as_str(), &after["take_back"][0]["on"]), (Some("freeze"), &json!(first)), "{after:?}");
     assert_eq!(a.staff("GET", &format!("/v1/memberships/{id}"), Value::Null).await.status, 200);
 
     // Leaving too soon is refused, and the first day the terms allow is not.
     let last: chrono::NaiveDate = after["cancel"]["first_last_day"].as_str().unwrap().parse().unwrap();
     let leave = |day: chrono::NaiveDate| json!({ "kind": "cancel", "last_day": day });
     if after["cancel"]["notice_days"].as_i64().unwrap() > 0 {
-        assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes"), leave(last - chrono::Days::new(1))).await.status, 409);
+        assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes"), leave(last - chrono::Days::new(1))).await.status, 422);
     }
-    let left = a.mine("POST", &format!("/memberships/{id}/changes"), leave(last)).await;
+    let shown = a.mine("POST", &format!("/memberships/{id}/changes/preview"), leave(last)).await;
+    let left = a.mine("POST", &format!("/memberships/{id}/changes"), agreed(leave(last), &shown)).await;
     assert_eq!(left.status, 201, "{:?}", left.body);
     assert_eq!(a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["id"] == json!(id)).unwrap()["ends_on"], json!(last));
 

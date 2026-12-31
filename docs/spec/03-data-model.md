@@ -76,6 +76,7 @@ A plan has the same id in `item` and in `plan`. `plan` is the copy that membersh
 | `endless_freeze` | A view: a membership that is frozen now with nothing that says until when, so nobody pays for the plan | built |
 | `brought_price` | A price with dates that was set before the membership was moved in | built |
 | `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
+| `agreed` | What a member agreed to when they changed a membership without staff, in the words they saw | built |
 | `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
 | `reason` | Why somebody leaves or freezes, chosen from a list. Kept in step with the published records | built |
 | `policy` | What the terms allowed before the published rules were followed. No longer read | kept |

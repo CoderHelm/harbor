@@ -120,6 +120,10 @@ fn not_told_yet(data: &Value) -> bool {
 fn is(data: &Value, name: &str, value: &str) -> bool {
     data[name] == value
 }
+/// What a member did without staff has a message of its own, with what they agreed to.
+fn by_the_member(data: &Value) -> bool {
+    is(data, "by", "member")
+}
 fn only_coach(data: &Value) -> bool {
     data["changed"].as_array().is_some_and(|c| c.iter().all(|w| w == "instructor"))
 }
@@ -143,7 +147,9 @@ pub static KINDS: &[Kind] = &[
     kind("membership_started", MEMBERSHIP, "Membership started", "When someone joins", "membership.joined", About::Membership).needs(&["plan"]),
     kind("membership_changed", MEMBERSHIP, "Membership changed", "When a change of plan or club takes effect", "membership.change_applied", About::Membership)
         .needs(&["plan"])
-        .only(|d| ["change_plan", "transfer_club", "add_addon", "end_addon"].iter().any(|k| is(d, "kind", k))),
+        .only(|d| !by_the_member(d) && ["change_plan", "transfer_club", "add_addon", "end_addon"].iter().any(|k| is(d, "kind", k))),
+    kind("membership_agreed", MEMBERSHIP, "Changed by the member", "When a member changes a membership without staff", "membership.agreed", About::Membership)
+        .needs(&["plan", "agreed"]),
     kind("membership_frozen", MEMBERSHIP, "Freeze starts", "On the first day", "membership.state_changed", About::Membership)
         .needs(&["plan", "frozen_until"])
         .only(|d| is(d, "to", "frozen")),
@@ -157,7 +163,7 @@ pub static KINDS: &[Kind] = &[
         .needs(&["old_price", "new_price", "changes_on"]),
     kind("membership_cancelled", MEMBERSHIP, "Membership cancelled", "When a cancellation is made", "membership.change_made", About::Membership)
         .needs(&["plan", "ends_on"])
-        .only(|d| ["cancel", "buy_out", "cool_off"].iter().any(|k| is(d, "kind", k))),
+        .only(|d| !by_the_member(d) && ["cancel", "buy_out", "cool_off"].iter().any(|k| is(d, "kind", k))),
     kind("membership_ended", MEMBERSHIP, "Membership ended", "After the last day", "membership.state_changed", About::Membership)
         .needs(&["plan"])
         .only(|d| is(d, "to", "ended")),
@@ -317,6 +323,7 @@ const PLAN: &[Word] = &[
     w("commitment_ends_on", "Commitment ends", "February 29, 2028"),
     w("frozen_from", "Frozen from", "April 1, 2027"),
     w("frozen_until", "Frozen until", "April 30, 2027"),
+    w("agreed", "What was agreed", "Your last day is June 30, 2027. There is nothing more to pay for it."),
 ];
 const PRICE: &[Word] = &[w("old_price", "Price now", "$179.00"), w("new_price", "New price", "$189.00"), w("changes_on", "Day it changes", "May 1, 2027")];
 const CLASS: &[Word] = &[

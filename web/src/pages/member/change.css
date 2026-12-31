@@ -1,0 +1,5 @@
+.m-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 0 0 16px; padding: 0; border: 0; } .m-ways legend { padding: 0 0 8px; font-weight: 500; }
+.m-way { display: flex; align-items: flex-start; gap: 10px; min-height: 64px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 10px; cursor: pointer; } .m-way:has(:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); } .m-way:has(:focus-visible) { outline: 2px solid var(--club); outline-offset: 2px; }
+.m-way input { margin: 4px 0 0; } .m-way b, .m-way small { display: block; } .m-way small { color: var(--mute); }
+.m-ways.list { grid-template-columns: 1fr; gap: 8px; }
+.m-desk { margin-top: 12px; } .m-desk a { font-weight: 500; }

@@ -13,9 +13,9 @@ type Page = Schemas["Page"];
 /** The code of the papers that are being signed. In memory only, so nothing of it is left in the browser. */
 let handed: string | undefined;
 
-export function SignButton({ paper }: { paper: Schemas["Paper"] }) {
+export function SignButton({ paper, plan }: { paper: Schemas["Paper"]; /** For what another plan asks to be signed first. */ plan?: Schemas["ForPlan"] }) {
   const go = useNavigate();
-  const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; void go("/my/sign"); });
+  const link = useKept((_: void, key) => call<Page>("/sign-links", plan ? { for_plan: plan } : { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; void go("/my/sign"); });
   return <Goes busy={link.isPending} error={link.error} go={() => link.mutate()} label={`Sign: ${paper.title}`}>Sign</Goes>;
 }
 

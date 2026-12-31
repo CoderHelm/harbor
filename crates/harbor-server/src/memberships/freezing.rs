@@ -236,15 +236,21 @@ async fn by_day<'a>(db: &mut PgConnection, r: &Record, life: &'a Life, day: Naiv
     Ok((rules, s))
 }
 
-/// The kind of freeze a member can ask for without staff.
-pub(crate) const BY_THEMSELVES: &str = "ordinary";
-
-/// What the rules offer a member who asks without staff, from tomorrow on. Nothing when no rule offers it for this plan,
-/// and nothing when somebody has to see a paper first.
-pub(super) async fn by_themselves(db: &mut PgConnection, r: &Record, life: &Life) -> Result<Option<FreezeWay>> {
-    let (rules, s) = by_day(db, r, life, r.today.max(life.starts_on)).await?;
-    let rule = rules.freeze(BY_THEMSELVES).filter(|f| f.paper.is_none());
-    Ok(rule.map(|f| s.way(FreezeTerms { notice_days: f.notice_days.max(1), ..f }, None)))
+/// What the rules offer a member who asks without staff, from tomorrow on, in the words a member reads.
+pub(super) async fn by_themselves(db: &mut PgConnection, r: &Record, life: &Life, on: Option<NaiveDate>) -> Result<Vec<FreezeWay>> {
+    let (rules, s) = by_day(db, r, life, on.unwrap_or(r.today).max(r.today).max(life.starts_on)).await?;
+    let ways = rules.freezes().into_iter().map(|f| {
+        let way = s.way(FreezeTerms { notice_days: f.notice_days.max(1), ..f }, on);
+        let no = if way.terms.not_while_owing && s.owes_minor > 0 {
+            Some(format!("{} is owed and late. Pay it first, and then you can freeze.", amount(s.owes_minor, &s.currency)))
+        } else if way.terms.not_after_notice && s.leaving {
+            Some("You have ended your membership. Keep it first, and then you can freeze.".into())
+        } else {
+            way.no
+        };
+        FreezeWay { no, ..way }
+    });
+    Ok(ways.collect())
 }
 
 impl Standing<'_> {

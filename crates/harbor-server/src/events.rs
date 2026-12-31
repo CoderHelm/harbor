@@ -144,6 +144,7 @@ pub const MADE: &[&str] = &[
     "machine.devices_changed",
     "machine.paired",
     "machine.switched_off",
+    "membership.agreed",
     "membership.change_applied",
     "membership.change_made",
     "membership.change_passed_over",

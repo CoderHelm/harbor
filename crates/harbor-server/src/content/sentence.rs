@@ -97,6 +97,9 @@ pub(super) fn freeze(v: &Values, kind: Option<&str>, plans: &[String], clubs: &[
     if let Some(paper) = text("paper") {
         out.push(format!("Staff have to see this first: {}.", paper.trim_end_matches('.')));
     }
+    if yes("desk_only") {
+        out.push("They ask for it at the front desk.".into());
+    }
     out.push(if yes("extends_commitment") { "Their shortest stay gets longer by the same time." } else { "Their shortest stay does not get longer." }.into());
     out.join(" ")
 }
@@ -132,6 +135,9 @@ pub(super) fn leaving(v: &Values, plans: &[String], clubs: &[String], reasons: &
     if !offers.is_empty() {
         out.push(format!("Staff offer {} first.", offers.join(" or ")));
     }
+    if v.get("desk_only").and_then(Value::as_bool) == Some(true) {
+        out.push("They leave at the front desk and not by themselves.".into());
+    }
     out.join(" ")
 }
 
@@ -145,6 +151,9 @@ pub(super) fn changing(v: &Values, from: &[String], into: &[String], clubs: &[St
     }
     if v.get("no_cheaper").and_then(Value::as_bool) == Some(true) {
         out.push("They cannot go to a cheaper plan before their shortest stay is over.".into());
+    }
+    if v.get("desk_only").and_then(Value::as_bool) == Some(true) {
+        out.push("They ask for it at the front desk.".into());
     }
     out.join(" ")
 }

@@ -265,6 +265,18 @@ pub async fn price(db: &mut PgConnection, plan: Uuid, club: Uuid, holder: Option
     Ok(with)
 }
 
+/// The plans people can join online at a club on a day, by name, with what each costs this holder there.
+pub(super) async fn online(db: &mut PgConnection, club: Uuid, holder: Option<Uuid>, on: NaiveDate) -> Result<Vec<(Uuid, PlanPrice)>> {
+    let who = match holder {
+        Some(p) => Some(Who::of(db, p, on).await?),
+        None => None,
+    };
+    let place = place(db, club, on).await?;
+    let mut plans: Vec<&Version> = place.versions.iter().filter(|v| v.kind == "plan" && v.yes("join_online")).collect();
+    plans.sort_by_key(|v| (v.title.to_lowercase(), v.item_id));
+    Ok(plans.into_iter().filter_map(|v| Some((v.item_id, place.price(v.item_id, &v.title, who.as_ref(), None).ok()?))).collect())
+}
+
 /// The currency of a club, and what each of these plans costs there somebody nothing is known about. None is not for sale.
 pub async fn listed(db: &mut PgConnection, club: Uuid, on: NaiveDate, plans: &[Uuid]) -> Result<(String, Vec<Option<i64>>)> {
     let place = place(db, club, on).await?;

@@ -74,6 +74,26 @@ pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid) -> Result<
     if !papers.iter().any(|p| p.person == person) {
         return Err(nothing());
     }
+    give(tx, by, person, &club, &papers).await
+}
+
+/// The same for what a plan asks to be signed before a membership changes to it.
+pub async fn link_for_plan(tx: &mut PgConnection, by: Asker<'_>, membership: Uuid, plan: Uuid) -> Result<Page> {
+    let club: Uuid = sqlx::query_scalar("SELECT club_id FROM memberships.membership WHERE id = $1").bind(membership).fetch_one(&mut *tx).await?;
+    let club = Club::read(tx, club).await?;
+    let papers = signing::added_by_plan(tx, by.person, membership, plan).await?;
+    let first = papers.first().ok_or_else(|| Error::conflict("There is nothing to sign."))?.person;
+    if signing::rule(&mut *tx, club.id).await?.needs_proof {
+        for p in &papers {
+            if signing::proof_missing(&mut *tx, true, p.signed_as, by.person, p.person, club.today()).await? {
+                return Err(Error::conflict("The front desk first has to write down who may sign for the child. Please talk to them."));
+            }
+        }
+    }
+    give(tx, by, first, &club, &papers).await
+}
+
+async fn give(tx: &mut PgConnection, by: Asker<'_>, person: Uuid, club: &Club, papers: &[signing::Covered]) -> Result<Page> {
     let (link, token) = (Uuid::now_v7(), auth::secret());
     let made = signing::Made {
         id: link,
@@ -86,7 +106,7 @@ pub async fn link(tx: &mut PgConnection, by: Asker<'_>, person: Uuid) -> Result<
         // They have shown who they are already.
         asks_code: false,
     };
-    signing::keep(tx, &made, &papers, club.id).await?;
+    signing::keep(tx, &made, papers, club.id).await?;
     let about = json!({ "count": papers.len(), "handed": "signed_in", "club_id": club.id });
     audit(tx, by.actor, "sign_link.made", ("sign_link", link), Some(person), None, Some(about)).await?;
     event(tx, by.actor, "sign_link.made", ("sign_link", link), 1, json!({ "person_id": person, "signer_id": by.person, "handed": "signed_in" })).await?;

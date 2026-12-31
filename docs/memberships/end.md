@@ -19,6 +19,8 @@ The membership ends on the day you choose. Harbor fills in the first day the ter
 
 Until the last day comes, press **Undo** beside it on the person's page to take it back.
 
+What a member ended without staff is in the history of the membership under the member's name. You can undo it in the same way.
+
 ## End a membership early
 
 Under **How** there are more ways when they apply:

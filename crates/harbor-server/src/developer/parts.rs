@@ -165,31 +165,129 @@ pub struct JoinedPlan {
     pub pay_url: Option<String>,
 }
 
-/// What a member may change about a membership by themselves.
+/// What a member may change about a membership by themselves, by the club's published rules.
 #[derive(Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct ChangeOptions {
-    /// Null when the plan does not allow it here.
+    /// The kinds of freeze there are. Empty when it is frozen, or ends already.
+    pub freezes: Vec<FreezeOption>,
+    /// The ordinary freeze, when it can be made here now. It is one of `freezes`.
     pub freeze: Option<FreezeOption>,
+    /// Ending the freeze that is on now.
+    pub unfreeze: Option<UnfreezeOption>,
+    /// The plans it can change to, by name.
+    pub plans: Vec<PlanOption>,
+    /// Why there is no plan, or not every one, in words.
+    pub plans_note: Option<String>,
+    /// Leaving. Null when it ends already.
     pub cancel: Option<CancelOption>,
+    /// What this member decided earlier, that has not happened yet.
+    pub take_back: Vec<TakeBackOption>,
+    /// Where to ask for what is not possible here.
+    pub club: ClubContact,
     /// Why something is missing, in words, when there is a reason to give.
     pub note: Option<String>,
 }
 
+#[derive(Clone, Default, Serialize, Deserialize, sqlx::FromRow, ToSchema)]
+pub struct ClubContact {
+    pub name: String,
+    pub phone: Option<String>,
+    pub address: Option<String>,
+}
+
+/// One kind of freeze.
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct FreezeOption {
+    /// Send this as `freeze_kind`.
+    #[schema(example = "ordinary")]
+    pub kind: String,
+    pub name: String,
     pub first_day: NaiveDate,
     pub least_days: i32,
     pub most_days: i32,
     /// What it costs: for each month of the freeze, or for all of it with `fee_once`.
     pub fee: Option<Money>,
     pub fee_once: bool,
+    /// How many days are left in the year, when there is a limit.
+    pub days_left: Option<i32>,
+    /// How many freezes are left in the year, when there is a limit.
+    pub times_left: Option<i32>,
+    /// A document staff have to see first. Such a freeze is made at the front desk.
+    pub needs_document: Option<String>,
+    /// Only staff can make it.
+    pub ask_desk: bool,
+    /// Why there can be none of this kind now.
+    pub no: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct UnfreezeOption {
+    pub frozen_from: NaiveDate,
+    /// The last day. Null when it has no end yet.
+    pub frozen_until: Option<NaiveDate>,
+    /// The first day on which the membership can go on.
+    pub first_day: NaiveDate,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PlanOption {
+    pub plan_id: Uuid,
+    pub name: String,
+    /// The day the prices are for: the one that was asked for, or the first one after it that the rules allow.
+    pub from: NaiveDate,
+    /// What each period costs, once it is no longer lower for a while.
+    pub price: Money,
+    /// A lower price at the beginning, and its last day.
+    pub first_price: Option<Money>,
+    pub first_price_until: Option<NaiveDate>,
+    /// `monthly` or `yearly`.
+    pub billing_cadence: String,
+    pub commitment_months: Option<i32>,
+    pub people_covered: i32,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct CancelOption {
-    /// The first last day the plan allows.
+    /// The first last day that costs nothing.
     pub first_last_day: NaiveDate,
     pub notice_days: i32,
+    /// The last day of the minimum term, while there is one.
+    pub commitment_ends_on: Option<NaiveDate>,
+    /// Leaving before the minimum term is over, for a fee.
+    pub early: Option<EarlyOption>,
+    /// What the club would like the member to look at first: `freeze` and `plan`.
+    pub offer: Vec<String>,
+    /// Why somebody leaves. Saying it is up to the member.
+    pub reasons: Vec<ReasonOption>,
+    /// The reasons for which leaving early can cost nothing. Staff decide that.
+    pub free_for: Vec<String>,
+    /// Only staff can end it.
+    pub ask_desk: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct EarlyOption {
+    pub last_day: NaiveDate,
+    pub fee: Money,
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReasonOption {
+    pub id: Uuid,
+    #[schema(example = "Moving away")]
+    pub name: String,
+}
+
+/// A change that can still be taken back.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct TakeBackOption {
+    pub change_id: Uuid,
+    /// `cancel`, `change_plan`, `freeze` or `unfreeze`.
+    pub kind: String,
+    /// The day it happens. For `cancel` it is the last day.
+    pub on: NaiveDate,
+    /// The other plan, for a change of plan.
+    pub plan: Option<String>,
 }
 
 /// What to change.
@@ -197,9 +295,31 @@ pub struct CancelOption {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChangeAsk {
     /// Stop it for a while.
-    Freeze { from: NaiveDate, until: NaiveDate },
-    /// Leave. Without `last_day` it is the first one the plan allows.
-    Cancel { last_day: Option<NaiveDate> },
+    Freeze {
+        from: NaiveDate,
+        until: NaiveDate,
+        /// One of the kinds in the options. Leave out for the ordinary one.
+        freeze_kind: Option<String>,
+    },
+    /// Come back before the freeze is over. Without `on` it is the first day that is possible.
+    Unfreeze { on: Option<NaiveDate> },
+    /// Go to another plan.
+    ChangePlan { plan_id: Uuid, on: NaiveDate },
+    /// Leave. Without `last_day` it is the first one the rules allow at no cost.
+    Cancel { last_day: Option<NaiveDate>, reason_id: Option<Uuid> },
+    /// Leave before the minimum term is over, for the fee in the options.
+    LeaveEarly { last_day: Option<NaiveDate>, reason_id: Option<Uuid> },
+    /// Take back what this member decided earlier.
+    TakeBack { change_id: Uuid },
+}
+
+/// What to change, as it was shown.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct AgreedChange {
+    #[serde(flatten)]
+    pub ask: ChangeAsk,
+    /// The `seen` of the preview. When anything in it is no longer so, nothing is saved.
+    pub seen: Option<String>,
 }
 
 /// What a change does, before or after it is made.
@@ -210,6 +330,10 @@ pub struct ChangeEffect {
     pub says: Vec<String>,
     pub from: NaiveDate,
     pub fee: Option<Money>,
+    /// What the new plan asks to be signed first. Until then it is not saved.
+    pub sign_first: Vec<Paper>,
+    /// Send it back to save.
+    pub seen: String,
 }
 
 /// A document that still has to be signed.
@@ -298,13 +422,13 @@ pub trait Parts: Send + Sync {
     }
 
     /// What the plan lets a member change by themselves.
-    fn options<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid) -> Later<'a, ChangeOptions> {
+    fn options<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, on: Option<NaiveDate>) -> Later<'a, ChangeOptions> {
         not_ready("membership changes")
     }
-    fn preview_change<'a>(&'a self, db: &'a mut PgConnection, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn preview_change<'a>(&'a self, db: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
         not_ready("membership changes")
     }
-    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a ChangeAsk) -> Later<'a, ChangeEffect> {
+    fn change<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, ask: &'a AgreedChange) -> Later<'a, ChangeEffect> {
         not_ready("membership changes")
     }
 
@@ -314,6 +438,11 @@ pub trait Parts: Send + Sync {
     }
     /// Harbor's own page where the member signs everything that is due.
     fn sign_link<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid) -> Later<'a, Page> {
+        not_ready("documents to sign")
+    }
+
+    /// The same page for what a plan asks to be signed before a membership changes to it.
+    fn sign_for_plan<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, membership: Uuid, plan: Uuid) -> Later<'a, Page> {
         not_ready("documents to sign")
     }
 

@@ -1446,6 +1446,22 @@ async fn another_members_bookings_and_memberships_are_not_there(pool: PgPool) {
     assert_eq!(w.me(&cal, "GET", "/v1/me/receipts", None).await.body["receipts"], json!([]));
 }
 
+/// A child who has grown up and pays for a membership changes it alone. The parent who signed them up does not see it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn who_has_grown_up_and_pays_changes_it_alone(pool: PgPool) {
+    let w = World::new(pool).await;
+    let gus = w.person("Gus").await;
+    let plan: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = 'One Club'").fetch_one(&w.app.pool).await.unwrap();
+    let id = common::desk::member(&w.app.pool, gus, &[gus], w.club, plan, "active").await;
+    let (ada, own) = (w.sign_in("ada@example.com", &[]).await, w.sign_in("gus@example.com", &[]).await);
+    let leave = json!({ "kind": "cancel" });
+    for (method, path, body) in [("GET", "options", None), ("POST", "changes/preview", Some(leave))] {
+        let path = format!("/v1/me/memberships/{id}/{path}");
+        assert_eq!(w.me(&own, method, &path, body.clone()).await.status, 200, "{path}");
+        assert_eq!(w.me(&ada, method, &path, body).await.status, 404, "{path}");
+    }
+}
+
 // --------------------------------------------------------------- doing things
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

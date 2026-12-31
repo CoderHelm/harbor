@@ -409,6 +409,14 @@ pub async fn documents(State(app): State<App>, Extension(parts): Extension<Share
 pub struct SignAsk {
     /// Whose documents. Leave out for the member's own.
     pub person_id: Option<Uuid>,
+    /// For what another plan asks to be signed first: the membership that changes, and the plan.
+    pub for_plan: Option<ForPlan>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct ForPlan {
+    pub membership_id: Uuid,
+    pub plan_id: Uuid,
 }
 
 /// A link to Harbor's own page for signing. It works once and is only for this member.
@@ -417,10 +425,16 @@ pub async fn sign_link(State(app): State<App>, Extension(parts): Extension<Share
     me.asks("documents")?;
     // The answer opens the documents, so it is not kept for a repeat. A second link does no harm.
     let mut tx = app.pool.begin().await?;
-    let person = body.person_id.unwrap_or(me.id);
-    may(&mut tx, &me, person, "sign_for").await?;
     let actor = me.actor();
-    let page = parts.sign_link(&mut tx, Asker { person: me.id, actor: &actor }, person).await?;
+    let by = Asker { person: me.id, actor: &actor };
+    let page = if let Some(plan) = &body.for_plan {
+        super::memberships::mine(&mut tx, &me, plan.membership_id).await?;
+        parts.sign_for_plan(&mut tx, by, plan.membership_id, plan.plan_id).await?
+    } else {
+        let person = body.person_id.unwrap_or(me.id);
+        may(&mut tx, &me, person, "sign_for").await?;
+        parts.sign_link(&mut tx, by, person).await?
+    };
     tx.commit().await?;
     app.publish().await;
     Ok((StatusCode::CREATED, Json(page)))

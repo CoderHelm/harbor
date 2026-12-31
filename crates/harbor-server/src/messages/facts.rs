@@ -197,6 +197,10 @@ async fn membership(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>
     f.say("old_price", prices.first().map(|p| money(p.amount_minor, &p.currency)));
     f.say("new_price", prices.get(1).map(|p| money(p.amount_minor, &p.currency)));
     f.say("changes_on", prices.get(1).map(|p| long(p.on)));
+    if let Some(agreed) = e.id_in("agreed_id") {
+        let says: Option<Vec<String>> = sqlx::query_scalar("SELECT says FROM memberships.agreed WHERE id = $1").bind(agreed).fetch_optional(&mut *db).await?;
+        f.say("agreed", says.map(|s| s.join(" ")));
+    }
     Ok(Some(f))
 }
 

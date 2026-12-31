@@ -85,6 +85,18 @@
     ],
     "sms": "Your {{club}} membership has changed. You are now on the {{plan}} plan."
   },
+  "membership_agreed": {
+    "subject": "You changed your {{plan}} membership",
+    "preview": "This is what you agreed to.",
+    "body": [
+      "Hello {{first_name}},",
+      "You changed your membership at {{club}}. Please keep this email, because it says what you agreed to:",
+      "{{agreed}}",
+      "[See your membership](account)",
+      "If this was not you, reply to this email or call the front desk."
+    ],
+    "sms": "You changed your membership at {{club}}. {{agreed}}"
+  },
   "membership_frozen": {
     "subject": "Your membership is frozen until {{frozen_until}}",
     "preview": "It will start again automatically.",
