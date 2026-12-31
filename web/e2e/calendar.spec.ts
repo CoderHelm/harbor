@@ -275,6 +275,30 @@ test("whoever teaches a class hears of its new time or room, wherever it is chan
   await expect.poll(() => sent.map((x) => x.body.tell_coaches)).toEqual([true, true, false, true]);
 });
 
+test("a class that goes to another room in Room bookings tells whoever teaches it", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await page.goto("/rooms?day=2027-01-14");
+  const its = page.locator("[data-session]").filter({ hasText: "Conditioning" }).last();
+  await its.scrollIntoViewIfNeeded();
+  // The middle of a room that has nothing around that time.
+  const free = await its.evaluate((el) => {
+    const its = el.getBoundingClientRect(), near = (x: Element) => { const r = x.getBoundingClientRect(); return r.top < its.bottom + 60 && r.bottom > its.top - 60; };
+    const box = [...document.querySelectorAll("[data-column]")].find((c) => !c.contains(el) && ![...c.querySelectorAll("[data-session], .tt-hold")].some(near))!.getBoundingClientRect();
+    return box.left + box.width / 2;
+  });
+  const box = (await its.boundingBox())!, y = box.y + 8;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move((box.x + free) / 2, y, { steps: 4 });
+  await page.mouse.move(free, y, { steps: 6 });
+  await page.mouse.up();
+  const look = page.getByRole("dialog", { name: /^Move / });
+  await expect(look.getByLabel(/^Tell the coach/)).toBeChecked();
+  await look.getByRole("button", { name: "Move class" }).click();
+  await expect(look).toBeHidden();
+  expect(sent.map((x) => x.body.tell_coaches)).toEqual([true]);
+});
+
 test("whoever teaches a class hears that it is cancelled", async ({ page }) => {
   const sent = await start(page, "/schedule?view=day");
   await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
