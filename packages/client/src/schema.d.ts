@@ -5329,7 +5329,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Freeze or cancel, where the plan allows it.
+         * Make a change that was shown, where the club's rules allow it.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["changeMyMembership"];
@@ -5348,7 +5348,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** See what a freeze or a cancellation does. Nothing is saved. */
+        /** See what a change does. Nothing is saved. */
         post: operations["previewMyChange"];
         delete?: never;
         options?: never;
@@ -5363,7 +5363,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the member may change about a membership by themselves. The plan decides. */
+        /** What the member may change about a membership by themselves. The club's rules decide. */
         get: operations["readMembershipOptions"];
         put?: never;
         post?: never;
@@ -10604,6 +10604,11 @@ export interface components {
             /** Format: uuid */
             person_id: string;
         };
+        /** @description What to change, as it was shown. */
+        AgreedChange: components["schemas"]["ChangeAsk"] & {
+            /** @description The `seen` of the preview. When anything in it is no longer so, nothing is saved. */
+            seen?: string | null;
+        };
         Agreement: {
             /**
              * Format: int32
@@ -11657,13 +11662,27 @@ export interface components {
             reason?: string | null;
         };
         CancelOption: {
+            /** @description Only staff can end it. */
+            ask_desk: boolean;
             /**
              * Format: date
-             * @description The first last day the plan allows.
+             * @description The last day of the minimum term, while there is one.
+             */
+            commitment_ends_on?: string | null;
+            early?: components["schemas"]["EarlyOption"] | null;
+            /**
+             * Format: date
+             * @description The first last day that costs nothing.
              */
             first_last_day: string;
+            /** @description The reasons for which leaving early can cost nothing. Staff decide that. */
+            free_for: string[];
             /** Format: int32 */
             notice_days: number;
+            /** @description What the club would like the member to look at first: `freeze` and `plan`. */
+            offer: string[];
+            /** @description Why somebody leaves. Saying it is up to the member. */
+            reasons: components["schemas"]["ReasonOption"][];
         };
         Cancelling: {
             /** @description Told to everyone booked. */
@@ -11756,6 +11775,8 @@ export interface components {
         };
         /** @description What to change. */
         ChangeAsk: {
+            /** @description One of the kinds in the options. Leave out for the ordinary one. */
+            freeze_kind?: string | null;
             /** Format: date */
             from: string;
             /** @enum {string} */
@@ -11764,9 +11785,35 @@ export interface components {
             until: string;
         } | {
             /** @enum {string} */
+            kind: "unfreeze";
+            /** Format: date */
+            on?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "change_plan";
+            /** Format: date */
+            on: string;
+            /** Format: uuid */
+            plan_id: string;
+        } | {
+            /** @enum {string} */
             kind: "cancel";
             /** Format: date */
             last_day?: string | null;
+            /** Format: uuid */
+            reason_id?: string | null;
+        } | {
+            /** @enum {string} */
+            kind: "leave_early";
+            /** Format: date */
+            last_day?: string | null;
+            /** Format: uuid */
+            reason_id?: string | null;
+        } | {
+            /** Format: uuid */
+            change_id: string;
+            /** @enum {string} */
+            kind: "take_back";
         };
         ChangeBack: {
             after: unknown;
@@ -11809,6 +11856,10 @@ export interface components {
              *     ]
              */
             says: string[];
+            /** @description Send it back to save. */
+            seen: string;
+            /** @description What the new plan asks to be signed first. Until then it is not saved. */
+            sign_first: components["schemas"]["Paper"][];
         };
         ChangeFee: {
             /**
@@ -11823,12 +11874,23 @@ export interface components {
             now: string;
             was: string;
         };
-        /** @description What a member may change about a membership by themselves. */
+        /** @description What a member may change about a membership by themselves, by the club's published rules. */
         ChangeOptions: {
             cancel?: components["schemas"]["CancelOption"] | null;
+            /** @description Where to ask for what is not possible here. */
+            club: components["schemas"]["ClubContact"];
             freeze?: components["schemas"]["FreezeOption"] | null;
+            /** @description The kinds of freeze there are. Empty when it is frozen, or ends already. */
+            freezes: components["schemas"]["FreezeOption"][];
             /** @description Why something is missing, in words, when there is a reason to give. */
             note?: string | null;
+            /** @description The plans it can change to, by name. */
+            plans: components["schemas"]["PlanOption"][];
+            /** @description Why there is no plan, or not every one, in words. */
+            plans_note?: string | null;
+            /** @description What this member decided earlier, that has not happened yet. */
+            take_back: components["schemas"]["TakeBackOption"][];
+            unfreeze?: components["schemas"]["UnfreezeOption"] | null;
         };
         ChangeReason: {
             for_freezing: boolean;
@@ -12205,6 +12267,11 @@ export interface components {
         ClubChange: {
             address?: string | null;
             name?: string | null;
+        };
+        ClubContact: {
+            address?: string | null;
+            name: string;
+            phone?: string | null;
         };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
@@ -13864,6 +13931,11 @@ export interface components {
             /** @description Of the club, so the time can be read as its clock shows it. */
             time_zone: string;
         };
+        EarlyOption: {
+            fee: components["schemas"]["Money"];
+            /** Format: date */
+            last_day: string;
+        };
         /** @description Exactly what a change would do. */
         Effect: {
             after: components["schemas"]["Outlook"];
@@ -14568,6 +14640,12 @@ export interface components {
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
+        ForPlan: {
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: uuid */
+            plan_id: string;
+        };
         /** @description Somebody asked for their papers to be deleted. */
         ForgetRequest: {
             /** Format: date-time */
@@ -14639,15 +14717,38 @@ export interface components {
             /** Format: date */
             starts_on: string;
         };
+        /** @description One kind of freeze. */
         FreezeOption: {
+            /** @description Only staff can make it. */
+            ask_desk: boolean;
+            /**
+             * Format: int32
+             * @description How many days are left in the year, when there is a limit.
+             */
+            days_left?: number | null;
             fee?: components["schemas"]["Money"] | null;
             fee_once: boolean;
             /** Format: date */
             first_day: string;
+            /**
+             * @description Send this as `freeze_kind`.
+             * @example ordinary
+             */
+            kind: string;
             /** Format: int32 */
             least_days: number;
             /** Format: int32 */
             most_days: number;
+            name: string;
+            /** @description A document staff have to see first. Such a freeze is made at the front desk. */
+            needs_document?: string | null;
+            /** @description Why there can be none of this kind now. */
+            no?: string | null;
+            /**
+             * Format: int32
+             * @description How many freezes are left in the year, when there is a limit.
+             */
+            times_left?: number | null;
         };
         /** @description A kind of freeze, and what the rules say about it for this membership. */
         FreezeTerms: {
@@ -14667,6 +14768,8 @@ export interface components {
              * @description The most days in a year. Missing when there is no limit.
              */
             days_a_year?: number | null;
+            /** @description Members ask for it at the front desk and cannot do it by themselves. */
+            desk_only: boolean;
             /** @description Whether the shortest stay gets longer by the same time. */
             extends_commitment: boolean;
             /**
@@ -15802,6 +15905,8 @@ export interface components {
         LeavingTerms: {
             /** Format: int64 */
             cooling_days: number;
+            /** @description Members leave at the front desk and cannot do it by themselves. */
+            desk_only: boolean;
             /** @description What it costs to leave before the shortest stay is over, in words. */
             early: string;
             /**
@@ -20101,6 +20206,27 @@ export interface components {
             /** @description Why it cannot be sold, when it has no price. */
             why?: string | null;
         };
+        PlanOption: {
+            /** @description `monthly` or `yearly`. */
+            billing_cadence: string;
+            /** Format: int32 */
+            commitment_months?: number | null;
+            first_price?: components["schemas"]["Money"] | null;
+            /** Format: date */
+            first_price_until?: string | null;
+            /**
+             * Format: date
+             * @description The day the prices are for: the one that was asked for, or the first one after it that the rules allow.
+             */
+            from: string;
+            name: string;
+            /** Format: int32 */
+            people_covered: number;
+            /** Format: uuid */
+            plan_id: string;
+            /** @description What each period costs, once it is no longer lower for a while. */
+            price: components["schemas"]["Money"];
+        };
         /**
          * @description What a plan costs somebody at a club from a day on, as it was published. The preview shows it, and
          *     saving sends it back, so that nobody is charged a price that was not on the screen.
@@ -20888,6 +21014,12 @@ export interface components {
                 /** Format: date */
                 on: string;
             };
+        };
+        ReasonOption: {
+            /** Format: uuid */
+            id: string;
+            /** @example Moving away */
+            name: string;
         };
         Receipt: {
             /** Format: uuid */
@@ -23288,6 +23420,7 @@ export interface components {
             version: number;
         };
         SignAsk: {
+            for_plan?: components["schemas"]["ForPlan"] | null;
             /**
              * Format: uuid
              * @description Whose documents. Leave out for the member's own.
@@ -23949,6 +24082,20 @@ export interface components {
             said_by?: string | null;
             why: string;
         };
+        /** @description A change that can still be taken back. */
+        TakeBackOption: {
+            /** Format: uuid */
+            change_id: string;
+            /** @description `cancel`, `change_plan`, `freeze` or `unfreeze`. */
+            kind: string;
+            /**
+             * Format: date
+             * @description The day it happens. For `cancel` it is the last day.
+             */
+            on: string;
+            /** @description The other plan, for a change of plan. */
+            plan?: string | null;
+        };
         TakeCover: {
             /** Format: uuid */
             instructor_id: string;
@@ -24545,6 +24692,20 @@ export interface components {
         Undoing: {
             currency: string;
             outlook: components["schemas"]["Outlook"];
+        };
+        UnfreezeOption: {
+            /**
+             * Format: date
+             * @description The first day on which the membership can go on.
+             */
+            first_day: string;
+            /** Format: date */
+            frozen_from: string;
+            /**
+             * Format: date
+             * @description The last day. Null when it has no end yet.
+             */
+            frozen_until?: string | null;
         };
         /** @description One of their words that Harbor does not know. */
         Unknown: {
@@ -44027,7 +44188,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChangeAsk"];
+                "application/json": components["schemas"]["AgreedChange"];
             };
         };
         responses: {
@@ -44178,7 +44339,10 @@ export interface operations {
     };
     readMembershipOptions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The day a freeze or another plan would begin. Limits and prices are given for it. Leave out for the first possible day. */
+                on?: string;
+            };
             header?: never;
             path: {
                 id: string;
