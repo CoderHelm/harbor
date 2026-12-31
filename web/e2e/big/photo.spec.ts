@@ -13,6 +13,7 @@ const cards: Record<string, Case> = {
   "10000005": { ...needed, card: { age: 9, child: true } },
   "10000006": { card: { photo_declined: true, age: 9, child: true, born: "2017-03-02" } },
   "10000007": { card: { photo_declined: true, age: null, child: true } },
+  "10000009": {},
 };
 /** The desk with these cards. `sent` is what was asked of Harbor to check somebody in. */
 async function open(page: Page) {
@@ -123,4 +124,17 @@ test("a parent decides for a child, and a child who comes alone is not photograp
   await page.keyboard.press("Escape");
   await scan(page, "10000007");
   await expect(page.locator(".by-choice")).toContainText("Ask a parent");
+});
+
+test("whoever a scan screen asked to stop for a photo is found at the desk, checked in", async ({ page }) => {
+  const { sent } = await open(page), { id, name } = who(9);
+  const came = { entry_id: "came", person_id: id, name, photo: null, happened_at: `${NOW}T22:51:00Z`, how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: true };
+  await page.route("**/v1/desk/floor?*", (r) => r.fulfill({ json: { waiting: [], sent: [], came_in: [{ ...came, photo_needed: true }, { ...came, entry_id: "other", person_id: who(2).id, name: who(2).name, photo_needed: false }], in_today: 2, card_lengths: [8], machines: 0, not_working: [] } }));
+  const rows = page.getByRole("region", { name: "Checked in" }).getByRole("button");
+  await expect(rows.first()).toContainText("Photo needed", { timeout: 15_000 });
+  await expect(rows.nth(1)).not.toContainText(/photo/i);
+  await rows.first().click();
+  await expect(said(page)).toContainText("Checked in");
+  await expect(page.getByRole("button", { name: "Take a photo" }).first()).toBeVisible();
+  expect(sent).toEqual([]);
 });

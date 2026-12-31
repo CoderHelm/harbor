@@ -161,6 +161,9 @@ pub struct Field {
     join: &'static str,
     /// Holds for every row that has more than the smallest value. The others are left alone as long as they can be.
     some: &'static str,
+    /// Holds for the same rows as `some` and finds them before anything else is read. Not used together with an amount, because
+    /// the database takes them for far fewer than they are and then guesses worse still.
+    ahead: &'static str,
     /// The currency of an amount, or null where there is none. Amounts of two currencies are never compared: sorted by them, all
     /// of one stand together, those of the currency most clubs use at the end that goes down.
     of: &'static str,
@@ -177,7 +180,7 @@ pub struct Field {
 
 impl Field {
     pub const fn new(name: &'static str, holds: Holds) -> Self {
-        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", of: "", last: "", within: "", local: "", alone: &[] }
+        Self { name, holds, is: "", empty: "", sort: &[], join: "", some: "", ahead: "", of: "", last: "", within: "", local: "", alone: &[] }
     }
     pub const fn is(mut self, sql: &'static str) -> Self {
         self.is = sql;
@@ -197,6 +200,10 @@ impl Field {
     }
     pub const fn some(mut self, sql: &'static str) -> Self {
         self.some = sql;
+        self
+    }
+    pub const fn ahead(mut self, sql: &'static str) -> Self {
+        self.ahead = sql;
         self
     }
     pub const fn of(mut self, sql: &'static str) -> Self {
@@ -219,6 +226,10 @@ impl Field {
     pub const fn alone(mut self, sql: &'static [(&'static str, &'static str)]) -> Self {
         self.alone = sql;
         self
+    }
+
+    fn those(&self) -> &'static str {
+        if self.ahead.is_empty() { self.some } else { self.ahead }
     }
 
     fn type_name(&self) -> &'static str {
@@ -444,7 +455,7 @@ impl List {
         })?;
         if how == "empty" && !field.empty.is_empty() {
             let empty = yes_or_no(value)?;
-            let test = if empty || field.some.is_empty() { Test::Yes(field.empty, empty) } else { Test::Some(field.some) };
+            let test = if empty || field.some.is_empty() { Test::Yes(field.empty, empty) } else { Test::Some(field.those()) };
             return Ok((vec![test], field.join));
         }
         let wrong = || Error::invalid("where", format!("{name} cannot be asked with {how}."));
@@ -564,7 +575,7 @@ impl List {
                 Error::invalid("sort", format!("{name} is not a field to sort by. Use one of {}.", all.join(", ")))
             })?;
             if down && order.is_empty() {
-                first = field.some;
+                first = field.those();
             }
             let age = matches!(field.holds, Holds::Age);
             let mut group = None;
@@ -1091,7 +1102,8 @@ impl Asked {
         let below = |first: bool| {
             let mut q = self.keys();
             if first {
-                q.push(" AND ").push(self.first);
+                q.push(" AND ");
+                self.part(&mut q, self.first, None::<&i64>);
             }
             if let Some(line) = &line {
                 self.past(&mut q, line, false);
@@ -1259,11 +1271,12 @@ impl Asked {
 
     async fn marks_within(&self, pool: &PgPool, within: Option<i32>) -> Result<ListMarks> {
         // A long list is not walked for this. Some of its rows tell about where the others lie.
-        // The rows of one club are read whole while they are fewer than a sample of all clubs would have to be.
+        // The rows of one club are read whole while they are fewer than a sample of all clubs would have to be. A number that was
+        // counted to its end can still be too many rows to sort.
         let whole = if self.clubs().is_some() { FEW } else { 0 };
         let known_few = self.guess.is_some_and(|g| g.rows < whole);
         let about = if self.list.walks() && !self.few && !known_few && self.after.is_none() && self.until.is_none() {
-            Some(self.total(pool).await?).filter(|t| !t.exact && t.count >= whole).map(|t| t.count.max(1))
+            Some(self.total(pool).await?).filter(|t| t.count >= FEW || !t.exact && t.count >= whole).map(|t| t.count.max(1))
         } else {
             None
         };
@@ -1286,7 +1299,8 @@ impl Asked {
             let mut found = Vec::new();
             if !self.first.is_empty() {
                 let mut q = self.keys();
-                q.push(" AND ").push(self.first);
+                q.push(" AND ");
+                self.part(&mut q, self.first, None::<&i64>);
                 found = self.take(&mut db, q, false, 1).await?;
             }
             if found.is_empty() {

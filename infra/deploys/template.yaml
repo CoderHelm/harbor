@@ -247,7 +247,7 @@ Resources:
           - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-demo-*"
           - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-demo"
           - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-demo-*"
-          - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-demo*"
+          - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*harbor-demo*"
           - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-demo-*"
           - !Sub "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-demo"
           - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-demo"
@@ -324,6 +324,10 @@ Resources:
           - { "Fn::If": [MakingDemo, "logs:*LogDeliver*", !Ref "AWS::NoValue"] }
           - { "Fn::If": [MakingDemo, "logs:PutResourcePolicy", !Ref "AWS::NoValue"] }
           Resource: ["*"]
+        - "Fn::If":
+          - MakingDemo
+          - !Ref "AWS::NoValue"
+          - { Effect: Allow, Action: ["logs:DeleteLogDelivery", "logs:PutResourcePolicy"], Resource: ["*"], Condition: { Bool: { "aws:ViaAWSService": "true" } } }
         - Effect: Allow
           Action: ["iam:GetRole*", "iam:List*", "iam:*agRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:UpdateRoleDescription"]
           Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-demo-*"]
@@ -401,6 +405,9 @@ Resources:
         - { Effect: Allow, Action: "sns:ListSubscriptionsByTopic", Resource: [!Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-demo-alerts"] }
         - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-migrate"] }
         - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
+        - Effect: Allow
+          Action: ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"]
+          Resource: [!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/rds/cluster/harbor-demo/postgresql*"]
         - Effect: Allow
           Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
           Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-demo-api"]
@@ -515,7 +522,7 @@ Resources:
           - !Sub "arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*"
           - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-hosted"
           - !Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/harbor-hosted-*"
-          - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/*/harbor-hosted*"
+          - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*harbor-hosted*"
           - !Sub "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:harbor-hosted-*"
           - !Sub "arn:${AWS::Partition}:cloudwatch::${AWS::AccountId}:dashboard/harbor-hosted"
           - !Sub "arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:*:harbor-hosted"
@@ -596,6 +603,10 @@ Resources:
           - { "Fn::If": [MakingHosted, "logs:PutResourcePolicy", !Ref "AWS::NoValue"] }
           - { "Fn::If": [MakingHosted, "cloudfront:DeleteCachePolicy", !Ref "AWS::NoValue"] }
           Resource: ["*"]
+        - "Fn::If":
+          - MakingHosted
+          - !Ref "AWS::NoValue"
+          - { Effect: Allow, Action: ["logs:DeleteLogDelivery", "logs:PutResourcePolicy"], Resource: ["*"], Condition: { Bool: { "aws:ViaAWSService": "true" } } }
         - Effect: Allow
           Action: ["iam:GetRole*", "iam:List*", "iam:*agRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:UpdateRoleDescription"]
           Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-*"]
@@ -676,6 +687,9 @@ Resources:
         - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-migrate"] }
         - { Effect: Allow, Action: "lambda:GetAccountSettings", Resource: ["*"] }
         - Effect: Allow
+          Action: ["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"]
+          Resource: [!Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/rds/cluster/harbor-hosted/postgresql*"]
+        - Effect: Allow
           Action: ["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"]
           Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-api"]
         - Effect: Allow
@@ -689,10 +703,6 @@ Resources:
           Action: ["kms:Encrypt", "kms:Decrypt"]
           Resource: [!Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"]
           Condition: { StringEquals: { "kms:ViaService": !Sub "ssm.${AWS::Region}.amazonaws.com" } }
-        - Effect: Allow
-          Action: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminSetUserMFAPreference"]
-          Resource: [!Sub "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*"]
-          Condition: { StringEquals: { "aws:ResourceTag/harbor:install": "harbor-hosted" } }
         - { Effect: Allow, Action: "rds-db:connect", Resource: [!Sub "arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:*/harbor_team_*"] }
         - { Effect: Allow, Action: "sts:AssumeRole", Resource: [!Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-hosted-team-files"] }
         - { Effect: Allow, Action: "lambda:InvokeFunction", Resource: [!Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:harbor-hosted-helper"] }

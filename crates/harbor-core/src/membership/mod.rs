@@ -129,8 +129,13 @@ pub struct Share {
 pub struct Charge {
     pub on: Day,
     pub amount_minor: i64,
+    /// `joining`, `freeze` or `buy_out`.
     pub what: String,
+    /// The change that led to it, or the membership itself for the fee on joining. Nothing is billed twice under one id.
     pub change_id: Uuid,
+    /// The code of its tax category at the club, when it is not taxed like the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_category: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -189,6 +194,11 @@ pub struct Life {
 }
 
 /// Whether a day falls in a range that may have no end.
+/// How many months a freeze lasts, with a begun one in full. Without a last day it counts as a year.
+pub fn months_frozen(from: Day, to: Option<Day>) -> i64 {
+    to.map_or(12, |to| ((to - from).num_days() + 30) / 30).max(1)
+}
+
 pub fn within(from: Day, to: Option<Day>, day: Day) -> bool {
     from <= day && to.is_none_or(|t| day <= t)
 }
