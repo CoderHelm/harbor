@@ -17,7 +17,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::cover::{Candidate, ask_for};
-use super::sessions::{self, Assign, SESSION, Session, SessionChange};
+use super::sessions::{self, Assign, Heard, SESSION, Session, SessionChange};
 use super::{By, Site, begin, event, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::app::App;
 use crate::auth::Caller;
@@ -471,7 +471,7 @@ pub struct SettleMany {
     pub set: Option<SettleSet>,
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
 pub struct SettleSet {
     /// Any new id, the same in every part.
     pub id: Uuid,
@@ -565,19 +565,14 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     match &body.set {
         None if done > 0 => tell_of_set(tx, &caller.actor(), part.set, done as i32).await?,
         None => {}
-        Some(set) => {
-            sqlx::query("UPDATE bookings.settling SET classes = classes + $2 WHERE id = $1").bind(part.set).bind(done as i32).execute(&mut **tx).await?;
-            if !set.more {
-                end_set(tx, part.set).await?;
-            }
-        }
+        Some(set) => add_to_set(tx, part.set, done as i32, set.more).await?,
     }
     let answer = Answer::new(StatusCode::OK, 1, &SettledClasses { done, refused: classes.len() - done, classes })?;
     change.finish(&app, answer).await
 }
 
 /// The set a part belongs to. A part that comes after its set has ended begins a new one.
-async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<Uuid> {
+pub(super) async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<Uuid> {
     Ok(sqlx::query_scalar(
         "INSERT INTO bookings.settling (id, set_id, by_id, actor) VALUES ($1, $2, $3, $4)
          ON CONFLICT (set_id, by_id) WHERE ended_at IS NULL DO UPDATE SET touched_at = now() RETURNING id",
@@ -588,6 +583,12 @@ async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<
     .bind(caller.actor())
     .fetch_one(tx)
     .await?)
+}
+
+/// Counts what one part did, and ends the set after the last.
+pub(super) async fn add_to_set(tx: &mut PgConnection, set: Uuid, done: i32, more: bool) -> Result<()> {
+    sqlx::query("UPDATE bookings.settling SET classes = classes + $2 WHERE id = $1").bind(set).bind(done).execute(&mut *tx).await?;
+    if more { Ok(()) } else { end_set(tx, set).await }
 }
 
 async fn end_set(tx: &mut PgConnection, set: Uuid) -> Result<()> {
@@ -798,12 +799,15 @@ async fn settle_one(
         }
         "cancel" => {
             let reason = super::filled("reason", c.reason.as_deref().unwrap_or_default())?;
-            sessions::call_off(tx, &members, &s, &reason).await?;
+            sessions::call_off(tx, &members, &s, &reason, c.tell_coaches.then_some(Heard { part_of: Some(part.set) })).await?;
             let about: Value =
                 json!({ "name": s.name, "starts_local": s.starts_local, "reason": reason, "booked": s.taken, "waiting": s.waiting, "part_of": part.request });
             audit(tx, &members, "session.cancelled", ("session", s.id), None, None, Some(about)).await?;
             out.version = Some(s.version + 1);
             out.told_members = if c.tell_members { people } else { 0 };
+            if c.tell_coaches {
+                out.told_coaches = reached(tx, &s.staff.iter().map(|t| t.instructor_id).collect::<Vec<_>>()).await?.len() as i32;
+            }
         }
         _ => return Err(Error::invalid("action", "Choose assign, ask or cancel.")),
     }

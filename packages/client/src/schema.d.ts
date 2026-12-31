@@ -11528,6 +11528,9 @@ export interface components {
         Cancelling: {
             /** @description Told to everyone booked. */
             reason: string;
+            set?: components["schemas"]["SettleSet"] | null;
+            /** @description Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
         };
         Candidate: {
             /** Format: uuid */
@@ -12246,7 +12249,7 @@ export interface components {
         CoachNews: {
             /** Format: uuid */
             id: string;
-            /** @description `cover_given`, `cover_lost` or `cover_taken`. */
+            /** @description `cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`. */
             kind: string;
             /** Format: date-time */
             said_at: string;
@@ -14498,6 +14501,7 @@ export interface components {
         };
         FreezeOption: {
             fee?: components["schemas"]["Money"] | null;
+            fee_once: boolean;
             /** Format: date */
             first_day: string;
             /** Format: int32 */
@@ -18611,6 +18615,8 @@ export interface components {
             state?: string | null;
             /** Format: int32 */
             team_size?: number | null;
+            /** @description When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
             /** @description `fixed` starts with everyone together. `rolling` can be joined at any time. */
             timing?: string | null;
             /** Format: int32 */
@@ -19251,6 +19257,11 @@ export interface components {
             publishes?: boolean | null;
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][] | null;
+            /**
+             * @description Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message
+             *     about all its sessions. Nobody is told when it is left out.
+             */
+            tell_coaches?: boolean | null;
             weekdays?: number[] | null;
             /** Format: int32 */
             weeks_ahead?: number | null;
@@ -19264,6 +19275,8 @@ export interface components {
             last_day: string;
             /** @description Told to everyone booked after it. */
             reason: string;
+            /** @description Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
         };
         /** @description What a change to a pattern did, or would do. */
         PatternResult: {
@@ -22493,11 +22506,12 @@ export interface components {
             /** Format: int32 */
             minutes?: number | null;
             note?: string | null;
+            set?: components["schemas"]["SettleSet"] | null;
             space_id?: string | null;
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
             starts_local?: string | null;
-            /** @description Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out. */
+            /** @description Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out. */
             tell_coaches?: boolean | null;
             /** @description Whether everyone booked is told of a new time, room or instructor. They are when it is left out. */
             tell_members?: boolean | null;

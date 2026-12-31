@@ -348,12 +348,17 @@ pub async fn entry_code(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.person()?;
     let mut db = app.pool.acquire().await?;
     let id = people::known_at(&mut db, id, &clubs).await?;
+    Ok(Json(code_of(&mut db, id).await?))
+}
+
+/// The code of one person as it is now, for whoever may see it.
+pub(crate) async fn code_of(db: &mut PgConnection, id: Uuid) -> Result<EntryCode> {
     let home: Option<(Option<Uuid>,)> = sqlx::query_as("SELECT home_club_id FROM people.person WHERE id = $1").bind(id).fetch_optional(&mut *db).await?;
     let (home,) = home.ok_or_else(|| Error::not_found("person"))?;
-    let seconds = rule(&mut db, home.unwrap_or_default()).await?.code_seconds;
+    let seconds = rule(&mut *db, home.unwrap_or_default()).await?.code_seconds;
     let now = Utc::now();
-    let code = rules::write_code(&signing(&mut db).await?.pair, id, now);
-    Ok(Json(EntryCode { picture: picture(&code)?, code, good_until: now + chrono::Duration::seconds(seconds.into()) }))
+    let code = rules::write_code(&signing(db).await?.pair, id, now);
+    Ok(EntryCode { picture: picture(&code)?, code, good_until: now + chrono::Duration::seconds(seconds.into()) })
 }
 
 /// For what is one club's own, or every club's when none is named.
