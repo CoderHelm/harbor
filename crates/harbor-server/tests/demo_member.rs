@@ -22,7 +22,7 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 fn limits() -> Limits {
-    Limits { copies: 4, from_one_address: 4, ready: 2, people: 60, ..Limits::default() }
+    Limits { copies: 4, from_one_address: 4, ready: 2, people: 300, ..Limits::default() }
 }
 
 /// A browser with its cookies, and the token its page holds while it shows the member.
@@ -180,7 +180,7 @@ async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool
 
     // The token opens nothing of the staff, and signing in as a member is as closed as everywhere.
     let mut bare = Visitor { demo: demo.clone(), cookies: a.cookies.iter().filter(|c| c.0 == "harbor-visit").cloned().collect(), token: None };
-    for path in ["/v1/session", "/v1/people", "/v1/bookings/check", "/v1/billing/payments", "/v1/me", "/v1/me/bookings", "/v1/public/clubs"] {
+    for path in ["/v1/session", "/v1/people", "/v1/schedule", "/v1/billing", "/v1/me", "/v1/me/bookings", "/v1/public/clubs"] {
         let reply = bare.ask("GET", path, None, Some(&of_a)).await;
         assert!([401, 404].contains(&reply.status.as_u16()), "{path}: {}", reply.status);
         assert_eq!(reply.status == 404, path.starts_with("/v1/me") || path.starts_with("/v1/public"), "{path}");
@@ -304,7 +304,7 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
     }
     let booked = booked.expect("the member can book something this week");
     let class = booked["class_id"].as_str().unwrap().to_string();
-    let roster = format!("/v1/sessions/{class}");
+    let roster = format!("/v1/schedule/sessions/{class}");
     let has = |page: &Value| page.to_string().contains(&me);
     let page = a.staff("GET", &roster, Value::Null).await;
     assert!(page.status == 200 && has(&page.body), "{:?}", page.body);
@@ -365,8 +365,15 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     let sum = owes["owes_minor"].as_i64().unwrap();
     let pay = |minor: i64, card: Value| json!({ "club_id": club, "amount_minor": minor, "card": card });
     assert_eq!(a.mine("POST", "/payments", pay(sum - 1, Value::Null)).await.status, 409);
-    let paid = a.mine("POST", "/payments", pay(sum, json!("mastercard"))).await;
+    let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment WHERE state <> 'declined'").fetch_one(&place.pool);
+    let before = count().await.unwrap();
+    // Two pages of the same visitor press at the same moment.
+    let mut twin = Visitor { demo: demo.clone(), cookies: a.cookies.clone(), token: a.token.clone() };
+    let (one, two) = tokio::join!(a.mine("POST", "/payments", pay(sum, json!("mastercard"))), twin.mine("POST", "/payments", pay(sum, json!("mastercard"))));
+    let (paid, not) = if one.status == 200 { (one, two) } else { (two, one) };
     assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    assert_eq!(not.status, 409, "{:?}", not.body);
+    assert_eq!(count().await.unwrap(), before + 1);
     assert_eq!(a.mine("POST", "/payments", pay(sum, Value::Null)).await.status, 409);
     let now = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["club_id"] == club).cloned().unwrap();
     assert_eq!((now["owes_minor"].as_i64(), now["pays_with"].as_str()), (Some(0), Some("Mastercard ending 4444")));

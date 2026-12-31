@@ -76,7 +76,7 @@ struct One {
     has_card: bool,
 }
 
-/// A parent who holds and pays a family membership at the club with the most to do. Everything after that is a wish: a card
+/// Whoever holds and pays a membership, a parent before others, at the club with the most to do. The rest is a wish as well: a card
 /// that works, nothing owed, a child with lessons, a paper to sign.
 async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
     let some: Vec<One> = sqlx::query_as(
@@ -97,7 +97,7 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
              AND EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = p.id AND mp.ends_on IS NULL)
              AND NOT EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = p.id AND b.lifted_at IS NULL)
              AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= platform.today(m.club_id)))) x
-         ORDER BY x.to_do DESC, x.children BETWEEN 1 AND 3 DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 12",
+         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.to_do DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 12",
     )
     .bind(NOT_MOVED)
     .fetch_all(&mut *tx)

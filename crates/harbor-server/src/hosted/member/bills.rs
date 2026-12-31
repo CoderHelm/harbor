@@ -187,15 +187,13 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
     if owes <= 0 {
         return Err(Error::conflict("Everything is paid already."));
     }
+    // Whoever presses twice pays once: what was paid is not owed any more, and while a charge is on its way no other begins.
     if owes != body.amount_minor {
         return Err(Error::conflict(format!(
             "You owe {} {} now. Nothing was taken. Look at your bills again.",
             money::format(owes, &payer.currency),
             payer.currency
         )));
-    }
-    if payments::none_just_taken(tx, &payer).await.is_err() {
-        return Err(Error::conflict("A payment was taken a moment ago. Nothing was taken now. Look at your bills again."));
     }
     let actor = me.actor();
     if let Some(card) = body.card {
