@@ -10,7 +10,7 @@ use chrono::{Duration, Months, NaiveDate, Utc};
 use common::club::Club;
 use common::{Client, app, program, with_key, with_person};
 use harbor::app::{App, Job};
-use harbor::billing::{by_itself, runs, stops};
+use harbor::billing::{by_itself, runs, said_paid, stops};
 use harbor_core::membership::{Cadence, What};
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -1492,6 +1492,84 @@ async fn whoever_waits_for_two_answers_is_billed_after_the_second(pool: PgPool) 
         }
         assert_eq!(w.provider_took().await, PRICE * 33, "{:?}", all(&w).await);
         assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 12);
+        w.sound().await;
+    }
+}
+
+/// A file takes its question back at a club that bills by itself. Either the run that left the payer out bills them, or the run for the rest does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_is_not_asked_about_any_more_is_billed_by_one_run(pool: PgPool) {
+    let app = app(pool);
+    for first in ["same run", "run for the rest", "both at once", "dropped by a person"] {
+        let w = club(app.clone(), &first.replace(' ', "-"), &["good"; 4]).await;
+        on_and_due(&w).await;
+        let (early, late) = (membership(&w, 2).await, membership(&w, 1).await);
+        sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) SELECT gen_random_uuid(), m, 'old', $2 FROM unnest($1) m")
+            .bind([early, late].as_slice())
+            .bind(month().1)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        work(&w).await;
+        said_paid::take_up(&w.app).await.unwrap();
+        a_day_later(&w).await;
+        work(&w).await;
+        assert_eq!((all(&w).await.len(), w.provider_took().await), (1, PRICE * 2), "{first}: the days are in question");
+        let run = all(&w).await[0]["id"].clone();
+        let of = async || -> (String, i64) {
+            let sql = "SELECT i.state, (SELECT count(*) FROM platform.audit_log WHERE subject_id = i.run_id AND action = 'billing_run.resumed') FROM billing.run_item i WHERE i.run_id = $1::uuid AND i.account_id = $2";
+            sqlx::query_as(sql).bind(run.as_str().unwrap().parse::<Uuid>().unwrap()).bind(w.accounts[2]).fetch_one(&w.pool).await.unwrap()
+        };
+        let gone = async |m: Uuid| sqlx::query("UPDATE billing.said_paid SET gone_at = now() WHERE membership_id = $1").bind(m).execute(&w.pool).await.unwrap();
+        gone(early).await;
+        a_day_later(&w).await;
+        match first {
+            "same run" => said_paid::take_up(&w.app).await.unwrap(),
+            "run for the rest" => {}
+            "dropped by a person" => {
+                let program = program(&w.app).await;
+                by_itself::look(&program).await.unwrap();
+                let id = all(&w).await[1]["id"].as_str().unwrap().to_owned();
+                program.run(Job::Preview(id.parse().unwrap()), None).await.unwrap();
+                let path = format!("/v1/billing/runs/{id}");
+                let rest = w.get(&path).await;
+                assert_eq!((rest["state"].as_str(), rest["payers"].as_i64()), (Some("ready"), Some(1)), "{rest}");
+                let r = send(&w.desk, "POST", &path, json!({ "action": "drop" }), rest["version"].as_i64()).await;
+                assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+                // Harbor does not charge them after all a moment later, and they stay in the list.
+                said_paid::take_up(&w.app).await.unwrap();
+                work(&w).await;
+                assert_eq!((all(&w).await.len(), w.provider_took().await), (1, PRICE * 2), "nobody else is billed today");
+                let list = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+                let theirs = list["months"].as_array().unwrap().iter().find(|m| m["account_id"] == json!(w.accounts[2])).unwrap();
+                assert_eq!((&theirs["amount_minor"], &theirs["run_id"], &theirs["cannot_bill"]), (&json!(PRICE), &run, &Value::Null), "{list}");
+            }
+            _ => {
+                // The run for the rest has begun and nobody is in it yet.
+                by_itself::look(&program(&w.app).await).await.unwrap();
+                assert_eq!(all(&w).await.len(), 2);
+                said_paid::take_up(&w.app).await.unwrap();
+            }
+        }
+        for _ in 0..3 {
+            work(&w).await;
+            said_paid::take_up(&w.app).await.unwrap();
+            a_day_later(&w).await;
+        }
+        work(&w).await;
+        let (runs, state) = if first == "same run" { (1, ("paid", 1)) } else { (2, ("held", 0)) };
+        let (is, resumed) = of().await;
+        assert_eq!((all(&w).await.len(), (is.as_str(), resumed)), (runs, state), "{first}");
+        assert_eq!(w.provider_took().await, PRICE * 3, "{first}");
+
+        // The first run goes on for the other payer and leaves alone whom another run has billed.
+        gone(late).await;
+        said_paid::take_up(&w.app).await.unwrap();
+        work(&w).await;
+        assert_eq!((all(&w).await.len(), of().await), (runs, (is, resumed + 1)), "{first}");
+        assert_eq!(w.provider_took().await, PRICE * 4, "{first}");
+        assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 4, "{first}");
+        assert_eq!(w.get(&format!("/v1/billing?club_id={}", w.club)).await["left_out"], json!([]), "{first}");
         w.sound().await;
     }
 }
