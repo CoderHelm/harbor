@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, id, member, no_photo, person, place};
+use common::desk::{Place, entries_at, id, member, no_photo, person, place};
 use common::{Client, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -118,9 +118,9 @@ async fn the_card_of_another_ends_with_one_visit_of_the_right_person(pool: PgPoo
     assert_eq!(visits(&p).await, 0);
 
     // After ten minutes a visit stays as it is.
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '1 hour'").execute(&p.app.pool).await.unwrap();
+    entries_at(&p.app.pool, "happened_at - interval '1 hour'").await;
     let old = p.scan("TW0002").await["entry"].clone();
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '11 minutes'").execute(&p.app.pool).await.unwrap();
+    entries_at(&p.app.pool, "happened_at - interval '11 minutes'").await;
     assert_eq!(p.post(&format!("/v1/desk/entries/{}/instead", id(&old)), json!({ "person_id": p.ada })).await.status, 409);
     assert_eq!(visits(&p).await, 1);
 }
