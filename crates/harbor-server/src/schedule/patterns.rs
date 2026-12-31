@@ -380,7 +380,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, id: Uuid, staff: Option<&[
         .ok_or_else(|| Error::not_found("pattern"))?;
     caller.need_of("schedule.write", club, "pattern")?;
     lock_schedule(tx, club).await?;
-    sessions::may_write(tx, &By::of(&caller), club, activity, Some(id)).await?;
+    sessions::may_write(tx, &By::of(caller), club, activity, Some(id)).await?;
     let p = one(tx, id).await?;
     let ids: Vec<Uuid> = p.staff.iter().map(|s| s.instructor_id).chain(staff.into_iter().flatten().map(|a| a.instructor_id)).collect();
     lock_instructors(tx, &ids).await?;

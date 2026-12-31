@@ -9363,6 +9363,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/spaces/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Divide a space into parts, or change how it is divided. Needs `If-Match`. With `dry_run` nothing is saved. */
+        put: operations["divideSpace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff": {
         parameters: {
             query?: never;
@@ -9900,23 +9917,6 @@ export interface paths {
         put?: never;
         /** Send a made up event, to see that the other side answers. */
         post: operations["testWebhook"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/spaces/{id}/parts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Change a space. Needs `If-Match`. */
-        put: operations["divideSpace"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10981,6 +10981,21 @@ export interface components {
             starts_on: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description A class or a closure that stands in the way of something. */
+        BlockedBy: {
+            /** Format: uuid */
+            id: string;
+            /** @description `session` or `hold`. */
+            kind: string;
+            /** Format: int32 */
+            minutes: number;
+            name: string;
+            /** @description The space it is in. That can be the whole of a part, or a part that overlaps it. */
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
         };
         Blocker: {
             /**
@@ -13235,6 +13250,14 @@ export interface components {
             reason?: string | null;
             /** @description `open`, `won` or `lost`. */
             state: string;
+        };
+        DivisionResult: {
+            /** @description Bookings from now on that would be in each other's way, the first 50. While there are any, nothing can be saved. */
+            in_the_way: components["schemas"]["Meeting"][];
+            /** Format: int64 */
+            in_the_way_count: number;
+            /** @description The whole and then its parts, as they are now or would be. */
+            spaces: components["schemas"]["Space"][];
         };
         DoConnection: {
             do: components["schemas"]["ConnectionAct"];
@@ -15909,6 +15932,11 @@ export interface components {
             /** @example +1 212 555 0142 */
             phone?: string | null;
             preferred_name?: string | null;
+        };
+        /** @description Two bookings that could not both stay. */
+        Meeting: {
+            one: components["schemas"]["BlockedBy"];
+            other: components["schemas"]["BlockedBy"];
         };
         /** @description When an offering meets each week. */
         Meets: {
@@ -19503,6 +19531,7 @@ export interface components {
             version: number;
         };
         Problem: {
+            blocked_by?: components["schemas"]["BlockedBy"] | null;
             /** @description What happened and what to do, in a plain sentence. */
             detail: string;
             /** @description The field at fault, when there is one. */
@@ -19511,7 +19540,6 @@ export interface components {
             status: number;
             /** @description A stable name for the kind of problem. */
             type: string;
-            blocked_by?: null | components["schemas"]["BlockedBy"];
         };
         Profile: {
             /** @description Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record. */
@@ -22521,8 +22549,17 @@ export interface components {
         /** @enum {string} */
         SourceEngine: "postgres" | "mysql";
         Space: {
+            /** Format: int32 */
+            across?: number | null;
+            /** @description Only for a part: the squares it covers, counted from 1, row by row. */
+            cells: number[];
             /** Format: uuid */
             club_id: string;
+            /**
+             * Format: uuid
+             * @description The space this one is a part of.
+             */
+            floor_id?: string | null;
             /**
              * Format: int32
              * @description How many people it holds.
@@ -22532,19 +22569,35 @@ export interface components {
             id: string;
             kind: string;
             name: string;
+            /**
+             * Format: int32
+             * @description Only for a space that has parts: how many squares its picture has from top to bottom, and across.
+             */
+            rows?: number | null;
             spots: components["schemas"]["SpotPlace"][];
             /** @description `open` or `closed`. */
             state: string;
+            /** @description Every other space that cannot be used while this one is. */
+            touches: string[];
             /** Format: int32 */
             version: number;
-            /** Format: uuid */
-            floor_id?: string | null;
+        };
+        SpaceDivision: {
             /** Format: int32 */
-            rows?: number | null;
-            /** Format: int32 */
-            across?: number | null;
-            cells: number[];
-            touches: string[];
+            across: number;
+            /** @description Parts that are no longer there. Nothing new can be put in them. They need to be free from now on. */
+            close?: string[];
+            /** @description Only say what would happen. */
+            dry_run?: boolean;
+            /** @description Parts that become spaces of their own, with all their bookings. They and the whole can then be used at the same time. */
+            let_go?: string[];
+            /** @description Every part there is from now on. An empty list makes it one space again. */
+            parts: components["schemas"]["SpacePart"][];
+            /**
+             * Format: int32
+             * @description How many squares the picture has from top to bottom, 12 at most, and across, 24 at most.
+             */
+            rows: number;
         };
         SpaceForm: {
             closed?: boolean;
@@ -22556,6 +22609,22 @@ export interface components {
             name: string;
             /** @description Every seat, bike or mat. Left as they are when this is left out. */
             spots?: components["schemas"]["SpotPlace"][] | null;
+        };
+        SpacePart: {
+            /** @description The squares it covers, counted from 1, row by row. */
+            cells: number[];
+            /**
+             * Format: int32
+             * @description How many people fit into a new part.
+             */
+            holds?: number | null;
+            /**
+             * Format: uuid
+             * @description A space the club has already. It keeps its name and its bookings.
+             */
+            id?: string | null;
+            /** @description The name of a new part. */
+            name?: string | null;
         };
         /** @description What somebody pays from a day on. Every field is replaced. */
         SplitChange: {
@@ -24091,46 +24160,6 @@ export interface components {
         WorksAgain: {
             /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
             runs?: string[];
-        };
-        BlockedBy: {
-            kind: string;
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: uuid */
-            space_id: string;
-            space: string;
-            starts_local: string;
-            /** Format: int32 */
-            minutes: number;
-        };
-        SpacePart: {
-            /** Format: uuid */
-            id?: string | null;
-            name?: string | null;
-            /** Format: int32 */
-            holds?: number | null;
-            cells: number[];
-        };
-        SpaceDivision: {
-            /** Format: int32 */
-            rows: number;
-            /** Format: int32 */
-            across: number;
-            parts: components["schemas"]["SpacePart"][];
-            close?: string[];
-            let_go?: string[];
-            dry_run?: boolean;
-        };
-        Meeting: {
-            one: components["schemas"]["BlockedBy"];
-            other: components["schemas"]["BlockedBy"];
-        };
-        DivisionResult: {
-            spaces: components["schemas"]["Space"][];
-            in_the_way: components["schemas"]["Meeting"][];
-            /** Format: int64 */
-            in_the_way_count: number;
         };
     };
     responses: never;
@@ -57444,6 +57473,79 @@ export interface operations {
             };
         };
     };
+    divideSpace: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceDivision"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DivisionResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listStaff: {
         parameters: {
             query?: never;
@@ -59623,70 +59725,6 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    divideSpace: {
-        parameters: {
-            query?: never;
-            header: {
-                "If-Match": string;
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SpaceDivision"];
-            };
-        };
-        responses: {
-            /** @description Done */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DivisionResult"];
-                };
-            };
-            /** @description Nobody is signed in, or the key or token is not known */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Signed in, but not allowed to do this */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Somebody changed it since you read it. Read it again */
-            412: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description A value is not right. `field` says which one */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };

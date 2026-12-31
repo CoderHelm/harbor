@@ -50731,6 +50731,114 @@
         ]
       }
     },
+    "/v1/spaces/{id}/parts": {
+      "put": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Divide a space into parts, or change how it is divided. Needs `If-Match`. With `dry_run` nothing is saved.",
+        "operationId": "divideSpace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpaceDivision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DivisionResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/staff": {
       "get": {
         "tags": [
@@ -57184,6 +57292,47 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "BlockedBy": {
+        "type": "object",
+        "description": "A class or a closure that stands in the way of something.",
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "space_id",
+          "space",
+          "starts_local",
+          "minutes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`session` or `hold`."
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string",
+            "description": "The space it is in. That can be the whole of a part, or a part that overlaps it."
+          },
+          "space_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_local": {
+            "type": "string"
           }
         }
       },
@@ -63662,6 +63811,34 @@
           "state": {
             "type": "string",
             "description": "`open`, `won` or `lost`."
+          }
+        }
+      },
+      "DivisionResult": {
+        "type": "object",
+        "required": [
+          "spaces",
+          "in_the_way",
+          "in_the_way_count"
+        ],
+        "properties": {
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Meeting"
+            },
+            "description": "Bookings from now on that would be in each other's way, the first 50. While there are any, nothing can be saved."
+          },
+          "in_the_way_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Space"
+            },
+            "description": "The whole and then its parts, as they are now or would be."
           }
         }
       },
@@ -71355,6 +71532,22 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Meeting": {
+        "type": "object",
+        "description": "Two bookings that could not both stay.",
+        "required": [
+          "one",
+          "other"
+        ],
+        "properties": {
+          "one": {
+            "$ref": "#/components/schemas/BlockedBy"
+          },
+          "other": {
+            "$ref": "#/components/schemas/BlockedBy"
           }
         }
       },
@@ -81655,6 +81848,17 @@
           "detail"
         ],
         "properties": {
+          "blocked_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BlockedBy",
+                "description": "What fills the space at that time. Only for someone who may read the schedule there."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "type": "string",
             "description": "What happened and what to do, in a plain sentence."
@@ -90293,12 +90497,37 @@
           "name",
           "state",
           "spots",
+          "cells",
+          "touches",
           "version"
         ],
         "properties": {
+          "across": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "Only for a part: the squares it covers, counted from 1, row by row."
+          },
           "club_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "floor_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The space this one is a part of."
           },
           "holds": {
             "type": [
@@ -90318,6 +90547,14 @@
           "name": {
             "type": "string"
           },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Only for a space that has parts: how many squares its picture has from top to bottom, and across."
+          },
           "spots": {
             "type": "array",
             "items": {
@@ -90328,9 +90565,63 @@
             "type": "string",
             "description": "`open` or `closed`."
           },
+          "touches": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Every other space that cannot be used while this one is."
+          },
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SpaceDivision": {
+        "type": "object",
+        "required": [
+          "rows",
+          "across",
+          "parts"
+        ],
+        "properties": {
+          "across": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "close": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Parts that are no longer there. Nothing new can be put in them. They need to be free from now on."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only say what would happen."
+          },
+          "let_go": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Parts that become spaces of their own, with all their bookings. They and the whole can then be used at the same time."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpacePart"
+            },
+            "description": "Every part there is from now on. An empty list makes it one space again."
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many squares the picture has from top to bottom, 12 at most, and across, 24 at most."
           }
         }
       },
@@ -90371,6 +90662,45 @@
               "$ref": "#/components/schemas/SpotPlace"
             },
             "description": "Every seat, bike or mat. Left as they are when this is left out."
+          }
+        }
+      },
+      "SpacePart": {
+        "type": "object",
+        "required": [
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "The squares it covers, counted from 1, row by row."
+          },
+          "holds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many people fit into a new part."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A space the club has already. It keeps its name and its bookings."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of a new part."
           }
         }
       },
