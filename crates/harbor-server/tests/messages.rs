@@ -637,7 +637,9 @@ async fn a_payment_is_written_about_once_and_by_why_it_failed(pool: PgPool) {
     kinds.dedup();
     assert_eq!(kinds, ["payment_failed", "payment_method_finished", "payment_short", "payment_taken_back", "receipt", "staff_dispute"]);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE kind = 'staff_dispute' AND staff_id IS NULL").await, 0, "a dispute is for staff");
-    assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "Your bank returned your payment of $20.00");
+    assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "About your payment to Tidewater North");
+    let told: String = p.one("SELECT body FROM messages.message WHERE kind = 'payment_taken_back'").await;
+    assert!(told.contains("Your bank has returned your payment of $20.00"), "{told}");
     let all: String = p.one("SELECT string_agg(subject || body || coalesce(html, ''), ' ') FROM messages.message WHERE kind <> 'way_changed'").await;
     assert!(all.contains("$50.00") && !all.contains("ending 4242"), "{all}");
 }
