@@ -76,6 +76,12 @@ const member = () => page.evaluate(async () => {
   const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
   return await (await fetch("/v1/demo/me", { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json() as { id: string; first_name: string; last_name: string };
 });
+/** What is ahead for the member and the children, in the order the page shows it. */
+const theirs = () => page.evaluate(async () => {
+  const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
+  const headers = { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` };
+  return (await (await fetch("/v1/demo/me/bookings?limit=100", { headers })).json() as { bookings: { name: string; class_id: string; state: string; can_cancel: boolean }[] }).bookings;
+});
 /** Nothing of the member is left in the browser: not in its stores, and in no cookie a page can read. */
 async function keepsNothing() {
   const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
@@ -160,7 +166,8 @@ test("a booking is given up, and what it costs is said first", async () => {
   await go("/my/bookings", "Your bookings");
   await loaded();
   const lines = page.locator("button.m-row"), before = await lines.count();
-  await lines.first().click();
+  // The first may be a lesson of a program or a class that has begun, and those stay.
+  await lines.nth((await theirs()).findIndex((b) => b.can_cancel)).click();
   await page.getByRole("dialog").getByRole("button", { name: /^(Cancel booking|Leave waitlist)$/ }).click();
   await works("cancel");
   await page.getByRole("dialog").getByRole("button", { name: /^(Cancel booking|Leave waitlist)$/ }).click();
