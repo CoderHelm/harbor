@@ -10,6 +10,38 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "tags": [
+          "Member sign-in"
+        ],
+        "summary": "How members sign in here, for OAuth libraries.",
+        "operationId": "aboutMemberSignIn",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AboutSignIn"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/v1/access/machines": {
       "get": {
         "tags": [
@@ -1615,6 +1647,471 @@
         "responses": {
           "204": {
             "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/own-sign-in": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The club's own sign-in that this app may hand over tokens of.",
+        "operationId": "readOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let an app hand over tokens that your own sign-in signed. The app needs a secret. Whoever can sign with these keys can be any member that is linked, so guard them well.",
+        "operationId": "saveOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnSignInFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSignIn"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Stop taking tokens of the club's own sign-in, and sign out everybody who came in with one.",
+        "operationId": "removeOwnSignIn",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/proof": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "How an app proves itself.",
+        "operationId": "readAppProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProof"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Say who runs an app and whether its tokens have to be tied to a key. Asking for a key signs out everybody whose tokens have none, and another company signs out everybody.",
+        "operationId": "changeAppProof",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppProofFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppProof"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/apps/{id}/secret": {
+      "post": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Make a secret for an app that has a server. It is shown once. The one before works for another day, unless `stop_old` is true.",
+        "operationId": "makeAppSecret",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSecret"
+                }
+              }
+            }
           },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
@@ -7591,6 +8088,16 @@
               }
             }
           },
+          "202": {
+            "description": "The club's current system was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -7857,6 +8364,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Place"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The club's current system was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
                 }
               }
             }
@@ -10150,6 +10667,351 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/clubs/{id}/front": {
+      "get": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "The connection between Harbor and the current system of a club.",
+        "operationId": "readClubFront",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubFront"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "Choose what Harbor sends to the current system. Everything else is only imported from it, as before.",
+        "operationId": "saveClubFront",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubFrontChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubFront"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/clubs/{id}/front/compared": {
+      "get": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "The result of Harbor's own rules, compared with the result in the current system.",
+        "operationId": "listCompared",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rehearsed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/clubs/{id}/front/compared/{request}/look": {
+      "post": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "Record the reason for a difference. It no longer blocks a switch.",
+        "operationId": "lookAtDifference",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookedAt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rehearsed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12716,6 +13578,58 @@
         ]
       }
     },
+    "/v1/connected-apps": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The apps Harbor reads by itself.",
+        "operationId": "listAppConnections",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AppConnection"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/connections": {
       "get": {
         "tags": [
@@ -12865,6 +13779,58 @@
           },
           "409": {
             "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/connectors": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "The apps Harbor knows how to read.",
+        "operationId": "listConnectors",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Connector"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17332,6 +18298,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "description": "The desk that asks. Some systems say who may come in only for a desk or door they know.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         ],
         "responses": {
@@ -20181,6 +21157,141 @@
         ]
       }
     },
+    "/v1/email-changes": {
+      "get": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Changed emails that need a look: somebody objected, or it changed twice within seven days.",
+        "operationId": "listEmailChanges",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmailChange"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/email-changes/{id}/settle": {
+      "post": {
+        "tags": [
+          "People"
+        ],
+        "summary": "Say that the email on record now is right. If the member was kept out, they can sign in again.",
+        "operationId": "settleEmailChange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSettled"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/endless-freezes": {
       "get": {
         "tags": [
@@ -20779,6 +21890,602 @@
           },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/feeds/{source}/app": {
+      "get": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "One app Harbor reads, and what its last trial found.",
+        "operationId": "readAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppConnection"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Connect the app a club uses today, or change how. Harbor tries it at once and keeps nothing of what it reads.",
+        "operationId": "saveAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectApp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppConnection"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Try an app, start reading, or stop.",
+        "operationId": "useAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DoConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppConnection"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Take an app and its key away. What was brought stays.",
+        "operationId": "forgetAppConnection",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/feeds/{source}/clubs": {
+      "get": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "The clubs of the current system, and which one each is in Harbor.",
+        "operationId": "listClubMatches",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMatches"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "Say which club is which. Nothing is imported by this.",
+        "operationId": "saveClubMatches",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClubChoices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubMatches"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/feeds/{source}/connect": {
+      "post": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "Connect every club that has a match. Harbor begins to read, and nothing is sent to the current system.",
+        "operationId": "connectClubs",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectClubs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubsConnected"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -27832,6 +29539,16 @@
               }
             }
           },
+          "202": {
+            "description": "The club was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -27927,6 +29644,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MemberBooking"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The club was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
                 }
               }
             }
@@ -28052,6 +29779,94 @@
         ]
       }
     },
+    "/v1/me/entry-cards": {
+      "post": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The codes for the door, for the member and their children. Ask again when the member opens the card.",
+        "operationId": "readMyEntryCards",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryCards"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "entry"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/household": {
       "get": {
         "tags": [
@@ -28109,6 +29924,95 @@
             "member": [
               "profile"
             ]
+          }
+        ]
+      }
+    },
+    "/v1/me/identity": {
+      "post": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Link the member who is signed in to their account in the club's own sign-in, so that its tokens sign them in from now on. Needs a sign-in from the last ten minutes.",
+        "operationId": "linkMyAccount",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewIdentity"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "400": {
+            "description": "The request cannot be read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
           }
         ]
       }
@@ -28395,6 +30299,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeEffect"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The club was asked. `state` says whether it is done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
                 }
               }
             }
@@ -28836,6 +30750,83 @@
         ]
       }
     },
+    "/v1/me/requests/{id}": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "What came of something the member asked for. Only their own requests are here.",
+        "operationId": "readMyRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
+          }
+        ]
+      }
+    },
     "/v1/me/sessions": {
       "get": {
         "tags": [
@@ -29039,6 +31030,424 @@
             "member": [
               "documents"
             ]
+          }
+        ]
+      }
+    },
+    "/v1/me/visits": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "When the member and their children came in through a door or a desk of Harbor, newest first.",
+        "operationId": "listMyVisits",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "The member, or a child they may see. Leave out for all of them.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100. Leave out for 25.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisitPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "entry"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "How members sign in here.",
+        "operationId": "readMemberSignIn",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberSignInSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Save Harbor's own address, and the ways members may sign in. From a browser it has to be the address the browser is on. Passkeys work only at the host they were made for, so another host ends them.",
+        "operationId": "changeMemberSignIn",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberSignInFields"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberSignInSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/providers": {
+      "get": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "The other companies that members may sign in with.",
+        "operationId": "listMemberProviders",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberProvider"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Let members sign in with another company that speaks OpenID Connect. Harbor asks it only who somebody is, and never for a name or an email.",
+        "operationId": "addMemberProvider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMemberProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberProvider"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/member-sign-in/providers/{id}": {
+      "delete": {
+        "tags": [
+          "Developers"
+        ],
+        "summary": "Stop letting members sign in with a company. Their links to it are removed, and they sign in another way.",
+        "operationId": "removeMemberProvider",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
           }
         ]
       }
@@ -29703,6 +32112,16 @@
               }
             }
           },
+          "202": {
+            "description": "The club's current system was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -29947,6 +32366,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Made"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The club's current system was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
                 }
               }
             }
@@ -35926,6 +38355,108 @@
         ]
       }
     },
+    "/v1/moves/{id}/turns/{turn}/last-charges": {
+      "put": {
+        "tags": [
+          "Moving data"
+        ],
+        "summary": "Say how the last payment of these payers in the previous system ended. While it is open, Harbor bills them nothing.",
+        "operationId": "sayLastCharge",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "turn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LastCharge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OffPayer"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/moves/{id}/turns/{turn}/off": {
       "post": {
         "tags": [
@@ -36860,6 +39391,25 @@
               "type": "string"
             },
             "example": "profile bookings"
+          },
+          {
+            "name": "prompt",
+            "in": "query",
+            "description": "`login` to have the member prove who they are once more.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "login"
+          },
+          {
+            "name": "dpop_jkt",
+            "in": "query",
+            "description": "The thumbprint of the key the tokens will be tied to (RFC 9449). A code that is caught is then of no use with another key.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -36907,6 +39457,16 @@
           "200": {
             "description": "Signed out"
           },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenProblem"
+                }
+              }
+            }
+          },
           "429": {
             "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
@@ -36928,6 +39488,20 @@
         ],
         "summary": "Turn a code into tokens, or a refresh token into new ones.",
         "operationId": "makeMemberTokens",
+        "parameters": [
+          {
+            "name": "DPoP",
+            "in": "header",
+            "description": "A proof made with the key the tokens are tied to (RFC 9449)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-www-form-urlencoded": {
@@ -37355,6 +39929,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Payment"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The club's current system takes it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
                 }
               }
             }
@@ -38670,7 +41254,7 @@
           {
             "name": "standing",
             "in": "query",
-            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`.",
+            "description": "`active`, `frozen`, `pending`, `ended`, `none` for people with no membership, or\nwhat needs attention: `owes`, `ending_soon`, `no_payment_method`, `no_guardian`, `nobody_covered`, `endless_freeze`,\n`not_billed_yet` for whose last payment in the previous system is still open.",
             "required": false,
             "schema": {
               "type": "string"
@@ -38762,6 +41346,16 @@
               }
             }
           },
+          "202": {
+            "description": "The club's current system was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -38774,6 +41368,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -39228,6 +41832,16 @@
               }
             }
           },
+          "202": {
+            "description": "The club's current system was asked, and its answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -39240,6 +41854,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -46255,6 +48879,318 @@
         ]
       }
     },
+    "/v1/requests": {
+      "get": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "What Harbor asked a club's current system to do, newest first. At most 200. Payments that somebody else asked for take `accounts.read` as well.",
+        "operationId": "listRequests",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "description": "Only what needs attention: the result is not confirmed yet, it was refused and the person who asked has not been informed,\nor a membership still has to be ended in the other system.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SentRequest"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/requests/{id}": {
+      "get": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "The state of a request.",
+        "operationId": "readRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/requests/{id}/settle": {
+      "post": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "Record the result of a request after checking the other system. It takes `desk.use` and the permission to ask for the\nsame thing. For one about money it takes a person who signed in within the last 10 minutes, and it is refused while a\nbank has not confirmed the payment.",
+        "operationId": "settleRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/requests/{id}/told": {
+      "post": {
+        "tags": [
+          "Connected systems"
+        ],
+        "summary": "Record that the person who asked was informed of the result.",
+        "operationId": "toldAboutRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/roles": {
       "get": {
         "tags": [
@@ -47638,6 +50574,19 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/Place"
+                  }
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The club's current system was asked, and an answer is not here yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SentRequest"
                   }
                 }
               }
@@ -54191,6 +57140,91 @@
   },
   "components": {
     "schemas": {
+      "AboutSignIn": {
+        "type": "object",
+        "description": "What an OAuth library asks first (RFC 8414), so nobody has to type addresses.",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "revocation_endpoint",
+          "response_types_supported",
+          "response_modes_supported",
+          "grant_types_supported",
+          "code_challenge_methods_supported",
+          "token_endpoint_auth_methods_supported",
+          "revocation_endpoint_auth_methods_supported",
+          "dpop_signing_alg_values_supported",
+          "scopes_supported",
+          "authorization_response_iss_parameter_supported"
+        ],
+        "properties": {
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dpop_signing_alg_values_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://harbor.example.com"
+          },
+          "response_modes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revocation_endpoint": {
+            "type": "string"
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Accept": {
         "type": "object",
         "required": [
@@ -54223,7 +57257,8 @@
           "club",
           "currency",
           "owes_minor",
-          "way_to_pay"
+          "way_to_pay",
+          "not_billed_yet"
         ],
         "properties": {
           "club": {
@@ -54235,6 +57270,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "not_billed_yet": {
+            "type": "boolean",
+            "description": "Harbor bills nothing here yet, because the last payment in the previous system is still open."
           },
           "owes_minor": {
             "type": "integer",
@@ -55134,6 +58173,100 @@
           }
         }
       },
+      "AppConnection": {
+        "type": "object",
+        "required": [
+          "source",
+          "connector",
+          "name",
+          "settings",
+          "areas",
+          "doors_without_id",
+          "doing",
+          "keeps",
+          "version"
+        ],
+        "properties": {
+          "areas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AreaCan"
+            },
+            "description": "What people can do in Harbor for each area, once somebody turns it on. Empty when this system is only read."
+          },
+          "connector": {
+            "type": "string",
+            "description": "The code of its connector."
+          },
+          "doing": {
+            "type": "string",
+            "description": "`trying`, `reading` or `quiet`."
+          },
+          "doors_without_id": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The desks and doors whose id in this system nobody has given yet, with their club. Harbor asks there without naming them."
+          },
+          "found": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppFound",
+                "description": "What the last trial found. Nothing of it was kept."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keeps": {
+            "type": "boolean",
+            "description": "Harbor reads there again and again by itself."
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "settings": {
+            "type": "object",
+            "description": "What was typed in besides the key.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string",
+            "description": "The short name of the system."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "AppFields": {
         "type": "object",
         "required": [
@@ -55191,6 +58324,185 @@
           }
         }
       },
+      "AppFound": {
+        "type": "object",
+        "description": "What a read of an app found.",
+        "required": [
+          "at",
+          "whole",
+          "files",
+          "problems"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the read began. No app here says how old its data is."
+          },
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppFoundClub"
+            },
+            "description": "The clubs that are there, to say which of them is which club here."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppFoundFile"
+            }
+          },
+          "lacks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The rights the key still needs for work in Harbor. Null when the app does not say."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The first rows that the import would refuse, and why."
+          },
+          "took_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the read took, in milliseconds.",
+            "minimum": 0
+          },
+          "whole": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AppFoundClub": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "time_zone"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its id there."
+          },
+          "name": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
+      "AppFoundFile": {
+        "type": "object",
+        "required": [
+          "file",
+          "rows",
+          "refused"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them the import would refuse.",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AppProof": {
+        "type": "object",
+        "description": "How an app proves itself.",
+        "required": [
+          "needs_key",
+          "has_secret",
+          "version"
+        ],
+        "properties": {
+          "has_secret": {
+            "type": "boolean",
+            "description": "Whether it has a secret, which only a server can keep."
+          },
+          "needs_key": {
+            "type": "boolean",
+            "description": "Whether every token has to be tied to a key (RFC 9449)."
+          },
+          "old_secret_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The secret before the newest one works until then."
+          },
+          "run_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The company that runs the app, when it is not the club. Members see it.",
+            "example": "Example Fitness Ltd"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the app."
+          }
+        }
+      },
+      "AppProofFields": {
+        "type": "object",
+        "required": [
+          "needs_key"
+        ],
+        "properties": {
+          "needs_key": {
+            "type": "boolean"
+          },
+          "run_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave out when the club runs it."
+          }
+        }
+      },
+      "AppSecret": {
+        "type": "object",
+        "description": "An app's secret. Harbor keeps only its hash, so this is the one time it can be read.",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "old_secret_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The one before works until then. Null when there was none."
+          },
+          "secret": {
+            "type": "string",
+            "example": "hbc_..."
+          }
+        }
+      },
       "ApprovalAnswer": {
         "type": "object",
         "required": [
@@ -55222,6 +58534,39 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "AreaCan": {
+        "type": "object",
+        "description": "What people can do in Harbor for one kind of data while another system decides about it.",
+        "required": [
+          "area",
+          "can",
+          "lacks"
+        ],
+        "properties": {
+          "area": {
+            "type": "string",
+            "description": "`access`, `classes`, `people`, `memberships` or `payments`."
+          },
+          "can": {
+            "type": "string",
+            "description": "What the connection does there, in a sentence. Empty when it does nothing."
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rights that the key does not have. It cannot be turned on without them."
+          },
+          "why_not": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be turned on. Null when it can."
           }
         }
       },
@@ -56069,7 +59414,7 @@
         "required": [
           "club_id",
           "club",
-          "owes_minor",
+          "kept_elsewhere",
           "currency"
         ],
         "properties": {
@@ -56083,8 +59428,15 @@
           "currency": {
             "type": "string"
           },
+          "kept_elsewhere": {
+            "type": "boolean",
+            "description": "The club's current system keeps the balance, so there is no number and no card here. Ask the club."
+          },
           "owes_minor": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
             "description": "Below zero when the club owes the member."
           },
@@ -56243,6 +59595,37 @@
           },
           "why": {
             "type": "string"
+          }
+        }
+      },
+      "BeforeSwitch": {
+        "type": "object",
+        "description": "Something that has to be settled before the club can switch.",
+        "required": [
+          "key",
+          "what",
+          "detail"
+        ],
+        "properties": {
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many there are, where that can be counted."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What is missing, in a sentence."
+          },
+          "key": {
+            "type": "string",
+            "description": "`differences`, `requests`, `payers`, `bills`, `import`, `staff` or `rehearsal`: where it is settled."
+          },
+          "what": {
+            "type": "string",
+            "description": "The question before the switch, or whom it is about."
           }
         }
       },
@@ -56655,6 +60038,14 @@
             "type": "integer",
             "format": "int64",
             "description": "What is still to pay once their credit is used. Credit from money that came twice is kept apart and pays nothing by itself."
+          },
+          "takes_at_most_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most cash, checks or wires that can be written down here, because another system bills the rest. Empty is any amount."
           },
           "terms_days": {
             "type": [
@@ -58404,6 +61795,25 @@
         },
         "additionalProperties": false
       },
+      "ChosenPlace": {
+        "type": "object",
+        "required": [
+          "point_id"
+        ],
+        "properties": {
+          "id_there": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty takes it away again."
+          },
+          "point_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Class": {
         "type": "object",
         "description": "A class in the timetable, as everybody may see it.",
@@ -59190,6 +62600,50 @@
         },
         "additionalProperties": false
       },
+      "ClubChoice": {
+        "type": "object",
+        "description": "Exactly one of the three.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The same club in Harbor."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id in the current system."
+          },
+          "left_out": {
+            "type": "boolean",
+            "description": "Bring nothing of it."
+          },
+          "new": {
+            "type": "boolean",
+            "description": "Make a new club for it."
+          }
+        }
+      },
+      "ClubChoices": {
+        "type": "object",
+        "required": [
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubChoice"
+            },
+            "description": "One for every club that the test found."
+          }
+        }
+      },
       "ClubDifference": {
         "type": "object",
         "description": "What one club does differently. An empty value is the same as everywhere.",
@@ -59253,6 +62707,161 @@
               "null"
             ],
             "format": "int32"
+          }
+        }
+      },
+      "ClubFront": {
+        "type": "object",
+        "description": "The connection between Harbor and the current system of a club.",
+        "required": [
+          "club_id",
+          "club",
+          "system",
+          "areas",
+          "doors",
+          "places",
+          "needs_ids",
+          "unknown",
+          "checking",
+          "visits_not_sent",
+          "move_id",
+          "in_the_way",
+          "copy_old",
+          "money_since",
+          "version"
+        ],
+        "properties": {
+          "areas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FrontArea"
+            }
+          },
+          "checking": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Requests without a confirmed result."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "copy_as_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When what Harbor has from the current system was true."
+          },
+          "copy_old": {
+            "type": "boolean",
+            "description": "It is older than the club allows. This is no reason for a refusal, and worth a look before a switch."
+          },
+          "doors": {
+            "$ref": "#/components/schemas/FrontDoors"
+          },
+          "holding_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "New requests wait until then, because a switch is under way."
+          },
+          "in_the_way": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BeforeSwitch"
+            },
+            "description": "What a switch would be refused for now. Empty when it can happen."
+          },
+          "money_since": {
+            "type": "boolean",
+            "description": "Harbor has billed or taken money since the switch. Going back is then a handover with a list, and no longer one press."
+          },
+          "move_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The move this belongs to. Its `turns` switch the club and go back."
+          },
+          "needs_ids": {
+            "type": "boolean",
+            "description": "The current system says who may come in only for a desk or door it knows. Without an id a desk lets nobody in by itself,\nso no club can send entry there while one of its desks has none."
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlaceThere"
+            },
+            "description": "The desks and doors of the club, and which ones they are there."
+          },
+          "switched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "system": {
+            "type": "string",
+            "description": "The plain name of the current system."
+          },
+          "turn_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The switch that Harbor runs this club by, once there was one."
+          },
+          "unknown": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What Harbor cannot confirm about that system, in sentences."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it in `If-Match` to change this. 0 before the first time."
+          },
+          "visits_not_sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VisitsNotSent"
+            },
+            "description": "Visits in Harbor that may be missing in the current system, by reason. Empty when there are none."
+          }
+        }
+      },
+      "ClubFrontChoice": {
+        "type": "object",
+        "required": [
+          "areas",
+          "doors"
+        ],
+        "properties": {
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`."
+          },
+          "doors": {
+            "$ref": "#/components/schemas/FrontDoors"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChosenPlace"
+            },
+            "description": "Which desk or door is which there. Any that is left out stays as it is."
           }
         }
       },
@@ -59383,6 +62992,77 @@
           "why": {
             "type": "string",
             "description": "`same` when nothing would change, `closed`, `other_system` when another system charges the members, `decided` when somebody\ndecided otherwise, `no_account` without a payment account that is on, or `refused` when the payment provider refuses the club."
+          }
+        }
+      },
+      "ClubMatch": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "time_zone",
+          "new",
+          "left_out",
+          "connected"
+        ],
+        "properties": {
+          "because": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Harbor takes it for the same club. Null when somebody has to choose."
+          },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The same club in Harbor."
+          },
+          "connected": {
+            "type": "boolean",
+            "description": "It is connected already, and this cannot change any more."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id in the current system."
+          },
+          "left_out": {
+            "type": "boolean",
+            "description": "Nothing of it comes to Harbor."
+          },
+          "name": {
+            "type": "string"
+          },
+          "new": {
+            "type": "boolean",
+            "description": "Harbor makes a new club for it."
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
+      "ClubMatches": {
+        "type": "object",
+        "description": "The clubs of the current system next to those in Harbor.",
+        "required": [
+          "clubs",
+          "version"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubMatch"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Send it in `If-Match` to save them."
           }
         }
       },
@@ -59651,6 +63331,25 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ClubsConnected": {
+        "type": "object",
+        "required": [
+          "clubs",
+          "new"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many clubs were connected now."
+          },
+          "new": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them Harbor makes when the first data comes."
           }
         }
       },
@@ -60024,6 +63723,13 @@
             "type": "integer",
             "format": "int64",
             "description": "How many payers are on the list you worked through. Harbor refuses when its list has another number."
+          },
+          "settled": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How you know that the last payment there has ended for everybody of whom nobody said it yet. Without this Harbor\nbills those payers only once somebody has said it. It does not wait for them with the others."
           }
         }
       },
@@ -60037,6 +63743,49 @@
             "type": "integer",
             "format": "int64",
             "description": "The amount with tax that you saw, so nobody confirms another one."
+          }
+        }
+      },
+      "ConnectApp": {
+        "type": "object",
+        "required": [
+          "connector"
+        ],
+        "properties": {
+          "connector": {
+            "type": "string",
+            "description": "The code in the list of connectors."
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kept encrypted where only the reader can open it, and never shown again. Leave it out to keep the one there is.",
+            "writeOnly": true
+          },
+          "settings": {
+            "type": "object",
+            "description": "What the connector asks for besides the key.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ConnectClubs": {
+        "type": "object",
+        "required": [
+          "switch_on"
+        ],
+        "properties": {
+          "switch_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day you plan to switch to Harbor. It can be changed for each club."
           }
         }
       },
@@ -60130,6 +63879,189 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "Connector": {
+        "type": "object",
+        "description": "An app in the list.",
+        "required": [
+          "code",
+          "name",
+          "acts",
+          "by",
+          "gives",
+          "lacks",
+          "asks",
+          "key",
+          "guide",
+          "reports",
+          "passes_on",
+          "rights"
+        ],
+        "properties": {
+          "acts": {
+            "type": "boolean",
+            "description": "It also passes on what people do in Harbor."
+          },
+          "asks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorAsks"
+            },
+            "description": "What to type in besides the key."
+          },
+          "by": {
+            "type": "string",
+            "description": "`api` or `files`."
+          },
+          "code": {
+            "type": "string"
+          },
+          "gives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files of the import format it brings."
+          },
+          "guide": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How to get the key or the exports, step by step."
+          },
+          "key": {
+            "type": "string",
+            "description": "What the app calls its key."
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorLacks"
+            },
+            "description": "What it cannot give, and why."
+          },
+          "name": {
+            "type": "string",
+            "description": "The plain name of the app it reads from."
+          },
+          "passes_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The areas in which people can work in Harbor while this system still decides."
+          },
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorReport"
+            },
+            "description": "The reports to export, when the app is read from its files."
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorRights"
+            },
+            "description": "What its key needs to be allowed for that, as the system calls it."
+          },
+          "tried": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The month a real club was brought over with it. Nothing when it was tried with test data only."
+          }
+        }
+      },
+      "ConnectorAsks": {
+        "type": "object",
+        "description": "Something the club types in besides the key.",
+        "required": [
+          "name",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "hint": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConnectorAsksFor"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectorAsksFor": {
+        "type": "string",
+        "enum": [
+          "name",
+          "currency",
+          "country",
+          "time_zone"
+        ]
+      },
+      "ConnectorLacks": {
+        "type": "object",
+        "description": "Something the app does not give, and why. The move asks for it in another way.",
+        "required": [
+          "what",
+          "why"
+        ],
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectorReport": {
+        "type": "object",
+        "description": "A report the app can export, and the headings it is known by.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "headings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ConnectorRights": {
+        "type": "object",
+        "required": [
+          "area",
+          "names"
+        ],
+        "properties": {
+          "area": {
+            "type": "string",
+            "description": "Such as `classes`."
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -62933,6 +66865,77 @@
           }
         }
       },
+      "DecidedDifferently": {
+        "type": "object",
+        "required": [
+          "id",
+          "what",
+          "asked_at",
+          "there",
+          "harbor"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "harbor": {
+            "type": "string"
+          },
+          "harbor_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "harbor_words": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The request it is about."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "there": {
+            "type": "string",
+            "description": "`booked`, `waiting` or `refused`, or what it cost: `free`, `fee` or `lose_session`."
+          },
+          "there_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "there_words": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "what": {
+            "type": "string",
+            "description": "Such as `book`, `cancel_booking` or `show_up`."
+          }
+        }
+      },
       "Defaults": {
         "type": "object",
         "description": "What the files do not say.",
@@ -63985,6 +67988,13 @@
           "currency": {
             "type": "string"
           },
+          "current_system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tell the member this first. The club's current system decides, and may charge for it."
+          },
           "fee_minor": {
             "type": "integer",
             "format": "int64",
@@ -64066,6 +68076,88 @@
           "text": {
             "type": "string",
             "description": "The words that were read, as the page gave them."
+          }
+        }
+      },
+      "EmailChange": {
+        "type": "object",
+        "description": "Somebody got another email, and it needs a look.",
+        "required": [
+          "id",
+          "person_id",
+          "name",
+          "email",
+          "before",
+          "made_at",
+          "changes"
+        ],
+        "properties": {
+          "before": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails that were told."
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many times it changed in the last seven days."
+          },
+          "email": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "objected_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody with the old email said they did not ask for it. Nobody can sign in as this person until it is settled."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When somebody first signed in with the new email."
+          },
+          "told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Null when the message has not gone out."
+          }
+        }
+      },
+      "EmailSettled": {
+        "type": "object",
+        "required": [
+          "how"
+        ],
+        "properties": {
+          "how": {
+            "type": "string",
+            "description": "How you know which email is right.",
+            "example": "Came to the desk with a passport"
           }
         }
       },
@@ -64551,6 +68643,71 @@
           }
         }
       },
+      "EntryAsk": {
+        "type": "object",
+        "required": [
+          "club_id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "move_here": {
+            "type": "boolean",
+            "description": "Take the entry code from the phone that has it now. Ask the member first."
+          }
+        }
+      },
+      "EntryCard": {
+        "type": "object",
+        "description": "Draw `code` as it is and ask again at `good_until`. A phone that signs its own codes with `pass` works without a network too.",
+        "required": [
+          "person_id",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/MemberEntryCode",
+            "description": "From the club's current system or from Harbor, whichever decides at the door."
+          },
+          "pass": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntryPass",
+                "description": "Empty when this sign-in is tied to no key, since such an app can sign no codes."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "EntryCards": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "cards"
+        ],
+        "properties": {
+          "cards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntryCard"
+            },
+            "description": "The member first, then each child they may book for."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "EntryCode": {
         "type": "object",
         "required": [
@@ -64592,7 +68749,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`."
+            "description": "`ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.\nWhere another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`."
           },
           "until": {
             "type": [
@@ -64633,6 +68790,25 @@
               "string",
               "null"
             ],
+            "format": "uuid"
+          }
+        }
+      },
+      "EntryPass": {
+        "type": "object",
+        "description": "It names nobody and opens nothing without the key of this phone.",
+        "required": [
+          "id",
+          "good_until"
+        ],
+        "properties": {
+          "good_until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Ask again before then. Each request makes it longer."
+          },
+          "id": {
+            "type": "string",
             "format": "uuid"
           }
         }
@@ -64772,6 +68948,28 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "EntrySaid": {
+        "type": "object",
+        "description": "Who said it, and when that was true.",
+        "required": [
+          "by",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string",
+            "description": "`harbor`, `current_system`, or `copy` when that system did not answer and Harbor used its last imported data."
+          },
+          "no_door_id": {
+            "type": "boolean",
+            "description": "The current system was not asked, because this desk or door has no id there."
           }
         }
       },
@@ -66024,6 +70222,108 @@
           "most_days": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "FrontArea": {
+        "type": "object",
+        "required": [
+          "area",
+          "name",
+          "state",
+          "can",
+          "lacks"
+        ],
+        "properties": {
+          "area": {
+            "type": "string",
+            "description": "`people`, `memberships`, `payments`, `classes`, `documents` or `access`."
+          },
+          "can": {
+            "type": "string",
+            "description": "What the connection does there, in a sentence."
+          },
+          "differ": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How often Harbor's own rules gave another result and nobody looked at it. Null where nothing is compared."
+          },
+          "heard_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the current system last answered a request about this."
+          },
+          "lacks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Rights that Harbor's key does not have there. It cannot be connected without them."
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "description": "`followed`: changes are made in the current system. `connected`: Harbor passes them on. `harbor`: Harbor decides."
+          },
+          "why_not": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it cannot be connected. Empty when it can."
+          }
+        }
+      },
+      "FrontDoors": {
+        "type": "object",
+        "description": "How a door decides while the other system does.",
+        "required": [
+          "door_ms",
+          "fresh_minutes",
+          "copy_hours",
+          "without_answer"
+        ],
+        "properties": {
+          "copy_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A copy older than this opens no door.",
+            "example": 48,
+            "maximum": 336,
+            "minimum": 1
+          },
+          "door_ms": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest a door waits for the other system.",
+            "example": 1200,
+            "maximum": 3000,
+            "minimum": 200
+          },
+          "fresh_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long an answer that was asked ahead is used.",
+            "example": 10,
+            "maximum": 60,
+            "minimum": 1
+          },
+          "gates_without_id": {
+            "type": "boolean",
+            "description": "Whether a gate that nobody watches opens by the data in Harbor when it has no id in the current system. It is chosen as\n`copy` is."
+          },
+          "without_answer": {
+            "type": "string",
+            "description": "Who decides when the other system does not answer: `desk`, where nobody is let in without somebody looking, or `copy`, the\ndata in Harbor. By that data somebody can come in whose membership was frozen or ended there since, so only an\nadministrator who signed in a moment ago can choose it. Each such entry is in the audit log as `entry.without_answer`.",
+            "example": "desk"
           }
         }
       },
@@ -68751,6 +73051,25 @@
           }
         }
       },
+      "JustIn": {
+        "type": "object",
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The desk or the door. Empty when the entry names none."
+          }
+        }
+      },
       "KeepCredit": {
         "type": "object",
         "required": [
@@ -68789,6 +73108,31 @@
             "type": "integer",
             "format": "int32",
             "description": "Counted from the last of these: the day of the paper, the end of its validity, the end of their last\nmembership, and their 18th birthday."
+          }
+        }
+      },
+      "KeptElsewhere": {
+        "type": "object",
+        "description": "A club where another system recorded visits before Harbor did, or still does.",
+        "required": [
+          "club_id",
+          "club"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the list begins at this club, as in \"Visits since January 4\". Null while the other system still records visits."
           }
         }
       },
@@ -68901,6 +73245,40 @@
           },
           "while_frozen": {
             "type": "boolean"
+          }
+        }
+      },
+      "LastCharge": {
+        "type": "object",
+        "required": [
+          "payers",
+          "settled",
+          "reason"
+        ],
+        "properties": {
+          "payers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Who this is said about, by the ids of the list."
+          },
+          "reason": {
+            "type": "string",
+            "description": "How you know."
+          },
+          "settled": {
+            "type": "boolean",
+            "description": "True when it was collected and cannot come back, or when nothing is on its way."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day on which it will have ended. Leave it out when nobody knows yet."
           }
         }
       },
@@ -70784,6 +75162,18 @@
           }
         }
       },
+      "LookedAt": {
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "Why they differ, or what was changed."
+          }
+        }
+      },
       "Machine": {
         "type": "object",
         "required": [
@@ -70829,6 +75219,22 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "list_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it last took the list of who may come in. Without a connection it goes by that list."
+          },
+          "list_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "After this it opens for nobody until it has a new list."
           },
           "name": {
             "type": "string"
@@ -71197,6 +75603,7 @@
       "Matching": {
         "type": "object",
         "required": [
+          "billed_elsewhere",
           "payouts",
           "reading",
           "problems",
@@ -71207,6 +75614,10 @@
           "deposits"
         ],
         "properties": {
+          "billed_elsewhere": {
+            "type": "boolean",
+            "description": "Another system still bills at this club. Money for what it bills is taken there and not put on an account here."
+          },
           "by_hand": {
             "type": "array",
             "items": {
@@ -71495,6 +75906,30 @@
           }
         }
       },
+      "MemberEntryCode": {
+        "type": "object",
+        "required": [
+          "text",
+          "drawn"
+        ],
+        "properties": {
+          "drawn": {
+            "type": "string",
+            "description": "`qr` or `code_128`."
+          },
+          "good_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Ask again then. Empty when the current system does not say."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "MemberPage": {
         "allOf": [
           {
@@ -71515,6 +75950,60 @@
             }
           }
         ]
+      },
+      "MemberProvider": {
+        "type": "object",
+        "description": "Another company that members may sign in with.",
+        "required": [
+          "id",
+          "name",
+          "issuer",
+          "client_id",
+          "state",
+          "people"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "issuer": {
+            "type": "string",
+            "example": "https://accounts.example.com"
+          },
+          "name": {
+            "type": "string",
+            "description": "What stands on the button.",
+            "example": "Example Mail"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Members linked to an account there."
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "return_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address to give the provider, exactly.",
+            "example": "https://harbor.example.com/v1/oauth/back"
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, `problem` or `on`.",
+            "example": "on"
+          }
+        }
       },
       "MemberRow": {
         "type": "object",
@@ -71644,6 +76133,77 @@
           "signed_in_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "MemberSignInFields": {
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Scheme and host, with nothing after them.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "passkeys": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Left as it is when this is left out."
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`off`, `alone` or `with_code`. Left as it is when this is left out."
+          }
+        }
+      },
+      "MemberSignInSettings": {
+        "type": "object",
+        "description": "How members sign in here.",
+        "required": [
+          "passkeys",
+          "password",
+          "old_password",
+          "version"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harbor's own address. Members cannot use a passkey, and apps cannot tie tokens to a key, until it is saved.",
+            "example": "https://harbor.example.com"
+          },
+          "old_password": {
+            "type": "boolean",
+            "description": "Whether a member may show the password of the system the club comes from, once."
+          },
+          "passkeys": {
+            "type": "boolean",
+            "description": "Whether members may sign in with a passkey."
+          },
+          "password": {
+            "type": "string",
+            "description": "`off`, `alone` when a password is enough by itself, or `with_code` when a code by email follows it.",
+            "example": "off"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -73665,6 +78225,100 @@
           }
         }
       },
+      "MyRequest": {
+        "type": "object",
+        "description": "Something a member asked for that has no result yet, or how it ended.",
+        "required": [
+          "id",
+          "url",
+          "what",
+          "state",
+          "asked_at",
+          "detail"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "booking": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MemberBooking",
+                "description": "The booking, once it is done and can be shown."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "description": "What to tell the member, in words."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who it is for."
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking`, then `done` or `refused`."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where to ask for the result.",
+            "example": "/v1/me/requests/0190a000-0000-7000-8000-000000000000"
+          },
+          "what": {
+            "type": "string",
+            "description": "`book`, `cancel_booking`, `freeze` or `cancel_membership`."
+          }
+        }
+      },
+      "MyVisit": {
+        "type": "object",
+        "description": "Somebody was let in.",
+        "required": [
+          "id",
+          "person_id",
+          "club_id",
+          "club",
+          "time_zone",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
       "Need": {
         "type": "object",
         "description": "Something still to be settled.",
@@ -74821,6 +79475,9 @@
           }
         }
       },
+      "NewIdentity": {
+        "type": "object"
+      },
       "NewImport": {
         "type": "object",
         "required": [
@@ -75337,6 +79994,25 @@
             "items": {
               "$ref": "#/components/schemas/PlanWithoutPrice"
             }
+          }
+        }
+      },
+      "NewMemberProvider": {
+        "type": "object",
+        "required": [
+          "name",
+          "issuer",
+          "client_id"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -76897,13 +81573,33 @@
         "required": [
           "id",
           "name",
-          "plans"
+          "plans",
+          "last_charge",
+          "held",
+          "held_minor",
+          "currency"
         ],
         "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "held": {
+            "type": "boolean",
+            "description": "Harbor bills them nothing yet, because their last payment there is open or nobody has said how it ended."
+          },
+          "held_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What has fallen due for them so far and is billed nowhere. It is counted only for those who are held."
+          },
           "id": {
             "type": "string",
             "format": "uuid",
             "description": "The person or the company."
+          },
+          "last_charge": {
+            "type": "string",
+            "description": "Whether their last payment there has ended: `settled`, `open`, `not_said` when a person has to say it, or\n`not_asked` for somebody who pays by card or by bill. Harbor bills nobody whose last payment is open."
           },
           "name": {
             "type": "string"
@@ -76913,6 +81609,13 @@
               "string",
               "null"
             ]
+          },
+          "pays_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`bank` or `card`, when Harbor knows how they paid there."
           },
           "person_id": {
             "type": [
@@ -76926,12 +81629,26 @@
             "type": "string",
             "description": "What they pay for at this club."
           },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "stays": {
             "type": [
               "string",
               "null"
             ],
             "description": "What the previous system must go on billing them, because it is at another club."
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day on which it will have ended there. Harbor bills them from the day after."
           }
         }
       },
@@ -78114,6 +82831,53 @@
               "null"
             ],
             "description": "The region it is over, which these clubs are in."
+          }
+        }
+      },
+      "OwnSignIn": {
+        "type": "object",
+        "description": "A club's own sign-in, for one of its apps.",
+        "required": [
+          "issuer",
+          "audience",
+          "keys"
+        ],
+        "properties": {
+          "audience": {
+            "type": "string",
+            "description": "What has to stand in `aud`: Harbor's own address, unless you choose another.",
+            "example": "https://harbor.example.com"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "What stands in `iss` of the tokens it signs.",
+            "example": "https://login.example.com"
+          },
+          "keys": {
+            "type": "object",
+            "description": "The public keys it signs with, as a JSON Web Key Set. Up to five, so that they can be changed without a gap."
+          }
+        }
+      },
+      "OwnSignInFields": {
+        "type": "object",
+        "required": [
+          "issuer",
+          "keys"
+        ],
+        "properties": {
+          "audience": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Leave out for Harbor's own address."
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "object"
           }
         }
       },
@@ -79503,6 +84267,14 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "takes_at_most_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most of it that can be paid at this desk, because another system bills the rest. Empty when all of it can."
           }
         }
       },
@@ -80913,6 +85685,34 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PlaceThere": {
+        "type": "object",
+        "required": [
+          "point_id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id_there": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id it has in the current system. Null when nobody has given it."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`desk` or `door`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -83068,7 +87868,7 @@
           },
           "can": {
             "type": "boolean",
-            "description": "Only an install on AWS can have an address that never changes."
+            "description": "Only an install on AWS for one organization can have an address that never changes."
           },
           "changing": {
             "type": "boolean",
@@ -83999,6 +88799,48 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "Rehearsed": {
+        "type": "object",
+        "description": "How often both said the same.",
+        "required": [
+          "cost_not_said",
+          "cost_not_said_minor",
+          "currency",
+          "compared",
+          "agreed",
+          "open"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "compared": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cost_not_said": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often the current system did not say what a late cancel or not coming cost. These are not compared."
+          },
+          "cost_not_said_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What Harbor would have charged for them. Check some of them there before the switch."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DecidedDifferently"
+            },
+            "description": "Differences that have not been reviewed, oldest first, at most 200."
           }
         }
       },
@@ -85558,6 +90400,13 @@
               "null"
             ],
             "description": "The app's publishable key."
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an app with a server: its secret, unless it is sent with `Authorization: Basic`."
           },
           "token": {
             "type": [
@@ -87164,7 +92013,8 @@
         "type": "object",
         "required": [
           "kind",
-          "again"
+          "again",
+          "may_give"
         ],
         "properties": {
           "again": {
@@ -87212,9 +92062,35 @@
               }
             ]
           },
+          "just_in": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JustIn",
+                "description": "They came in somewhere else in this club less than a minute ago. Compare the photo, since somebody may have sent the code on."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "type": "string",
             "description": "`person`, `guest`, `item` or `unknown`."
+          },
+          "may_give": {
+            "type": "boolean",
+            "description": "For `unknown`: the code was read whole and is nobody's, here or in the current system, so it can be given to somebody."
+          },
+          "said": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntrySaid",
+                "description": "Who decided, at a club where another system still does."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "words": {
             "type": [
@@ -87525,6 +92401,15 @@
         "type": "string",
         "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
       },
+      "SecretAsk": {
+        "type": "object",
+        "properties": {
+          "stop_old": {
+            "type": "boolean",
+            "description": "True when somebody else may have the secret in use now."
+          }
+        }
+      },
       "SendTo": {
         "type": "object",
         "required": [
@@ -87606,6 +92491,133 @@
           "state": {
             "type": "string",
             "description": "`good`, `weak`, `missing`, or `unknown` when it could not be read."
+          }
+        }
+      },
+      "SentRequest": {
+        "type": "object",
+        "description": "Something Harbor asked the club's current system to do.",
+        "required": [
+          "id",
+          "club_id",
+          "what",
+          "state",
+          "held",
+          "about_id",
+          "asked_at",
+          "not_told",
+          "to_end_there",
+          "currency"
+        ],
+        "properties": {
+          "about_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The id here of what it made or changed, such as the booking."
+          },
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "asked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "by_hand": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What staff have to check in the other system, because Harbor cannot confirm it."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "copy_problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "It was done there and could not be written here yet."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What to tell the person who asked, in words. While it is being checked, that they should not do it again."
+          },
+          "held": {
+            "type": "boolean",
+            "description": "It waits for a switch and was not sent."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "next_charge_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_charge_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The next charge for that membership, as far as the other system says so."
+          },
+          "not_told": {
+            "type": "boolean",
+            "description": "The person who asked has not been informed of the result. When it was refused, staff have to inform them."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it was refused: a stable name, as in the `type` of a problem."
+          },
+          "state": {
+            "type": "string",
+            "description": "`checking` until it is known, then `done` or `refused`."
+          },
+          "to_end_there": {
+            "type": "boolean",
+            "description": "The other system refused to end this membership, and it goes on there with its charges. Somebody has to end it\nthere. Harbor checks every day, and this turns false when the membership has a last day there."
+          },
+          "what": {
+            "type": "string",
+            "description": "Such as `book`, `cancel_booking` or `write_visit`."
           }
         }
       },
@@ -88492,6 +93504,23 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "SettleRequest": {
+        "type": "object",
+        "required": [
+          "done",
+          "note"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "Whether it was completed there. For a membership that has to be ended there, false says that it goes on after all."
+          },
+          "note": {
+            "type": "string",
+            "description": "What the other system shows."
           }
         }
       },
@@ -92297,6 +97326,13 @@
             ],
             "description": "The app's publishable key."
           },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For an app with a server: its secret, unless it is sent with `Authorization: Basic`."
+          },
           "code": {
             "type": [
               "string",
@@ -92316,7 +97352,7 @@
               "string",
               "null"
             ],
-            "description": "`authorization_code` or `refresh_token`.",
+            "description": "`authorization_code`, `refresh_token` or `urn:ietf:params:oauth:grant-type:token-exchange`.",
             "example": "authorization_code"
           },
           "redirect_uri": {
@@ -92332,6 +97368,27 @@
               "null"
             ],
             "description": "For `refresh_token`: the newest one. It works once."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: what the sign-in may be used for, with spaces between. Leave out for everything the app may ask for."
+          },
+          "subject_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: the token your own sign-in signed."
+          },
+          "subject_token_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For token exchange: always `urn:ietf:params:oauth:token-type:jwt`."
           }
         }
       },
@@ -92349,7 +97406,7 @@
             "properties": {
               "error": {
                 "type": "string",
-                "description": "`invalid_request`, `invalid_client`, `invalid_grant` or `unsupported_grant_type`.",
+                "description": "`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_dpop_proof` or `use_dpop_nonce`.",
                 "example": "invalid_grant"
               },
               "error_description": {
@@ -92372,13 +97429,20 @@
         "properties": {
           "access_token": {
             "type": "string",
-            "description": "Send it as `Authorization: Bearer`."
+            "description": "Send it as `Authorization`, after the `token_type` and a space."
           },
           "expires_in": {
             "type": "integer",
             "format": "int64",
             "description": "Seconds.",
             "example": 600
+          },
+          "issued_token_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only after a token exchange."
           },
           "refresh_token": {
             "type": "string",
@@ -92390,7 +97454,7 @@
           },
           "token_type": {
             "type": "string",
-            "description": "Always `Bearer`.",
+            "description": "`DPoP` when it is tied to a key, and `Bearer` when not.",
             "example": "Bearer"
           }
         }
@@ -93552,6 +98616,60 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "VisitPage": {
+        "type": "object",
+        "required": [
+          "visits",
+          "kept_elsewhere"
+        ],
+        "properties": {
+          "kept_elsewhere": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeptElsewhere"
+            },
+            "description": "The clubs where another system has visits that are not in this list. Say so, and do not show the list as all of them."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send it as `after` for more. Null at the end."
+          },
+          "visits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyVisit"
+            }
+          }
+        }
+      },
+      "VisitsNotSent": {
+        "type": "object",
+        "description": "People who came in and whom the current system may not have among its visits.",
+        "required": [
+          "why",
+          "count",
+          "since"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the first of them came in."
+          },
+          "why": {
+            "type": "string",
+            "description": "`not_known`: nobody knows whether that system counts Harbor's question at the door as a visit. `not_asked`: it did not say\nyes, and somebody was let in without that. `not_possible`: the connection cannot record visits there."
           }
         }
       },
@@ -94749,6 +99867,7 @@
               "billing": "Your balance and receipts",
               "bookings": "Your bookings, and booking for you",
               "documents": "Documents you still have to sign",
+              "entry": "Your entry code, and your children's",
               "membership": "Your membership, and changes to it",
               "profile": "Your name, contact details and children"
             }
