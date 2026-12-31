@@ -413,8 +413,7 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     let id = plan["id"].as_str().unwrap().to_string();
     // The member is offered what the club's rules say, as staff read them. Those are asked first, in case it turns midnight.
     let ways = a.staff("GET", &format!("/v1/memberships/{id}/freezes"), Value::Null).await;
-    let options = a.get(&format!("/memberships/{id}/options")).await;
-    let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+    let mut options = a.get(&format!("/memberships/{id}/options")).await;
     let rule = ways.body.as_array().unwrap().iter().find(|w| w["code"] == "ordinary").unwrap();
     let offer = &options["freeze"];
     assert!(offer["first_day"].as_str() > rule["first_day"].as_str(), "never from today on: {offer:?}");
@@ -423,11 +422,6 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     if let Some(left) = rule["days_left"].as_i64() {
         assert!(offer["most_days"].as_i64().unwrap() <= left, "{offer:?} {rule:?}");
     }
-    let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
-    let most = options["freeze"]["most_days"].as_u64().unwrap();
-    assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409);
-    let shown = a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(30)).await;
-    assert_eq!(shown.status, 200, "{:?}", shown.body);
     // Nobody else pays a part of it, so the price on the page is what this member pays.
     let shared: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM billing.split WHERE membership_id = $1) + (SELECT count(*) FROM memberships.membership_share WHERE membership_id = $1)",
@@ -437,9 +431,29 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(shared, 0);
-    assert_eq!(a.get(&format!("/memberships/{id}/options")).await, options);
-    let saved = a.mine("POST", &format!("/memberships/{id}/changes"), freeze(30)).await;
-    assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));
+    let (preview, change) = (format!("/memberships/{id}/changes/preview"), format!("/memberships/{id}/changes"));
+    // At midnight the first day is over. Refused for that alone, it is read again, once.
+    let over = |r: &Reply| r.status == 422 && r.body["detail"] == "Choose a day after today.";
+    for again in [true, false] {
+        let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+        let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
+        let long = a.mine("POST", &preview, freeze(options["freeze"]["most_days"].as_u64().unwrap() + 1)).await;
+        let shown = a.mine("POST", &preview, freeze(30)).await;
+        let still = a.get(&format!("/memberships/{id}/options")).await;
+        if again && still["freeze"]["first_day"] != options["freeze"]["first_day"] {
+            options = still;
+            continue;
+        }
+        assert_eq!((long.status.as_u16(), shown.status.as_u16()), (409, 200), "{:?} {:?}", long.body, shown.body);
+        assert_eq!(still, options, "looking changes nothing");
+        let saved = a.mine("POST", &change, freeze(30)).await;
+        if again && over(&saved) {
+            options = a.get(&format!("/memberships/{id}/options")).await;
+            continue;
+        }
+        assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));
+        break;
+    }
     let after = a.get(&format!("/memberships/{id}/options")).await;
     assert!(after["freeze"].is_null() && !after["note"].is_null(), "{after:?}");
     assert_eq!(a.staff("GET", &format!("/v1/memberships/{id}"), Value::Null).await.status, 200);
