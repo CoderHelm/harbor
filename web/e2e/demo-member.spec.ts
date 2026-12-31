@@ -103,9 +103,10 @@ test("a class booked as the member is on the staff's side, and cancelled there i
 
   await side("Run the club").click();
   await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
-  await page.goto(`/members/${mine.me.id}`);
+  // The first page of a member shows the next few only.
+  await page.goto(`/members/${mine.me.id}/bookings`);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(mine.me.last_name);
-  await expect(page.getByText(made).first()).toBeVisible();
+  await expect(page.getByRole("main").getByText(made).first()).toBeVisible();
   const status = await page.evaluate(async (id) => (await fetch(`/v1/bookings/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: "{}" })).status, its.id);
   expect(status).toBeLessThan(300);
   await side("Member").click();
