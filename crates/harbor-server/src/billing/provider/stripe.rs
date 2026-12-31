@@ -277,6 +277,7 @@ fn payout_line(v: &Value) -> Option<PayoutLine> {
     Some(PayoutLine {
         line_ref: text(v, "/id")?,
         kind: kind.into(),
+        what: text(v, "/type").filter(|_| kind == "fee"),
         provider_ref: source.or_else(|| text(v, "/source/id")).or_else(|| text(v, "/source")),
         payment_ref: text(v, "/source/payment_intent"),
         gross_minor: v.get("amount")?.as_i64()?,
@@ -598,6 +599,7 @@ fn dispute(object: &Value) -> About {
         Some("lost") => "lost",
         // A warning takes no money yet.
         Some("warning_needs_response" | "warning_under_review") => return About::Warned { payment_ref, kind: "inquiry".into(), code, answer_by },
+        Some("under_review") => "answered",
         _ => "open",
     };
     match (text(object, "/id"), object.get("amount").and_then(Value::as_i64)) {
@@ -915,6 +917,8 @@ mod tests {
             for (due_by, day) in [(json!(1_682_294_399), DateTime::from_timestamp(1_682_294_399, 0)), (json!(0), None), (Value::Null, None)] {
                 let heard = stripe.about(kind, &object("needs_response", due_by.clone())).await.unwrap();
                 assert!(matches!(&heard, About::Dispute { state, answer_by, .. } if state == "open" && *answer_by == day), "{kind} {due_by}: {heard:?}");
+                let answered = stripe.about(kind, &object("under_review", due_by.clone())).await.unwrap();
+                assert!(matches!(&answered, About::Dispute { state, amount_minor: 1000, .. } if state == "answered"), "{kind} {due_by}: {answered:?}");
                 let asked = stripe.about(kind, &object("warning_needs_response", due_by.clone())).await.unwrap();
                 assert!(matches!(&asked, About::Warned { answer_by, .. } if *answer_by == day), "{kind} {due_by}: {asked:?}");
             }

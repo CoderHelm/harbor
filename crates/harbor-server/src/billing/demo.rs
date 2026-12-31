@@ -439,6 +439,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
         .into_iter()
         .enumerate()
         .map(|(n, (provider_ref, amount))| PayoutLine {
+            what: None,
             line_ref: provider_ref.clone(),
             kind: "payment".into(),
             provider_ref: Some(provider_ref),
@@ -448,6 +449,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
         })
         .collect();
     lines.push(PayoutLine {
+        what: None,
         line_ref: "terminal_0041".into(),
         kind: "payment".into(),
         provider_ref: Some("terminal_0041".into()),

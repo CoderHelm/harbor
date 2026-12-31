@@ -22,11 +22,11 @@ function columnsOf(clubs: Clubs, view: string | null): Col<Payment>[] {
   // A phone has the reason where it counts, and no status where it is the same in every row.
   const why = view === "look" || view === "declined";
   return [
-    { key: "club", name: "Club", width: 190, spare: 4, cell: (p) => its(p.club_id)?.name },
+    { key: "club", name: "Club", width: 190, spare: 5, cell: (p) => its(p.club_id)?.name },
     { key: "on", name: "Date", width: 130, sort: "on", cell: (p) => date(day(p)), phone: "below", small: (p) => <span className="whole">{soon(day(p))}</span> },
-    { key: "how", name: "Paid with", width: 180, spare: 5, cell: (p) => p.label ?? how[p.how] },
+    { key: "how", name: "Paid with", width: 180, spare: 4, cell: (p) => p.label ?? how[p.how] },
     { key: "reference", name: "Reference", width: 170, spare: 2, cell: (p) => <span title={p.reference ?? p.provider_ref ?? undefined}>{p.reference ?? p.provider_ref}</span> },
-    { key: "status", name: "Status", width: 150, cell: (p) => <Standing row={p} />, small: (p) => <span className="whole"><Standing row={p} /></span>, phone: view === "declined" ? undefined : "below" },
+    { key: "status", name: "Status", width: 150, whole: true, cell: (p) => <Standing row={p} />, small: (p) => <span className="whole"><Standing row={p} /></span>, phone: view === "declined" ? undefined : "below" },
     { key: "why", name: "What happened", width: 200, spare: view === "look" ? 6 : 1, held: (p) => p.in_short, cell: (p) => <Short row={p} />, phone: why ? "below" : undefined },
     { key: "refunded", name: "Refunded", width: 120, right: true, off: true, cell: (p) => (p.refunded_minor > 0 ? money(p.refunded_minor, p.currency) : null) },
     { key: "amount", name: "Amount", width: 130, right: true, cell: (p) => money(p.taken_minor ?? p.amount_minor, p.currency), phone: "right" },
@@ -34,7 +34,7 @@ function columnsOf(clubs: Clubs, view: string | null): Col<Payment>[] {
 }
 const views: View[] = [
   { id: "all", name: "All" }, { id: "paid", name: "Paid", where: ["status:any:paid"] }, { id: "declined", name: "Declined", where: ["status:any:declined"] },
-  { id: "open", name: "Without an answer", where: ["status:any:open"] }, { id: "look", name: "To look at", where: ["status:any:look"] },
+  { id: "open", name: "Without an answer", where: ["status:any:open"] }, { id: "look", name: "To look at", where: ["status:any:look"], sort: "-paid_twice,-on" },
 ];
 
 /** Every payment, the newest first. */

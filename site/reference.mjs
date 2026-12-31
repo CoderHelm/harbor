@@ -76,7 +76,7 @@ export const REFERENCE = [
       ["draftPriceIncrease", "Draft a price increase", "Counts and prices the change for everyone on a plan. Nothing changes until it is scheduled."],
       ["listPriceIncreaseMembers", "List the members in a price increase", "Lists the members a price increase is for."],
       ["leaveOutOfPriceIncrease", "Leave a member out of a price increase", "Leaves one member out of a drafted increase, or puts them back."],
-      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it."],
+      ["commitPriceIncrease", "Schedule a price increase", "Schedules a drafted increase for everyone in it, or goes on with one that stands still."],
       ["dropPriceIncrease", "Delete a drafted price increase", "Drops a drafted increase. Nothing changes for anyone."],
     ] },
     { slug: "companies", name: "Companies", object: "Company", about: "Employers that pay a part of a membership for their people.", routes: [
@@ -280,7 +280,7 @@ export const REFERENCE = [
   ] },
   { name: "Payments and debts", resources: [
     { slug: "payments", name: "Payments", object: "Payment", about: "Money that came in, and what was given back.", routes: [
-      ["findPayments", "List payments", "Lists payments, newest first."],
+      ["findPayments", "List payments", "Lists payments, newest first. Among those to look at, money that came twice stands first."],
       ["pagePayments", "List payments by page", "Returns one page of the payments, newest first, with the filters you ask for."],
       ["markPayments", "Get places in the list of payments", "Returns places spread over the list, for moving through it quickly."],
       ["readPayment", "Get a payment", "Returns one payment, with what it paid for and what was refunded."],
@@ -332,6 +332,9 @@ export const REFERENCE = [
       ["readMatching", "Get what is not matched", "Returns payouts, deposits and whatever does not match."],
       ["readPayout", "Get a payout", "Returns every line of a payout."],
       ["settlePayoutLine", "Settle a payout line", "Settles a line of a payout that does not match, by saying what it was."],
+      ["listSharedPayouts", "List shared payouts", "Lists the payouts of a provider account that several clubs use, with the part of each club and the lines that belong to no club yet. Only for somebody who may bill at every one of these clubs."],
+      ["giveSharedLine", "Say which club a line belongs to", "Puts a line of a shared payout into the books of one club. Only a person can do this. A fee that names no payment can go to that club from now on, which takes a person who has just signed in."],
+      ["changeSharedFee", "Change where a kind of fee goes", "Changes which club gets a kind of fee from now on, which takes a person who has just signed in, or ends that."],
       ["recordDeposit", "Create a deposit", "Records money that reached the bank by hand, and the payments it is made of."],
       ["matchDeposit", "Match a deposit", "Says whose money a waiting deposit was. It pays what they owe."],
     ] },
@@ -1037,7 +1040,7 @@ export const SAMPLES = {
   "Payment.refunds": [], "Payment.disputes": [], "DepositRow.payments": 0,
   "DebtPage.count": 1, "DebtPage.people": 1, "DebtPage.companies": 0, "DebtPage.total": [{ amount_minor: 12900, currency: "USD" }],
   "Debt.open_minor": 12900, "Debt.due_minor": 12900, "Debt.by_invoice": false, "Debt.method_expired": false, "Debt.in_flight": false, "Debt.needs_person": false, "Debt.ask_for_card": true, "Debt.promises_broken": 0, "Debt.tries": 0,
-  "PayoutRow.net_minor": 11400, "PayoutRow.problems": 0, "Matching.problems": [], "Matching.late": [], "Matching.reports": true, "Waiting.how": "cash", "Waiting.days": 1,
+  "PayoutRow.net_minor": 11400, "PayoutRow.problems": 0, "Matching.problems": [], "Matching.reading": [], "SharedPayout.net_minor": 21900, "SharedPayout.waiting": 1, "SharedPayout.waiting_minor": -250, "SharedPart.net_minor": 11400, "SharedLine.kind": "fee", "SharedLine.what": "stripe_fee", "SharedLine.gross_minor": -250, "SharedLine.fee_minor": 0, "SharedLine.can_repeat": true, "SharedFee.what": "stripe_fee", "Matching.late": [], "Matching.reports": true, "Waiting.how": "cash", "Waiting.days": 1,
   "PayoutLine.payout_ref": "demo_po_2030-01-14", "BillingOverview.left_out": [], "BillingOverview.next_month": "2030-02-01", "ClubBilling.left_out": [], "ClubBilling.missing": [], "ClubBilling.late": 0,
   "BillingOverview.look": 0, "BillingOverview.decide": 0, "BillingOverview.unmatched": 0, "BillingOverview.unanswered": 0, "BillingOverview.needs_person": 0, "BillingOverview.write_offs": 0, "ClubBilling.look": 0, "ClubBilling.decide": 0, "ClubBilling.unmatched": 0, "ClubBilling.unanswered": 0, "ClubBilling.needs_person": 0, "ClubBilling.write_offs": 0,
   "ContentChecked.ready": false, "ContentRelease.ready": false, "ContentDraft.outdated": false, "ContentDraft.retires": false, "ContentVersion.retires": false, "ContentReleaseItem.retires": false, "ContentChange.long": false, "Content.missing": [], "Content.later": [],
