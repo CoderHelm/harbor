@@ -7694,6 +7694,12 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/people/{id}/photo/choice": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: operations["readPhotoChoice"];
+        put: operations["savePhotoChoice"];
+        post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
     "/v1/people/{id}/photo": {
         parameters: {
             query?: never;
@@ -11201,6 +11207,8 @@ export interface components {
             person_id?: string | null;
             /** Format: int32 */
             photo?: number | null;
+            /** @description The front desk asks them for a photo: there is none, and they did not say that they do not want one. */
+            photo_needed: boolean;
             /**
              * Format: int64
              * @description How often they came in today.
@@ -13113,6 +13121,15 @@ export interface components {
              * @description Changes when the photo does. Empty when there is none.
              */
             photo?: number | null;
+            /** @description They said no to a photo, or a parent did for a child. Staff check who they are instead. */
+            photo_declined: boolean;
+            /** @description Under 18, or known to be a child when there is no birth date. */
+            child: boolean;
+            /**
+             * Format: date
+             * @description Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk.
+             */
+            born?: string | null;
             /**
              * Format: date
              * @description The day the photo was saved.
@@ -16996,6 +17013,10 @@ export interface components {
              */
             person_id: string;
         };
+        /** @enum {string} */
+        WithoutPhoto: "skipped" | "declined";
+        PhotoChoice: { photo?: number | null; declined: boolean; by_parent: boolean; said_at?: string | null; said_to?: string | null };
+        NewPhotoChoice: { declined: boolean };
         NewDeskEntry: {
             /** Format: uuid */
             club_id: string;
@@ -17010,6 +17031,7 @@ export interface components {
              * @description The person, or the guest pass.
              */
             person_id?: string | null;
+            photo?: components["schemas"]["WithoutPhoto"] | null;
             /** Format: uuid */
             point_id?: string | null;
         };
@@ -51269,6 +51291,22 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    readPhotoChoice: {
+        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never };
+        requestBody?: never;
+        responses: {
+            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["PhotoChoice"] } };
+            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
+        };
+    };
+    savePhotoChoice: {
+        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never };
+        requestBody: { content: { "application/json": components["schemas"]["NewPhotoChoice"] } };
+        responses: {
+            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["PhotoChoice"] } };
+            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
         };
     };
     readPhoto: {

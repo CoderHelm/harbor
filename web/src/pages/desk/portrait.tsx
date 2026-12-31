@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { month } from "../../format";
+import { date, month } from "../../format";
 import { Button, TextButton } from "../../ui";
 import { Face, todayThere } from "./common";
 
-type Of = { person_id: string; age?: number | null; photo?: number | null; photo_from?: string | null };
+type Of = { person_id: string; age?: number | null; photo?: number | null; photo_from?: string | null; photo_declined?: boolean; child?: boolean; born?: string | null };
 
 /** A face changes: after a year for a child, after five for an adult. */
 export const isOldPhoto = ({ age, photo, photo_from: from }: Of, zone: string) => {
@@ -13,13 +13,14 @@ export const isOldPhoto = ({ age, photo, photo_from: from }: Of, zone: string) =
 };
 
 /** The face to compare, always at the same place beside the answer. Without a photo the place asks for one until it is put off, and asks again at the next visit. */
-export function Portrait({ of, name, onTake }: { of: Of; name: string; onTake: () => void }) {
+export function Portrait({ of, name, onTake }: { of: Of; name: string; /** Not given when the answer itself asks for the photo. */ onTake?: () => void }) {
   const [later, setLater] = useState(false);
   if (of.photo) return <Face id={of.person_id} name={name} photo={of.photo} large />;
+  if (of.photo_declined) return <div className="face large no-photo by-choice"><span>No photo, by choice</span><strong>{!of.child ? "Check their ID" : of.born ? "Ask their birth date" : "Ask a parent"}</strong>{of.child && of.born && <span>{date(of.born)}</span>}</div>;
   return (
     <div className="face large no-photo" role="group" aria-label="No photo yet">
       <span>No photo yet</span>
-      {!later && <><Button small onClick={onTake}>Take a photo</Button><TextButton onClick={() => setLater(true)}>Later</TextButton></>}
+      {onTake && !later && <><Button small onClick={onTake}>Take a photo</Button><TextButton onClick={() => setLater(true)}>Later</TextButton></>}
     </div>
   );
 }

@@ -45,6 +45,8 @@ fn desk() -> Vec<Route> {
         ),
         ("readPhoto", Any(&["desk.use", "people.read"]), none()),
         ("setPhoto", May("desk.use", Its), none()),
+        ("readPhotoChoice", Any(&["desk.use", "people.read"]), none()),
+        ("savePhotoChoice", person(May("desk.use", Its)), json!({ "declined": false })),
         ("readEntryCode", person(May("desk.use", Its)), none()),
         ("listCards", May("desk.use", Its), none()),
         ("addCard", person(May("desk.use", Its)), json!({ "value": "x" })),

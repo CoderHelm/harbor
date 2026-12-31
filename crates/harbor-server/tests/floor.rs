@@ -410,6 +410,13 @@ async fn whoever_comes_twice_is_in_the_list_once(pool: PgPool) {
     let now = floor(&p, &p.staff).await;
     let came = now["came_in"].as_array().unwrap();
     assert_eq!((came.len(), &came[0]["times"], &came[0]["entry_id"], &now["in_today"]), (1, &json!(2), &last["id"], &json!(1)));
+
+    // They are here without a photo, and nobody is asked who does not want one.
+    sqlx::query("DELETE FROM people.person_photo").execute(&p.app.pool).await.unwrap();
+    assert_eq!(floor(&p, &p.staff).await["came_in"][0]["photo_needed"], json!(true));
+    let choice = p.staff.send("PUT", &format!("/v1/people/{}/photo/choice", p.ada), Some(json!({ "declined": true }))).await;
+    assert_eq!(choice.status, 200, "{}", choice.body);
+    assert_eq!(floor(&p, &p.staff).await["came_in"][0]["photo_needed"], json!(false));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

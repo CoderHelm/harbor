@@ -49,7 +49,7 @@ pub struct ScreenAnswer {
     pub first_name: Option<String>,
     /// What the photo is read with for two minutes. Empty when it is not shown there, as with anybody who may be under 18.
     pub photo: Option<Uuid>,
-    /// They are checked in, and Harbor has no photo of them.
+    /// They are checked in, and the front desk asks them for a photo. Never said of whoever does not want one.
     pub photo_missing: bool,
 }
 
@@ -93,7 +93,7 @@ fn short(of: ScanAnswer) -> ScreenAnswer {
         entry_id: entry.map(|e| e.id),
         first_name: came.map(|c| c.goes_by.clone().unwrap_or_else(|| c.first_name.clone())),
         photo: photo.and(entry).map(|e| e.id),
-        photo_missing: came.is_some_and(|c| c.photo.is_none()),
+        photo_missing: came.is_some_and(|c| c.photo.is_none() && !c.photo_declined),
     }
 }
 

@@ -42,7 +42,18 @@ pub async fn person(db: &PgPool, club: Uuid, first: &str, born: &str) -> Uuid {
         .execute(db)
         .await
         .unwrap();
+    has_photo(db, id).await;
     id
+}
+
+/// Without one, the desk asks for it before they are checked in.
+pub async fn has_photo(db: &PgPool, person: Uuid) {
+    let sql = "INSERT INTO people.person_photo (person_id, object_key, content_type) VALUES ($1, 'documents/photos/none', 'image/jpeg') ON CONFLICT DO NOTHING";
+    sqlx::query(sql).bind(person).execute(db).await.unwrap();
+}
+
+pub async fn no_photo(db: &PgPool, person: Uuid) {
+    sqlx::query("DELETE FROM people.person_photo WHERE person_id = $1").bind(person).execute(db).await.unwrap();
 }
 
 pub async fn email(db: &PgPool, person: Uuid, value: &str) {
