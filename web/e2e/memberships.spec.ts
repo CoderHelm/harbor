@@ -46,7 +46,7 @@ async function sell(page: Page, person: Row) {
 test("a price that changed while selling is shown before anything is sold", async ({ page }) => {
   const person = await someone(page, "Price");
   await page.goto(`/members/join?person=${person.id}`);
-  await page.locator(".plans").getByText("One Club", { exact: true }).click();
+  await choosePlan(page, "One Club");
   await page.getByLabel("Why they join").fill("Walked in");
   const start = page.getByRole("button", { name: "Start the membership" });
   await expect(start).toBeEnabled();
@@ -133,7 +133,8 @@ test("whoever freezes by the rules at the desk cannot check in, and the answer s
   await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
   await page.getByRole("option", { name: person.last_name }).click();
   const card = page.getByRole("article", { name: `Wren ${person.last_name}` }), answer = card.locator(".answer-said");
-  await expect(answer).toHaveText(/^Ready to check in/);
+  // Only a photo is missing before the freeze, so nothing else stops them.
+  await expect(answer).toHaveText(/^Photo needed/);
   await card.getByRole("button", { name: /^Freeze/ }).click();
   const box = page.getByRole("dialog");
   await box.getByRole("group", { name: "Reason" }).getByRole("radio").first().check();

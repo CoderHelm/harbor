@@ -32,6 +32,24 @@ test("the keys walk through the list and the panel follows", async ({ page }) =>
   await expect(page).toHaveURL(/\/members\/p\d+$/);
 });
 
+test("whoever types and goes on at once is not brought back to the list", async ({ page }) => {
+  await world(page);
+  // The moment the search waits for ends exactly when the address has changed and the list is still on the screen.
+  await page.addInitScript(() => {
+    const wait = window.setTimeout.bind(window), push = history.pushState.bind(history), due: (() => void)[] = [];
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 180 ? due.push(run) : wait(run, ms, ...rest))) as typeof window.setTimeout;
+    history.pushState = (...to) => { push(...to); for (const run of due.splice(0)) run(); };
+  });
+  await page.goto("/members");
+  const first = page.locator(".row .lead a").first();
+  await expect(first).toBeVisible();
+  await first.click();
+  await page.getByRole("searchbox", { name: "Search people" }).fill("a");
+  await panel(page).getByRole("link", { name: "Open the full page" }).click();
+  await expect(page.locator(".row")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/members\/p\d+$/);
+});
+
 test("rows are chosen one by one, by a range and all that match", async ({ page }) => {
   await world(page);
   await page.goto("/owed?view=late");
