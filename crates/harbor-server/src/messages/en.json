@@ -569,6 +569,20 @@
     ],
     "sms": "{{club}}: {{coach}} is teaching {{class}} on {{starts}}. The time and place are the same."
   },
+  "classes_changed": {
+    "subject": "Class update: {{what}}",
+    "preview": "Please check that this still works for you.",
+    "body": [
+      "Hello {{first_name}},",
+      "Several of your classes have changed. This is how they are now:",
+      "{{classes}}",
+      "| For | {{for_whom}}",
+      "| Reason for cancelling | {{reason}}",
+      "You will not be charged for a class we cancel, and a class from a class pack goes back to it. If a new time no longer works for you, cancel your booking or let us know at the front desk.",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{what}}. Please check your bookings."
+  },
   "booking_reminder": {
     "subject": "Reminder: {{class}}, {{starts}}",
     "preview": "Where to go and what to bring.",

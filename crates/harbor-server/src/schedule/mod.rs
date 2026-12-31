@@ -36,6 +36,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
+use crate::messages::together;
 
 /// Begins a change, or answers a repeat of one with its first answer.
 macro_rules! begin {
@@ -143,26 +144,34 @@ fn program_routes() -> OpenApiRouter<App> {
 
 /// Who makes a change. A quiet one copies what already happened in another system:
 /// nobody is told, nothing is charged and nobody is moved up.
+#[derive(Clone)]
 pub struct By {
     actor: Value,
     pub quiet: bool,
     /// Whether people hear of it. When they do not, every event says `"tell": false`, and no message goes out for it.
     pub tells: bool,
+    /// Holds what is done to several classes at once together, so that each member gets one message about all of it.
+    pub together: Option<Uuid>,
 }
 
 impl By {
     pub fn quietly(actor: Value) -> Self {
-        Self { actor, quiet: true, tells: false }
+        Self { actor, quiet: true, tells: false, together: None }
+    }
+
+    /// The same person, doing something to several classes at once. `bookings::tell_together` ends it.
+    pub fn at_once(self, set: Uuid) -> Self {
+        Self { together: Some(set), ..self }
     }
 
     /// The same person, telling others of what they do or not.
     pub fn telling(actor: Value, tells: bool) -> Self {
-        Self { actor, quiet: false, tells }
+        Self { actor, quiet: false, tells, together: None }
     }
 }
 impl From<Value> for By {
     fn from(actor: Value) -> Self {
-        Self { actor, quiet: false, tells: true }
+        Self { actor, quiet: false, tells: true, together: None }
     }
 }
 impl std::ops::Deref for By {
@@ -178,6 +187,9 @@ pub async fn event(tx: &mut PgConnection, by: &By, kind: &str, subject: (&str, U
     }
     if !by.tells {
         data["tell"] = json!(false);
+    }
+    if let Some(set) = by.together.filter(|_| together::HELD.contains(&kind)) {
+        data["together"] = json!(set);
     }
     crate::change::event(tx, by, kind, subject, sequence, data).await
 }
