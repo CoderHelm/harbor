@@ -811,6 +811,18 @@
     ],
     "sms": "{{club}}: {{what}} was given to {{coach}}. You do not need to do anything."
   },
+  "cover_off": {
+    "subject": "You are no longer teaching {{what}}",
+    "preview": "You were taken off the schedule.",
+    "body": [
+      "Hello {{first_name}},",
+      "You were taken off the schedule for:",
+      "{{classes}}",
+      "You do not need to do anything.",
+      "[See your day](cover)"
+    ],
+    "sms": "{{club}}: you are no longer teaching {{what}}. You do not need to do anything."
+  },
   "cover_taken": {
     "subject": "{{coach}} teaches {{what}} now",
     "preview": "Cover is not needed any more.",
