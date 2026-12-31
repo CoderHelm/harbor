@@ -467,6 +467,8 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     let one = |bill: &Value, minor: i64| json!({ "club_id": club, "invoice_id": bill, "amount_minor": minor });
     let shown = a.get(&format!("/receipts/{}", camp.as_str().unwrap())).await;
     assert_eq!((shown["open_minor"].as_i64(), shown["lines"][0]["what"].as_str(), shown["put"].as_array().unwrap().len()), (Some(large), Some("Swim camp"), 0));
+    let taxes: i64 = shown["taxes"].as_array().unwrap().iter().map(|t| t["tax_minor"].as_i64().unwrap()).sum();
+    assert_eq!(Some(taxes), shown["tax_minor"].as_i64(), "each rate of the bill: {shown:?}");
     assert_eq!(a.mine("POST", "/payments", one(&camp, small + large)).await.status, 409, "the whole balance is another sum than this bill");
     let paid = a.mine("POST", "/payments", one(&camp, large)).await;
     assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
