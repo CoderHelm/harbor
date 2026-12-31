@@ -459,12 +459,23 @@ export const REFERENCE = [
       ["answerPaperApproval", "Answer an approval request", "Approves the draft you read, or sends it back. Nobody can approve their own text."],
     ] },
     { slug: "document-requirements", name: "Required documents", object: "Requirement", about: "What must be signed, by whom, and how links are handed over.", routes: [
-      ["listRequirements", "List required documents", "Lists what must be signed, and by whom."],
-      ["addRequirement", "Require a document", "Asks for a document to be signed."],
-      ["endRequirement", "Stop requiring a document"],
+      ["listRequirements", "List required documents", "Lists what must be signed, and by whom. A rule for several clubs or plans is only among the signature rules."],
+      ["addRequirement", "Require a document", "Asks for a document to be signed, from now on. Only a person who may publish can."],
+      ["endRequirement", "Stop requiring a document", "Ends a rule, or drops one that was never published. Only a person can."],
       ["listUnsigned", "List unsigned documents", "Lists the members of a club with something left to sign. Those it stops at the door come first."],
       ["readSigningRule", "Get signing rules", "Returns how a club hands over links to sign."],
       ["changeSigningRule", "Update signing rules", "Changes how a club hands over links to sign. Send the version you read, or 0 if it never set any."],
+    ] },
+    { slug: "signature-rules", name: "Signature rules", object: "SignatureRule", about: "Who has to sign what, and how many have. A rule is saved first, and counts once a person publishes it.", routes: [
+      ["pageSignatureRules", "List signature rules", "Lists the rules with how many people have to sign and have, each person once, at the clubs you may see."],
+      ["markSignatureRules", "List places in the rules", "Returns places spread over the list, for moving through it quickly."],
+      ["addSignatureRule", "Create a signature rule", "Saves a new rule as a draft. Nobody is asked for anything until it is published."],
+      ["readSignatureRule", "Get a signature rule"],
+      ["changeSignatureRule", "Update a signature rule", "Saves a change. What was published goes on until the change is published too."],
+      ["publishSignatureRule", "Publish a signature rule", "Puts what was saved into force. Only a person can, and somebody who may not publish asks for it instead."],
+      ["readSignatureRuleHistory", "Get the history of a rule", "Returns every published wording, the newest first."],
+      ["listSignatureRulePeople", "List the people of a rule", "Lists those who have not signed, all who have to, or those whose birth date is needed to tell."],
+      ["findTexts", "Find a document to sign", "Finds a document or form by name, for a list to choose from."],
     ] },
     { slug: "papers", name: "A person's documents", object: "Papers", about: "What a person signed, what is filed on them, and what is still to sign.", routes: [
       ["listPapers", "List a person's documents", "Returns everything signed, filed and attached for a person, and what is still to sign."],
@@ -927,6 +938,11 @@ const BANK_WORDS = { version: "2026-12-22", text: "I authorize Tidewater Harbour
  * The same club, people and amounts everywhere: Tidewater, June Harrow and 129.00 dollars.
  */
 export const SAMPLES = {
+  "SignatureRule.document": "Waiver", "SignatureRule.changed_by": "Maya Lindqvist", "SignatureRule.kind": "document", "SignatureRule.state": "live", "SignatureRule.where": "Harbour Club", "SignatureRule.counting": false,
+  "RuleSaid.signer": "member", "RuleSaid.when": "entry", "RuleSaid.activity": null, "RuleSaid.age_from": null, "RuleSaid.age_to": null, "RuleSaid.expires_months": 12, "RuleChange.expires_months": 12,
+  "SignatureRule.must_sign": 1840, "SignatureRule.signed": 1712, "SignatureRule.age_unknown": 6, "SignatureRule.when": "entry",
+  "RuleDifference.name": "Expires after", "RuleDifference.before": "Never", "RuleDifference.after": "1 year", "RuleVersion.by": "Maya Lindqvist", "RuleVersion.approved_by": "Noah Berg", "RuleWaits.by": "Maya Lindqvist",
+  "RulePeople.document": "Waiver", "RulePerson.name": "Ada Moreno", "RulePerson.email": "ada@example.com", "RulePerson.club": "Harbour Club", "Choice.name": "Waiver", "Choice.detail": "Version 3",
   // A list of nothing but words
   ".": "export", ".list": "people",
   // People
@@ -1190,6 +1206,7 @@ export const ALSO_SENT = {
  * `commitPriceIncrease` the increase is no draft any more. Only for answers that are not recorded.
  */
 export const AFTER = {
+  addSignatureRule: { state: "draft" },
   makeDeliveryKey: { key: "example-delivery-key" },
   readReaderAddress: { changing: false, address: "203.0.113.24" },
   nextDelivery: { whole: false, since: "2030-01-15T05:00:00Z", seen: "2030-01-15T05:00:00Z" },

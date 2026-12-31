@@ -79,6 +79,7 @@ pub mod seal;
 pub mod sealed;
 pub mod setup;
 pub mod sign_in_rule;
+pub mod signature_rules;
 pub mod signin;
 pub mod signing;
 pub mod staff;
