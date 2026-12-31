@@ -206,6 +206,69 @@ async fn a_booking_that_an_update_did_not_bring_or_could_not_read_stays(pool: Pg
     assert_eq!(c.here().await, ["Ada booked", "Ben waiting"], "a booking came without its number");
 }
 
+/// Whether a place opens the door is for the other system to say, wherever it decides who comes in.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_place_opens_no_door_where_the_other_system_decides_who_comes_in(pool: PgPool) {
+    let c = class(pool).await;
+    assert_eq!(c.book(c.f.ada).await.body["state"], "booked");
+    let mut db = c.f.pool.acquire().await.unwrap();
+    let club = harbor::access::Club::read(&mut db, c.f.club).await.unwrap();
+    let mut seen = async |areas: &str| {
+        let sql = format!("UPDATE platform.connected SET areas = '{areas}'");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *db).await.unwrap();
+        let (from, to) = (c.starts - Duration::minutes(5), c.starts + Duration::minutes(5));
+        // The list of a door is made of the same places, for everybody.
+        let listed = harbor::access::places(&mut db, &club, None, from, to).await.unwrap().len();
+        (harbor::access::may_enter(&mut db, c.f.ada, c.f.club, c.starts).await.unwrap().reason, listed)
+    };
+    assert_eq!(seen("{classes}").await, ("booked".into(), 1), "Harbor decides at this door");
+    let (reason, listed) = seen("{classes,access}").await;
+    assert_ne!(reason, "booked");
+    assert_eq!(listed, 0);
+}
+
+/// Somebody books while an update is loaded, and then the load loses its lock. It stops, is taken up again, and the booking stays.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_booking_made_while_an_update_loads_stays_though_the_load_begins_again(pool: PgPool) {
+    let c = class(pool).await;
+    let works = program(&c.f.app).await;
+    feeds::put(&works, "old", &c.files("", true), false, None).await.unwrap();
+    works.run(Job::Follow, None).await.unwrap();
+    let batch: Uuid = sqlx::query_scalar("SELECT id FROM platform.import_batch ORDER BY created_at DESC LIMIT 1").fetch_one(&c.f.pool).await.unwrap();
+    works.run(Job::Check(batch), None).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1, 1); RETURN NEW; END $$;
+         CREATE TRIGGER held BEFORE UPDATE ON platform.import_batch FOR EACH ROW WHEN (NEW.rows_done > OLD.rows_done) EXECUTE FUNCTION public.held()",
+    )
+    .execute(&c.f.pool)
+    .await
+    .unwrap();
+    let mut gate = c.f.pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1, 1)").execute(&mut *gate).await.unwrap();
+    let meanwhile = async {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))";
+        for _ in 0..500 {
+            if sqlx::query_scalar::<_, bool>(waits).fetch_one(&c.f.pool).await.unwrap() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let booked = tokio::time::timeout(std::time::Duration::from_secs(20), c.book(c.f.ada)).await.expect("a load holds nobody up");
+        assert_eq!((booked.status.as_u16(), &booked.body["state"]), (201, &json!("booked")), "{}", booked.body);
+        let holder = "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND (classid::bigint << 32 | objid::bigint) = $1
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+        let ended: bool = sqlx::query_scalar(holder).bind(harbor::db::lock_key("import old")).fetch_one(&c.f.pool).await.unwrap();
+        assert!(ended);
+        gate.commit().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(harbor::imports::load(&works, batch, None), meanwhile);
+    assert!(!done.unwrap(), "without its lock it stops");
+    assert!(harbor::imports::load(&works, batch, None).await.unwrap());
+    let state: String = sqlx::query_scalar("SELECT state FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(state, "done");
+    assert_eq!((c.here().await, c.there().await), (vec!["Ada booked".to_string()], vec!["P1 booked".to_string()]));
+}
+
 /// A booking made there through Harbor while an update was being read is newer than the update.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn an_older_update_cancels_no_new_booking(pool: PgPool) {

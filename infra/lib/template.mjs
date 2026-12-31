@@ -21,7 +21,8 @@ import { allow, arn, assumedBy, att, bucketName, iam, NAME, policy, ref, s3, sig
 import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
-import { access, ifMany, isKeeper, makesPools, PEOPLE } from "./access.mjs";
+import { waitFor } from "./order.mjs";
+import { access, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -82,7 +83,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("notices", "notices/", 30), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       // Deliveries nobody took hold people's data, and the other system still has it.
       expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("reading-parts", "reading/partial/", 1), expire("errands", "reading/to-deliver/", 1), expire("replies", "reading/replies/", 1), expire("begun", "reading/started/", 2), expire("incoming", "incoming/", 15),
@@ -137,7 +138,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   };
   queue("Jobs", "jobs", 960, 3);
   queue("Events", "events", 360, 5);
-  // A wake file rests here until something is due, so it is received a few times on the way.
+  // A wake file rests here until something is due. It is announced anew before it counts as late.
   queue("Outgoing", "outgoing", 180, 10, {}, [{
     Effect: "Allow", Principal: { Service: "events.amazonaws.com" }, Action: "sqs:SendMessage", Resource: att("Outgoing"),
     Condition: { ArnEquals: { "aws:SourceArn": sub(arn("events", `rule/${NAME}-mail`)) } },
@@ -238,7 +239,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
     DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
-  }, { DependsOn: "Enough", DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
@@ -325,6 +326,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
+    toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
   });
   // Apart from the rest, so that the helper can already work before there is a database.
   add("HelperSecret", "AWS::IAM::RolePolicy", { RoleName: ref("HelperRole"), PolicyName: "database", PolicyDocument: policy(allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn"))) });
@@ -332,8 +334,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
   custom("DatabaseUsers", { Kind: "database-users", Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn"), Endpoint: att("Database", "Endpoint.Address"), Demo: ref("Demo"), Hosting: ref("Hosting") }, { DependsOn: ["DatabaseWriter", "HelperSecret"] });
-  // Before anything that takes long or costs money. Always there, since the database waits for it.
-  custom("Enough", { Kind: "enough", Hosting: ref("Hosting") }, { DependsOn: "HelperRole" });
+  // Before anything that takes long, costs money or holds data, see lib/order.mjs. For another Stage the helper has another
+  // name as well, and AWS itself refuses an update that names another function here.
+  custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])) }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
@@ -448,7 +451,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       // A person's export and the seals read here. What is past its time is deleted here, and the storage refuses the rest.
       allow("s3:GetObject", s3("files", "/documents/*")), allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/seals/*")),
       allow(["s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"], s3("kept", "/documents/signed/*")),
-      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*")), ...stops],
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/outgoing/*")), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/sent/*")),
+      // A mark takes a message back that nobody has begun to send.
+      allow("s3:PutObject", s3("files", "/sent/*.mark")), ...stops],
     forMany: asATeam,
   });
   // A club sends from any address it has proved. Teams share the one this server has, and its name is the only one it can use.
@@ -456,7 +461,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("courier", { HARBOR_QUEUE: ref("Outgoing"), HARBOR_MAIL: ref("MailSet"), HARBOR_MAIL_FROM: when("HoldsMany", sender) }), Timeout: 30, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Outgoing"), allow("sqs:ChangeMessageVisibility", att("Outgoing")), canTellMissing,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*")]),
+      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/outgoing/*")), allow("s3:PutObject", [s3("files", "/sent/*"), s3("files", "/jobs/*"), s3("files", "/outgoing/*wake-*.json")]),
       allow("ses:SendEmail", [when("HoldsMany", senderArn, sub(arn("ses", "identity/*"))), arn("ses", `configuration-set/${NAME}`)]),
     ],
   });
@@ -484,7 +489,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
+      allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/payments/asks/*"), s3("files", "/notices/*")]),
       // What it wrote down before it asked, so that a question that comes twice is known as one.
       allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
       allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
@@ -492,7 +497,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
   fn("Updater", "updater", {
     ...python(updater, {
-      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", att("DeployRole"), ""),
+      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", updateRole, ""),
       AUTO: ref("AutoUpdate"), DAY: ref("UpdateDay"), HOUR: ref("UpdateHour"), TIMEZONE: ref("UpdateTimezone"), HOST: withAddress("${Address}"), TARGET: when("PointsItself", att("Edge", "DomainName")), ALERTS: ref("Alerts"),
     }),
     Timeout: 900, MemorySize: 512,
@@ -505,9 +510,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("rds:DescribeDBClusters", arn("rds", `cluster:${NAME}`)),
     ],
     toUpdate: [
-      allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
+      allow(["cloudformation:DescribeStacks", "cloudformation:DescribeChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
       allow("cloudformation:GetTemplateSummary", "*"),
-      allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
+      allow("sts:AssumeRole", updateRole),
     ],
   });
   const feed = (id, target, from, size, most, rest = {}, more = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...more, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
@@ -560,10 +565,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
     CallbackURLs: [withAddress("https://${Address}/sign-in")], LogoutURLs: [withAddress("https://${Address}/sign-in")],
     IdTokenValidity: 5, AccessTokenValidity: 5, RefreshTokenValidity: 13, TokenValidityUnits: { IdToken: "minutes", AccessToken: "minutes", RefreshToken: "hours" },
   }, oneOnly);
+  // Another AdminEmail is another account to AWS, which would delete the one before.
   add("FirstAdmin", "AWS::Cognito::UserPoolUser", {
     UserPoolId: ref("People"), Username: ref("AdminEmail"), DesiredDeliveryMediums: ["EMAIL"],
     UserAttributes: [{ Name: "email", Value: ref("AdminEmail") }, { Name: "email_verified", Value: "true" }],
-  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub" });
+  }, { DependsOn: ["SignInClient", "SignInLook", "Route"], Condition: "IsForAClub", DeletionPolicy: "Delete", UpdateReplacePolicy: "Retain" });
 
   // -------------------------------------------------------------------- email
   // With many teams each has its own pool, made by the program, and all of them send from here.
@@ -659,6 +665,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   counted("BillingAlarms", "WorkerLog", "billing_work", '{ $.fields.alarm = "billing_work" }');
 
   Object.assign(out, access());
+  waitFor(out, "Enough");
 
   return {
     AWSTemplateFormatVersion: "2010-09-09",

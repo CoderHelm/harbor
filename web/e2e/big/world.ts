@@ -264,14 +264,14 @@ function payment(i: number): Row {
 /** Three days at every door and desk, newest first. */
 const ENTRIES = 180_000, SALES = 90_000;
 const clock = (i: number, every: number) => new Date(Date.parse(`${NOW}T22:50:00Z`) - i * every * 1000).toISOString();
-const refusals = [["owes", "Overdue: 89.00 USD."], ["ended", "One Club ended on 2026-11-30."], ["frozen", "One Club is frozen until 2027-01-31."], ["unsigned", "The waiver must be signed first."], ["other_club", "One Club does not open this club."], ["outside_hours", "Off Peak opens at 10:00."]] as const;
+const refusals = [["owes", "Overdue: 89.00 USD."], ["ended", "One Club ended on 2026-11-30."], ["frozen", "One Club is frozen until 2027-01-31."], ["unsigned", "To sign first: Waiver."], ["other_club", "One Club does not open this club."], ["outside_hours", "Off Peak opens at 10:00."]] as const;
 const gates = ["Front desk", "Turnstile 1", "Turnstile 2", "Pool door"], names = ["Jo Ek", "Ola Fenn", "Sam Rowe", "Mina Toure"];
 const guest = (i: number) => person((h(i, 131) * 7) % PEOPLE);
 function entry(i: number): Row {
   const p = guest(i), club = clubs[h(i, 132) % clubs.length]!, n = h(i, 133) % 40, [reason, words] = refusals[h(i, 134) % refusals.length]!, lost = n === 7, no = n < 3, anyway = n === 3, point = gates[h(i, 135) % gates.length]!, desk = point === "Front desk";
   return {
     id: `entry-${i}`, happened_at: clock(i, 1.4), person_id: lost ? null : p.id, name: lost ? null : p.name, number: lost ? null : p.number, club_id: club.id, club: club.name, time_zone: club.time_zone, point, answer: lost ? "not_read" : no ? "refused" : anyway ? "anyway" : "in", reason: lost ? "not_read" : no || anyway ? reason : "ok",
-    words: lost ? "This card was not read completely. Scan it again." : no || anyway ? words : "One Club", note: anyway ? of(["Pays on Friday", "Trial day", "Agreed with the manager"], i) : null, how: h(i, 136) % 3 ? "card" : "code", by: desk ? of(names, h(i, 137)) : null, offline: false,
+    words: lost ? "The card didn't scan completely. Please scan it again, slowly." : no || anyway ? words : "One Club", note: anyway ? of(["Pays on Friday", "Trial day", "Agreed with the manager"], i) : null, how: h(i, 136) % 3 ? "card" : "code", by: desk ? of(names, h(i, 137)) : null, offline: false,
   };
 }
 const goods = [["Water", "Drinks", 250], ["Cold brew", "Drinks", 450], ["Recovery shake", "Drinks", 850], ["Oat bar", "Snacks", 375], ["Towel", "Rental", 300], ["Padlock", "Accessories", 1200], ["Swim goggles", "Accessories", 2400], ["Swim cap", "Accessories", 900], ["Resistance band", "Accessories", 1500], ["Yoga mat", "Accessories", 4800], ["Racket grip", "Racket", 700], ["Tennis balls, 3", "Racket", 850], ["Club shirt", "Clothing", 3200], ["Club cap", "Clothing", 2600], ["Chalk", "Climbing", 1100], ["Climbing shoe rental", "Rental", 600]] as const;
@@ -322,7 +322,7 @@ const kept = new Map<string, Int32Array>();
 function test(where: string) {
   const [f = "", op = "", ...rest] = where.split(":"), v = rest.join(":"), any = new Set(v.split(",").map(decodeURIComponent)), field = fieldOf[f] ?? f;
   return (r: Row) => {
-    const x = r[field] ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (r.club_ids ?? r.clubs) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
+    const x = r[field] ?? (f === "region_id" ? `region-${r.region}` : undefined) ?? (f === "plan_id" ? r.plan_ids : f === "club_id" ? (r.club_ids ?? r.clubs) : undefined), all = Array.isArray(x) ? (x as unknown[]) : [x];
     if (op === "any") return all.some((y) => any.has(String(y)));
     if (op === "none") return !all.some((y) => any.has(String(y)));
     if (op === "over") return Number(x) > Number(v);
@@ -445,6 +445,7 @@ function found(what: string, q: URLSearchParams, seen: typeof clubs, may: Set<st
   if (what === "people") return ok({ rows: Array.from(fits("people", new URLSearchParams({ search: text }), may).slice(0, limit), (i) => { const p = person(i); return { id: p.id, name: p.name, number: p.number, detail: `${p.club}, ${p.plan}` }; }), more: true });
   const all: Found[] = what === "coaches" ? coaches
     : what === "clubs" ? seen.map((c) => ({ id: c.id, name: c.name, detail: regions[c.region]![0] }))
+    : what === "regions" ? regionRows.map(({ id, name }) => ({ id, name }))
     : what === "plans" ? plans.filter((p) => !may || p.clubs.some((c) => may.has(c))).map((p) => ({ id: p.id, name: p.name, number: p.number, detail: p.where }))
     : what === "staff" ? staff.map((s) => ({ id: s.id as string, name: s.name, number: s.number as string | null, detail: s.email as string }))
     : what === "messages" ? ["Unpaid invoice, first reminder", "Unpaid invoice, last reminder", "Welcome", "Your freeze ends soon"].map((name, n) => ({ id: n ? `tmpl-${n}` : "tmpl-reminder", name, detail: "Email and text message" }))
@@ -462,10 +463,10 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
   if (pick.sort) q.set("sort", pick.sort);
   for (const w of pick.where ?? []) q.append("where", w);
   const rows = pick.ids ? pick.ids.map((id) => name === "club-hours" ? hours.find((r) => r.id === id)! : id.startsWith("company-") ? payer(PEOPLE + indebted.findIndex((r) => r.id === id)) as Row : list.row(Number(id.split(/p(?:lan-)?/)[1]))) : Array.from(fits(name, q, may), list.row).filter((r) => !pick.except?.includes(r.id));
-  if (!said.dry_run) return ok({ job_id: "j3" }, 202);
+  if (!said.dry_run) return said.mark ? ok({ job_id: "j3" }, 202) : { status: 422, body: { type: "invalid", detail: "Look first, with dry_run, and send the mark of that answer." } };
   if (name === "club-hours") {
     const set = said.set as { on?: string; closed?: boolean; opens?: string; closes?: string }, can = rows.filter((r) => r.set), none = rows.length - can.length, all = said.show === "missing" ? rows.filter((r) => !r.set) : can;
-    return ok({ count: rows.length, can: can.length, cannot: none ? [{ key: "missing", why: "No hours yet", count: none }] : [], effect: [{ name: "Clubs", value: String(can.length) }], rows: all.slice(0, Number(said.limit ?? 5)).map((r) => ({ id: r.id, name: r.name, detail: null, was: (r.today as { opens: string; closes: string }[]).map((x) => `${x.opens} to ${x.closes}`).join(", ") || "Closed", value: set.closed ? "Closed" : `${set.opens} to ${set.closes}`, note: r.next_on === set.on ? "Differs that day already, and is replaced" : null })) });
+    return ok({ count: rows.length, can: can.length, mark: "mark-1", cannot: none ? [{ key: "missing", why: "No hours yet", count: none }] : [], effect: [{ name: "Clubs", value: String(can.length) }], rows: all.slice(0, Number(said.limit ?? 5)).map((r) => ({ id: r.id, name: r.name, detail: null, was: (r.today as { opens: string; closes: string }[]).map((x) => `${x.opens} to ${x.closes}`).join(", ") || "Closed", value: set.closed ? "Closed" : `${set.opens} to ${set.closes}`, note: r.next_on === set.on ? "Differs that day already, and is replaced" : null })) });
   }
   const show = String(said.show ?? "can"), limit = Number(said.limit ?? 5), coins = (n: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(n / 100);
   const total = (its: Row[], of_: (r: Row) => number) => { const by = new Map<string, number>(); for (const r of its) by.set(String(r.currency), (by.get(String(r.currency)) ?? 0) + of_(r)); return [...by].map(([currency, n]) => coins(n, currency)).join(", "); };
@@ -484,32 +485,35 @@ function bulk(action: string, said: Record<string, unknown>, may: Set<string> | 
     const else_ = (r: Row) => (r.changes_on && String(r.changes_on) <= from ? Number(r.next_minor) : Number(r.amount_minor)), pay = (r: Row) => Number(r.members) - Number(r.fixed);
     const more = (r: Row) => Math.round(((then(r) - else_(r)) * pay(r)) / (r.every === "yearly" ? 12 : 1)), fixed = can.reduce((n, r) => n + Number(r.fixed), 0);
     return ok({
-      count: rows.length, can: can.length, cannot,
+      count: rows.length, can: can.length, mark: "mark-1", cannot,
       effect: [{ name: "Members who pay it", value: can.reduce((n, r) => n + pay(r), 0).toLocaleString("en-US") }, ...(fixed ? [{ name: "Keep their price, by agreement", value: fixed.toLocaleString("en-US") }] : []), { name: "More a month", value: total(can, more) }, { name: "Notice", value: "30 days before, by email" }],
       rows: shown.map((r) => ({ id: r.id, name: r.name, detail: r.where, was: coins(Number(r.amount_minor), String(r.currency)), value: coins(then(r), String(r.currency)), note: r.changes_on ? `Replaces ${coins(Number(r.next_minor), String(r.currency))}, planned for Feb 1, 2027` : null })),
     });
   }
   const texts = can.filter((r) => !r.email).length, goes = { name: "Goes out", value: texts ? `${(can.length - texts).toLocaleString("en-US")} now by email, ${texts.toLocaleString("en-US")} by text message from 8 AM to 8 PM at their club` : "Now, by email" };
   return ok({
-    count: rows.length, can: can.length, cannot, effect: action === "unpaid.remind" ? [{ name: "They owe", value: total(can, (r) => Number(r.owes_minor)) }, goes] : [goes],
+    count: rows.length, can: can.length, mark: "mark-1", cannot, effect: action === "unpaid.remind" ? [{ name: "They owe", value: total(can, (r) => Number(r.owes_minor)) }, goes] : [goes],
     rows: shown.map((r) => ({ id: r.id, name: r.name, detail: r.club, was: null, value: r.owes_minor ? coins(Number(r.owes_minor), String(r.currency)) : null, note: null })),
   });
 }
+
+/** The lists the server keeps views of. */
+const KEPT = ["people", "unpaid", "invoices", "content", "prices", "club-hours", "staff", "instructors", "desk/entries", "stock", "payments", "companies", "membership-changes", "price-increases", "billing/clubs"];
 
 /** What the server would answer. `role` is who is signed in. */
 export function answer(method: string, address: string, body: string | null, role: Role = "regional-manager"): Said {
   const url = new URL(address, "http://x"), q = url.searchParams, path = url.pathname.replace("/v1/", ""), who = roles[role], may = who.at && new Set(who.at);
   const seen = clubs.filter((c) => !may || may.has(c.id)), sent = () => JSON.parse(body ?? "{}") as Record<string, unknown>, desk = role === "front-desk";
-  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views"], setup: { left: 0, finished: true }, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
+  if (path === "session") return ok({ id: `staff-${role}`, kind: "staff", name: who.name, email: `${who.name.split(" ")[0]!.toLowerCase()}@example.com`, expires_at: null, idle_minutes: null, proved_until: null, team: null, way: null, has: ["bulk", "views"], lists: KEPT, setup: { left: 0, finished: true }, permissions: Object.fromEntries(who.permissions.map((p) => [p, who.at])) });
   if (path === "clubs") return ok(seen.map(({ region: _, ...c }) => c));
   if (method === "GET" && path.startsWith("clubs/") && seen.some((c) => c.id === path.slice(6))) { const { region: _, ...c } = seen.find((x) => x.id === path.slice(6))!; return ok({ ...c, state: "open", country: regions[Number(c.id.split("-")[1])]![1], address: "1 Quay Street\nHarbour Point", version: 3 }); }
   if (path === "regions") return ok(regionRows.map((r) => ({ ...r, clubs: r.clubs.filter((c) => !may || may.has(c)) })).filter((r) => r.clubs.length));
   if (path === "overview") {
-    const known = [...standing().values()], its = known.filter((c) => seen.some((s) => s.id === c.id) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = known.filter((c) => seen.some((s) => s.id === c.id)), bills = who.permissions.includes("billing.read");
+    const known = [...standing().values()], at = regionRows.find((r) => `region:${r.id}` === q.get("scope"))?.clubs, here = (c: { id: string }) => seen.some((s) => s.id === c.id) && (!at || at.includes(c.id)), its = known.filter((c) => here(c) && (!q.get("club_id") || c.id === q.get("club_id"))), sum = (f: string) => its.reduce((n, c) => n + Number(c[f]), 0), all = known.filter(here), bills = who.permissions.includes("billing.read");
     return ok({
       totals: { people: sum("active") + sum("frozen"), households: 1, active: sum("active"), frozen: sum("frozen"), pending: 214, ending_soon: 8120 }, clubs: all, nobody_charges: [],
       months: Array.from({ length: 12 }, (_, n) => ({ month: `2026-${String(n + 1).padStart(2, "0")}-01`, started: 21_000 + (h(n, 87) % 9000), ended: 17_000 + (h(n, 88) % 7000) })),
-      attention: attention.map(([code, filter], n) => ({ code, list: filter ? "people" : "unpaid", filters: filter ? [filter, ...(q.get("club_id") && code === "no_payment_method" ? [`club_id:any:${q.get("club_id")}`] : [])] : [], filter: filter || "owes:empty:no", count: its.reduce((sum_, c) => sum_ + c.waits[n]!, 0) })).filter((a, n) => a.count > 0 && (bills || n > 1)),
+      attention: attention.map(([code, filter], n) => ({ code, list: filter ? "people" : "unpaid", filters: filter ? [filter, ...(code !== "no_payment_method" ? [] : q.get("club_id") ? [`club_id:any:${q.get("club_id")}`] : at ? [`region_id:any:${q.get("scope")!.slice(7)}`] : [])] : [], filter: filter || "owes:empty:no", count: its.reduce((sum_, c) => sum_ + c.waits[n]!, 0) })).filter((a, n) => a.count > 0 && (bills || n > 1)),
     });
   }
   if (path === "reports" || path.startsWith("reports/")) return ok(reports(path, q, seen, NOW));
@@ -521,9 +525,9 @@ export function answer(method: string, address: string, body: string | null, rol
     return ok({ job_id: its.dry_run ? null : "j3", rows: { count: fits(String(its.list), asks, may).length, exact: true }, clubs_left_out: 0 }, its.dry_run ? 200 : 202);
   }
   if (path === "jobs") return ok(desk ? [] : [
-    { id: "j1", kind: "export", name: "Members", state: "running", done: 412_000, total: 998_000, problem: null, clubs_left_out: 0, created_at: `${NOW}T22:50:00Z`, finished_at: null, file: null, fetched: false },
-    { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
-    { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
+    { id: "j1", kind: "export", name: "Members", state: "running", done: 412_000, total: 998_000, problem: null, failed: 0, clubs_left_out: 0, created_at: `${NOW}T22:50:00Z`, finished_at: null, file: null, fetched: false },
+    { id: "j2", kind: "export", name: "Unpaid", state: "done", done: 118_204, total: 118_204, problem: null, failed: 0, clubs_left_out: 3, created_at: `${NOW}T20:50:00Z`, finished_at: `${NOW}T20:52:00Z`, file: "/v1/jobs/j2/file", fetched: false },
+    { id: "j3", kind: "export", name: "Staff", state: "failed", done: 0, total: 6_000, problem: "Your role no longer lets you export this list.", failed: 0, clubs_left_out: 0, created_at: `${NOW}T19:50:00Z`, finished_at: `${NOW}T19:50:04Z`, file: null, fetched: false },
   ]);
   if (path === "content/reviews" && desk) return ok([]);
   const more = method === "GET" ? also(path, q) : undefined;

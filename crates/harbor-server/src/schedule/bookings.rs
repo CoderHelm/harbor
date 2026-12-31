@@ -90,6 +90,9 @@ pub struct Refusal {
     pub staff_may: bool,
 }
 
+/// Their plan covers the class and does not open the club for it.
+const PLAN_CLOSED: &str = "plan_closed";
+
 struct Asked {
     refusals: Vec<Refusal>,
     cover: Option<Cover>,
@@ -176,8 +179,10 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let cover = rules::cover(db, person, entitlement.as_deref(), date).await?;
-    if cover.is_none() {
+    let (cover, closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
+    if let (None, Some(why)) = (&cover, closed) {
+        no(PLAN_CLOSED, true, why);
+    } else if cover.is_none() {
         no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
     } else if terms.who == "members" && matches!(cover, Some(Cover::Open)) && !rules::is_member(db, person, date).await? {
         no("members_only", true, format!("This is for members, and {name} has no membership on {}.", day(date)));
@@ -355,7 +360,7 @@ pub(crate) async fn would_cost(db: &mut PgConnection, s: &Session, b: &Place, mi
 }
 
 /// Refuses somebody who may not have a place, or for whom none is left. Answers what covers them, and why staff let them in.
-async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
+async fn may(tx: &mut PgConnection, by: Option<&Caller>, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
     let reason = optional(&b.reason);
     if let Some(holder) = b.booked_by_id {
         if reason.is_some() {
@@ -375,6 +380,9 @@ async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Opti
     }
     let asked = ask(tx, s, b.person_id, true).await?;
     let stop: Vec<&Refusal> = asked.refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();
+    if stop.is_empty() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
+        by.ok_or_else(|| Error::forbidden("Only somebody who is signed in can book past a closed plan."))?.person()?;
+    }
     if !stop.is_empty() {
         let text = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
         return Err(Error::invalid("person_id", text));
@@ -394,9 +402,10 @@ async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Opti
     Ok((asked.cover, reason))
 }
 
-/// Books a place under this id, or joins the waitlist. The caller holds the session.
-pub(crate) async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking, id: Uuid) -> Result<()> {
-    let (cover, reason) = may(tx, s, b).await?;
+/// Books a place under this id, or joins the waitlist. The caller holds the session. `by` is empty for what was asked for
+/// earlier and is done now, when nobody is signed in.
+pub(crate) async fn book(tx: &mut PgConnection, by: Option<&Caller>, actor: &By, s: &Session, b: &NewBooking, id: Uuid) -> Result<()> {
+    let (cover, reason) = may(tx, by, s, b).await?;
     let has_place = s.taken < s.capacity;
     // Everyone starts out waiting. Whoever finds a place is seated in the same change.
     sqlx::query(
@@ -446,7 +455,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     // a place waits for the others.
     if gone(&now, &body) || taken(tx, &now, body.spot_id).await? {
         let now = sessions::changeable(tx, &actor, body.session_id).await?;
-        may(tx, &now, &body).await?;
+        may(tx, Some(&caller), &now, &body).await?;
         if now.taken < now.capacity {
             spot(tx, &now, body.spot_id).await?;
         }
@@ -454,7 +463,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     not_long(tx).await?;
     let s = sessions::held(tx, &actor, body.session_id).await?;
     let id = Uuid::now_v7();
-    book(tx, &actor, &s, &body, id).await?;
+    book(tx, Some(&caller), &actor, &s, &body, id).await?;
     let made = place(tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
@@ -514,6 +523,9 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
     let asked = ask(tx, &s, w.person_id, false).await?;
     if let Some(stop) = asked.refusals.iter().find(|r| !r.staff_may) {
         return Err(Error::conflict(stop.text.clone()));
+    }
+    if w.reason.is_none() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
+        caller.person()?;
     }
     move_up(tx, &actor, &s, &w, asked.cover).await?;
     let after = place(tx, id).await?;
@@ -1033,7 +1045,7 @@ pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: H
     let s = sessions::held(tx, &actor, session).await?;
     let ask = NewBooking { session_id: session, person_id: body.person_id, booked_by_id: body.booked_by_id, spot_id: None, or_wait: false, reason };
     let id = Uuid::now_v7();
-    book(tx, &actor, &s, &ask, id).await?;
+    book(tx, Some(&caller), &actor, &s, &ask, id).await?;
     let made = place(tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await

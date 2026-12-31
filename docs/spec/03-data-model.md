@@ -107,6 +107,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `agreement` | What a payer agreed to before a way to pay was stored, in the words they saw. It never changes | built |
 | `provider_account`, `provider_ask`, `provider_notice`, `provider_look`, `method_setup` | A payment provider, what it was asked, what it sent, how far its own list was read, and a page to store a card | built |
 | `payout`, `payout_line`, `deposit`, `deposit_payment` | What reached the bank | built |
+| `payout_report`, `shared_payout`, `shared_line`, `shared_fee` | How far a report was read, and a payout that several clubs share: the whole, the lines of no club yet, and where a kind of fee goes | built |
 
 ### Bookings
 
@@ -145,7 +146,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `signing_key` | The key that signs entry codes and allow lists | built |
 | `card_system`, `entry_credential` | Where cards come from, and one person's card or barcode | built |
 | `point`, `machine_kind`, `machine` | A desk or a door, and a computer beside it with its own key | built |
-| `entry`, `entry_undone`, `guest_pass` | Someone came or was turned away, that this was a mistake, and a guest of a member | built |
+| `entry`, `entry_undone`, `guest_pass` | Someone came in or was not checked in, that this was a mistake, and a guest of a member | built |
 
 ### Desk
 

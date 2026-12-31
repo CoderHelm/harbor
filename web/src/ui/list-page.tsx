@@ -6,7 +6,7 @@ import { count, many, rough } from "../format";
 import { lookAgain } from "../jobs";
 import { useKept } from "../kept";
 import { type List, type Question, useList } from "../lists";
-import { useScope } from "../scope";
+import { useByRegion, useScope } from "../scope";
 import { everywhere, useSession } from "../session";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
@@ -43,6 +43,7 @@ type Its<T> = {
   empty: { title: string; children?: ReactNode; action?: ReactNode };
   /** Conditions that always hold. */ always?: string[];
   /** The kinds of records on this page, where several pages share a list. */ kinds?: string[];
+  /** The fields this page shows, where several pages share a list. A saved view of the others stays with them. */ about?: string[];
   /** Pages of the same kind that are not this list. They stand among the views. */ besides?: { name: string; to: string; waits?: number; later?: boolean }[];
   /** The same, before the views. */ ahead?: { name: string; to: string }[];
   /** What stands before the sums below the table, after how many rows there are. */ adds?: (where: string[], n: number) => string;
@@ -53,17 +54,19 @@ type Its<T> = {
  * A page that is a list: views, one row of tools, the table and the panel beside it.
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
-export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, tabs, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, elsewhere, menu, empty, always: held = [], kinds, besides, ahead, jump, adds }: Its<T>) {
+export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, tabs, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, elsewhere, menu, empty, always: held = [], kinds, about, besides, ahead, jump, adds }: Its<T>) {
   const [params, setParams] = useSearchParams(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
-  // Asked only of a server that says it has them.
+  useByRegion();
+  // Asked only of a server that says it has them, and views only for a list it keeps them of.
   const session = useSession().data, has = session?.has ?? [];
   const can = useQuery({ enabled: has.includes("bulk"), queryKey: ["bulk", "actions"], queryFn: () => read<string[]>("/v1/bulk"), staleTime: Infinity, retry: false }).data;
   const able = wanted?.filter((b) => Array.isArray(can) && can.includes(b.action)), bulk = able?.length ? able : undefined;
-  const saved = useQuery({ enabled: has.includes("views"), queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
+  const saved = useQuery({ enabled: session?.lists?.includes(name) ?? false, queryKey: ["views", name], queryFn: () => read<Saved[]>("/v1/views", { list: name }), staleTime: 60_000, retry: false });
   const all: (View & { note?: string })[] = [...views, ...(Array.isArray(saved.data) ? saved.data : []).flatMap((v) => {
     const q = new URLSearchParams(v.query), its = kinds && q.getAll("where").find((w) => w.startsWith(ofKind));
     if (kinds && !its?.slice(ofKind.length).split(",").every((k) => kinds.includes(k))) return [];
+    if (about && [...q.getAll("where"), ...q.get("sort")?.split(",") ?? []].some((f) => !about.includes(f.replace(/^-|:.*/g, "")))) return [];
     return [{ id: v.id, name: v.name, kinds: its, where: q.getAll("where").filter((w) => w !== its), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }];
   })];
   // Once something is changed the address says all of it, and the view is only where it began. A link that asks the same as a view is that view.

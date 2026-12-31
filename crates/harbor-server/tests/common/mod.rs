@@ -7,6 +7,8 @@ pub mod front;
 pub mod members;
 pub mod payer;
 pub mod provider;
+#[cfg(feature = "aws")]
+pub mod s3;
 pub mod shape;
 
 use std::collections::BTreeMap;
@@ -46,6 +48,18 @@ pub fn whole(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut all: Vec<_> = all.map(|f| f.unwrap()).filter(|f| !f.file_name().to_string_lossy().starts_with('.')).map(|f| f.path()).collect();
     all.sort();
     all
+}
+
+/// Writes a list to a file as this person, and reads it.
+pub async fn list_file(app: &App, who: &Browser, ask: serde_json::Value) -> Vec<Vec<String>> {
+    let started = who.post("/v1/list-exports", ask).await;
+    assert_eq!(started.status, 202, "{}", started.body);
+    let id: uuid::Uuid = started.body["job_id"].as_str().unwrap().parse().unwrap();
+    program(app).await.run(harbor::app::Job::Long(id), None).await.unwrap();
+    let r = who.get(&format!("/v1/jobs/{id}/file")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mut file = csv::ReaderBuilder::new().has_headers(false).from_reader(&r.bytes[3..]);
+    file.records().map(|r| r.unwrap().iter().map(String::from).collect()).collect()
 }
 
 /// Five minutes go by for every question that may still be on its way to a provider.
@@ -325,6 +339,11 @@ impl Browser {
         Self { client: Client::new(app), cookies: Default::default() }
     }
 
+    /// A browser at this address.
+    pub fn at(app: &App, address: &str) -> Self {
+        Self { client: Client::new(app).with(EDGE_SAW, address), cookies: Default::default() }
+    }
+
     /// Signed in with a one time link, with these roles at these clubs.
     pub async fn staff(app: &App, email: &str, roles: &[(&str, Option<Vec<uuid::Uuid>>)]) -> Self {
         let it = Self::new(app);
@@ -344,6 +363,7 @@ impl Browser {
     pub async fn send(&self, method: &str, path: &str, version: Option<i64>, body: Option<Value>) -> Reply {
         let cookies = self.cookies.lock().unwrap().iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ");
         let mut c = Client::new(&self.client.app).with("x-harbor-request", "1").with("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X) Safari/605");
+        c.headers.extend(self.client.headers.iter().cloned());
         if !cookies.is_empty() {
             c = c.with("cookie", &cookies);
         }

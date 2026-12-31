@@ -17,8 +17,8 @@ const isField = (e: EventTarget | null): e is HTMLInputElement | HTMLTextAreaEle
   e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !["radio", "checkbox", "button", "submit", "file"].includes(e.type));
 const isPressed = (e: EventTarget | null) => e instanceof Element && Boolean(e.closest("button, a, input, select, textarea, [role=option]"));
 
-/** Puts back what stood in a field before a scanner typed into it, in the way React hears. */
-function putBack(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+/** Writes into a field in the way React hears, so that the field and the page never differ when the next key comes. */
+export function putBack(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const of = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(of, "value")!.set!.call(field, value);
   field.dispatchEvent(new Event("input", { bubbles: true }));
@@ -44,6 +44,8 @@ export type DeskKeys = {
   lengths?: number[];
   onScan: (text: string) => void;
   onType: (text: string) => void;
+  /** Enter ended what stands in the search, while the focus was elsewhere. */
+  onEnter: (text: string) => void;
   onEscape: () => void;
 };
 
@@ -63,6 +65,8 @@ export function useDeskKeys(its: DeskKeys) {
     let lately = "";
     // Nothing was typed just before the first letter. It may be the first of a scan, and is not the last of a name.
     let fresh = false, entered = false;
+    // Whatever number stands in the search since the last Enter was answered. The next letter begins another.
+    let answered = false;
     const ours = (text: string) => /^HB1/i.test(text);
     const partOfCard = (text: string) => { const l = now.current.lengths ?? []; return text.length >= SCANNED && /\d/.test(text) && !l.includes(text.length) && l.some((n) => n > text.length); };
     const longest = (text: string) => (ours(text) || partOfCard(text) ? REST : PAUSE);
@@ -80,20 +84,25 @@ export function useDeskKeys(its: DeskKeys) {
       const text = held;
       held = "";
       if (!text || over()) return;
-      // The rest of a scan that paused after its first letters is typed into the field, and belongs to them.
       const to = now.current.search();
+      if (to) begin(to);
+      // The rest of a scan that paused after its first letters is typed into the field, and belongs to them.
       if (to && scanning()) { run = text; before = to.value; at = to; }
-      if (text.length === 1 && now.current.live && press(text.toUpperCase())) return;
-      if (!now.current.live || text.length > 1) now.current.onType(text);
+      // A digit, or what follows letters in the search, is no button.
+      const button = now.current.live && !to?.value && !/\d/.test(text);
+      if (text.length === 1 && button && press(text.toUpperCase())) return;
+      if (!button || text.length > 1) now.current.onType(text);
     };
+    const begin = (to: HTMLInputElement) => { if (answered && /\d/.test(to.value)) putBack(to, ""); answered = false; };
     const key = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) { answered = false; return; }
       // A key held down is one press.
       if (e.repeat && !isField(e.target)) { e.preventDefault(); return; }
       const field = isField(e.target) ? e.target : null, gap = e.timeStamp - last;
       if (e.key.length === 1) {
         lately = gap < (/H(B(1[A-Z2-7]*)?)?$/i.test(lately) ? REST : PAUSE) ? lately + e.key : e.key;
         if (field) {
+          if (field === now.current.search() && !held) begin(field as HTMLInputElement);
           // The focus came here in the middle of a scan. Its first letters were heard outside.
           if (held && scanning() && gap < longest(held)) { clearTimeout(waits); run = held; held = ""; before = field.value; at = field; }
           const goesOn = at === field && run !== "" && follows(gap);
@@ -122,6 +131,8 @@ export function useDeskKeys(its: DeskKeys) {
         // Each slow letter was taken for one of a word, so what stood there is what is before the first of them.
         if (from && slowly && from.value.endsWith(slowly)) before = from.value.slice(0, -slowly.length);
         run = lately = "";
+        const to = now.current.search(), stood = to && !(answered && /\d/.test(to.value)) ? to.value : "";
+        answered = true;
         if (scanned.length >= SCANNED) {
           const typed = !held && from;
           clearTimeout(waits);
@@ -129,13 +140,27 @@ export function useDeskKeys(its: DeskKeys) {
           e.preventDefault();
           e.stopPropagation();
           if (typed) putBack(typed, typed === now.current.search() ? "" : before);
-          now.current.onScan(wholeScan(all, scanned));
+          // Its beginning may stand in the search, from before a longer pause or before the focus left. The club says how long a whole card is.
+          const code = wholeScan(all, scanned), number = /\d+$/.exec(stood)?.[0] ?? "", joined = typed && typed === to ? number : number + code;
+          now.current.onScan(partOfCard(code) && now.current.lengths!.includes(joined.length) ? joined : code);
           return;
         }
-        if (held) { e.preventDefault(); clearTimeout(waits); settle(); return; }
+        // The focus went elsewhere while a slow scanner typed, as when the card of the one before opens. What was typed until then and what came since are one.
+        if (to && all && gap < REST && !over() && (held || field !== to) && (!field || field === to) && (stood || /\d/.test(held))) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearTimeout(waits);
+          if (held) putBack(to, stood + held);
+          held = "";
+          now.current.onEnter(to.value);
+          return;
+        }
+        if (held) { e.preventDefault(); clearTimeout(waits); settle(); run = ""; return; }
         if (!isPressed(e.target) && !over() && press("Enter")) e.preventDefault();
         return;
       }
+      if (e.key !== "Shift") answered = false;
+      if (e.key === "Tab" || e.key.startsWith("Arrow")) lately = "";
       if (e.key === "Escape" && !over() && !e.defaultPrevented) { e.preventDefault(); now.current.onEscape(); }
     };
     // Before anything else hears it, so that the Enter of a scanner reaches no button and no form.

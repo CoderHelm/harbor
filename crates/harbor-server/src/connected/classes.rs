@@ -196,7 +196,7 @@ pub async fn here(tx: &mut PgConnection, command: &Command) -> Result<()> {
     if command.kind == "book" {
         let b: NewBooking = serde_json::from_value(command.asked.clone())?;
         let s = sessions::held(tx, &actor, b.session_id).await?;
-        return bookings::book(tx, &actor, &s, &b, command.subject_id).await;
+        return bookings::book(tx, None, &actor, &s, &b, command.subject_id).await;
     }
     let asked: AskedOf = serde_json::from_value(command.asked.clone())?;
     let s = sessions::held(tx, &actor, asked.session_id).await?;

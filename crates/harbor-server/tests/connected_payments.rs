@@ -299,6 +299,35 @@ async fn money_in_the_hand_is_refused_wherever_the_other_system_bills(pool: PgPo
     assert_eq!(c.send(Uuid::now_v7(), hand(2500, Some(&json!(bill)))).await.status, 201);
 }
 
+/// A gift card is money too. It pays Harbor's own bill, and never the debt that the other system will charge for.
+#[sqlx::test]
+async fn a_gift_card_pays_only_what_is_owed_here(pool: PgPool) {
+    let c = club(pool, false).await;
+    let sold = async |how: &str, amount: i64| {
+        let sold = c.person.send("POST", "/v1/billing/gift-cards", Some(json!({ "account_id": c.account, "amount_minor": amount, "how": how }))).await;
+        assert_eq!(sold.status, 201, "{}", sold.body);
+        sold.body["code"].clone()
+    };
+    let code = sold("cash", 9000).await;
+    sold("bill", 2500).await;
+    let open =
+        async || sqlx::query_scalar::<_, i64>("SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing").fetch_one(&c.f.pool).await.unwrap();
+    let used = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.gift_card_move WHERE kind = 'used'").fetch_one(&c.f.pool).await.unwrap();
+    let pay = async |amount: Option<i64>| {
+        let body = json!({ "code": code, "amount_minor": amount });
+        c.person.send("POST", &format!("/v1/billing/accounts/{}/gift-card", c.account), Some(body)).await
+    };
+    for too_much in [None, Some(2600)] {
+        let no = pay(too_much).await;
+        assert_eq!(no.status, 409, "{too_much:?}: {}", no.body);
+        assert!(no.body["detail"].as_str().unwrap().contains("one payment for each debt here: 25.00 USD"), "{}", no.body);
+    }
+    assert_eq!((open().await, used().await), (2500, 0), "nothing went off the card");
+    let yes = pay(Some(2500)).await;
+    assert_eq!((yes.status.as_u16(), &yes.body["used_minor"]), (200, &json!(2500)), "{}", yes.body);
+    assert_eq!(open().await, 0, "the bill made here is paid, and not the debt over there");
+}
+
 /// Harbor's own bills with nothing open, at a club whose current system takes the money: each says why, and nothing is taken.
 #[sqlx::test]
 async fn cash_for_a_bill_with_nothing_open_reads_why(pool: PgPool) {

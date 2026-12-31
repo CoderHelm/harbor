@@ -310,7 +310,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();
             tokio::spawn(async move {
@@ -331,24 +330,11 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            let increases: Vec<(uuid::Uuid,)> =
-                sqlx::query_as("SELECT id FROM memberships.price_increase WHERE state = 'scheduling'").fetch_all(&app.pool).await?;
-            for (id,) in increases {
-                app.start(Job::PriceIncrease(id)).await?;
-            }
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            harbor::jobs::take_up(&app, true).await?;
+            app.start(Job::Schedule).await?;
+            app.start(Job::Remind).await?;
             let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    if let Err(e) = keep.start(Job::Remind).await {
-                        tracing::error!(error = %e, "nobody was reminded");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-                }
-            });
+            tokio::spawn(async move { keep.every_hour().await });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             let asking = app.asking.clone();
@@ -465,7 +451,7 @@ async fn end(asking: Asking) {
     }
     tokio::select! {
         left = asking.end(ENDS_WITHIN) => if left > 0 {
-            tracing::warn!(left, "stopped before a payment provider had answered. The next hourly work asks what became of it. Without a clock for that, run harbor tidy");
+            tracing::warn!(left, "stopped before a payment provider had answered. The next hourly work asks what became of it.");
         },
         () = told_to_stop() => (),
     }

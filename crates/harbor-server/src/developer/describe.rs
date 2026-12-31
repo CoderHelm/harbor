@@ -115,7 +115,7 @@ fn describe(path: &str, o: &mut Operation) {
         say("403", "Signed in, but not allowed to do this");
     }
     if limited {
-        say("429", "Too many requests. `Retry-After` says how many seconds to wait");
+        say("429", words("429"));
     }
     for (code, answer) in answers.iter_mut() {
         if let RefOr::T(r) = answer {
@@ -165,6 +165,7 @@ fn words(code: &str) -> &'static str {
         "413" => "Too large",
         "422" => "A value is not right. `field` says which one",
         "428" => "Send `If-Match` with the version you read",
+        "429" => "Too many requests. `Retry-After` says how many seconds to wait",
         _ => "See the problem",
     }
 }

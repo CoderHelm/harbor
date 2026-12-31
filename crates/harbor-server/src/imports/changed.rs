@@ -46,6 +46,7 @@ struct Stands {
 }
 
 const CADENCE: &str = "This changes how often memberships would be charged. Say on the import that it should. Until then the plan stays as it is.";
+const FOLLOWS: &str = "This changes a membership. Harbor does not charge it yet, so it follows the files.";
 const CHANGE: &str = "This changes what Harbor charges for a membership. Say on the import that it should. Until then it stays as it is.";
 
 /// The club, the payer and the plan of a row, where they are in Harbor.
@@ -121,7 +122,7 @@ impl Listed {
                 let many = |n: usize| if n == 1 { "1 membership".to_string() } else { format!("{n} memberships") };
                 for (row, n) in follow {
                     let message = format!("This changes how often {} would be charged. Harbor does not charge there yet, so it follows the files.", many(n));
-                    found.told.insert(row.into(), message);
+                    found.told.insert(row.into(), (message, None));
                 }
                 for (row, n) in waits {
                     let who = many(n);
@@ -185,7 +186,7 @@ impl Listed {
             if d.differs.iter().any(|c| c.what != "billed_through") {
                 let message =
                     format!("This changes the membership of {}: {}. Harbor does not charge it yet, so it follows the files.", d.person, in_words(&d.differs));
-                found.told.extend(rows.iter().take(1).map(|r| (r.to_string(), message.clone())));
+                found.told.extend(rows.iter().take(1).map(|r| (r.to_string(), (message.clone(), Some(FOLLOWS)))));
             }
             return;
         }

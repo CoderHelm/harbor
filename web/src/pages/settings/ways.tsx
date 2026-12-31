@@ -22,7 +22,7 @@ type Kind = { name: string; app: string[]; issuer: { label: string; hint: string
 const kinds: Record<string, Kind> = {
   microsoft: {
     name: "Microsoft", secret: "The Value of the secret, not its ID.",
-    app: ["In the Entra admin center, open App registrations and choose New registration.", "Choose accounts in this organizational directory only.", "Under Redirect URI, choose Web and paste the return address.", "Under Token configuration, add the optional ID claims email and xms_edov. Add amr as well if you require two step.", "Under Certificates & secrets, make a client secret."],
+    app: ["In the Entra admin center, open App registrations and choose New registration.", "Choose accounts in this organizational directory only.", "Under Redirect URI, choose Web and paste the return address.", "Under Token configuration, add the optional ID claims email, xms_edov and auth_time. Add amr as well if you require two step.", "Under Certificates & secrets, make a client secret."],
     issuer: { label: "Directory (tenant) ID", hint: "On the overview page of the app.", from: (s) => (s.includes("/") ? s.trim() : `https://login.microsoftonline.com/${s.trim()}/v2.0`), back: (s) => s.replace("https://login.microsoftonline.com/", "").replace("/v2.0", "") },
     second: "Needs the optional claim amr in Entra.", groups: "Add a groups claim in Entra, for the groups assigned to the application. Microsoft sends each group's Object ID.",
   },

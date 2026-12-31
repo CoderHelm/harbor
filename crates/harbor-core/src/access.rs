@@ -36,6 +36,24 @@ pub struct Hold {
     pub hours: Vec<Hours>,
 }
 
+/// A place somebody holds in a class at the club. It opens the door for that class, whatever the hours of their plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    pub class: String,
+    /// When the class begins and ends, by the club's own clock.
+    pub starts: NaiveDateTime,
+    pub ends: NaiveDateTime,
+}
+
+impl Place {
+    /// How long before the class they may come in.
+    pub const EARLY_MINUTES: i64 = 30;
+
+    fn opens(&self, at: NaiveDateTime) -> bool {
+        self.starts - Duration::minutes(Self::EARLY_MINUTES) <= at && at < self.ends
+    }
+}
+
 /// Everything the decision rests on.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Facts {
@@ -47,6 +65,7 @@ pub struct Facts {
     /// Papers that must be signed before coming in.
     pub unsigned: Vec<String>,
     pub holds: Vec<Hold>,
+    pub places: Vec<Place>,
     /// The clock of the club is not certain, so nobody is refused by a day or an hour that may be another one.
     pub clock_unsure: bool,
 }
@@ -54,7 +73,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntryDecision {
     pub allowed: bool,
-    /// `ok`, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.
+    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.
     /// Where another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`.
     pub reason: String,
     /// The same in a sentence for the person at the desk.
@@ -93,7 +112,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
         return EntryDecision::no("closed", "This record is closed.");
     }
     if let Some(why) = &facts.blocked {
-        return EntryDecision::no("blocked", format!("Blocked from coming in. {why}"));
+        return EntryDecision::no("blocked", format!("There is a restriction on this account. {why}"));
     }
     let today = at.date();
     let minute = at.hour() * 60 + at.minute();
@@ -106,7 +125,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
         let no = if h.to.is_some_and(|t| t < today) {
             (1, EntryDecision::no("ended", format!("{} ended on {}.", h.plan, h.to.unwrap_or(today))))
         } else if h.hours.is_empty() {
-            (2, EntryDecision::no("other_club", format!("{} does not open this club.", h.plan)))
+            (2, EntryDecision::no("other_club", format!("{} is not valid at this club.", h.plan)))
         } else if h.from > today {
             (3, EntryDecision::no("not_started", format!("{} starts on {}.", h.plan, h.from)))
         } else if h.frozen || freeze.is_some() {
@@ -122,7 +141,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
             let words = if times.is_empty() {
                 format!("{} does not include today.", h.plan)
             } else {
-                format!("{} is good from {} today.", h.plan, times.join(" and "))
+                format!("{} is valid from {} today.", h.plan, times.join(" and "))
             };
             (5, EntryDecision::no("outside_hours", words))
         };
@@ -131,15 +150,26 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
             best = if no.0 == 1 { no } else { (no.0, no.1.of(h)) };
         }
     }
-    let Some(hold) = open else { return best.1 };
+    let yes = match (open, facts.places.iter().filter(|p| p.opens(at)).min_by_key(|p| p.starts)) {
+        (Some(hold), _) => EntryDecision { allowed: true, reason: "ok".into(), words: hold.plan.clone(), plan: Some(hold.plan.clone()), until: hold.to },
+        (None, Some(p)) => EntryDecision {
+            allowed: true,
+            reason: "booked".into(),
+            words: format!("Booked for {} at {}.", p.class, p.starts.format("%H:%M")),
+            plan: None,
+            until: None,
+        },
+        (None, None) => return best.1,
+    };
+    let stops = |no: EntryDecision| EntryDecision { plan: yes.plan.clone(), ..no };
     if let Some(owes) = &facts.owes {
-        return EntryDecision::no("owes", owes).of(hold);
+        return stops(EntryDecision::no("owes", owes));
     }
     if let Some(first) = facts.unsigned.first() {
         let more = if facts.unsigned.len() > 1 { format!(" and {} more", facts.unsigned.len() - 1) } else { String::new() };
-        return EntryDecision::no("unsigned", format!("{first}{more} must be signed first.")).of(hold);
+        return stops(EntryDecision::no("unsigned", format!("To sign first: {first}{more}.")));
     }
-    EntryDecision { allowed: true, reason: "ok".into(), words: hold.plan.clone(), plan: Some(hold.plan.clone()), until: hold.to }
+    yes
 }
 
 const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -195,9 +225,9 @@ pub fn is_code(text: &str) -> bool {
     text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE))
 }
 
-/// Only a part of a card or a code came from the scanner. It says nothing about the person who holds it.
+/// Only a part of a card or a code came from the scanner.
 pub fn cut_short() -> EntryDecision {
-    EntryDecision::no("not_read", "This card was not read completely. Scan it again.")
+    EntryDecision::no("not_read", "The card didn't scan completely. Please scan it again, slowly.")
 }
 
 /// Whether this can only be a part of a code of Harbor, or of a card of a club that said how long its cards are.
@@ -213,7 +243,7 @@ pub fn is_part(text: &str, card_lengths: &[i32]) -> bool {
 
 /// Who a code belongs to, or why it is no good.
 pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, EntryDecision> {
-    let forged = || EntryDecision::no("unknown", "This is not one of our codes.");
+    let forged = || EntryDecision::no("unknown", "We don't recognize this code.");
     if is_code(text) && text.len() != CODE.len() + (CODE_BYTES * 8).div_ceil(5) {
         return Err(cut_short());
     }
@@ -227,7 +257,7 @@ pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTim
     }
     let old = now.timestamp() - i64::from(at);
     if old > seconds + CLOCKS_DIFFER || old < -CLOCKS_DIFFER {
-        return Err(EntryDecision::no("code_old", "This code is old. Ask them to open it again."));
+        return Err(EntryDecision::no("code_old", "This code has expired. Open the app again for a new one."));
     }
     Ok(person)
 }
@@ -242,6 +272,9 @@ pub struct Listed {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub phones: Vec<Phone>,
     pub holds: Vec<Hold>,
+    /// The classes they have a place in while the list is good.
+    #[serde(default)]
+    pub places: Vec<Place>,
 }
 
 /// The public half of a phone's key. It checks codes and makes none.
@@ -304,7 +337,7 @@ pub fn card_print(salt: &str, card: &str) -> String {
 pub fn decide_offline(list: &AllowList, public_key: &[u8], seen: &mut Seen, text: &str, now: DateTime<Utc>) -> (Option<Uuid>, EntryDecision) {
     // A clock set back would make an old list good again, so a list from the future is refused too.
     if now > list.good_until || now + chrono::Duration::minutes(10) < list.issued_at {
-        return (None, EntryDecision::no("not_on_list", "The door has been without its link for too long. Ask at the desk."));
+        return (None, EntryDecision::no("not_on_list", "This door has been offline too long. Please go to the front desk."));
     }
     let found = if is_code(text) {
         match read_code(&[public_key.to_vec()], text, list.code_seconds, now) {
@@ -337,11 +370,11 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], seen: &mut Seen, text
         list.people.iter().find(|p| p.cards.contains(&print)).ok_or(None)
     };
     match found {
-        Err(person) => (person, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
+        Err(person) => (person, EntryDecision::no("not_on_list", "This door can't confirm your check-in. Please go to the front desk.")),
         Ok(p) => {
             // A machine that does not know this zone yet has no clock to refuse anybody by.
             let zone: Option<Zone> = list.time_zone.parse().ok();
-            let facts = Facts { holds: p.holds.clone(), clock_unsure: zone.is_none(), ..Default::default() };
+            let facts = Facts { holds: p.holds.clone(), places: p.places.clone(), clock_unsure: zone.is_none(), ..Default::default() };
             (Some(p.id), decide(&facts, zone.map_or(now.naive_utc(), |z| now.with_timezone(&z).naive_local())))
         }
     }
@@ -475,6 +508,28 @@ mod tests {
     }
 
     #[test]
+    fn a_place_in_a_class_opens_the_door_for_that_class() {
+        let class = Place { class: "Strength Hour".into(), starts: at("2030-06-05T07:15:00"), ends: at("2030-06-05T08:15:00") };
+        let off_peak = Hold { hours: vec![Hours { days: vec![1, 2, 3, 4, 5], opens: 600, closes: 960 }], ..hold("2030-01-01", None) };
+        let facts = Facts { holds: vec![off_peak], places: vec![class.clone()], ..Default::default() };
+        let says = |facts: &Facts, clock: &str| decide(facts, at(&format!("2030-06-05T{clock}"))).reason;
+        for (clock, reason) in
+            [("06:44:59", "outside_hours"), ("06:45:00", "booked"), ("08:14:59", "booked"), ("08:15:00", "outside_hours"), ("10:00:00", "ok")]
+        {
+            assert_eq!(says(&facts, clock), reason, "{clock}");
+        }
+        let yes = decide(&facts, at("2030-06-05T07:07:00"));
+        assert_eq!((yes.allowed, yes.words.as_str(), yes.plan), (true, "Booked for Strength Hour at 07:15.", None));
+        // Somebody with a pack has no plan at all.
+        assert_eq!(says(&Facts { places: vec![class], ..Default::default() }, "07:07:00"), "booked");
+        // Whatever stops a member stops somebody with a place.
+        assert_eq!(says(&Facts { owes: Some("Overdue: 45.00 USD.".into()), ..facts.clone() }, "07:07:00"), "owes");
+        assert_eq!(says(&Facts { unsigned: vec!["Waiver".into()], ..facts.clone() }, "07:07:00"), "unsigned");
+        assert_eq!(says(&Facts { blocked: Some("House rules.".into()), ..facts.clone() }, "07:07:00"), "blocked");
+        assert_eq!(says(&Facts { closed: true, ..facts }, "07:07:00"), "closed");
+    }
+
+    #[test]
     fn a_code_is_good_for_a_short_while_and_cannot_be_made_up() {
         let (key, other, now, who) = (key(), key(), Utc::now(), Uuid::now_v7());
         let keys = [key.public_key().as_ref().to_vec()];
@@ -521,7 +576,7 @@ mod tests {
             good_until: now + chrono::Duration::hours(24),
             code_seconds: 30,
             salt,
-            people: vec![Listed { id: who, cards: vec![card], phones: vec![], holds: vec![hold("2020-01-01", None)] }],
+            people: vec![Listed { id: who, cards: vec![card], phones: vec![], holds: vec![hold("2020-01-01", None)], places: vec![] }],
         };
         let signed = sign_list(&key, &list).unwrap();
         assert!(!signed.list.contains("TW0007"));

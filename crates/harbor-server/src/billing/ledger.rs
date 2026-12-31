@@ -98,7 +98,8 @@ pub async fn credit(db: &mut PgConnection, account: Uuid) -> Result<i64> {
         .await?)
 }
 
-/// Credit from payments that were taken although less was owed or asked for, until somebody gave it back or kept it as credit.
+/// Credit from money that came twice, was never asked for or came late through a link. It pays nothing by itself until
+/// somebody gives it back or keeps it as credit.
 pub async fn held_back(db: &mut PgConnection, account: Uuid) -> Result<i64> {
     let held: i64 = sqlx::query_scalar(crate::db::fixed(format!("SELECT {}", left_over("$1")))).bind(account).fetch_one(&mut *db).await?;
     if held == 0 { Ok(0) } else { Ok(held.min(credit(db, account).await?.max(0))) }

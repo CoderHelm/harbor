@@ -60,7 +60,7 @@ pub fn routes() -> Vec<Route> {
         ("addMoveReason", person(Any(&["imports.run", "billing.write"])), json!({"about": "x", "key": "x", "reason": "x"})),
         ("listRefused", May("imports.run", Every), none()),
         ("readSample", May("people.read", Every), none()),
-        ("pickSample", May("imports.run", Every), none()),
+        ("pickSample", Both("imports.run", "people.read"), none()),
         ("markSample", May("people.write", Every), json!({"state": "x"})),
         ("readRunSheet", May("imports.run", Every), none()),
         ("addSheetLine", May("imports.run", Every), json!({"title": "x", "day": "2030-01-07", "starts_at": "x", "minutes": 1})),

@@ -10,7 +10,7 @@ import { among, type Found } from "./lists";
 import { Palette } from "./palette";
 import { StepsLeft } from "./pages/set-up";
 import { signOut } from "./pages/sign-in";
-import { useScope } from "./scope";
+import { type Region, useScope, useShowsRegions } from "./scope";
 import { may, type Session } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, command, Icon, type IconName, Keys, lettersOf, Menu, PickerButton, Toasts } from "./ui";
@@ -139,23 +139,24 @@ function SettingsMenu({ area, here, back, folded }: { area: Area; here?: Place; 
 }
 
 const LATEST = "harbor-scopes";
+const none: Region[] = [];
 /** What is shown everywhere: every club, a region or one club. The last ones used stand first. A page that can only show one club says its name here, and offers the clubs. */
 function ScopeSwitch() {
   const scope = useScope();
-  const { regions, all: clubs } = scope;
-  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole ? everyClub : scope.name);
+  const { all: clubs } = scope, regional = useShowsRegions(), regions = regional ? scope.regions : none, outside = scope.kind === "region" && !regional;
+  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole || outside ? everyClub : scope.name);
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
       { id: "all", name: everyClub },
-      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: many(r.clubs.length, "club"), group: "regions" })),
-      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.clubs.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
+      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: [many(r.clubs.length, "club"), r.inside && `in ${r.inside}`].filter(Boolean).join(", "), group: "regions" })),
+      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.own.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
     ];
     const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
     const first = clubs.length > 8 ? last.flatMap((id) => all.find((r) => r.id === id) ?? []).map((r) => ({ ...r, group: "recent" })) : [];
     return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
   }, [clubs, regions, scope.param, only?.id]);
-  const now = only ? `club:${only.id}` : scope.kind === "all" || whole ? "all" : `${scope.kind}:${scope.id}`;
+  const now = only ? `club:${only.id}` : scope.kind === "all" || whole || outside ? "all" : `${scope.kind}:${scope.id}`;
   // Here the bar names a club that nobody chose, because the page cannot show all of them.
   const single = only && scope.kind !== "club" ? "One club at a time" : undefined;
   const words = <span className="scope-name">{name || "\u00a0"}{single && <>{" "}<small>{single}</small></>}</span>;
@@ -177,7 +178,7 @@ function ScopeSwitch() {
 
 /** Shown while something goes on, and until its file is taken. */
 function RunningWork({ session }: { session: Session }) {
-  return may(session, ["export.read"]) ? <WorkButton /> : null;
+  return may(session, ["export.read", "content.publish"]) ? <WorkButton /> : null;
 }
 function WorkButton() {
   const { work } = useWork(), on = work.filter(going).length, n = work.filter(wants).length;

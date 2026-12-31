@@ -50,7 +50,11 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "import.balance_left_out": return `Left out a balance that did not come in: ${owing(after)}`;
     case "import.balance_to_correct": return `Said that a balance is to be loaded again: ${owing(after)}`;
     case "export.started": return "Made a copy of everything";
+    case "export.stands_still": return "Could not make a copy that was asked for";
     case "export.fetched": return "Downloaded a copy of everything";
+    case "payment_methods.fetched": return `Downloaded the cards and bank accounts on file at ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "cards_to_move.fetched": return `Downloaded the list of cards to move from ${after.name}: ${count(Number(after.count ?? 0))} rows`;
+    case "payroll.fetched": return `Downloaded the payroll of ${after.name}, ${date(String(after.from))} to ${date(String(after.to))}: ${count(Number(after.count ?? 0))} rows`;
     case "list.exported": return `Exported ${after.name}: ${count(Number(after.count ?? 0))} rows`;
     case "move.list_fetched": {
       const files: Record<string, string> = {
@@ -90,6 +94,8 @@ function sentence(e: AuditEntry, own?: boolean) {
     case "membership.state_changed": return `Membership ${String(after.state) === "frozen" ? "frozen" : after.state === "ended" ? "ended" : "active"} for`;
     case "price_increase.drafted": return `Prepared a price increase for ${after.plan}`;
     case "price_increase.committed": return `Planned a price increase on ${after.plan} for ${count(Number(after.count ?? 0))} members`;
+    case "price_increase.stands_still": return "Could not come to the end of a price increase";
+    case "price_increase.gone_on": return `Went on with the price increase on ${after.plan}`;
     case "price_increase.dropped": return `Dropped a price increase for ${after.plan}`;
     case "price_increase.left_out": return "Left a member out of a price increase";
     case "price_increase.put_back": return "Put a member back into a price increase";

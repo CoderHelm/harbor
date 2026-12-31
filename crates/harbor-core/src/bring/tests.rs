@@ -244,7 +244,8 @@ fn a_further_row_that_says_something_else_about_a_person_is_named() {
         [(Some("north"), Some("2028-01-01")), (Some("north"), Some("2029-03-01"))]
     );
     let why = "Ada Moss is on an earlier row too, and that one is kept. This row has the home club South and not North, the status closed and not active, the joining day 2029-02-01 and not 2028-01-01.";
-    assert_eq!(made.differing, [(("members.csv".into(), 3), why.into())]);
+    assert_eq!(made.differing.iter().map(|d| (d.0.clone(), d.1.as_str())).collect::<Vec<_>>(), [(("members.csv".into(), 3), why)]);
+    assert!(!made.differing[0].2.contains("Ada"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { own, toLookAt } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
@@ -233,10 +234,16 @@ const asks = {
     await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
     await page.getByRole("option", { name: person.last_name }).click();
     const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
-    await expect(card.getByText(blocked ? "No entry" : /^(No entry|Check first)$/)).toBeVisible();
-    await expect(card.getByText("Unpaid damage")).toHaveCount(blocked ? 1 : 0);
+    await expect(card.getByText(blocked ? "Can’t check in" : /^(Can’t check in|Not checked in yet)$/)).toBeVisible();
+    // Why is between them and the club, so it is said once a manager asks for it.
+    await expect(card.getByText("Unpaid damage")).toHaveCount(0);
+    if (blocked) {
+      await expect(card.getByText("Please ask a manager.")).toBeVisible();
+      await card.getByRole("button", { name: "Why", exact: true }).click();
+      await expect(card.getByText("Unpaid damage")).toBeVisible();
+    }
     // Whoever is blocked is not let in with a reason either.
-    await expect(card.getByRole("button", { name: "Let in anyway" })).toHaveCount(blocked ? 0 : 1);
+    await expect(card.getByRole("button", { name: "Check in anyway" })).toHaveCount(blocked ? 0 : 1);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
   },
   async Booking(page: Page, person: Row, blocked: boolean) {
@@ -332,8 +339,16 @@ async function first(page: Page, has: (person: Row) => Promise<boolean>) {
   throw new Error("nobody has it");
 }
 
+/** An active member who pays for themselves, owes nothing and is billed for today, so that a freeze gives something back. */
 async function active(page: Page) {
-  return `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}`;
+  return `/members/${await toLookAt(async () => {
+    const { people } = await read<{ people: (Row & { owes_minor: number })[] }>(page, "/v1/people?standing=active&limit=200");
+    const all = people.filter((p) => p.owes_minor === 0).map((p) => ({ ...p, person_id: p.id }));
+    return (await own(all, async (p) => {
+      const its = await read<{ state: string; payer_id: string; today: string; billed_through: string | null; freezes: unknown[] }[]>(page, `/v1/people/${p.id}/memberships`), one = its[0];
+      return its.length === 1 && one!.state === "active" && one!.payer_id === p.id && !one!.freezes.length && (one!.billed_through ?? "") >= one!.today;
+    })).id;
+  })}`;
 }
 
 /** What opens on top of a page. */

@@ -20,7 +20,7 @@ Within the 35 days, Aurora can go back to [any moment](https://docs.aws.amazon.c
 Install again with `RestoreFromSnapshot` set to the name of the snapshot. In the browser it is under **Database** when you create the stack. Harbor comes up with everything the snapshot held.
 
 > [!WARNING]
-> Never change `RestoreFromSnapshot` on a running install. It replaces the database.
+> `RestoreFromSnapshot` is for a new install. An update that changes it on a running one is refused, because it would replace the database.
 
 ## Restore to a point in time
 

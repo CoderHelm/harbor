@@ -29,13 +29,16 @@ pub struct Updates {
     /// Whether Harbor can update itself here. Only an install on AWS can.
     #[serde(default)]
     pub can_update: bool,
-    /// `current`, `available`, `updating`, `taken_back`, `busy` or `problem`.
+    /// `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`.
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub detail: String,
     #[serde(default)]
     pub latest: Option<Release>,
+    /// The last look for a new release went wrong, and `detail` says why.
+    #[serde(default)]
+    pub look_failed: bool,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]

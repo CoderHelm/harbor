@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::companies::SEEN_BY;
 use crate::error::{Problem, Result};
-use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 use crate::people_find::looked_after_by;
 
 /// The agreements that hold on a day or are still to begin, together for each company.
@@ -59,7 +59,7 @@ macro_rules! shares {
 
 const AGREED: &str = concat!("LEFT JOIN ", agreed!("{today}"), " g ON g.company_id = r.id");
 
-const COMPANIES: List = List {
+pub(crate) const COMPANIES: List = List {
     name: "companies",
     from: "people.company r",
     // A company belongs to no club. Its people and memberships are counted for the clubs of whoever asks.
@@ -127,6 +127,11 @@ fn clubs(caller: &Caller) -> Result<Option<Vec<Uuid>>> {
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<CompanyPage>> {
     let asked = COMPANIES.read(&mut *app.pool.acquire().await?, &ask, clubs(&caller)?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
+    let rows = rows(&mut *app.pool.acquire().await?, &asked, &ids).await?;
+    Ok(Json(CompanyPage { rows, place }))
+}
+
+pub(crate) async fn rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<ListedCompany>> {
     let sql = concat!(
         "SELECT r.id, r.name, r.contact_name, r.contact_email, coalesce(e.n, 0) AS people, coalesce(s.n, 0) AS memberships, nullif(g.until, 'infinity') AS until,
            CASE WHEN g.now THEN NULL ELSE g.starts_on END AS starts_on,
@@ -139,8 +144,7 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
         shares!("$2", "$3"),
         " s ON s.company_id = r.id ORDER BY x.n"
     );
-    let rows = sqlx::query_as(sql).bind(ids).bind(asked.clubs()).bind(asked.today()).fetch_all(&app.pool).await?;
-    Ok(Json(CompanyPage { rows, place }))
+    Ok(sqlx::query_as(sql).bind(ids).bind(asked.clubs()).bind(asked.today()).fetch_all(db).await?)
 }
 
 /// Places spread over the list of companies, for moving through it quickly.

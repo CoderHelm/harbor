@@ -86,13 +86,52 @@ curl -fsSL https://github.com/CoderHelm/harbor/releases/latest/download/install.
 | `Standby` | `on` keeps a second copy of the database in another zone. It costs as much again |
 | `Hostname`, `HostedZone` | Your own address, when its domain is in Route 53 in the same account. Give the id of the zone, and Harbor makes the certificate and the records itself. In `us-east-1` only |
 | `Hostname`, `DomainCertificateArn` | Your own address, when its domain is anywhere else. Make a certificate for it in AWS Certificate Manager in `us-east-1` first, and afterwards point a CNAME record at the output **HostnameTarget** |
-| `AccountInNames` | `off` leaves your AWS account number out of the addresses people see. The [install page](https://harborforclubs.com/install/) and the installer in the terminal choose this for you. If you make the stack in the console yourself, choose it before you create the stack and never change it later, because that replaces the bucket of files |
-| `Hosting` | Leave it at `one`. `many` is for [running Harbor for other organizations](spec/09-hosted-clubs.md). Read [the walls between teams](hosted-doors.md) before you let anybody in. Run `aws iam create-service-linked-role --aws-service-name email.cognito-idp.amazonaws.com` once in the account first |
+| `AccountInNames` | `off` leaves your AWS account number out of the addresses people see. The [install page](https://harborforclubs.com/install/) and the installer in the terminal choose this for you. If you make the stack in the console yourself, choose it before you create the stack. [It cannot be changed later](#change-a-setting-later) |
+| `Hosting` | Leave it at `one`. `many` is for [running Harbor for other organizations](spec/09-hosted-clubs.md). Read [the walls between teams](hosted-doors.md) before you let anybody in. It cannot be changed later. Run `aws iam create-service-linked-role --aws-service-name email.cognito-idp.amazonaws.com` once in the account first |
 | `MailFrom` | Only with `Hosting` set to `many`: the address its emails come from. Empty is `no-reply@` and the host name |
 | `Demo` | Leave it off. It is for [a public demo](demo.md) and never for a club |
 | `AutoUpdate` | `on` lets Harbor update itself in the hour you choose |
 
 More staff are invited in Harbor, under **Settings, Staff**. [Signing in](sign-in.md) says how to connect Microsoft, Okta, Google or another directory.
+
+## Change a setting later
+
+What you answered on the install page is kept with the stack, and most of it can be changed while Harbor runs.
+
+1. Open the stack `harbor-<name>` in [CloudFormation](https://console.aws.amazon.com/cloudformation/home), in the region Harbor is in, and choose **Update**.
+2. Choose **Use existing template**, so that you change a setting and not the version of Harbor.
+3. Under the parameters, change the value and leave the others as they are.
+4. Tick the box about IAM, and press **Update stack**.
+
+AWS changes only what belongs to that setting. If a step fails, it puts back what was there and the stack says **UPDATE_ROLLBACK_COMPLETE**. Until the stack is done, Harbor starts no update of its own.
+
+| To change | Parameter |
+| --- | --- |
+| The address | `Hostname` with `HostedZone` or `DomainCertificateArn`. Read [the next part](#give-harbor-a-new-address) first |
+| The size of the database | `DatabaseMin` and `DatabaseMax` |
+| The standby copy | `Standby` |
+| When Harbor updates itself | `AutoUpdate`, `UpdateDay`, `UpdateHour` and `UpdateTimezone` |
+| The firewall | `Firewall`, in `us-east-1` |
+| Who gets the alarms | `AdminEmail`. The new address gets an email from AWS and has to confirm it. It also gets a first password. The first administrator still signs in as before, and only somebody who is invited under **Settings, Staff** gets rights in Harbor. If nobody has signed in yet, the new address becomes the first administrator. If the address already has a password account, AWS refuses it here, so [add it to the alarms](alarms.md) instead |
+
+These stay as they were on the first day:
+
+- the region
+- the install name, `Stage`
+- `AccountInNames`, `Hosting` and `RestoreFromSnapshot`
+
+Another value would mean a new, empty database or a new bucket. An update that has one is refused before the database or a bucket is touched, and AWS puts the stack back as it was. To have another name, [install Harbor a second time from a snapshot](backups.md#restore-from-a-snapshot) and read what a snapshot leaves out.
+
+### Give Harbor a new address
+
+AWS makes this change with your own permissions, so sign in as an administrator. Leave **Permissions** empty. If your domain is not in Route 53, add its CNAME record afterwards, as in the [install](#install-from-a-browser).
+
+- **Staff** open the new address, sign in there once more and save it as their bookmark. Passwords, authenticator apps and passkeys go on working, because they belong to the sign-in page at AWS and that one keeps its address.
+- **The address before** ends if it was your own. The one from AWS that ends in `cloudfront.net` still opens Harbor, but staff can sign in only at the new address.
+- **A company directory** sends people back to the new address. Give it `https://<new address>/sign-in` as a further return address before you change the stack.
+- **A payment provider** sends its notices to the address you gave it. Copy the new one from **Send notices to** in the billing settings of each club.
+- **Messages** go on with the address that was set. Change **Harbor's own address** under **Members**, **Messages**, **Setup**, in **Where buttons lead**.
+- **Machines** with `harbor-desk` are [paired again](running/scanners-and-doors.md#pair-a-machine) with the new address, and so are your own programs that call the API.
 
 ## Set up payments
 

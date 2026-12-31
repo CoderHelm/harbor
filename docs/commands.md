@@ -21,9 +21,9 @@ Every command prints its own help with `--help`.
 | `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
 | `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
 | `harbor import ...` | Moves data in. See below |
-| `harbor export <folder>` | Writes everything out to a new folder |
+| `harbor export <folder>` | Exports the records of your clubs to a new folder |
 | `harbor openapi` | Prints the API description |
-| `harbor tidy` | Does the hourly work once: asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. On AWS and with many teams it runs every hour by itself |
+| `harbor tidy` | Does the hourly work once. A running Harbor does it by itself, so this is only needed while none runs |
 
 ### Settings
 
@@ -36,7 +36,9 @@ Every command prints its own help with `--help`.
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 | | `HARBOR_CONNECTORS` | A folder with [connectors](connectors.md) to add to the list |
 
-`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60. Run `harbor tidy` every hour beside it when it takes real payments.
+`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60.
+
+A minute after it starts, and then every hour, `harbor serve` does the hourly work: it asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. When several run on one database, one of them does it each time.
 
 ### harbor import
 

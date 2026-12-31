@@ -14,12 +14,9 @@ const panel = (page: Page) => page.locator("#beside .panel");
 async function open(page: Page, { at, path = "/", hold = 0, role = "administrator", also }: { at?: string; path?: string; hold?: number; role?: Role; also?: () => Promise<void> } = {}) {
   await world(page, { role, at });
   const may = roles[role].at, seen = clubs.filter((c) => !may || may.includes(c.id));
-  await page.route((url) => url.pathname.startsWith("/v1/reports") || url.pathname === "/v1/regions", async (route) => {
+  await page.route((url) => url.pathname.startsWith("/v1/reports"), async (route) => {
     const url = new URL(route.request().url());
     if (hold) await new Promise((done) => setTimeout(done, hold));
-    // The server has no regions yet, so nothing on the page may ask for one.
-    if (url.pathname === "/v1/regions") return route.fulfill({ status: 404, json: {} });
-    if (url.searchParams.get("scope")?.startsWith("region:")) return route.fulfill({ status: 422, json: {} });
     // As the server does, for a split that would read too many classes one by one.
     if (url.searchParams.get("by") === "coach" && !url.searchParams.has("scope") && url.searchParams.get("days") === "28")
       return route.fulfill({ status: 422, json: { type: "invalid", title: "Invalid", status: 422, field: "scope", detail: "These are too many classes to split this way. Choose one club or a shorter time." } });
@@ -60,7 +57,7 @@ test("the clubs are sorted by a number, found by a name and compared with a year
   // Without choosing an order, what is unusual stands first and the largest change after it.
   await expect(first).toContainText("Tidewater Market Hall");
   await expect(page.getByRole("button", { name: "Largest change first" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("columnheader", { name: "Region" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Region" })).toBeVisible();
   await page.getByRole("columnheader", { name: "Club" }).getByRole("button").first().click();
   await expect(first).not.toContainText("Tidewater Market Hall");
   await page.getByRole("columnheader", { name: "Cancelled" }).getByRole("button").first().click();
@@ -108,6 +105,37 @@ test("what waits is counted for the club that is chosen", async ({ page }) => {
   expect(all).toBeGreaterThan(1000);
   await open(page, { at: "club-0-6" });
   await expect.poll(owing).toBeLessThan(all / 100);
+});
+
+test("a region holds for the day, what waits, the balances and every report", async ({ page }) => {
+  // The last question about every club, so that none is still to come when the region is chosen.
+  const last = page.waitForRequest(/\/v1\/reports\/unusual/);
+  await open(page);
+  await last;
+  const waits = page.getByRole("region", { name: "Needs attention" }), own = clubs.filter((c) => c.region === 0).length;
+  const owing = async () => big(await waits.getByRole("link", { name: /owes? money/ }).locator("b").textContent());
+  const all = await owing();
+  const wants: string[] = []; page.on("request", (r) => { const u = new URL(r.url()); if (/^\/v1\/(reports\/(?!numbers)|overview|clubs\/page)/.test(u.pathname)) wants.push(u.searchParams.get("scope") ?? `everywhere at ${u.pathname}`); });
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  await page.getByRole("option", { name: /^Northeast/ }).click();
+  await expect(page.getByText(`${own} clubs`, { exact: true })).toBeVisible();
+  await expect.poll(owing).toBeLessThan(all / 5);
+  // Who has no way to pay is counted where they are at home, and the list says so.
+  const noWay = waits.getByRole("link", { name: /no payment method/ });
+  if (!(await noWay.isVisible())) await waits.getByRole("button", { name: /^Show all/ }).click();
+  const without = await noWay.locator("b").textContent();
+  await noWay.click();
+  await expect(page.getByRole("button", { name: "Region Northeast" })).toBeVisible();
+  await expect(page.locator(".how-many")).toHaveText(`${without} people`);
+  await page.goBack();
+  await tile(page, "Joined").click();
+  await expect(panel(page).getByRole("heading").first()).toHaveText("Northeast");
+  for (const path of ["/?view=balances", "/reports/members", "/reports/attendance", "/reports/coaches"]) {
+    await page.goto(path);
+    await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName("Shown: Northeast. Change");
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  }
+  expect([...new Set(wants)]).toEqual(["region:region-0"]);
 });
 
 test("a club that stands still between two systems comes first, with the way to its switch", async ({ page }) => {
