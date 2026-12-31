@@ -111,7 +111,7 @@ export function home({ file, code }) {
     <p class="more"><a href="/install/">Install Harbor</a><a href="/docs/costs/">What it costs to run</a></p>
   </div>
   ${facts([
-    ["Your data", "Members, bills and files stay in your account. You can take everything out as plain files at any time."],
+    ["Your data", "Members, bills and files stay in your account. You can export members, memberships, balances and bookings as plain files at any time."],
     ["Access", "Each role sees only its own work, at the clubs you choose."],
     ["Audit log", "Every change is recorded with who made it and when. Nobody can edit or delete an entry, not even an administrator."],
     ["Backups and updates", "Backups are automatic. An update takes one click."],

@@ -17,12 +17,12 @@ export type Sum = Schemas["Sum"];
  * Does something that moves money. The key stays the same until Harbor has answered, so pressing
  * again after a lost connection never does it twice.
  */
-export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
+export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void, failed?: (e: Error) => void) {
   const client = useQueryClient();
   return useKept(act, async (result: R) => {
     await Promise.all(["billing", "person", "people", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
     done?.(result);
-  });
+  }, failed);
 }
 
 /** Whether something was asked for so lately that the provider's answer can still come while somebody looks. */
@@ -66,7 +66,7 @@ export function OneClub({ title, every, children }: { title: string; every: Ever
   const { pathname } = useLocation(), asked = useClubAsked();
   if (asked) return <Navigate to={pathname} replace />;
   if (only) return children(only);
-  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
+  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} about={["name", ...every.columns.flatMap((c) => c.sort ?? [])]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
 }
 
 export const useSettings = (club: string) => useQuery({ queryKey: ["billing", "settings", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club } } })), enabled: Boolean(club) });

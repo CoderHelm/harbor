@@ -117,7 +117,13 @@ pub fn read_own(path: &std::path::Path) -> anyhow::Result<(Folder, Vec<String>)>
     let own = bring::own(&mut folder);
     let mut made = bring::convert(&bring::read(&folder)?, &recipe, day);
     made.folder.extend(own);
-    let told = made.left.iter().chain(&made.differing).map(|((file, line), why)| format!("{file} line {line}: warning: {why}")).collect();
+    let told = made
+        .left
+        .iter()
+        .map(|(at, why)| (at, why))
+        .chain(made.differing.iter().map(|(at, why, _)| (at, why)))
+        .map(|((file, line), why)| format!("{file} line {line}: warning: {why}"))
+        .collect();
     Ok((made.folder, told))
 }
 
@@ -560,8 +566,10 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                 let mut found = around.listed.look_at(db, &checked.source, None, links, file.spec.name, &rows).await?;
                 counts.waiting.append(&mut found.waiting);
                 for (row, what) in written {
-                    if let Some(message) = found.told.remove(&row.id) {
-                        told.push(json!({ "severity": "warning", "file": file.spec.name, "line": row.line, "old_id": row.id, "message": message }));
+                    if let Some((message, kind)) = found.told.remove(&row.id) {
+                        told.push(
+                            json!({ "severity": "warning", "file": file.spec.name, "line": row.line, "old_id": row.id, "message": message, "kind": kind }),
+                        );
                     }
                     match found.refused.remove(&row.id) {
                         Some(Refusal { column, message, kind }) => {
@@ -580,7 +588,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                 let (_, mut found) = around.listed.look_at_gone(db, checked, None, links).await?;
                 counts.waiting.append(&mut found.waiting);
                 refused.extend(gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind)))));
-                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, message)| (id, message, None))));
+                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
             }
         }
         out.push(counts);
@@ -969,6 +977,8 @@ struct Told {
     line: u64,
     id: String,
     message: String,
+    /// The same without names, when `message` names somebody.
+    kind: Option<&'static str>,
 }
 
 struct Refused {
@@ -1010,7 +1020,7 @@ async fn load_chunk(
             }
             Merge::Leave => Some((row.clone(), false)),
             Merge::Keep { columns, tell } => {
-                told.extend(tell.map(|message| Told { line: row.line, id: row.id.clone(), message }));
+                told.extend(tell.map(|message| Told { line: row.line, id: row.id.clone(), message, kind: None }));
                 let mut row = row.clone();
                 row.values.extend(columns);
                 Some((row, true))
@@ -1039,7 +1049,7 @@ async fn load_chunk(
                     incoming.push(about(row, &fingerprint));
                     if w.spec.name == "payment_methods" && around.stands.reach.always_ours(&row.id) {
                         let message = "Harbor charges the payers of this club, so an import does not add or change a way to pay. Nothing was changed. If this one is right, set it in Harbor with the payer.";
-                        told.push(Told { line: row.line, id: row.id.clone(), message: message.into() });
+                        told.push(Told { line: row.line, id: row.id.clone(), message: message.into(), kind: None });
                     }
                 }
                 continue;
@@ -1131,8 +1141,8 @@ async fn load_chunk(
                 refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some(column), message, kind: Some(kind) });
                 return false;
             }
-            if let Some(message) = found.told.remove(&r.row.id) {
-                told.push(Told { line: r.row.line, id: r.row.id.clone(), message });
+            if let Some((message, kind)) = found.told.remove(&r.row.id) {
+                told.push(Told { line: r.row.line, id: r.row.id.clone(), message, kind });
             }
             if let Some(day) = found.billed.remove(&r.row.id) {
                 r.values["billed_through"] = json!(day);
@@ -1516,7 +1526,7 @@ enum Found {
 struct Origin {
     places: HashMap<(String, u64), (String, u64)>,
     /// Rows left out or not kept, with the reason.
-    told: Vec<((String, u64), String)>,
+    told: Vec<((String, u64), String, Option<String>)>,
     skipped: Vec<Skipped>,
 }
 
@@ -1567,7 +1577,9 @@ async fn read_and_check(app: &App, batch: Uuid) -> Result<Found> {
         });
         match made.await.map_err(|e| Error::Broken(e.into()))?.map_err(told)? {
             Ok(Converted { folder: own, places, left, skipped, differing }) => {
-                (folder, origin) = (own, Origin { places, told: [left, differing].concat(), skipped });
+                let told =
+                    left.into_iter().map(|(at, why)| (at, why, None)).chain(differing.into_iter().map(|(at, why, plain)| (at, why, Some(plain)))).collect();
+                (folder, origin) = (own, Origin { places, told, skipped });
                 folder.extend(beside);
             }
             Err(sketches) => return Ok(Found::Theirs(sketches)),
@@ -1622,7 +1634,7 @@ async fn check_now(app: &App, batch: Uuid) -> Result<()> {
     problems.extend(twice.into_iter().take(MAX_PROBLEMS.saturating_sub(problems.len())).map(|p| origin.mark(p)));
     let told = origin.told.iter().take(MAX_PROBLEMS.saturating_sub(problems.len()));
     problems.extend(
-        told.map(|((file, line), why)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "their_file": file, "their_line": line })),
+        told.map(|((file, line), why, plain)| json!({ "severity": "warning", "file": file, "line": line, "message": why, "kind": plain, "their_file": file, "their_line": line })),
     );
     save_problems(&mut tx, batch, &problems).await?;
     let total: usize = checked.files.iter().map(|f| f.rows.len()).sum();
@@ -1802,7 +1814,9 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 save_problems(&mut tx, batch, &parts_stay(&stay)).await?;
             }
             let (refused, told) = Box::pin(load_chunk(&mut tx, &writing, chunk, &mut links, &mut all[at], overwrite, &around)).await?;
-            let told = told.into_iter().map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message }));
+            let told = told
+                .into_iter()
+                .map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message, "kind": t.kind }));
             let told: Vec<Value> = told.map(|p| origin.mark(p)).collect();
             save_problems(&mut tx, batch, &told).await?;
             let refused: Vec<Value> = refused
@@ -1850,7 +1864,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 let (keys, mut found) = around.listed.look_at_gone(&mut tx, &checked, Some(batch), &links).await?;
                 stay = keys;
                 let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind))));
-                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, message)| (id, message, None))));
+                told.extend(gone_prices("warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
                 save_problems(&mut tx, batch, &told).await?;
                 if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
                     c.waiting.append(&mut found.waiting);
@@ -2180,10 +2194,9 @@ async fn keep_balances(db: &mut PgConnection, batch: Uuid, checked: &Checked, or
         return Ok(());
     }
     let told = balances::told(db, &checked.source, &out).await?;
-    let rows = out
-        .iter()
-        .zip(told)
-        .map(|(l, message)| origin.mark(json!({ "severity": "refused", "file": "balances", "line": l.it.line, "old_id": l.it.id, "message": message })));
+    let rows = out.iter().zip(told).map(|(l, (message, kind))| {
+        origin.mark(json!({ "severity": "refused", "file": "balances", "line": l.it.line, "old_id": l.it.id, "message": message, "kind": kind }))
+    });
     save_problems(db, batch, &rows.collect::<Vec<_>>()).await
 }
 
@@ -2722,7 +2735,7 @@ pub struct NobodyShares {
 pub struct NeverBilled {
     /// Its number in the other system.
     pub id: String,
-    /// Who pays, by name.
+    /// Who pays, by name. Empty for a key.
     pub payer: String,
     pub starts_on: NaiveDate,
     pub amount_minor: i64,
@@ -2839,6 +2852,17 @@ pub(crate) fn import(r: &sqlx::postgres::PgRow) -> Result<Import> {
     })
 }
 
+impl Import {
+    /// Whoever moves the data in decides about people by name. A key gets their numbers.
+    pub(crate) fn shown_to(mut self, caller: &Caller) -> Self {
+        if caller.is_key() {
+            self.preview.iter_mut().flatten().chain(&mut self.counts).flat_map(|c| &mut c.waiting).for_each(twice::Arrival::without_names);
+            self.never_billed.iter_mut().for_each(|n| n.payer.clear());
+        }
+        self
+    }
+}
+
 pub(crate) async fn fetch(app: &App, id: Uuid) -> Result<Import> {
     one(&mut *app.pool.acquire().await?, id).await
 }
@@ -2858,13 +2882,13 @@ pub(crate) async fn of_feed(app: &App, source: &str) -> Result<Vec<Import>> {
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Import>>> {
     caller.need("imports.run")?;
     let rows = sqlx::query(fixed(format!("{COLUMNS} WHERE b.state <> 'receiving' ORDER BY b.created_at DESC LIMIT 50"))).fetch_all(&app.pool).await?;
-    Ok(Json(rows.iter().map(import).collect::<Result<_>>()?))
+    Ok(Json(rows.iter().map(|r| Ok(import(r)?.shown_to(&caller))).collect::<Result<_>>()?))
 }
 
 #[utoipa::path(get, path = "/v1/imports/{id}", operation_id = "readImport", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Import), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Import>> {
     feeds::may_deliver(&app, &caller, None, Some(id)).await?;
-    Ok(Json(fetch(&app, id).await?))
+    Ok(Json(fetch(&app, id).await?.shown_to(&caller)))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -3005,7 +3029,7 @@ pub async fn start_check(State(app): State<App>, caller: Caller, Path(id): Path<
     feeds::may_deliver(&app, &caller, None, Some(id)).await?;
     let moved = sqlx::query("UPDATE platform.import_batch SET state = 'checking', failure = NULL, taken_up = 0, updated_at = now() WHERE id = $1 AND state IN ('receiving', 'ready') OR id = $1 AND state = 'failed' AND rows_done = 0")
         .bind(id).execute(&app.pool).await?.rows_affected();
-    let now = fetch(&app, id).await?;
+    let now = fetch(&app, id).await?.shown_to(&caller);
     if moved == 0 {
         return Err(Error::conflict("This import cannot be checked now."));
     }
@@ -3051,7 +3075,7 @@ pub async fn start_load(State(app): State<App>, caller: Caller, Path(id): Path<U
     begin_load(&mut db, id, &body, person.as_ref()).await?;
     drop(db);
     app.start(Job::Load(id)).await?;
-    Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?)))
+    Ok((StatusCode::ACCEPTED, Json(fetch(&app, id).await?.shown_to(&caller))))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -3206,23 +3230,30 @@ pub struct ProblemFind {
     pub after: Option<i64>,
 }
 
-const PROBLEMS: &str =
-    "SELECT id, severity, file, line, source_key AS old_id, column_name AS \"column\", message, their_file, their_line FROM platform.import_problem";
+/// A person reads who it is about. A key gets the sentence that names nobody, or the full one when all it adds is the number of a line.
+fn problems_for(caller: &Caller) -> String {
+    let message = if caller.is_key() {
+        "CASE WHEN kind IS NULL OR value ~ '^[0-9]{1,6}$' AND value IS DISTINCT FROM source_key THEN message ELSE kind END AS message"
+    } else {
+        "message"
+    };
+    format!("SELECT id, severity, file, line, source_key AS old_id, column_name AS \"column\", {message}, their_file, their_line FROM platform.import_problem")
+}
 
-/// What was refused or is worth knowing, 100 at a time.
+/// What was refused or is worth knowing, 100 at a time. For a key no reason names a person.
 #[utoipa::path(get, path = "/v1/imports/{id}/problems", operation_id = "importProblems", tag = "Moving data", params(("id" = Uuid, Path), ProblemFind), responses((status = 200, body = [ImportProblem])))]
 pub async fn problems(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ProblemFind>) -> Result<Json<Vec<ImportProblem>>> {
     caller.need("imports.run")?;
-    let sql = format!("{PROBLEMS} WHERE batch_id = $1 AND id > $2 AND ($3::text IS NULL OR file = $3) ORDER BY id LIMIT 100");
+    let sql = format!("{} WHERE batch_id = $1 AND id > $2 AND ($3::text IS NULL OR file = $3) ORDER BY id LIMIT 100", problems_for(&caller));
     Ok(Json(sqlx::query_as(fixed(sql)).bind(id).bind(q.after.unwrap_or(0)).bind(q.file).fetch_all(&app.pool).await?))
 }
 
-/// The same list as a spreadsheet file.
+/// The same list as a spreadsheet file. For a key no reason names a person.
 #[utoipa::path(get, path = "/v1/imports/{id}/problems.csv", operation_id = "importProblemsFile", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, content_type = "text/csv", body = String)))]
 pub async fn problems_file(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
     caller.need("imports.run")?;
     let all: Vec<ImportProblem> =
-        sqlx::query_as(fixed(format!("{PROBLEMS} WHERE batch_id = $1 ORDER BY file, line, id"))).bind(id).fetch_all(&app.pool).await?;
+        sqlx::query_as(fixed(format!("{} WHERE batch_id = $1 ORDER BY file, line, id", problems_for(&caller)))).bind(id).fetch_all(&app.pool).await?;
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record(["file", "line", "id", "column", "result", "reason"]).map_err(broken)?;

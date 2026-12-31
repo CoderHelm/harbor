@@ -693,6 +693,7 @@ async fn a_payout_holds_the_payer_at_every_club_in_one_order(pool: PgPool) {
     let (first, second) = s.in_order();
     second.billed().await;
     let line = PayoutLine {
+        what: None,
         line_ref: "1".into(),
         kind: "dispute".into(),
         provider_ref: Some(format!("capture:{}", s.reference(second).await)),

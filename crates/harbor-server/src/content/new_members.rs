@@ -20,6 +20,7 @@ use super::publish::{alone, go};
 use super::{STORED, Status, Stored, by_code, covers, drafts, hold, ids_in, kind_of, names, reach, said, sees, stored, title};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
@@ -491,7 +492,7 @@ pub async fn publish_new_member_prices(State(app): State<App>, caller: Caller, h
         set.push(draft);
     }
     let together = Uuid::now_v7();
-    go(tx, &caller, &set, None, None, Some(together)).await?;
+    go(tx, &caller, &set, None, None, Some(Part { of: together, count: set.len() as i64 })).await?;
     audit(tx, &actor, "prices.published_together", ("prices", together), None, None, Some(json!({ "part_of": together, "count": set.len() }))).await?;
     let made = view(tx, &caller, sees(&caller).as_deref()).await?;
     let answer = Answer::unversioned(StatusCode::OK, &made)?;

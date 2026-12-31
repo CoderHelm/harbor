@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { read } from "../api";
+import { Failure, read } from "../api";
 import { count } from "../format";
 import { useKept } from "../kept";
 import { Button } from "./button";
@@ -12,7 +12,7 @@ import { toast } from "./toast";
 
 /** One of those it is done to. `was` is crossed out before `value`, and `note` says what is special about it. */
 type Its = { id: string; name: string; detail: string | null; was: string | null; value: string | null; note: string | null };
-type Dry = { count: number; can: number; cannot: { key: string; why: string; count: number }[]; effect: { name: string; value: string }[]; /** The first of those that `show` asks for. */ rows: Its[] };
+type Dry = { count: number; can: number; cannot: { key: string; why: string; count: number }[]; effect: { name: string; value: string }[]; /** The first of those that `show` asks for. */ rows: Its[]; /** Says to the server what was seen here. */ mark: string | null };
 const LONG = 200;
 
 /**
@@ -24,18 +24,23 @@ export function Many<T extends { id: string }>({ title, list, action, set = {}, 
   /** The words on the button. Without a number while it is not known. */ button: (n?: number) => string; /** False until its fields are filled. */ ready?: boolean; done?: string; children?: ReactNode; onClose: () => void;
 }) {
   const [open, setOpen] = useState<string>();
-  const select = "all" in what.selected ? { list, ...what.question, except: [...what.selected.except], count: what.count } : { ids: [...what.selected.ids] };
+  const select = "all" in what.selected ? { list, ...what.question, except: [...what.selected.except] } : { ids: [...what.selected.ids] };
   const ask = (show: string, limit: number) => () => read<Dry>(`/v1/bulk/${action}`, {}, { select, set, dry_run: true, show, limit }, "POST");
   const key = ["bulk", action, JSON.stringify([select, set])];
   const dry = useQuery({ queryKey: key, queryFn: ask("can", 5), enabled: ready, placeholderData: (was) => was, staleTime: 0 });
   const more = useQuery({ queryKey: [...key, open], queryFn: ask(open!, LONG), enabled: ready && open !== undefined });
-  const go = useKept((_: void, key) => read(`/v1/bulk/${action}`, {}, { select, set }, "POST", key), () => { toast(done); onClose(); });
+  const client = useQueryClient();
+  const go = useKept(
+    (mark: string, key) => read(`/v1/bulk/${action}`, {}, { select, set, mark }, "POST", key), () => { void client.invalidateQueries(); toast(done); onClose(); },
+    // Something is different now, so it is shown as it is, and asked again.
+    (e) => { if (e instanceof Failure && e.kind === "look_again") void dry.refetch(); },
+  );
   // What is shown for the fields of a moment ago does not count for the button.
-  const its = dry.data, can = ready && !dry.isPlaceholderData ? its?.can : undefined;
+  const its = dry.data, can = ready && !dry.isPlaceholderData && !dry.isFetching && its?.mark ? its?.can : undefined;
   const those = (total: number) => more.data ? <><Lines rows={more.data.rows} open />{total > LONG && <p className="hint">The first {LONG} of {count(total)}.</p>}</> : more.error ? <State error={more.error} again={() => more.refetch()} /> : <p className="hint">One moment</p>;
   return (
     <Dialog title={title} wide onClose={onClose}>
-      <form className="form many" onSubmit={(e) => { e.preventDefault(); if (can && !go.isPending) go.mutate(); }}>
+      <form className="form many" onSubmit={(e) => { e.preventDefault(); if (can && !go.isPending) go.mutate(its!.mark!); }}>
         {children}
         {dry.error ? <State error={dry.error} again={() => dry.refetch()} /> : (
           <>
