@@ -5,10 +5,11 @@ part=$1 parts=$2
 
 # About how many seconds each of the long ones takes. A file that is not named here counts as 30.
 # When one part takes much longer than the others, bring these up to date from the times in its log.
-seconds="teams 450 hosted 400 roles 360 who_owes 340 billing_run 290 payment_questions 260 moving_payments 250 member_lists 220 moves 190 by_itself 190
-billing_corrections 160 billing_money 160 demo_cards 150 developers 150 payment_fails 140 pay_links 130 regions 120 coach_away 100 one_card 100
-bookings 90 staff_directory 80 schedule 80 payment_twice 80 content 80 billed_again 80 memberships 70 reports 70 booking_fees 70 desk 60 club_day 60
-refused_connection 60 guarded 60 run_goes_on 60 updating 60 lists 50 written_off 50"
+seconds="by_itself 450 billing_run 440 hosted 430 moves 400 teams 400 payment_questions 330 moving_payments 240 who_owes 230 member_lists 220 roles 220
+rules 220 billed_again 190 billing_money 180 charged_after_credit 180 pay_links 180 billing_corrections 150 demo_cards 140 payment_fails 130
+developers 120 late_answers 120 memberships 110 desk 100 one_card 100 payment_twice 90 run_goes_on 90 shares 90 written_off 90 booking_fees 80
+coach_away 80 club_day 70 schedule 70 bookings 60 refused_connection 60 reports 60 content 50 joining_fee 50 payment_taken_back 50 regions 50
+what_it_costs 50"
 known=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name' | sort -u) || exit 1
 [ -n "$known" ] || { echo "no test files found"; exit 1; }
 
