@@ -40,7 +40,7 @@ export const parameters = {
   },
   Firewall: {
     Type: "String", Default: "on", AllowedValues: ["off", "on"],
-    Description: "on puts AWS WAF in front, with a limit on requests from one address. Works only for installs in us-east-1.",
+    Description: "on puts AWS WAF in front: a limit on requests from one address, and lists of known attacks. Works only for installs in us-east-1.",
   },
   RestoreFromSnapshot: {
     Type: "String", Default: "", MaxLength: 300,
