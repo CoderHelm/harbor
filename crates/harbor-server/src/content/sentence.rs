@@ -206,6 +206,17 @@ mod tests {
     }
 
     #[test]
+    fn every_rule_says_what_is_left_to_the_front_desk() {
+        let said = |desk: bool| {
+            let rule = json!({ "desk_only": desk });
+            let rule = rule.as_object().unwrap();
+            [super::freeze(rule, None, &[], &[]), super::leaving(rule, &[], &[], &[]), super::changing(rule, &[], &[], &[])]
+        };
+        assert!(said(true).iter().all(|s| s.contains("at the front desk")), "{:?}", said(true));
+        assert!(said(false).iter().all(|s| !s.contains("front desk")), "{:?}", said(false));
+    }
+
+    #[test]
     fn leaving_is_said_with_its_cost() {
         let own = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
         let says = |rule: serde_json::Value, reasons: &[&str]| super::leaving(rule.as_object().unwrap(), &own(&["Annual"]), &[], &own(reasons));
