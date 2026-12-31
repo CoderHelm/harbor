@@ -315,7 +315,7 @@ async fn lay_out(tx: &mut PgConnection) -> Result<Option<Town>> {
         let Some((id,)) = row else { return Ok(None) };
         sites.insert(name, site(tx, id).await?);
     }
-    sqlx::query("INSERT INTO bookings.plan_entitlement SELECT id, 'coaching' FROM catalog.plan WHERE name = 'All Clubs'").execute(&mut *tx).await?;
+    sqlx::query("UPDATE catalog.plan SET coaching = true WHERE name = 'All Clubs'").execute(&mut *tx).await?;
     let popular = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO bookings.booking_rule (id, name, who, opens_days, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor)

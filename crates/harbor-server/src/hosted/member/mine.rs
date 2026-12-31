@@ -3,7 +3,8 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::Response;
-use chrono::{DateTime, Days, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
+use harbor_core::membership::What;
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection};
@@ -17,6 +18,7 @@ use crate::developer::parts::*;
 use crate::error::{Error, Result};
 use crate::memberships::changes::{self, NewChange, Wanted};
 use crate::memberships::effect::Effect;
+use crate::memberships::freezing::{BY_THEMSELVES, FreezeWay};
 
 pub struct Mine;
 
@@ -24,14 +26,16 @@ const REASON: &str = "Asked for by the member";
 
 fn wanted(ask: &ChangeAsk) -> NewChange {
     let (on, change) = match ask {
-        ChangeAsk::Freeze { from, until } => (Some(*from), Wanted::Freeze { freeze_kind: "ordinary".into(), until: Some(*until), fee_minor: None }),
+        ChangeAsk::Freeze { from, until } => {
+            (Some(*from), Wanted::Freeze { freeze_kind: BY_THEMSELVES.into(), until: Some(*until), fee_minor: None, paper_seen: false })
+        }
         ChangeAsk::Cancel { last_day } => (None, Wanted::Cancel { last_day: *last_day }),
     };
-    NewChange { on, reason: REASON.into(), waive: false, change }
+    NewChange { on, reason: REASON.into(), reason_id: None, waive: false, change }
 }
 
 /// The effect in the words a member needs: the days, what it costs, and the next payment.
-fn told(ask: &ChangeAsk, effect: &Effect, freeze_fee: i64) -> ChangeEffect {
+fn told(ask: &ChangeAsk, effect: &Effect, what: &What) -> ChangeEffect {
     let sum = |minor: i64| format!("{} {}", money::format(minor, &effect.currency), effect.currency);
     let mut says = Vec::new();
     let (mut from, mut fee) = (effect.on, None);
@@ -39,9 +43,11 @@ fn told(ask: &ChangeAsk, effect: &Effect, freeze_fee: i64) -> ChangeEffect {
         ChangeAsk::Freeze { from: first, until } => {
             from = *first;
             says.push(format!("Frozen from {first} to {until}."));
-            if freeze_fee > 0 {
-                says.push(format!("A freeze costs {} a month.", sum(freeze_fee)));
-                fee = Some(Money { amount_minor: freeze_fee, currency: effect.currency.clone() });
+            if let What::Freeze { fee_minor, once_on, .. } = what
+                && *fee_minor > 0
+            {
+                says.push(format!("The freeze costs {}{}.", sum(*fee_minor), if once_on.is_some() { "" } else { " a month" }));
+                fee = Some(Money { amount_minor: *fee_minor, currency: effect.currency.clone() });
             }
         }
         ChangeAsk::Cancel { .. } => {
@@ -67,9 +73,8 @@ async fn changed(tx: &mut PgConnection, actor: &serde_json::Value, id: Uuid, ask
             return Err(Error::invalid("from", "Choose a day after today."));
         }
     }
-    let effect = changes::alone(tx, actor, id, &wanted(ask), keep).await?;
-    let fee = changes::offers(tx, id).await?.terms.freeze_fee_minor;
-    Ok(told(ask, &effect, fee))
+    let (effect, what) = changes::alone(tx, actor, id, &wanted(ask), keep).await?;
+    Ok(told(ask, &effect, &what))
 }
 
 async fn options(db: &mut PgConnection, id: Uuid) -> Result<ChangeOptions> {
@@ -80,15 +85,27 @@ async fn options(db: &mut PgConnection, id: Uuid) -> Result<ChangeOptions> {
     if !o.started {
         return Ok(ChangeOptions { note: Some("This membership has not started yet. To change it, please see the front desk.".into()), ..Default::default() });
     }
-    let fee = Some(o.terms.freeze_fee_minor).filter(|f| *f > 0).map(|amount_minor| Money { amount_minor, currency: o.terms.currency.clone() });
-    let freeze = o.frozen.is_none().then(|| FreezeOption {
-        first_day: o.today + Days::new(1),
-        least_days: 1,
-        most_days: o.terms.freeze_most_days.unwrap_or(365).clamp(1, 365) as i32,
-        fee,
-    });
-    let note = o.frozen.map(|_| "To change this freeze, please see the front desk.".into());
-    Ok(ChangeOptions { freeze, cancel: Some(CancelOption { first_last_day: o.first_last_day, notice_days: o.terms.notice_days as i32 }), note })
+    let (freeze, note) = match o.freeze {
+        _ if o.frozen.is_some() => (None, Some("To change this freeze, please see the front desk.".into())),
+        None => (None, Some("To freeze this membership, please see the front desk.".into())),
+        Some(FreezeWay { no: Some(no), .. }) => (None, Some(format!("This membership can't be frozen now. {no}"))),
+        Some(way) => {
+            let long = |last: NaiveDate| ((last - way.first_day).num_days() + 1).clamp(1, 365) as i32;
+            let fee = Some(way.terms.fee_minor).filter(|f| *f > 0).map(|amount_minor| Money { amount_minor, currency: o.currency.clone() });
+            let least = long(way.shortest);
+            (
+                Some(FreezeOption {
+                    first_day: way.first_day,
+                    least_days: least,
+                    most_days: way.longest.map_or(365, long).max(least),
+                    fee,
+                    fee_once: way.terms.fee_once,
+                }),
+                None,
+            )
+        }
+    };
+    Ok(ChangeOptions { freeze, cancel: Some(CancelOption { first_last_day: o.first_last_day, notice_days: o.notice_days as i32 }), note })
 }
 
 /// Joining a plan is left out, so asking for it answers that it is not there.

@@ -526,7 +526,7 @@ async fn what_can_be_there_once_stops_no_merge(pool: PgPool) {
     let p = place(pool).await;
     let other = twice(&p).await;
     sqlx::query(
-        "INSERT INTO people.person_photo (person_id, content_type, object_key) SELECT id, 'image/png', 'photos/' || id FROM people.person WHERE id IN ($1, $2)",
+        "INSERT INTO people.person_photo (person_id, content_type, object_key) SELECT id, 'image/png', 'photos/' || id FROM people.person WHERE id IN ($1, $2) ON CONFLICT DO NOTHING",
     )
     .bind(p.ada)
     .bind(other)

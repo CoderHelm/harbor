@@ -1,5 +1,4 @@
-//! What a plan's terms say. The only place memberships ask the catalog anything, so a
-//! change in how plans and policies are kept is a change to this file alone.
+//! What a plan's own terms say. The rules for freezes and for leaving are in [`super::rules`].
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -25,10 +24,8 @@ struct Row {
     notice_days: Option<i32>,
     people_covered: i32,
     currency: String,
-    cool_off_days: i32,
-    buy_out_percent: i32,
-    freeze_fee_minor: i64,
-    freeze_most_days: Option<i32>,
+    joining_minor: Option<i64>,
+    joining_tax: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -38,14 +35,11 @@ pub struct Terms {
     pub covers: u32,
     pub commitment_months: u32,
     pub notice_days: u32,
-    /// How many days after buying it can be taken back.
-    pub cool_off_days: i64,
-    /// The part of what is left of the commitment that is paid to leave early.
-    pub buy_out_percent: i64,
-    pub freeze_fee_minor: i64,
-    /// In any twelve months.
-    pub freeze_most_days: Option<i64>,
     pub currency: String,
+    /// What is asked for once, with the first bill. None is nothing.
+    pub joining_minor: Option<i64>,
+    /// The tax category of that fee, when it is not taxed like the plan.
+    pub joining_tax: Option<String>,
 }
 
 impl Terms {
@@ -58,11 +52,10 @@ impl Terms {
 /// The terms of a plan at a club. What it costs there is another question: [`price`].
 pub async fn of(db: &mut PgConnection, plan: Uuid, club: Uuid) -> Result<Terms> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT p.name, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered, c.currency::text AS currency,
-           o.cool_off_days, o.buy_out_percent, o.freeze_fee_minor, o.freeze_most_days
+        "SELECT p.name, p.billing_cadence, catalog.term_at(p, c.id, 'commitment_months') AS commitment_months, catalog.term_at(p, c.id, 'notice_days') AS notice_days, p.people_covered, c.currency::text AS currency,
+           catalog.joining_fee_at(p, c.id, c.currency) AS joining_minor,
+           CASE WHEN p.joining_fee_tax = 'fees' THEN (SELECT coalesce(fee_tax, default_tax) FROM billing.club_settings WHERE club_id = c.id) END AS joining_tax
          FROM catalog.plan p CROSS JOIN platform.club c
-         CROSS JOIN LATERAL (SELECT * FROM memberships.policy WHERE (plan_id = p.id OR plan_id IS NULL) AND (club_id = c.id OR club_id IS NULL)
-           ORDER BY plan_id NULLS LAST, club_id NULLS LAST LIMIT 1) o
          WHERE p.id = $1 AND c.id = $2",
     )
     .bind(plan)
@@ -76,11 +69,9 @@ pub async fn of(db: &mut PgConnection, plan: Uuid, club: Uuid) -> Result<Terms> 
         covers: r.people_covered.max(1) as u32,
         commitment_months: r.commitment_months.unwrap_or(0) as u32,
         notice_days: r.notice_days.unwrap_or(0) as u32,
-        cool_off_days: r.cool_off_days.into(),
-        buy_out_percent: r.buy_out_percent.into(),
-        freeze_fee_minor: r.freeze_fee_minor,
-        freeze_most_days: r.freeze_most_days.map(Into::into),
         currency: r.currency,
+        joining_minor: r.joining_minor.filter(|m| *m > 0),
+        joining_tax: r.joining_tax,
     })
 }
 
@@ -317,7 +308,8 @@ pub async fn for_sale(State(app): State<App>, caller: Caller, Query(q): Query<Sa
     };
     let place = place(&mut db, q.club_id, on).await?;
     type Row = (Uuid, String, String, Option<i32>, i32);
-    let plans: Vec<Row> = sqlx::query_as("SELECT id, name, billing_cadence, commitment_months, people_covered FROM catalog.plan ORDER BY lower(name), id")
+    let plans: Vec<Row> = sqlx::query_as("SELECT p.id, p.name, p.billing_cadence, nullif(catalog.term_at(p, $1, 'commitment_months'), 0), p.people_covered FROM catalog.plan p ORDER BY lower(p.name), p.id")
+        .bind(q.club_id)
         .fetch_all(&mut *db)
         .await?;
     let sold = plans.into_iter().filter(|p| place.sells(p.0));

@@ -21,7 +21,7 @@ import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
 type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
-export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean };
+export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean; /** When a screen sent somebody here whose card is nobody's. */ sent?: string };
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
@@ -49,7 +49,7 @@ const Key = ({ k, children, ...rest }: React.ComponentProps<typeof Button> & { k
 const line = (at: string, ...rest: (string | false | null | undefined)[]) => { const more = rest.filter(Boolean).join(" "); return more ? `${at}. ${more}` : at; };
 
 /** The answer in a few words, and under it the reason with what speaks for them. The person and the next in line can read it too. */
-function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string, currency: string): [word: string, why: ReactNode, look: Look] {
+function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string, currency: string, /** A child nobody came with. */ alone: boolean): [word: string, why: ReactNode, look: Look] {
   const { allowed, reason, plan, words } = card.decision, soon = card.classes.find((c) => c.state !== "waiting"), last = card.last_in;
   const today = last && dayThere(last, zone) === todayThere(zone) && (!entry || last < entry.happened_at) ? clockThere(last, zone) : undefined;
   const place = reason === "booked" ? inWords(words) : soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
@@ -58,6 +58,7 @@ function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zo
     return ["Checked in", line(again ? `Already checked in at ${at}` : at, today && `Earlier today at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place), "yes"];
   }
   if (allowed) return ["Ready to check in", [today && `Last check-in at ${today}.`, words !== plan && inWords(words)].filter(Boolean).join(" "), "yes"];
+  if (reason === "photo") return ["Photo needed", alone ? "Ask a parent for a photo next time." : "Take a photo to finish checking in.", "yet"];
   if (isForManager(reason)) return ["Can’t check in", <ForManager why={inWords(words)} />, "no"];
   const why = longWhy(card, currency), speaks = soon && `Booked for ${soon.name} at ${clockOf(soon.starts_local)}.`;
   const said = [why, speaks].filter(Boolean).join(" ");
@@ -74,12 +75,12 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
   const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
   const title = useRef<HTMLHeadingElement>(null);
-  const [asking, setAsking] = useState<"in" | "out" | "lend">();
+  const [asking, setAsking] = useState<"in" | "out" | "lend" | "photo">();
   const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write"), changes = can("memberships.write") && !isOver(reason);
   const files = useMay("documents.write"), file = useAddFile(id);
   const settle = useSettle(card, club, atDesk, reread);
   const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: onceFor(e.id, 1) })); onDone({ ...answer, entry: undefined, again: false }); };
-  const write = useChange(async (body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
+  const write = useChange(async (body: { let_in: boolean; note?: string; photo?: Schemas["WithoutPhoto"] }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
     done: (made) => {
       setAsking(undefined);
       onDone({ ...answer, entry: made, again: false });
@@ -95,9 +96,12 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
   // The name is said by a screen reader, and the letters press the buttons instead of filling the field.
   useEffect(() => { title.current?.focus(); }, [id]);
 
-  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency);
+  // The parent decides about a photo of a child. Whoever of the household came in today is taken to be there, and staff can say so too.
+  const [withParent, setWithParent] = useState(false), alone = card.child && !withParent && !card.household.some((h) => h.inside && h.age != null && h.age >= 18);
+  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency, alone);
   const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
   const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
+  const faceless = refused && reason === "photo", declines = `${card.child ? "Their parent doesn’t" : "Doesn’t"} want a photo`, skip = () => write.go({ let_in: true, photo: "skipped" });
   const pays = debt && !debt.hold && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>Take {sum}</Key>;
   const joins = <Key k="R" kind={refused && isOver(reason) ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
   const failed = write.error && !asking ? write.error : takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;
@@ -108,16 +112,18 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
         key={`${answer.scan} ${entry?.id}`} look={look} word={word}
         why={owing && owing.declined_on ? <>{why} The last payment was declined on {date(owing.declined_on)}.</> : why}
         aside={entry?.let_in && Date.now() - Date.parse(entry.happened_at) < UNDO && <TextButton disabled={takeBack.busy} onClick={() => takeBack.go(entry)}>Undo</TextButton>}
-        face={<Portrait of={card} name={name} onTake={() => onOpen("photo")} />}
+        face={<Portrait of={card} name={name} onTake={faceless ? undefined : () => onOpen("photo")} />}
         who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} onTake={() => onOpen("photo")} /></>}
       >
         {(refused || (allowed && !entry) || (inside && first && books)) && <>
           {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
+          {faceless && (alone ? <><Key k="K" kind="main" busy={write.busy} onClick={skip}>Check in without a photo</Key><Button onClick={() => setWithParent(true)}>A parent is here</Button></>
+            : <><Key k="T" kind="main" onClick={() => onOpen("photo")}>Take a photo</Key><Key k="K" busy={write.busy} onClick={skip}>Skip for today</Key><Button onClick={() => setAsking("photo")}>{declines}</Button></>)}
           {papers && settle.sign(true)}
           {owing && pays}
           {refused && isOver(reason) && sells && joins}
           {refused && reason === "frozen" && sells && <Key k="F" kind="main" onClick={() => onOpen("unfreeze")}>End the freeze</Key>}
-          {refused && !isForManager(reason) && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Check in anyway</Key> : <span>{papers || (owing && pays) || (sells && (isOver(reason) || reason === "frozen")) ? "Or ask a manager." : "Please ask a manager."}</span>)}
+          {refused && !faceless && !isForManager(reason) && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Check in anyway</Key> : <span>{papers || (owing && pays) || (sells && (isOver(reason) || reason === "frozen")) ? "Or ask a manager." : "Please ask a manager."}</span>)}
           {inside && first && books && <Key k="C" kind="main" busy={attend.busy} onClick={() => attend.go(first)}>Check in to {first.name}</Key>}
         </>}
       </AnswerBand>
@@ -159,6 +165,13 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
           title={asking === "in" ? `Check in ${card.first_name} anyway` : `Decline check-in for ${card.first_name}`} does={asking === "in" ? "Check in anyway" : "Decline check-in"} choices={asking === "in" ? letIn[reason] ?? ["Agreed with a manager", "Only today"] : notToday}
           busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}
         >{asking === "in" && <p>{why}</p>}</Reasons>
+      )}
+      {asking === "photo" && (
+        <Dialog title={declines} onClose={() => { setAsking(undefined); write.clear(); }}>
+          <p>They can still come in. {!card.child ? "Check their ID" : card.age != null ? "Ask for their birth date" : "Ask a parent who they are"} at each visit instead.</p>
+          {write.error && <Failed error={write.error} />}
+          <footer><Button onClick={() => { setAsking(undefined); write.clear(); }}>Cancel</Button><Button kind="main" data-first busy={write.busy} onClick={() => write.go({ let_in: true, photo: "declined" })}>Save and check in</Button></footer>
+        </Dialog>
       )}
       {asking === "lend" && (
         <Dialog title={`Lend to ${card.first_name}`} onClose={() => { setAsking(undefined); loan.clear(); }}>

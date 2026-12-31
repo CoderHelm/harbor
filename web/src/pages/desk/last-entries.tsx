@@ -6,7 +6,7 @@ import { useFloor } from "./line";
 import { inColumn, isForManager, shortWhy } from "./why";
 
 const unread = (reason: string) => reason === "not_read";
-const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
+const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : e.reason === "owes" || isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
 
 /** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry the answer above speaks of. */
 export function LastEntries({ id, last }: { id: string; last?: string }) {
@@ -32,7 +32,7 @@ export function LastEntries({ id, last }: { id: string; last?: string }) {
   );
 }
 
-/** Cards that were not read and people who were not checked in today, without anybody who stands at the left. */
+/** Cards that were not read and people who were not checked in today, without anybody who stands at the left. The next guest can read this, so no sum stands here. */
 export function NotLetIn({ club }: { club: string }) {
   const floor = useFloor(club).data, left = new Set([...(floor?.waiting ?? []), ...(floor?.came_in ?? [])].map((p) => p.person_id));
   const q = useQuery({ queryKey: ["entries", "refused", club], refetchInterval: 15_000, queryFn: () => ask(api.GET("/v1/desk/entries", { params: { query: { club_id: club, let_in: false, limit: 20 } } })) });
@@ -47,7 +47,7 @@ export function NotLetIn({ club }: { club: string }) {
             <time dateTime={e.happened_at}>{when(e.happened_at, e.time_zone)}</time>
             <span>{e.name ?? (unread(e.reason) ? "Card not read" : "Unknown card")}</span>
             <span>{e.point ?? "Front desk"}</span>
-            <span title={e.note ?? undefined}>{e.note ?? why(e)}</span>
+            <span title={e.note ?? undefined}>{e.note ?? (unread(e.reason) ? "" : shortWhy(e.reason))}</span>
           </li>
         ))}
       </ul>
