@@ -36,6 +36,8 @@ pub struct Program {
     /// `open`, `waitlist` or `full`.
     state: &'static str,
     places_left: i32,
+    /// Whoever finds it or a part of it full can join the waitlist.
+    can_wait: bool,
     /// As the club writes its prices.
     price_minor: i64,
     currency: String,
@@ -116,6 +118,7 @@ async fn seen(db: &mut PgConnection, o: &Offering) -> Result<Program> {
             () if o.waiting < o.waitlist_size => "waitlist",
             () => "full",
         },
+        can_wait: o.waiting < o.waitlist_size,
         places_left: if free { o.capacity - o.taken } else { 0 },
         price_minor: price.amount_minor,
         currency: price.currency.clone(),

@@ -8,10 +8,12 @@ import { Fact, Nothing, Part, Row, Waits } from "./parts";
 import { PayButton } from "./pay";
 
 type Its = {
-  id: string; number: string; date: string; due_on: string; club_id: string; club: string; time_zone: string; currency: string; total_minor: number; tax_minor: number; open_minor: number;
+  id: string; number: string; date: string; due_on: string; club_id: string; club: string; time_zone: string; currency: string; total_minor: number; tax_minor: number; open_minor: number; undecided: boolean;
   lines: { what: string; detail: string | null; person: string | null; amount_minor: number }[];
   put: { kind: string; how: string | null; label: string | null; at: string; amount_minor: number }[];
 };
+/** The place it is for has ended, and nothing is asked for until the club has decided. */
+export const waits = "The club is still working out what you owe for this. There is nothing to pay until then.";
 const kinds: Record<string, string> = {
   payment: "Payment", credit: "Your credit", balance: "Paid ahead", gift_card: "Gift card", refund: "Refund", dispute: "Taken back by the bank", to_credit: "Kept as credit", write_off: "Taken off by the club", taken_off: "Taken off by the club",
 };
@@ -35,7 +37,7 @@ function One({ b }: { b: Its }) {
   return (
     <>
       <p className="quiet">{date(b.date)}, {b.club}</p>
-      {b.open_minor > 0
+      {b.undecided ? <p className="m-paid">{waits}</p> : b.open_minor > 0
         ? <section className="m-due"><div><h2>Still to pay</h2><p className="m-sum">{sum(b.open_minor)}</p><p className="quiet">Due {date(b.due_on)}</p></div><PayButton main bill={{ club_id: b.club_id, invoice_id: b.id, currency: b.currency, amount_minor: b.open_minor }} /></section>
         : <p className="m-paid">Nothing to pay.</p>}
       <div className="m-cols">

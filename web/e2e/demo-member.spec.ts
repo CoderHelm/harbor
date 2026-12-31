@@ -105,12 +105,58 @@ test("a visitor starts as a member as easily as at the desk", async () => {
 });
 
 test("every page of the member can be read on every screen", async () => {
-  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Your bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/account", "Account"]] as const) {
+  for (const [path, name] of [["/my/classes", "Classes"], ["/my/programs", "Programs"], ["/my/places", "Your places"], ["/my/bookings", "Your bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/account", "Account"]] as const) {
     await go(path, name);
     await works(path.slice(4));
   }
   await go("/my/nowhere", "Page not found");
   await keepsNothing();
+});
+
+test("a program is bought for a child, its price seen first, and the bill is paid", async () => {
+  await go("/my/programs", "Programs");
+  await loaded();
+  const rows = page.locator("#main").getByRole("listitem").getByRole("button"), sheet = page.getByRole("dialog"), many = await rows.count();
+  expect(many).toBeGreaterThan(0);
+  const yes = sheet.getByRole("button", { name: /^(Take the place and pay|Choose the parts first)/ }), line = sheet.getByRole("button", { name: /^Join waitlist for/ });
+  let bought = "", waits = "";
+  for (let n = 0; n < many && !(bought && waits); n++) {
+    const name = (await rows.nth(n).locator("b").first().textContent())!;
+    await rows.nth(n).click();
+    await expect(sheet.getByText("Dates")).toBeVisible();
+    await loaded();
+    if (!bought && await yes.isVisible()) {
+      // A camp asks which weeks and which afternoon first.
+      for (const group of await sheet.getByRole("group").all()) if (!((await group.textContent()) ?? "").startsWith("Who is it for?")) await group.locator("input").first().check();
+      await expect(sheet.getByText("If you give up the place, the club decides what you get back.", { exact: false })).toBeVisible();
+      await expect(yes).toBeDisabled();
+      await sheet.getByLabel("I agree").check();
+      await expect(yes).toBeEnabled();
+      await works("program");
+      await yes.click();
+      await expect(sheet.getByText(/ (has|have) a place in /i)).toBeVisible();
+      await expect(sheet.getByText(/ paid\.$/)).toBeVisible();
+      await works("program-bought");
+      await sheet.getByRole("button", { name: "Done" }).click();
+      bought = name;
+    } else if (!waits && await line.isVisible()) {
+      await works("program-full");
+      await line.click();
+      await expect(sheet).toHaveCount(0);
+      waits = name;
+    } else await sheet.getByRole("button", { name: "Close" }).click();
+    await expect(sheet).toHaveCount(0);
+  }
+  expect(bought).not.toBe("");
+  await go("/my/places", "Your places");
+  await works("places-bought");
+  await expect(page.getByRole("listitem").filter({ hasText: bought }).getByRole("link", { name: /^Bill for/ })).toHaveText("Paid");
+  if (waits) {
+    await expect(page.getByText("Nothing is charged while you wait.")).toBeVisible();
+    await page.getByRole("button", { name: `Leave waitlist for ${waits}`, exact: false }).click();
+    await sheet.getByRole("button", { name: "Leave waitlist" }).click();
+    await expect(page.getByText("Nothing is charged while you wait.")).toHaveCount(0);
+  }
 });
 
 test("a class booked as the member is on the staff's side, and cancelled there it is gone here", async () => {

@@ -411,11 +411,12 @@ pub async fn sell(
         ("outside", None)
     } else {
         if n.seen.as_deref() != Some(quote.seen.as_str()) {
-            return Err(Error::because(
-                409,
-                "price_changed",
-                "The price or the payer's account has changed since you looked. Nobody was enrolled. Look at the price again.",
-            ));
+            let says = if by.is_member() {
+                "What you would pay has changed. Nothing was booked. Look at it again."
+            } else {
+                "The price or the payer's account has changed since you looked. Nobody was enrolled. Look at the price again."
+            };
+            return Err(Error::because(409, "price_changed", says));
         }
         if quote.total_minor == 0 {
             ("free", None)

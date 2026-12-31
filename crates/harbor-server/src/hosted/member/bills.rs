@@ -280,6 +280,19 @@ pub struct Pay {
 struct Paid {
     /// `paid`, or `on_its_way` while the answer is not there.
     state: &'static str,
+    /// The payment that was asked for, so that the same request asked again hears what became of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payment_id: Option<Uuid>,
+}
+
+/// What became of a payment. While no answer is there, `asked` stands.
+async fn became(app: &App, id: Uuid, asked: Answer) -> Result<Answer> {
+    let state: String = sqlx::query_scalar("SELECT state FROM billing.payment WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
+    match state.as_str() {
+        "paid" => Answer::unversioned(StatusCode::OK, &Paid { state: "paid", payment_id: Some(id) }),
+        "declined" | "missed" => Err(Error::conflict("The card was declined. Nothing was taken. Choose another card.")),
+        _ => Ok(asked),
+    }
 }
 
 /// The account that a bill of this member is on, held until the change is done.
@@ -308,7 +321,13 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
     me.asks("billing")?;
     let mut change = match change::begin_for(&app, me.key(), &headers, &body, "POST /v1/demo/me/payments").await? {
         Begin::New(change) => change,
-        Begin::Repeat(answer) => return Ok(answer),
+        // Kept before the provider answered, so it says on its way whatever came of it.
+        Begin::Repeat(answer) => {
+            return match answer.body["payment_id"].as_str().and_then(|id| id.parse().ok()) {
+                Some(id) => became(&app, id, answer).await,
+                None => Ok(answer),
+            };
+        }
     };
     let tx = &mut change.tx;
     let bill = body.invoice_id;
@@ -343,7 +362,7 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
     invoices::use_credit(tx, &club, &payer, &actor).await?;
     let owes = open(tx, &payer, bill).await?;
     if owes <= 0 {
-        return change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "paid" })?).await;
+        return change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "paid", payment_id: None })?).await;
     }
     let want = Want { amount: owes, invoice: bill, run_item: None, cause: "staff", method: None, actor: &actor };
     let (id, ask) = match payments::begin_charge(tx, &payer, want).await? {
@@ -351,18 +370,13 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
         Began::No(payments::ON_ITS_WAY) => return Err(Error::conflict("A payment is on its way already. Nothing was taken now. Look again in a few minutes.")),
         Began::No(_) => return Err(Error::conflict("This card can't be charged. Nothing was taken. Choose another card.")),
     };
-    let before = change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "on_its_way" })?).await?;
+    let before = change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "on_its_way", payment_id: Some(id) })?).await?;
     if let Err(e) = payments::send(&app, *ask).await {
         tracing::error!(%id, error = %e, "what became of a payment could not be written down yet");
         return Ok(before);
     }
     app.publish().await;
-    let state: String = sqlx::query_scalar("SELECT state FROM billing.payment WHERE id = $1").bind(id).fetch_one(&app.pool).await?;
-    match state.as_str() {
-        "paid" => Answer::unversioned(StatusCode::OK, &Paid { state: "paid" }),
-        "declined" | "missed" => Err(Error::conflict("The card was declined. Nothing was taken. Choose another card.")),
-        _ => Ok(before),
-    }
+    became(&app, id, before).await
 }
 
 #[cfg(test)]

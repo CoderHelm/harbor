@@ -62,7 +62,7 @@ pub async fn ready(app: &App) -> Result<Uuid> {
     if let Err(e) = bookings(&mut tx, &one, &actor).await {
         tracing::error!(error = %e, "the member of a demo has nothing booked");
     }
-    if let Err(e) = programs(&mut tx, one.club_id).await {
+    if let Err(e) = programs(&mut tx, &one).await {
         tracing::error!(error = %e, "the member of a demo finds no program to buy");
     }
     tx.commit().await?;
@@ -151,18 +151,20 @@ async fn card_and_bill(tx: &mut PgConnection, one: &One, actor: &Value) -> Resul
     Ok(tx.commit().await?)
 }
 
-/// The programs still to come get a price and are open for members, and one of them is full.
-async fn programs(tx: &mut PgConnection, club: Uuid) -> Result<()> {
+/// The programs still to come get a price and are open for members. One of two that a child of the member could join is full.
+async fn programs(tx: &mut PgConnection, one: &One) -> Result<()> {
     let mut tx = tx.begin().await?;
-    let next: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT o.id, n.id, n.kind = 'camp' FROM bookings.offering o JOIN bookings.season n ON n.id = o.season_id
+    let next: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(
+        "SELECT o.id, n.id, n.kind = 'camp', n.kind <> 'camp' AND o.level_needed_id IS NULL AND EXISTS (SELECT 1 FROM people.relationship r JOIN people.person p ON p.id = r.to_person_id
+           WHERE r.from_person_id = $2 AND 'book_for' = ANY(r.rights) AND extract(year FROM age(n.starts_on, p.birth_date)) BETWEEN o.min_age AND o.max_age) FROM bookings.offering o JOIN bookings.season n ON n.id = o.season_id
          WHERE n.club_id = $1 AND n.state = 'published' AND o.state = 'published' AND o.money = 'outside' AND o.team_size IS NULL AND n.starts_on > platform.today($1) ORDER BY n.starts_on, lower(o.name), o.id",
     )
-    .bind(club)
+    .bind(one.club_id)
+    .bind(one.id)
     .fetch_all(&mut *tx)
     .await?;
     let desk = json!({ "kind": "harbor", "name": "Harbor" });
-    for (id, season, camp) in &next {
+    for (id, season, camp, _) in &next {
         sqlx::query("INSERT INTO billing.price (id, offering_id, amount_minor, actor) VALUES ($1, $2, $3, $4)")
             .bind(Uuid::now_v7())
             .bind(id)
@@ -176,7 +178,7 @@ async fn programs(tx: &mut PgConnection, club: Uuid) -> Result<()> {
             .execute(&mut *tx)
             .await?;
     }
-    if let Some((full, ..)) = next.iter().rev().find(|n| !n.2) {
+    if let [_, .., (full, ..)] = next.iter().filter(|n| n.3).collect::<Vec<_>>()[..] {
         sqlx::query("UPDATE bookings.offering SET capacity = taken, version = version + 1, updated_at = now() WHERE id = $1 AND taken > 0")
             .bind(full)
             .execute(&mut *tx)
