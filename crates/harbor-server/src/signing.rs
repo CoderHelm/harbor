@@ -54,7 +54,13 @@ impl FromRequestParts<App> for SignLink {
 }
 
 fn no_link() -> Error {
-    Error::Told(Box::new(Problem { kind: "link_over".into(), status: 401, detail: "This link has expired. Ask the club for a new one.".into(), field: None }))
+    Error::Told(Box::new(Problem {
+        kind: "link_over".into(),
+        status: 401,
+        detail: "This link has expired. Ask the club for a new one.".into(),
+        field: None,
+        blocked_by: None,
+    }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -690,6 +696,7 @@ async fn proven_link(app: &App, db: &mut PgConnection, link: &SignLink) -> Resul
             status: 401,
             detail: "First enter the code that was sent to you.".into(),
             field: None,
+            blocked_by: None,
         })));
     }
     Ok(row)

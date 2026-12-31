@@ -6,6 +6,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 /// Seconds after which a refusal for lack of room is worth another try.
 const RETRY_AFTER: &str = "3";
@@ -21,6 +22,23 @@ pub struct Problem {
     /// The field at fault, when there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// What fills the space at that time. Only for someone who may read the schedule there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<BlockedBy>,
+}
+
+/// A class or a closure that stands in the way of something.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BlockedBy {
+    /// `session` or `hold`.
+    pub kind: String,
+    pub id: Uuid,
+    pub name: String,
+    pub space_id: Uuid,
+    /// The space it is in. That can be the whole of a part, or a part that overlaps it.
+    pub space: String,
+    pub starts_local: String,
+    pub minutes: i32,
 }
 
 /// Said when somebody else held a row for too long.
@@ -42,13 +60,13 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub type Sent<T> = std::result::Result<Json<T>, JsonRejection>;
 
 fn told(status: StatusCode, kind: &str, detail: impl Into<String>, field: Option<&str>) -> Error {
-    Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into) }))
+    Error::Told(Box::new(Problem { kind: kind.into(), status: status.as_u16(), detail: detail.into(), field: field.map(Into::into), blocked_by: None }))
 }
 
 impl Error {
     /// A refusal the screens act on by its name.
     pub fn because(status: u16, kind: &str, detail: impl Into<String>) -> Self {
-        Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
+        Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None, blocked_by: None }))
     }
     /// Every connection is taken, or the database takes no more.
     fn busy() -> Self {
@@ -200,7 +218,13 @@ impl IntoResponse for Error {
             Error::Told(p) => *p,
             Error::Broken(e) => {
                 tracing::error!(error = %format!("{e:#}"), "a request failed");
-                Problem { kind: "broken".into(), status: 500, detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(), field: None }
+                Problem {
+                    kind: "broken".into(),
+                    status: 500,
+                    detail: "Something went wrong in Harbor. Nothing was changed. Try again.".into(),
+                    field: None,
+                    blocked_by: None,
+                }
             }
         };
         let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

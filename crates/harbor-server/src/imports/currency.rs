@@ -119,7 +119,13 @@ pub(super) async fn settle(db: &mut PgConnection, batch: Uuid, right: bool, acto
     if !right {
         let found: Vec<&str> = asked.iter().map(|o| o.text.as_str()).collect();
         let detail = format!("{} Look at the import under Move data, and say there that it is right or send other files. Nothing was loaded.", found.join(" "));
-        return Err(Error::Told(Box::new(Problem { kind: "other_currency".into(), status: 409, detail, field: Some("currencies_right".into()) })));
+        return Err(Error::Told(Box::new(Problem {
+            kind: "other_currency".into(),
+            status: 409,
+            detail,
+            field: Some("currencies_right".into()),
+            blocked_by: None,
+        })));
     }
     sqlx::query("UPDATE platform.import_batch SET other_currency = '[]' WHERE id = $1").bind(batch).execute(&mut *db).await?;
     audit(db, actor, "import.other_currency", ("import", batch), None, None, Some(json!({ "currencies": asked }))).await

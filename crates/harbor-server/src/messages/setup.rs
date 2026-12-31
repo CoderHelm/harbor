@@ -376,7 +376,9 @@ pub async fn word(State(app): State<App>, Path(id): Path<Uuid>, headers: HeaderM
         .fetch_optional(&app.pool)
         .await?;
     let signature = headers.get("harbor-signature").and_then(|v| v.to_str().ok()).unwrap_or_default();
-    let refused = || Error::Told(Box::new(Problem { kind: "signature".into(), status: 401, detail: "The signature does not fit.".into(), field: None }));
+    let refused = || {
+        Error::Told(Box::new(Problem { kind: "signature".into(), status: 401, detail: "The signature does not fit.".into(), field: None, blocked_by: None }))
+    };
     let Some((channel, Some(secret))) = way else { return Err(refused()) };
     if !signed_by(&secret, signature, &body, Utc::now().timestamp()) {
         return Err(refused());

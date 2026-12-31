@@ -146,7 +146,9 @@ impl PlanPrice {
 
     /// Refuses to save anything at a price that is not the one on the screen.
     pub fn was_shown(&self, shown: Option<&PlanPrice>) -> Result<()> {
-        let refused = |kind: &str, status, detail| Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown".into()) })));
+        let refused = |kind: &str, status, detail| {
+            Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown".into()), blocked_by: None })))
+        };
         match shown {
             None => refused("invalid", 422, "Look at the price first, and send back the plan_price that the preview gives.".into()),
             Some(s) if s.costs_as(self) => Ok(()),
@@ -263,7 +265,7 @@ pub async fn price(db: &mut PgConnection, plan: Uuid, club: Uuid, holder: Option
     let find = |code| {
         place
             .price(plan, &name, who.as_ref(), code)
-            .map_err(|detail| Error::Told(Box::new(Problem { kind: "no_price".into(), status: 409, detail, field: Some("plan_id".into()) })))
+            .map_err(|detail| Error::Told(Box::new(Problem { kind: "no_price".into(), status: 409, detail, field: Some("plan_id".into()), blocked_by: None })))
     };
     let price = find(None)?;
     let Some(code) = code.map(str::trim).filter(|c| !c.is_empty()) else { return Ok(price) };

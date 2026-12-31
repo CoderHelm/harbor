@@ -112,6 +112,7 @@ pub async fn count(pool: &PgPool, slot: Option<&Slot>, limit: &Limit, who: &str)
             status: 429,
             detail: format!("Too many requests. Try again in {resets} seconds."),
             field: None,
+            blocked_by: None,
         })));
     }
     Ok(())

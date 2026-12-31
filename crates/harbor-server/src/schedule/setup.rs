@@ -99,6 +99,15 @@ pub struct Space {
     pub state: String,
     #[schema(value_type = Vec<SpotPlace>)]
     pub spots: sqlx::types::Json<Vec<SpotPlace>>,
+    /// The space this one is a part of.
+    pub floor_id: Option<Uuid>,
+    /// Only for a space that has parts: how many squares its picture has from top to bottom, and across.
+    pub rows: Option<i32>,
+    pub across: Option<i32>,
+    /// Only for a part: the squares it covers, counted from 1, row by row.
+    pub cells: Vec<i32>,
+    /// Every other space that cannot be used while this one is.
+    pub touches: Vec<Uuid>,
     pub version: i32,
 }
 
@@ -157,7 +166,10 @@ const ACTIVITY: &str = "SELECT id, group_id, kind, club_id, name, description, m
      coalesce((SELECT jsonb_agg(to_jsonb(c) - 'activity_id' - 'version' - 'updated_at' ORDER BY c.club_id) FROM bookings.activity_club c WHERE c.activity_id = a.id), '[]') AS clubs
    FROM bookings.activity a";
 const SPACE: &str = "SELECT id, club_id, kind, name, holds, state, version,
-     coalesce((SELECT jsonb_agg(jsonb_build_object('label', label, 'row_no', row_no, 'col_no', col_no, 'open', open) ORDER BY row_no, col_no) FROM bookings.spot WHERE space_id = s.id), '[]') AS spots
+     coalesce((SELECT jsonb_agg(jsonb_build_object('label', label, 'row_no', row_no, 'col_no', col_no, 'open', open) ORDER BY row_no, col_no) FROM bookings.spot WHERE space_id = s.id), '[]') AS spots,
+     (SELECT floor_id FROM spaces.part WHERE space_id = s.id) AS floor_id, (SELECT rows::int FROM spaces.floor WHERE space_id = s.id) AS rows,
+     (SELECT across::int FROM spaces.floor WHERE space_id = s.id) AS across, coalesce((SELECT cells::int[] FROM spaces.part WHERE space_id = s.id), '{}') AS cells,
+     ARRAY(SELECT t FROM spaces.touching(s.id) t WHERE t <> s.id ORDER BY t) AS touches
    FROM bookings.space s";
 const RULE: &str = "SELECT id, name, who, opens_days, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor, is_default, version FROM bookings.booking_rule";
 
@@ -194,7 +206,7 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Schedul
 }
 
 /// Everything else about a change to the setup: its audit entry, its event and its answer.
-async fn record(tx: &mut PgConnection, actor: &By, what: &str, id: Uuid, before: Option<Value>, after: &impl Serialize, version: i32) -> Result<()> {
+pub(super) async fn record(tx: &mut PgConnection, actor: &By, what: &str, id: Uuid, before: Option<Value>, after: &impl Serialize, version: i32) -> Result<()> {
     let done = if before.is_some() { "changed" } else { "added" };
     let (old, new) = match &before {
         Some(b) => {
@@ -481,7 +493,7 @@ pub struct SpaceForm {
     pub spots: Option<Vec<SpotPlace>>,
 }
 
-async fn space(db: &mut PgConnection, id: Uuid) -> Result<Space> {
+pub(super) async fn space(db: &mut PgConnection, id: Uuid) -> Result<Space> {
     let sql = crate::db::fixed(format!("{SPACE} WHERE id = $1"));
     sqlx::query_as(sql).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("space"))
 }

@@ -733,6 +733,7 @@ fn same_name(e: sqlx::Error) -> Error {
             status: 409,
             detail: "There is already a role with that name.".into(),
             field: Some("name".into()),
+            blocked_by: None,
         })),
         Some(d) if d.is_foreign_key_violation() => Error::conflict("People or groups still have this role. Give them another one first."),
         _ => e.into(),

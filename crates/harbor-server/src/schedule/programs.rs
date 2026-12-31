@@ -210,7 +210,7 @@ async fn save_season(app: App, caller: Caller, id: Option<Uuid>, headers: Header
     openings(body.returning_opens_at, body.members_open_at, body.everyone_opens_at)?;
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("seasons {id:?} {expected:?}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let before = match id {
         Some(id) => {
             sqlx::query("SELECT 1 FROM bookings.season WHERE id = $1 FOR UPDATE").bind(id).execute(&mut **tx).await?;
@@ -345,7 +345,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     }
     let expected = id.map(|_| change::expected_version(&headers)).transpose()?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("programs {id:?} {expected:?}"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let within_season = season(tx, body.season_id).await?;
     caller.need_of("schedule.write", within_season.club_id, "season")?;
     lock_schedule(tx, within_season.club_id).await?;
@@ -512,7 +512,7 @@ pub async fn add_part(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         within("capacity", n, 1, 10_000)?;
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/parts"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let o = held(tx, id).await?;
     caller.need_of("schedule.write", o.club_id, "program")?;
     let part = Uuid::now_v7();
@@ -848,7 +848,7 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     caller.need_any(&["bookings.write"])?;
     let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let o = held(tx, id).await?;
     caller.need_of("bookings.write", o.club_id, "program")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
@@ -917,7 +917,7 @@ pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): 
     caller.need_any(&["bookings.write"])?;
     let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/enrolments/{id}/cancel"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let program = enrolment(tx, id).await?.offering_id;
     let o = held(tx, program).await?;
     caller.need_of("bookings.write", o.club_id, "enrollment")?;
@@ -959,7 +959,7 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     caller.need_any(&["bookings.write"])?;
     let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/levels"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let o = offering(tx, id).await?;
     caller.need_of("bookings.write", o.club_id, "program")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
@@ -1074,7 +1074,7 @@ pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         headers.remove("idempotency-key");
     }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/seasons/{id}/roll"));
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     let old = season(tx, id).await?;
     caller.need_of("schedule.write", old.club_id, "season")?;
     if body.starts_on <= old.starts_on {

@@ -911,7 +911,7 @@ pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: H
     let Json(mut body) = body?;
     caller.need_at("bookings.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/appointments");
-    let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
+    let (tx, actor) = (&mut change.tx, By::of(&caller));
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     if let Some(holder) = body.booked_by_id {
         body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);

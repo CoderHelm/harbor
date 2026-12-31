@@ -542,7 +542,7 @@ pub struct TokenProblem {
 }
 
 fn no(status: u16, error: &str, why: &str) -> Response {
-    let problem = Problem { kind: error.into(), status, detail: why.into(), field: None };
+    let problem = Problem { kind: error.into(), status, detail: why.into(), field: None, blocked_by: None };
     let body = TokenProblem { problem, error: error.into(), error_description: why.into() };
     (StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST), [(header::CONTENT_TYPE, "application/problem+json")], Json(body)).into_response()
 }

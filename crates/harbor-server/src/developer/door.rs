@@ -17,7 +17,7 @@ use crate::auth;
 use crate::error::{Error, Problem, Result};
 
 pub fn refuse(status: u16, kind: &str, detail: impl Into<String>) -> Error {
-    Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None }))
+    Error::Told(Box::new(Problem { kind: kind.into(), status, detail: detail.into(), field: None, blocked_by: None }))
 }
 
 /// The routes other websites may call. Harbor's own sign-in pages are not among them.

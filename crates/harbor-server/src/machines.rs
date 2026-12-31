@@ -255,6 +255,7 @@ fn switched_off() -> Error {
         status: 401,
         detail: "Harbor does not know this machine, or it was switched off. Pair it again.".into(),
         field: None,
+        blocked_by: None,
     }))
 }
 
@@ -264,6 +265,7 @@ fn code_used() -> Error {
         status: 401,
         detail: "This code has already been used or has expired. Create a new one in Harbor.".into(),
         field: None,
+        blocked_by: None,
     }))
 }
 

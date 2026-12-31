@@ -124,6 +124,7 @@ export const REFERENCE = [
     { slug: "spaces", name: "Spaces", object: "Space", about: "Rooms, courts, rinks and pools, and the times they are kept free.", routes: [
       ["addSpace", "Create a space", "Creates a room, a court, a rink or a pool."],
       ["changeSpace", "Update a space", "Changes a space."],
+      ["divideSpace", "Divide a space", "Says which parts a space has, such as the halves of a field. The space and a part of it are never booked at the same time."],
       ["addHold", "Reserve a space", "Keeps a space for upkeep, a rental or your own use."],
       ["removeHold", "Release a space", "Frees a space that was reserved."],
     ] },
