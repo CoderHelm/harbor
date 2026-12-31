@@ -34,6 +34,34 @@ pub(super) const SHARES: &str = "The files of the other system say that somebody
 /// The payers who wait for such an answer.
 pub(super) const ASKED: &str = "(SELECT h.account_id FROM billing.held_by_question h)";
 
+/// What stands beside whoever a run left out for this.
+const WAITS: [&str; 2] = [SAID_PAID, SHARES];
+
+/// The groups of run $1 that don't go on in it: nobody has answered about them, or a later run of the same month took them and bills
+/// them. Only whoever was left out here is asked about, because during a move there can be many questions. `waits` is the place of `WAITS`.
+fn still_asked(waits: &str) -> String {
+    format!(
+        "(SELECT g.group_no FROM billing.run_item g JOIN billing.run r ON r.id = g.run_id WHERE g.run_id = $1 AND g.state = 'held'
+           AND (g.account_id IN (SELECT p.account_id FROM (SELECT DISTINCT unnest(memberships) AS id FROM billing.run_item WHERE run_id = $1 AND state = 'held') m CROSS JOIN LATERAL billing.payers_of(m.id) p (account_id)
+               WHERE EXISTS (SELECT 1 FROM billing.days_in_question q WHERE q.membership_id = m.id AND q.holds OFFSET 0) GROUP BY p.account_id)
+             OR billing.said_paid_to(g.account_id) IS NOT NULL
+             OR EXISTS (SELECT 1 FROM billing.run n JOIN billing.run_item x ON x.run_id = n.id AND x.account_id = g.account_id
+               WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.period_start = r.period_start AND n.state <> 'dropped' AND (n.created_at, n.id) > (r.created_at, r.id)
+                 AND (g.note = ANY({waits}) OR x.state NOT IN ('new', 'held', 'gone')))))"
+    )
+}
+
+/// Lets those whom a run left out go on in it, with `note` when they have to wait for another run. How many there were.
+pub(super) async fn let_go_on(tx: &mut PgConnection, run: Uuid, notes: &[&str], note: Option<&str>) -> Result<u64> {
+    let sql = format!(
+        "UPDATE billing.run_item SET state = CASE WHEN $3::text IS NULL THEN 'new' ELSE state END, note = $3, updated_at = now() WHERE run_id = $1 AND state = 'held' AND note = ANY($2)
+           AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{{large,raised}}' AND confirmed_at IS NULL) AND group_no NOT IN {}",
+        still_asked("$4")
+    );
+    let notes: Vec<&str> = notes.iter().copied().chain(WAITS).collect();
+    Ok(sqlx::query(fixed(sql)).bind(run).bind(notes).bind(note).bind(WAITS.as_slice()).execute(tx).await?.rows_affected())
+}
+
 /// So many are shown, and answered at once. How many there are is told as well.
 const SHOWN: i64 = 500;
 
@@ -94,16 +122,23 @@ pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said:
 /// Whoever answers does this at once.
 pub async fn take_up(app: &App) -> Result<()> {
     let runs: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "WITH asked AS MATERIALIZED (SELECT DISTINCT account_id FROM billing.held_by_question)
-         SELECT r.id, r.club_id FROM billing.run r WHERE r.kind = 'bill' AND r.state IN ('done', 'running', 'paused')
+        "SELECT r.id, r.club_id FROM billing.run r WHERE r.kind = 'bill' AND r.state IN ('done', 'running', 'paused')
            AND NOT EXISTS (SELECT 1 FROM billing.run n WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.state <> 'dropped' AND n.period_start > r.period_start)
-           AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'held' AND i.note = ANY($1)
-             AND NOT EXISTS (SELECT 1 FROM billing.run_item g JOIN asked h ON h.account_id = g.account_id WHERE g.run_id = r.id AND g.group_no = i.group_no)) ORDER BY r.club_id, r.id",
+           AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'held' AND i.note = ANY($1)) ORDER BY r.club_id, r.id",
     )
-    .bind([SAID_PAID, SHARES].as_slice())
+    .bind(WAITS.as_slice())
     .fetch_all(&app.pool)
     .await?;
     for (run, club) in runs {
+        // Nearly always all of them still wait, and then nothing is held.
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = $1 AND state = 'held' AND note = ANY($2) AND group_no NOT IN {})",
+            still_asked("$2")
+        );
+        let free: bool = sqlx::query_scalar(fixed(sql)).bind(run).bind(WAITS.as_slice()).fetch_one(&app.pool).await?;
+        if !free {
+            continue;
+        }
         if let Err(e) = goes_on_in(app, club, run).await {
             tracing::error!(error = %e, %run, "payers nobody is asked about any more could not go on in this run");
         }

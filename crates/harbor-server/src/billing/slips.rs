@@ -745,17 +745,7 @@ pub(super) async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &
         note = Some(if looks { AFTER } else { NEXT });
     }
     // Payers who share a membership are billed together.
-    let free = sqlx::query(
-        "UPDATE billing.run_item SET state = CASE WHEN $3::text IS NULL THEN 'new' ELSE state END, note = $3, updated_at = now() WHERE run_id = $1 AND state = 'held' AND note = ANY($2)
-           AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND (odd && '{large,raised}' AND confirmed_at IS NULL
-             OR account_id IN (SELECT h.account_id FROM billing.held_by_question h)))",
-    )
-    .bind(run)
-    .bind([NOTE, SHARES, WRONG, WRONG_FEE, WRONG_JOINING, AFTER, NEXT, said_paid::SAID_PAID, said_paid::SHARES].as_slice())
-    .bind(note)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected();
+    let free = said_paid::let_go_on(tx, run, &[NOTE, SHARES, WRONG, WRONG_FEE, WRONG_JOINING, AFTER, NEXT], note).await?;
     if waits {
         return Ok(false);
     }
