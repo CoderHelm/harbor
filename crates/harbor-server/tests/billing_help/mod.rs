@@ -153,7 +153,7 @@ impl World {
         let at = Location::caller();
         async move {
             let r = self.ask(method, path, body).await;
-            assert!(r.status.is_success(), "{method} at {at}: {} {}", r.status, r.body);
+            assert!(r.status.is_success(), "{method} at {at}: {} {} {}", r.status, r.body["type"], r.body["field"]);
             r.body
         }
     }
@@ -163,7 +163,7 @@ impl World {
         let at = Location::caller();
         async move {
             let r = self.desk.get(path).await;
-            assert!(r.status.is_success(), "GET at {at}: {} {}", r.status, r.body);
+            assert!(r.status.is_success(), "GET at {at}: {} {} {}", r.status, r.body["type"], r.body["field"]);
             r.body
         }
     }

@@ -124,6 +124,7 @@ impl Demo<'_> {
                 }
                 let fee = if sign > 0 { harbor_core::tax::part(kept.amount_minor, 26, 1000) + 10 } else { 0 };
                 days.entry((arrives, kept.currency.clone())).or_default().push(PayoutLine {
+                    what: None,
                     line_ref: kept.provider_ref.clone(),
                     kind: kind.into(),
                     provider_ref: Some(kept.provider_ref),
