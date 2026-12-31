@@ -52,6 +52,9 @@ const AT_ONCE: usize = 8;
 pub(super) enum Part {
     Plan,
     Extra,
+    /// The fee on joining.
+    Joining,
+    /// Anything else that is owed once, such as the price of leaving early.
     Once,
     /// A fee for a late cancel or a no show.
     Fee,
@@ -107,7 +110,7 @@ impl Due {
         let now = match r.kind {
             slips::Kind::Plan => of(Part::Plan) || of(Part::Once),
             slips::Kind::Extra => of(Part::Extra),
-            slips::Kind::Fee => of(Part::Plan) || of(Part::Once),
+            slips::Kind::Fee | slips::Kind::Joining => of(Part::Plan) || of(Part::Once),
             slips::Kind::Corrected => false,
         };
         now || self.fixes.iter().any(|f| f.membership_id == r.membership_id && f.given.is_none() && f.total() > 0)
@@ -239,7 +242,7 @@ pub(crate) enum Before<'a> {
     Bills(&'a [Fix]),
 }
 
-/// What payers of a fixed amount were billed for the plan, less what they got back.
+/// What payers of a fixed amount were billed for the plan, less what they got back. The fee on joining stands with the days and is not a part of it.
 #[derive(Default)]
 struct Taken {
     /// By membership, account and the first day of the month or year.
@@ -262,7 +265,8 @@ impl Taken {
         let rows: Vec<(Uuid, Uuid, NaiveDate, Option<Uuid>, i64)> = sqlx::query_as(
             "SELECT d.id, d.membership_id, d.first_day, x.account_id, coalesce(sum(x.net_minor + CASE WHEN d.prices_include_tax THEN x.tax_minor ELSE 0 END), 0)::bigint
              FROM billing.billed_days d LEFT JOIN LATERAL (
-               SELECT i.account_id, l.net_minor, l.tax_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id
+               SELECT i.account_id, l.net_minor, l.tax_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+                 WHERE l.billed_days_id = d.id AND coalesce(l.once_key, '') NOT LIKE 'once:%'
                UNION ALL SELECT c.account_id, c.net_minor, c.tax_minor FROM billing.correction c WHERE c.billed_days_id = d.id) x ON true
              WHERE d.membership_id = ANY($1) AND d.first_day >= $2 AND d.billed_by = 'harbor' AND d.addon_id IS NULL GROUP BY d.id, x.account_id",
         )
@@ -379,6 +383,8 @@ fn describe(o: &Owed, l: &DueLine) -> String {
         Item::Frozen => format!("{plan}, while frozen"),
         Item::Free => format!("{plan}, free days"),
         Item::Addon { name, .. } => name.clone(),
+        Item::Once { what, .. } if what == "joining" => format!("{plan}, joining fee"),
+        Item::Once { what, .. } if what == "freeze" => format!("{plan}, cost of a freeze"),
         Item::Once { .. } => format!("{plan}, leaving early"),
     }
 }
@@ -418,6 +424,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
         let (kind, key) = match o.what {
             For::Plan => (Part::Plan, format!("{}:{}", o.membership_id, o.from)),
             For::Extra(id) => (Part::Extra, format!("{id}:{}", o.from)),
+            For::Once(change) if change == o.membership_id => (Part::Joining, once_key(change)),
             For::Once(change) => (Part::Once, once_key(change)),
         };
         let mut n = 0;
@@ -434,7 +441,8 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
             }
             let (ledger_code, tax_category) =
                 books.get(&plan_id).cloned().unwrap_or_else(|| (club.settings.default_ledger_code.clone(), club.settings.default_tax.clone()));
-            let dated = kind != Part::Once;
+            let tax_category = o.tax_category.clone().unwrap_or(tax_category);
+            let dated = matches!(kind, Part::Plan | Part::Extra);
             let line = Line {
                 description,
                 detail,
@@ -445,14 +453,14 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
                 plan_id: Some(plan_id),
                 person_id: o.person_id,
                 period: dated.then_some((o.from, o.to)),
-                days: dated.then_some(o.id),
+                days: if dated { Some(o.id) } else { o.with },
                 once_key: Some(if dated { format!("{key}:{n}") } else { key.clone() }),
                 fixed: None,
             };
             due.lines.push((kind, line));
             n += 1;
         };
-        // A fixed amount is a part of the plan, and is not taken again from an extra. What is owed once stays with its own payer.
+        // A fixed amount is a part of the plan, and is not taken again from an extra. What is owed once, such as the fee on joining, stays with its own payer.
         let wanted = |s: &&Split| {
             s.starts_on <= o.from && s.ends_on.is_none_or(|e| e >= o.from) && (kind == Part::Plan || (kind == Part::Extra && s.share_ppm.is_some()))
         };
@@ -527,7 +535,7 @@ pub(crate) async fn parts(db: &mut PgConnection, club: &Club, owed: &[Owed], new
 #[derive(Serialize, Deserialize, Clone, ToSchema)]
 pub struct BillChange {
     /// `started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,
-    /// `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
+    /// `joining` for the fee on joining, `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed.
     pub kind: String,
     /// None for a fee, which belongs to a booking.
     pub membership_id: Option<Uuid>,
@@ -687,7 +695,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                 });
             }
             let Some(about) = n.last().or(b.last()) else { continue };
-            for of in [Part::Plan, Part::Extra, Part::Once] {
+            for of in [Part::Plan, Part::Extra, Part::Joining, Part::Once] {
                 let (amount, was) = (d.of(*m, of), w.of(*m, of));
                 if amount == was {
                     continue;
@@ -695,6 +703,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                 let kind = match of {
                     Part::Plan => why(&plan_only(n), &plan_only(b), going_on.contains(m), month, amount, was),
                     Part::Extra => "extra",
+                    Part::Joining => "joining",
                     Part::Once => "leaving",
                     Part::Fee => "booking_fee",
                 };
