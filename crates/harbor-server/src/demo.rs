@@ -93,7 +93,12 @@ const NOTES: &[&str] = &[
 
 /// The day the invented data is for: the day at the club where it begins last, so nothing lies ahead of the day anywhere.
 pub fn day_at(now: DateTime<Utc>) -> NaiveDate {
-    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).min().unwrap_or_else(|| today_in("UTC", now))
+    days_at(now).into_iter().min().unwrap_or_else(|| today_in("UTC", now))
+}
+
+/// The day it is at each club. A copy tells the same as another one only while none of them changes.
+pub fn days_at(now: DateTime<Utc>) -> Vec<NaiveDate> {
+    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).collect()
 }
 
 /// Puts all of Tidewater into this database.
