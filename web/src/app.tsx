@@ -17,6 +17,7 @@ import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
 import { SettingUp } from "./pages/set-up";
+import { PasskeysWait } from "./pages/settings/passkeys";
 import { EmergencyBar, EmergencyNotices, RoleWaits } from "./pages/settings/rule";
 import { SignIn } from "./pages/sign-in";
 import { TeamBar } from "./pages/team";
@@ -67,7 +68,7 @@ function SignedIn() {
   if (session.data) { localStorage.setItem("harbor-in", "yes"); keepSession(session.data); }
   if (!session.data) return DEMO ? <Asleep>{null}</Asleep> : <Blank />;
   if (!Object.keys(session.data.permissions).length) return session.data.waiting_roles?.length ? <RoleWaits session={session.data} /> : <NoRole session={session.data} />;
-  const told = session.data.emergency ? <EmergencyBar session={session.data} /> : <EmergencyNotices session={session.data} />;
+  const told = session.data.emergency ? <EmergencyBar session={session.data} /> : <><EmergencyNotices session={session.data} /><PasskeysWait session={session.data} /></>;
   return <><Shell session={session.data} above={DEMO ? <DemoBar name={session.data.name} /> : <>{told}{HOSTED && <TeamBar />}</>} /><Door session={session.data} /></>;
 }
 

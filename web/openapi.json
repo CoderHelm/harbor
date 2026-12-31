@@ -49660,6 +49660,279 @@
         "security": []
       }
     },
+    "/v1/session/passkeys": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Add a passkey. It counts at once after a real sign in from the last ten minutes, and otherwise a day later.",
+        "operationId": "addPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPasskey"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/session/passkeys/ask": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Ask the browser for a passkey: to add one, or to show who you are.",
+        "operationId": "askForPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyQuestion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/session/passkeys/prove": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Show who you are with a passkey. The most serious actions are open for ten minutes after it.",
+        "operationId": "proveWithPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsedPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/session/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Remove one of your passkeys.",
+        "operationId": "removeOwnPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/session/profile": {
       "get": {
         "tags": [
@@ -51714,6 +51987,58 @@
         ]
       }
     },
+    "/v1/staff-passkeys": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The passkeys of staff that do not count yet, your own first and then the newest. At most 200.",
+        "operationId": "listWaitingPasskeys",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyNotice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/staff/marks": {
       "get": {
         "tags": [
@@ -52171,6 +52496,253 @@
           },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/{id}/passkeys": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The passkeys of a member of staff.",
+        "operationId": "listStaffPasskeys",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffPasskey"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/{id}/passkeys/{passkey}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove a passkey of a member of staff.",
+        "operationId": "removeStaffPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "passkey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffPasskey"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/{id}/passkeys/{passkey}/allow": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Let a passkey that waits count at once, after making sure whose it is.",
+        "operationId": "allowStaffPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "passkey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffPasskey"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -56443,6 +57015,22 @@
           },
           "why": {
             "type": "string"
+          }
+        }
+      },
+      "AskPasskey": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/PasskeyFor"
           }
         }
       },
@@ -77030,6 +77618,27 @@
           }
         }
       },
+      "NewPasskey": {
+        "type": "object",
+        "required": [
+          "answer",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "answer": {
+            "type": "object",
+            "description": "What the browser gave back for the new passkey, with its bytes in base64url.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "NewPattern": {
         "type": "object",
         "required": [
@@ -80446,6 +81055,65 @@
           "person_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "PasskeyFor": {
+        "type": "string",
+        "enum": [
+          "add",
+          "prove"
+        ]
+      },
+      "PasskeyNotice": {
+        "type": "object",
+        "description": "A passkey that does not count yet, for whoever can do something about it.",
+        "required": [
+          "id",
+          "staff_id",
+          "name",
+          "device",
+          "added_at",
+          "counts_from",
+          "own"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "counts_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Whether it is your own."
+          },
+          "staff_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PasskeyQuestion": {
+        "type": "object",
+        "required": [
+          "options"
+        ],
+        "properties": {
+          "options": {
+            "description": "What to hand to the browser, as `publicKey`. Its bytes are written in base64url."
           }
         }
       },
@@ -89332,6 +90000,9 @@
           "email",
           "kind",
           "permissions",
+          "proves_by",
+          "passkeys_waiting",
+          "passkeys_waiting_count",
           "emergency",
           "waiting_roles",
           "notices",
@@ -89398,6 +90069,26 @@
             },
             "description": "What happened with the emergency account since this administrator last read it."
           },
+          "passkey_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a passkey of theirs that waits begins to count."
+          },
+          "passkeys_waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyNotice"
+            },
+            "description": "Passkeys that do not count yet, your own first: only yours, or everybody's for whoever looks after all staff. At most 25."
+          },
+          "passkeys_waiting_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them there are."
+          },
           "permissions": {
             "type": "object",
             "description": "Each permission held, with the clubs it is held at. Null is every club.",
@@ -89422,6 +90113,13 @@
             ],
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
+          },
+          "proves_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How they can show who they are once more: `sign_in`, `passkey`, both or neither."
           },
           "setup": {
             "oneOf": [
@@ -92476,6 +93174,53 @@
           }
         ]
       },
+      "StaffPasskey": {
+        "type": "object",
+        "required": [
+          "id",
+          "device",
+          "added_at",
+          "counts_from",
+          "counts"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "allowed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The administrator who let it count sooner."
+          },
+          "counts": {
+            "type": "boolean",
+            "description": "Whether it counts now."
+          },
+          "counts_from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it begins to count."
+          },
+          "device": {
+            "type": "string",
+            "description": "The browser and the kind of machine it was added on."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "StaffProfile": {
         "type": "object",
         "required": [
@@ -92483,6 +93228,7 @@
           "email",
           "roles",
           "ways",
+          "passkeys",
           "sessions"
         ],
         "properties": {
@@ -92498,6 +93244,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffPasskey"
+            },
+            "description": "Passkeys of Harbor's own, which show that it is still you."
           },
           "roles": {
             "type": "array",
@@ -95171,6 +95924,27 @@
               "null"
             ],
             "description": "Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in."
+          }
+        }
+      },
+      "UsedPasskey": {
+        "type": "object",
+        "required": [
+          "answer",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "answer": {
+            "type": "object",
+            "description": "What the browser gave back when the passkey was used, with its bytes in base64url.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
