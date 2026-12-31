@@ -34,6 +34,6 @@ export const phone: { at: string; code?: string } = { at: "/my" };
 
 /** Whether somebody pressed on the other side than the one this stands on. What is open here is not meant by that, and stays. */
 export function acrossFrom(own: Element, x: number) {
-  const edge = now() ? document.querySelector(".phone")?.getBoundingClientRect().left : undefined;
-  return edge !== undefined && x >= edge !== (own.closest(".phone") !== null);
+  const edge = now() ? document.querySelector(".m-phone")?.getBoundingClientRect().left : undefined;
+  return edge !== undefined && x >= edge !== (own.closest(".m-phone") !== null);
 }
