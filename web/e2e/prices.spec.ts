@@ -140,3 +140,55 @@ test("a program gets a price, and whoever is enrolled gets one bill", async ({ p
   await expect(page.getByRole("heading", { name: `The place in ${name} ended on` })).toHaveCount(0);
   expect(wrong).toEqual([]);
 });
+
+test("a full week has a waitlist of its own, and the price form shows what is so", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const club = (await get<Row[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
+  await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
+  const mark = Date.now().toString(36);
+  const season = await send<Row>(page, "/v1/seasons", { club_id: club, kind: "camp", name: `Summer ${mark}`, starts_on: day(7), ends_on: day(70), state: "published" });
+  const all = (await get<{ activities: (Row & { state: string; club_id: string | null })[] }>(page, "/v1/schedule/setup")).activities;
+  const activity = all.find((a) => a.state === "offered" && (!a.club_id || a.club_id === club))!.id;
+  const program = (await send<Row>(page, "/v1/programs", { season_id: season.id, activity_id: activity, name: `Sailing Camp ${mark}`, capacity: 10, waitlist_size: 3, state: "published" })).id;
+  await send(page, `/v1/programs/${program}/parts`, { name: "Week 1", starts_on: day(7), ends_on: day(11), capacity: 1 });
+  await send(page, `/v1/programs/${program}/parts`, { name: "Week 2", starts_on: day(14), ends_on: day(18), capacity: 5 });
+
+  await page.goto(`/programs/${program}`);
+  await page.getByRole("button", { name: `More for Sailing Camp ${mark}` }).click();
+  await page.getByRole("menuitem", { name: "Change price" }).click();
+  await expect(dialog(page).getByLabel("Payment")).toHaveValue("outside");
+  await dialog(page).getByLabel("Payment").selectOption("here");
+  await dialog(page).getByLabel("Price").fill("250");
+  await dialog(page).getByRole("button", { name: "Save price" }).click();
+  await expect(page.getByRole("complementary", { name: "Details" })).toContainText("$250.00");
+
+  const people: Person[] = [];
+  for (const p of (await get<{ people: Person[] }>(page, "/v1/people?limit=50")).people) {
+    const answer = await page.request.get(`/v1/programs/${program}/quote?person_id=${p.id}`);
+    if (!answer.ok()) continue;
+    const q = (await answer.json()) as Quote;
+    if (!q.why_not && q.agreement && !people.some((x) => x.first_name === p.first_name)) people.push(p);
+    if (people.length === 2) break;
+  }
+  const [first, second] = people as [Person, Person];
+  await choose(page, first);
+  await dialog(page).getByRole("checkbox", { name: "Week 1" }).check();
+  await dialog(page).getByRole("checkbox", { name: /^The payer agrees to pay/ }).check();
+  await dialog(page).getByRole("button", { name: "Enroll, pay later" }).click();
+  await expect(page.getByRole("heading", { name: "1 of 10 enrolled" })).toBeVisible();
+
+  // The program has places, the week has none. The other week can still be sold.
+  await choose(page, second);
+  const waits = dialog(page).getByRole("checkbox", { name: "Add to the waitlist when it is full" });
+  await expect(waits).toHaveCount(0);
+  await dialog(page).getByRole("checkbox", { name: "Week 2" }).check();
+  await expect(waits).toHaveCount(0);
+  await dialog(page).getByRole("checkbox", { name: "Week 2" }).uncheck();
+  await dialog(page).getByRole("checkbox", { name: "Week 1" }).check();
+  await waits.check();
+  await expect(dialog(page).getByText("$250.00")).toHaveCount(0);
+  await look(page, "full-week");
+  await dialog(page).getByRole("button", { name: "Enroll", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "1 waiting" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 of 10 enrolled" })).toBeVisible();
+});

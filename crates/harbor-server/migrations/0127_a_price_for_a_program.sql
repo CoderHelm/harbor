@@ -79,6 +79,7 @@ CREATE TABLE billing.place (
   CONSTRAINT place_of_one CHECK (num_nonnulls(enrolment_id) = 1),
   CONSTRAINT place_enrolled_person CHECK (enrolment_id IS NULL OR person_id IS NOT NULL),
   CONSTRAINT place_billed CHECK ((how = 'billed') = (invoice_id IS NOT NULL)),
+  CONSTRAINT place_days CHECK (first_on <= last_on),
   CONSTRAINT place_sums CHECK (how = 'billed' AND account_id IS NOT NULL AND total_minor > 0 OR how <> 'billed' AND total_minor = 0)
 );
 CREATE INDEX place_person ON billing.place (person_id);

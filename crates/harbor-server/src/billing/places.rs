@@ -275,7 +275,7 @@ async fn worked_out(db: &mut PgConnection, club: &Club, o: &Offering, person: Uu
     let agreement = (left > 0 && !by_invoice).then(|| {
         let method = s.last_four.as_deref().map(|four| format!(", now {} ending in {four}", s.brand.as_deref().unwrap_or("the card"))).unwrap_or_default();
         format!(
-            "The payer agrees to pay {} {} by {}. If it is not paid, Harbor can charge it to the payment method the payer has on file{method}. If a payment fails, it is tried again as the club's rules for unpaid bills say. If the payment method changes, the amount and the day stay as agreed.",
+            "The payer agrees to pay {} {} by {}. If it is not paid, Harbor can charge it to the payment method the payer has on file at that time{method}. If a payment fails, it is tried again as the club's rules for unpaid bills say. If the payment method changes, the amount and the day stay as agreed.",
             harbor_core::money::format(left, &club.currency),
             club.currency,
             due_on.format("%B %-d, %Y")

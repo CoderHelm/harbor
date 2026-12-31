@@ -147,7 +147,7 @@ async fn whoever_gets_a_place_gets_one_bill_at_the_price_that_was_shown(pool: Pg
     );
     assert_eq!((&q["payer_id"], q["payers"].as_array().unwrap().len()), (&json!(c.ada), 2), "a child does not pay for itself");
     let words = q["agreement"].as_str().unwrap();
-    assert!(words.contains("435.50 USD") && words.contains("now Visa ending in 4242") && words.contains("tried again"), "{words}");
+    assert!(words.contains("435.50 USD") && words.contains("has on file at that time, now Visa ending in 4242") && words.contains("tried again"), "{words}");
     assert!(!words.contains("Ada") && !words.contains("Moss"), "{words}");
     // Without the payer's word nothing is sold, and nothing is left behind.
     let mut sale = c.sale(kid, &q);
@@ -414,6 +414,89 @@ async fn nothing_is_charged_for_an_ended_place_until_somebody_decides(pool: PgPo
     c.days(5).await;
     assert_eq!((c.w.owes(0).await, c.w.provider_took().await, c.w.credit(0).await), (0, 79_000, 0));
     c.w.sound().await;
+}
+
+/// Staff may let somebody in late, but not into what is over.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_part_that_is_over_is_neither_given_nor_billed(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    let kids = c.kids(2).await;
+    c.price(40_000).await;
+    sqlx::query("UPDATE bookings.season SET starts_on = starts_on - 30 WHERE club_id = $1").bind(c.w.club).execute(&c.w.pool).await.unwrap();
+    let on = |days: i64| today() + chrono::Duration::days(days);
+    for (name, first, last) in [("Week 1", -20, -16), ("Week 2", -13, -9), ("Week 5", 10, 14)] {
+        c.ok("POST", &format!("/v1/programs/{}/parts", c.program), json!({ "name": name, "starts_on": on(first), "ends_on": on(last) })).await;
+    }
+    // A choice without dates runs as long as what it is picked with.
+    for name in ["Morning", "Afternoon"] {
+        c.ok("POST", &format!("/v1/programs/{}/parts", c.program), json!({ "name": name, "choice": "Time of day" })).await;
+    }
+    let detail = c.detail().await;
+    let part = |name: &str| detail["parts"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["id"].clone();
+    let q = c.quote(kids[0]).await;
+    let sale = |parts: Value| {
+        let mut sale = c.sale(kids[0], &q);
+        sale["part_ids"] = parts;
+        sale["reason"] = json!("Asked for it");
+        sale
+    };
+    let nothing =
+        "SELECT (SELECT count(*) FROM billing.invoice WHERE club_id = $1) + (SELECT count(*) FROM bookings.enrolment) + (SELECT count(*) FROM billing.place)";
+    for (parts, says) in [
+        (json!([part("Week 1"), part("Afternoon")]), "Week 1 has ended."),
+        (json!([part("Week 1"), part("Week 2"), part("Afternoon")]), "Week 1 and Week 2 have ended."),
+    ] {
+        let r = c.ask("POST", &c.path(), sale(parts)).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str(), r.body["detail"].as_str()), (422, Some("person_id"), Some(says)), "{}", r.body);
+        assert_eq!(c.w.number(nothing).await, 0);
+    }
+    // One part is over and one is still to come. What is billed are the days of the one that comes.
+    let made = c.ok("POST", &c.path(), sale(json!([part("Week 1"), part("Week 5"), part("Afternoon")]))).await;
+    assert_eq!((&made["place"]["how"], &made["place"]["total_minor"]), (&json!("billed"), &json!(40_000)));
+    let place: (NaiveDate, NaiveDate) = sqlx::query_as("SELECT first_on, last_on FROM billing.place").fetch_one(&c.w.pool).await.unwrap();
+    let line: (NaiveDate, NaiveDate) =
+        sqlx::query_as("SELECT l.period_start, l.period_end FROM billing.invoice_line l JOIN billing.place p ON p.invoice_id = l.invoice_id")
+            .fetch_one(&c.w.pool)
+            .await
+            .unwrap();
+    assert_eq!((place, line), ((on(10), on(14)), (on(10), on(14))));
+    // The same where Harbor asks for no money.
+    assert_eq!(c.price_as(&c.staff, json!({ "money": "outside" })).await.status, 200);
+    let late = json!({ "person_id": kids[1], "part_ids": [part("Week 1"), part("Morning")], "reason": "Asked for it" });
+    let r = c.ask("POST", &c.path(), late).await;
+    assert_eq!((r.status.as_u16(), r.body["detail"].as_str()), (422, Some("Week 1 has ended.")), "{}", r.body);
+    assert_eq!(c.detail().await["taken"], 1);
+}
+
+/// Whoever waits for a week gets no place in it once the week is over, also when a place is free by then.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_moves_up_into_a_part_that_is_over(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    let kids = c.kids(2).await;
+    c.price(40_000).await;
+    sqlx::query("UPDATE bookings.season SET starts_on = starts_on - 30 WHERE club_id = $1").bind(c.w.club).execute(&c.w.pool).await.unwrap();
+    let week = json!({ "name": "Week 3", "starts_on": today() + Days::new(3), "ends_on": today() + Days::new(7), "capacity": 1 });
+    let week = c.ok("POST", &format!("/v1/programs/{}/parts", c.program), week).await["parts"][0]["id"].clone();
+    let sale = |kid: Uuid, q: &Value| {
+        let mut sale = c.sale(kid, q);
+        sale["part_ids"] = json!([week]);
+        sale["reason"] = json!("Asked for it");
+        sale
+    };
+    let first = c.ok("POST", &c.path(), sale(kids[0], &c.quote(kids[0]).await)).await;
+    let waits = c.ok("POST", &c.path(), json!({ "person_id": kids[1], "part_ids": [week], "or_wait": true })).await;
+    assert_eq!((&waits["state"], &waits["place"]), (&json!("waiting"), &Value::Null), "{waits}");
+    c.end(&first).await;
+    sqlx::query("UPDATE bookings.offering_part SET starts_on = starts_on - 20, ends_on = ends_on - 20").execute(&c.w.pool).await.unwrap();
+    let billed = sale(kids[1], &c.quote(kids[1]).await);
+    let outside = json!({ "person_id": kids[1], "part_ids": [week], "reason": "Paid in cash", "outside": true });
+    for body in [billed, outside] {
+        let r = c.ask("POST", &c.path(), body).await;
+        assert_eq!((r.status.as_u16(), r.body["field"].as_str(), r.body["detail"].as_str()), (422, Some("person_id"), Some("Week 3 has ended.")), "{}", r.body);
+    }
+    let detail = c.detail().await;
+    assert_eq!((&detail["taken"], detail["waitlist"].as_array().unwrap().len()), (&json!(0), 1), "{detail}");
+    assert_eq!(c.w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 1, "only the bill of the first");
 }
 
 /// The usual case: a parent pays for two children in the same program. Each child has a bill, and ending one leaves the other alone.

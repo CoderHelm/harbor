@@ -106,9 +106,9 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
 }
 
 /// Why a charge that was saved was not sent after all.
-/// Something else was paid or taken off meanwhile.
 /// A place on the bill ended, and nobody has decided about its money.
 const UNDECIDED: &str = "A place on this bill has ended. Nothing is charged automatically until someone keeps the bill or takes an amount off.";
+/// Something else was paid or taken off meanwhile.
 const SETTLED: &str = "Less is owed by now, so this payment was not sent.";
 pub const ON_ITS_WAY: &str = "Another payment is still on its way.";
 pub const NOT_SAVED: &str = "This payment could not be saved, so nothing was taken.";

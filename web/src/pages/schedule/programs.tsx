@@ -48,7 +48,7 @@ export function Programs() {
       {doing?.what === "season" && club && <SeasonForm club={club} s={doing.season} onClose={() => setDoing(undefined)} />}
       {doing?.what === "roll" && <RollForm s={doing.season!} onClose={() => setDoing(undefined)} />}
       {doing?.what === "program" && <ProgramForm season={doing.season!} onClose={() => setDoing(undefined)} onMade={(o) => can("billing.write") && setDoing({ what: "price", o })} />}
-      {doing?.what === "price" && <PriceForm o={doing.o} onClose={() => setDoing(undefined)} />}
+      {doing?.what === "price" && <PriceForm o={doing.o} added onClose={() => setDoing(undefined)} />}
     </Page>
   );
 }

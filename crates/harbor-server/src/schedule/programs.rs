@@ -668,14 +668,42 @@ async fn enrolment(db: &mut PgConnection, id: Uuid) -> Result<Enrolment> {
     sqlx::query_as(fixed(format!("{} WHERE e.id = $1", enrolment_sql()))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("enrollment"))
 }
 
+/// The first and the last day of each picked part. Only parts with dates of their own count, and one with a single date takes the other from the season.
+/// When no picked part has any, it is the season.
+fn spans(o: &Offering, season: &Season, parts: &[Uuid]) -> Vec<(NaiveDate, NaiveDate)> {
+    let own: Vec<_> = dated(o, parts).map(|p| (p.starts_on.unwrap_or(season.starts_on), p.ends_on.unwrap_or(season.ends_on))).collect();
+    if own.is_empty() { vec![(season.starts_on, season.ends_on)] } else { own }
+}
+
+/// The picked parts that have dates of their own.
+fn dated<'a>(o: &'a Offering, parts: &'a [Uuid]) -> impl Iterator<Item = &'a ProgramPart> {
+    o.parts.iter().filter(|p| parts.contains(&p.id) && (p.starts_on.is_some() || p.ends_on.is_some()))
+}
+
 /// The first day someone with these parts takes part.
 fn first_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
-    o.parts.iter().filter(|p| parts.contains(&p.id)).filter_map(|p| p.starts_on).min().unwrap_or(season.starts_on)
+    spans(o, season, parts).iter().map(|s| s.0).min().unwrap_or(season.starts_on)
 }
 
 /// The last day someone with these parts takes part.
 fn last_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
-    o.parts.iter().filter(|p| parts.contains(&p.id)).map(|p| p.ends_on.unwrap_or(season.ends_on)).max().unwrap_or(season.ends_on)
+    spans(o, season, parts).iter().map(|s| s.1).max().unwrap_or(season.ends_on)
+}
+
+/// The days a place with these parts is sold for: from today on, and a part that is over does not count. The last is never before the first.
+fn days(o: &Offering, season: &Season, parts: &[Uuid], today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    let first = spans(o, season, parts).iter().filter(|s| s.1 >= today).map(|s| s.0).min().unwrap_or(today).max(today);
+    (first, last_day(o, season, parts).max(first))
+}
+
+/// What has ended when none of the picked parts goes on, although the season does.
+fn parts_over(o: &Offering, parts: &[Uuid]) -> String {
+    let names: Vec<&str> = dated(o, parts).map(|p| p.name.as_str()).collect();
+    match names.as_slice() {
+        [one] => format!("{one} has ended."),
+        [all @ .., last] => format!("{} and {last} have ended.", all.join(", ")),
+        [] => format!("{} has ended.", o.name),
+    }
 }
 
 async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid, parts: &[Uuid], window: bool) -> Result<Vec<Refusal>> {
@@ -692,6 +720,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
     }
     if season.ends_on < today {
         no("over", false, format!("{} has ended.", season.name));
+    } else if last_day(o, season, parts) < today {
+        no("over", false, parts_over(o, parts));
     } else if window && o.timing == "fixed" && first < today {
         no("started", true, format!("{} started on {}.", o.name, day(first)));
     }
@@ -899,7 +929,7 @@ async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolm
             .said()?;
         seat_person(tx, id).await?;
         if let Some((caller, selling)) = sale {
-            places::sell(tx, caller, selling, o, id, n, (first_day(o, &season, &parts).max(today), last_day(o, &season, &parts))).await?;
+            places::sell(tx, caller, selling, o, id, n, days(o, &season, &parts, today)).await?;
         }
         event(tx, actor, "enrolment.promoted", ("enrolment", id), version + 1, json!({ "offering_id": o.id, "person_id": n.person_id })).await?;
         return Ok(id);
@@ -931,7 +961,7 @@ async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolm
     if blocked.is_none() {
         seat_person(tx, id).await?;
         if let Some((caller, selling)) = sale {
-            places::sell(tx, caller, selling, o, id, n, (first_day(o, &season, &parts).max(today), last_day(o, &season, &parts))).await?;
+            places::sell(tx, caller, selling, o, id, n, days(o, &season, &parts, today)).await?;
         }
     }
     let kind = if blocked.is_none() { "enrolment.made" } else { "enrolment.waiting" };

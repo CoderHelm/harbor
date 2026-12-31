@@ -19,9 +19,9 @@ type Sold = Schemas["SoldPlace"];
 export const priceOf = (o: Offering) => (o.money !== "here" || !o.price ? "Paid outside Harbor" : o.price.amount_minor === 0 ? "Free" : money(o.price.amount_minor, o.price.currency));
 
 /** What the next person pays. Whoever has a place already keeps the bill they have. */
-export function PriceForm({ o, onClose }: { o: Offering; onClose: () => void }) {
+export function PriceForm({ o, added, onClose }: { o: Offering; /** It was added just now, so nobody has said yet how it is paid. */ added?: boolean; onClose: () => void }) {
   const { clubs } = useClub(), club = clubs.find((c) => c.id === o.club_id), settings = useSettings(o.club_id);
-  const [form, setForm] = useState({ money: o.price ? o.money : "here", minor: o.price?.amount_minor ?? null, tax: o.price?.tax_category ?? "" });
+  const [form, setForm] = useState({ money: added ? "here" : o.money, minor: o.price?.amount_minor ?? null, tax: o.price?.tax_category ?? "" });
   const here = form.money === "here", taxes = settings.data?.tax_categories ?? [];
   const save = useChange((_: void, key) => ask(api.PUT("/v1/programs/{id}/price", { params: { path: { id: o.id }, header: match(o.version) }, headers: key, body: here ? { money: "here", amount_minor: form.minor, tax_category: form.tax || null, ledger_code: o.price?.ledger_code } : { money: "outside" } })), () => { onClose(); return "Price saved."; });
   return (
@@ -76,6 +76,7 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
   const [parts, setParts] = useState<string[]>(waiting?.part_ids ?? []);
   const [reason, setReason] = useState("");
   const [wait, setWait] = useState(false);
+  const pick = (ids: string[]) => { setParts(ids); save.reset(); };
   const [payer, setPayer] = useState<string>();
   const [agreed, setAgreed] = useState<string>();
   const [outside, setOutside] = useState(false);
@@ -94,12 +95,13 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
   if (made?.place && club) return <PayNow place={made.place} club={club} onClose={onClose} />;
   const choices = [...new Set(o.parts.map((p) => p.choice).filter((c): c is string => Boolean(c)))];
   const changed = save.error instanceof Failure && save.error.kind === "price_changed";
-  const full = o.taken >= o.capacity || (save.error instanceof Failure && save.error.status === 409 && !priced);
+  // Whoever waits already is not put on the waitlist again.
+  const full = !waiting && (o.taken >= o.capacity || o.parts.some((p) => parts.includes(p.id) && p.capacity != null && p.taken >= p.capacity) || (save.error instanceof Failure && save.error.kind === "full"));
   const refused = wrong(save.error, "person_id"), sells = priced && !(full && wait);
   // What the payer agreed to is these words. Other words, such as a new amount, have to be agreed to again.
   const agrees = !q?.agreement || agreed === q.agreement;
   const ready = Boolean(who) && (!sells || (outside ? reason.trim() !== "" : Boolean(q) && !quote.isFetching && !q?.why_not && agrees));
-  const send = (pays: boolean) => { if (!save.isPending && ready) save.mutate({ pays, body: { person_id: who!.id, part_ids: parts, or_wait: wait, reason: reason || null, ...(sells && (outside ? { outside } : { payer_id: q!.payer_id, seen: q!.seen, agreed: agrees })) } }); };
+  const send = (pays: boolean) => { if (!save.isPending && ready) save.mutate({ pays, body: { person_id: who!.id, part_ids: parts, or_wait: full && wait, reason: reason || null, ...(sells && (outside ? { outside } : { payer_id: q!.payer_id, seen: q!.seen, agreed: agrees })) } }); };
   const owes = sells && !outside && (q?.left_minor ?? 0) > 0, takes = owes && (can("billing.write") || can("desk.use"));
   return (
     <Dialog title={`Enroll in ${o.name}`} onClose={onClose}>
@@ -107,8 +109,8 @@ export function EnrolForm({ o, waiting, onClose }: { o: Detail; /** Somebody on 
         {loose(save.error, "person_id", "part_ids", "reason", "agreed") && <Failed error={save.error} again={changed ? () => { save.reset(); void quote.refetch(); } : undefined} />}
         {waiting ? <p><strong>{who!.name}</strong> is on the waitlist.</p> : <PersonField label="Person" value={who} error={refused} onChange={(p) => { setWho(p); setPayer(undefined); setAgreed(undefined); save.reset(); }} />}
         {waiting && refused && <Problem>{refused}</Problem>}
-        {o.parts.some((p) => !p.choice) && <fieldset className="which"><legend>Which parts</legend>{o.parts.filter((p) => !p.choice).map((p) => <label className="tick" key={p.id}><input type="checkbox" checked={parts.includes(p.id)} onChange={(e) => setParts(e.target.checked ? [...parts, p.id] : parts.filter((x) => x !== p.id))} />{p.name}{p.capacity != null && p.taken >= p.capacity && <span className="problem">Full</span>}</label>)}</fieldset>}
-        {choices.map((c) => <Choose key={c} label={c} value={parts.find((x) => o.parts.some((p) => p.id === x && p.choice === c)) ?? ""} onChange={(e) => setParts([...parts.filter((x) => !o.parts.some((p) => p.id === x && p.choice === c)), ...(e.target.value ? [e.target.value] : [])])}><option value="">Choose one</option>{o.parts.filter((p) => p.choice === c).map((p) => <option key={p.id} value={p.id}>{p.name}{p.capacity != null && p.taken >= p.capacity ? ", full" : ""}</option>)}</Choose>)}
+        {o.parts.some((p) => !p.choice) && <fieldset className="which"><legend>Which parts</legend>{o.parts.filter((p) => !p.choice).map((p) => <label className="tick" key={p.id}><input type="checkbox" checked={parts.includes(p.id)} onChange={(e) => pick(e.target.checked ? [...parts, p.id] : parts.filter((x) => x !== p.id))} />{p.name}{p.capacity != null && p.taken >= p.capacity && <span className="problem">Full</span>}</label>)}</fieldset>}
+        {choices.map((c) => <Choose key={c} label={c} value={parts.find((x) => o.parts.some((p) => p.id === x && p.choice === c)) ?? ""} onChange={(e) => pick([...parts.filter((x) => !o.parts.some((p) => p.id === x && p.choice === c)), ...(e.target.value ? [e.target.value] : [])])}><option value="">Choose one</option>{o.parts.filter((p) => p.choice === c).map((p) => <option key={p.id} value={p.id}>{p.name}{p.capacity != null && p.taken >= p.capacity ? ", full" : ""}</option>)}</Choose>)}
         {wrong(save.error, "part_ids") && <p className="wrong">{wrong(save.error, "part_ids")}</p>}
         {sells && who && !full && (
           <>
