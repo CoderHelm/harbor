@@ -147,6 +147,7 @@ const ANSWER: Holds =
 const REASON: Holds = Holds::Says(&[
     ("ok", ""),
     ("booked", "Booked for a class"),
+    ("photo", "Photo needed"),
     ("not_read", ""),
     ("owes", "Overdue"),
     ("unsigned", "Not signed"),

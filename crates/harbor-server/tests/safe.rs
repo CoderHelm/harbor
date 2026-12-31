@@ -454,7 +454,7 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
     safe(p.staff.get(&format!("/v1/attachments/{}/file", id(&made))).await, "application/pdf", "evil.html.pdf");
     safe(p.staff.get(&photo).await, "image/png", "photo.png");
     // Somebody who changes what is stored gets nothing out of it either.
-    let key: String = p.one("SELECT object_key FROM people.person_photo").await;
+    let key: String = p.one("SELECT object_key FROM people.person_photo ORDER BY updated_at DESC LIMIT 1").await;
     p.app.files.put(&key, b"<svg onload=alert(1)>".to_vec()).await.unwrap();
     assert_eq!(p.staff.get(&photo).await.status, 404);
 }

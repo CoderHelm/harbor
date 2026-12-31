@@ -13,7 +13,7 @@ use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 use crate::memberships::today_in;
-use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
+use crate::{billing, content, demo_desk, demo_faces, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
 pub const SOURCE: &str = "tidewater-old";
@@ -132,6 +132,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     if !mistakes {
         Box::pin(demo_memberships::more(app, staff)).await?;
     }
+    demo_faces::add(&app.pool).await?;
     Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
     demo_desk::asks_about_bills(&app.pool).await?;
@@ -162,6 +163,7 @@ pub async fn large(pool: &PgPool, people: usize) -> Result<()> {
         include_str!("demo_large.sql")
     );
     sqlx::raw_sql(fixed(sql)).execute(&mut *db).await?;
+    demo_faces::add(pool).await?;
     sqlx::raw_sql("VACUUM (PARALLEL 0, ANALYZE)").execute(&mut *db).await?;
     Ok(())
 }

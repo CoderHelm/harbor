@@ -27,7 +27,7 @@ GRANT DELETE ON memberships.membership_price_line, memberships.membership_person
 -- An import that has them otherwise writes the parts of a membership anew.
 REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_app;
 -- What lists are found by. All of it is worked out from other tables, and again when they change.
-GRANT DELETE ON people.listed, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;
+GRANT DELETE ON people.photo_refusal, people.listed, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;
 -- Which failures have not been read yet.
 GRANT DELETE ON billing.unread TO harbor_app;
 -- What is not in the bank yet, worked out from payments and payouts.

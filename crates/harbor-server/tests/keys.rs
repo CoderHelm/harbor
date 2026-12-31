@@ -322,6 +322,7 @@ const FREE: &[&str] = &[
     "POST /v1/people/{id}/papers/forget/agree",
     "POST /v1/people/{id}/papers/forget/stop",
     "PUT /v1/people/{id}/photo",
+    "PUT /v1/people/{id}/photo/choice",
     "POST /v1/people/{id}/sign-links",
     "PUT /v1/relationships/{id}/proof",
     "POST /v1/sign/electronic",
