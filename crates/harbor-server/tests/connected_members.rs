@@ -82,6 +82,7 @@ impl Parts for OnlyReads {
                 room: None,
                 state: r.state,
                 in_line: None,
+                in_line_at: None,
                 free_until: None,
                 late_cost: None,
                 can_cancel: true,

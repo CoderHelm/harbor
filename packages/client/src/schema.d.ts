@@ -2013,7 +2013,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record the reason for a difference. It no longer blocks a switch. */
+        /** Record the reason for a difference. It no longer blocks a switch. It takes a person who is signed in. */
         post: operations["lookAtDifference"];
         delete?: never;
         options?: never;
@@ -5569,9 +5569,21 @@ export interface paths {
         trace?: never;
     };
     "/v1/me/requests": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the member asked for and nobody has answered yet, the oldest first. A page that is opened again shows by it what is still open. */
         get: operations["listMyRequests"];
-        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
     };
     "/v1/me/requests/{id}": {
         parameters: {
@@ -12407,6 +12419,11 @@ export interface components {
              *     so no club can send entry there while one of its desks has none.
              */
             needs_ids: boolean;
+            /**
+             * @description Whether the booking rules in Harbor say when booking for a class opens. The current system says so only when somebody tries
+             *     to book, and its refusal counts all the same.
+             */
+            opens_by_rules: boolean;
             /** @description The desks and doors of the club, and which ones they are there. */
             places: components["schemas"]["PlaceThere"][];
             /** Format: date-time */
@@ -12432,6 +12449,8 @@ export interface components {
             /** @description What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`. */
             areas: string[];
             doors: components["schemas"]["FrontDoors"];
+            /** @description Whether the booking rules in Harbor say when booking for a class opens. Left out, it stays as it is. */
+            opens_by_rules?: boolean | null;
             /** @description Which desk or door is which there. Any that is left out stays as it is. */
             places?: components["schemas"]["ChosenPlace"][];
         };
@@ -15085,7 +15104,7 @@ export interface components {
             /**
              * Format: int32
              * @description The longest a door waits for the other system.
-             * @example 1200
+             * @example 3000
              */
             door_ms: number;
             /**
@@ -16981,7 +17000,7 @@ export interface components {
             id: string;
             /**
              * Format: int32
-             * @description Their place in line, while they wait.
+             * @description Their place in line, while they wait. Null when another system keeps the line and did not say it in the last day.
              */
             in_line?: number | null;
             /**
@@ -17812,8 +17831,11 @@ export interface components {
             /** Format: date-time */
             asked_at: string;
             booking?: components["schemas"]["MemberBooking"] | null;
+            /**
+             * Format: uuid
+             * @description The class of a booking or of its cancellation.
+             */
             class_id?: string | null;
-            result_id: string;
             /** @description What to tell the member, in words. */
             detail: string;
             /** Format: uuid */
@@ -17823,6 +17845,11 @@ export interface components {
              * @description Who it is for.
              */
             person_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The booking or the membership it is about. A new booking has this id once it is done.
+             */
+            result_id: string;
             /** @description `checking`, then `done` or `refused`. */
             state: string;
             /**
@@ -20325,9 +20352,14 @@ export interface components {
             state: string;
             /**
              * Format: int64
-             * @description Their place in the waitlist, from 1.
+             * @description Their place in the waitlist, from 1. Empty when another system keeps the line and did not say it in the last day.
              */
             waitlist_position?: number | null;
+            /**
+             * Format: date-time
+             * @description When another system said that place. Empty when Harbor keeps the line.
+             */
+            waitlist_told_at?: string | null;
         };
         PersonBookings: {
             levels: components["schemas"]["LevelPassed"][];
@@ -20454,6 +20486,16 @@ export interface components {
             state: string;
             /** Format: int32 */
             version: number;
+            /**
+             * Format: int64
+             * @description Their place in the waitlist, from 1. Empty when another system keeps the line and did not say it in the last day.
+             */
+            waitlist_position?: number | null;
+            /**
+             * Format: date-time
+             * @description When another system said that place. Empty when Harbor keeps the line.
+             */
+            waitlist_told_at?: string | null;
         };
         PlaceThere: {
             /** @description The id it has in the current system. Null when nobody has given it. */
@@ -22335,6 +22377,11 @@ export interface components {
             no_show: string;
             /** Format: int32 */
             opens_days: number;
+            /**
+             * Format: int32
+             * @description On top of the days.
+             */
+            opens_hours: number;
             /** Format: int32 */
             version: number;
             /** Format: int32 */
@@ -22363,6 +22410,11 @@ export interface components {
             no_show: string;
             /** Format: int32 */
             opens_days: number;
+            /**
+             * Format: int32
+             * @description On top of the days.
+             */
+            opens_hours?: number;
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
             who: string;
@@ -23072,6 +23124,8 @@ export interface components {
              * @description When cancelling begins to cost, and when the waitlist stops moving by itself.
              */
             free_until: string;
+            /** @description Another system keeps the waitlist and gives out the places that come free. */
+            line_there: boolean;
             picks_spot: boolean;
             roster: components["schemas"]["Place"][];
             spots: components["schemas"]["Spot"][];
@@ -45699,9 +45753,51 @@ export interface operations {
         };
     };
     listMyRequests: {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         requestBody?: never;
-        responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["MyRequest"][] } } };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRequest"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
     };
     readMyRequest: {
         parameters: {

@@ -10937,7 +10937,7 @@
         "tags": [
           "Connected systems"
         ],
-        "summary": "Record the reason for a difference. It no longer blocks a switch.",
+        "summary": "Record the reason for a difference. It no longer blocks a switch. It takes a person who is signed in.",
         "operationId": "lookAtDifference",
         "parameters": [
           {
@@ -30746,6 +30746,65 @@
             "member": [
               "billing"
             ]
+          }
+        ]
+      }
+    },
+    "/v1/me/requests": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "What the member asked for and nobody has answered yet, the oldest first. A page that is opened again shows by it what is still open.",
+        "operationId": "listMyRequests",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MyRequest"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
           }
         ]
       }
@@ -62877,6 +62936,7 @@
           "system",
           "areas",
           "doors",
+          "opens_by_rules",
           "places",
           "needs_ids",
           "unknown",
@@ -62950,6 +63010,10 @@
             "type": "boolean",
             "description": "The current system says who may come in only for a desk or door it knows. Without an id a desk lets nobody in by itself,\nso no club can send entry there while one of its desks has none."
           },
+          "opens_by_rules": {
+            "type": "boolean",
+            "description": "Whether the booking rules in Harbor say when booking for a class opens. The current system says so only when somebody tries\nto book, and its refusal counts all the same."
+          },
           "places": {
             "type": "array",
             "items": {
@@ -63013,6 +63077,13 @@
           },
           "doors": {
             "$ref": "#/components/schemas/FrontDoors"
+          },
+          "opens_by_rules": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the booking rules in Harbor say when booking for a class opens. Left out, it stays as it is."
           },
           "places": {
             "type": "array",
@@ -70485,7 +70556,7 @@
             "type": "integer",
             "format": "int32",
             "description": "The longest a door waits for the other system.",
-            "example": 1200,
+            "example": 3000,
             "maximum": 3000,
             "minimum": 200
           },
@@ -76049,7 +76120,15 @@
               "null"
             ],
             "format": "int32",
-            "description": "Their place in line, while they wait."
+            "description": "Their place in line, while they wait. Null when another system keeps the line and did not say it in the last day."
+          },
+          "in_line_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When another system said that place. Null when Harbor keeps the line."
           },
           "late_cost": {
             "type": [
@@ -78414,6 +78493,7 @@
           "url",
           "what",
           "state",
+          "result_id",
           "asked_at",
           "detail"
         ],
@@ -78433,6 +78513,14 @@
               }
             ]
           },
+          "class_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The class of a booking or of its cancellation."
+          },
           "detail": {
             "type": "string",
             "description": "What to tell the member, in words."
@@ -78448,6 +78536,11 @@
             ],
             "format": "uuid",
             "description": "Who it is for."
+          },
+          "result_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The booking or the membership it is about. A new booking has this id once it is done."
           },
           "state": {
             "type": "string",
@@ -85508,7 +85601,15 @@
               "null"
             ],
             "format": "int64",
-            "description": "Their place in the waitlist, from 1."
+            "description": "Their place in the waitlist, from 1. Empty when another system keeps the line and did not say it in the last day."
+          },
+          "waitlist_told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When another system said that place. Empty when Harbor keeps the line."
           }
         }
       },
@@ -85929,6 +86030,22 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          },
+          "waitlist_position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Their place in the waitlist, from 1. Empty when another system keeps the line and did not say it in the last day."
+          },
+          "waitlist_told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When another system said that place. Empty when Harbor keeps the line."
           }
         }
       },
@@ -91014,6 +91131,7 @@
           "name",
           "who",
           "opens_days",
+          "opens_hours",
           "closes_minutes",
           "cancel_minutes",
           "waitlist_cutoff_minutes",
@@ -91058,6 +91176,11 @@
           "opens_days": {
             "type": "integer",
             "format": "int32"
+          },
+          "opens_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "On top of the days."
           },
           "version": {
             "type": "integer",
@@ -91130,6 +91253,13 @@
           "opens_days": {
             "type": "integer",
             "format": "int32"
+          },
+          "opens_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "On top of the days.",
+            "maximum": 23,
+            "minimum": 0
           },
           "waitlist_cutoff_minutes": {
             "type": "integer",
@@ -93129,6 +93259,7 @@
               "picks_spot",
               "roster",
               "waitlist",
+              "line_there",
               "spots",
               "free_until",
               "waitlist_until"
@@ -93141,6 +93272,10 @@
                 "type": "string",
                 "format": "date-time",
                 "description": "When cancelling begins to cost, and when the waitlist stops moving by itself."
+              },
+              "line_there": {
+                "type": "boolean",
+                "description": "Another system keeps the waitlist and gives out the places that come free."
               },
               "picks_spot": {
                 "type": "boolean"
