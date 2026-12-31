@@ -55,7 +55,7 @@ function Write({ template: t }: { template: Schemas["Template"] }) {
       <div className="writing">
         <form onSubmit={(e) => { e.preventDefault(); save.go(text); }} noValidate>
           <Field label="Title" value={text.title} onChange={(e) => setText({ ...text, title: e.target.value })} error={save.wrong("title")} autoComplete="off" />
-          <Area label="Text" rows={20} value={text.body} onChange={(e) => setText({ ...text, body: e.target.value })} error={save.wrong("body")} hint="Start a line with # for a heading, or with - for a list. **Two stars** around words make them bold." />
+          <Area label="Text" rows={20} value={text.body} onChange={(e) => setText({ ...text, body: e.target.value })} error={save.wrong("body")} hint="Start a line with # for a heading or - for a list. Put **two stars** around words to make them bold." />
           <Menu words="Insert a field" end={false} items={Object.entries(fills).map(([word, name]) => ({ name, do: () => put(word) }))} />
         </form>
         <section aria-label="Preview" className="reads"><h2>{text.title}</h2><Words text={text.body.replace(/\{\{\s*(\w+)\s*\}\}/g, (all, w: string) => (w in fills ? `[${fills[w as keyof typeof fills]}]` : all))} /></section>

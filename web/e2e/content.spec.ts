@@ -229,7 +229,7 @@ test("a release says what is left to do, and the calendar shows its day", async 
   await expect(page.locator(".inside > li", { hasText: "One Club" })).toContainText("A second person has to approve this first.");
   await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
   await page.goto("/changes/calendar");
-  await page.getByRole("button", { name: "The month after" }).click();
+  await page.getByRole("button", { name: "Next month" }).click();
   await expect(page.getByRole("table")).toContainText("Tennis court");
 });
 

@@ -21,7 +21,7 @@ export function Rates({ rates, currency, error, onChange }: { rates: Rate[]; cur
   return (
     <fieldset className="item-rates">
       <legend>What members pay</legend>
-      <p className="hint">It goes by the person the sale is for, not by who pays. A child in a family membership has the member's price when a parent pays. Whoever has several gets the lowest.</p>
+      <p className="hint">The price depends on who the sale is for, not on who pays. A child on a family membership gets the member price when a parent pays. Someone with several memberships gets the lowest price.</p>
       {rates.map((r) => (
         <div className="two" key={r.key}>
           {r.every ? <p className="for-every">Every member</p> : <PickerField label="Membership" empty="Choose a membership" find={find("plans")} value={r.plan ? [r.plan] : []} onChange={([plan = ""]) => set(r.key, { plan })} />}

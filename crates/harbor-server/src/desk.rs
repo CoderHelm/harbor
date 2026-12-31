@@ -926,7 +926,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
             (d, "no_card")
         }
         (None, Some(pass)) => (use_pass(tx, pass, &club, body.let_in).await?, "guest"),
-        _ => return Err(Error::invalid("person_id", "Name a person or a guest pass.")),
+        _ => return Err(Error::invalid("person_id", "Choose a person or a guest pass.")),
     };
     let overruled = body.let_in && !decision.allowed;
     if overruled && decision.reason == "blocked" {
@@ -1106,10 +1106,10 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
             hold(tx, host).await?;
             let most = i64::from(rule(tx, club.id).await?.guest_passes_month);
             if extra.is_none() && guests_this_month(tx, host, day).await? >= most {
-                return Err(Error::invalid("extra_reason", "They have no guest passes left this month. Give a reason to allow this one."));
+                return Err(Error::invalid("extra_reason", "The member has no guest passes left this month. To add this guest anyway, give a reason."));
             }
         }
-        None if extra.is_none() => return Err(Error::invalid("extra_reason", "Give a reason, because no member is bringing them.")),
+        None if extra.is_none() => return Err(Error::invalid("extra_reason", "No member is bringing this guest, so give a reason.")),
         None => {}
     }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
