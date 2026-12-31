@@ -599,7 +599,8 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                 json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message, "kind": r.kind, "value": r.id })
             }));
             told.extend(
-                tell.into_iter().map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message })),
+                tell.into_iter()
+                    .map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message, "kind": t.kind })),
             );
             program::clubs(db, &around.listed, links, file.spec.name, &touched).await?.count(&mut counts);
             if !written.is_empty() {
@@ -1329,7 +1330,7 @@ async fn keep(
         let what = if file == "freezes" { "freeze" } else { "price" };
         let message =
             format!("The files say something else about this {what}. The membership was changed in Harbor, so make this change there if the files are right.");
-        told.extend(asked.iter().map(|k| Told { line: k.row.line, id: k.row.id.clone(), message: message.clone() }));
+        told.extend(asked.iter().map(|k| Told { line: k.row.line, id: k.row.id.clone(), message: message.clone(), kind: None }));
         return Ok(());
     }
     let rows: Vec<_> = asked.iter().map(|k| (k.row, Some(k.target))).collect();

@@ -215,7 +215,7 @@ A file can say that a membership is paid up to a later day than Harbor has bille
 
 `GET /v1/billing/said-paid` lists the questions, and `POST /v1/clubs/{id}/billing/said-paid` answers them, with a reason and never with a key. Days that the files are right about are kept as billed by the other system. Otherwise Harbor bills them, and whoever waited in a run is billed there. A bill of Harbor's for the same days is listed too: `billed_too` is `open` while it can still be charged, and `closed` when it is paid. Then it may be paid twice, nobody waits for it, and nothing is given back by itself.
 
-One question is kept for each membership, system and day. The same file asks nothing again, and an answer stays until the files give another day. A last billed day before Harbor's own asks nothing, unless Harbor has not billed since: then the row is refused, because days could be billed twice.
+One question is kept for each membership, system and day. The same file asks nothing again, and an answer stays until the files give another day. A last billed day before Harbor's own asks nothing, unless Harbor has not billed since: then the row is refused, because days could be billed twice. A month that was passed over is not billed, also when later ones are, so a file that calls it paid is asked about, and nobody can bill it by hand before that.
 
 ### Who charges a club
 

@@ -216,7 +216,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{club}/billing/said-paid"));
     let tx = &mut change.tx;
     // The same order as a run: the club, its runs, the payers, the people, the memberships.
-    by_itself::hold(tx, club).await?;
+    by_itself::hold(tx, &[club]).await?;
     sqlx::query("SELECT id FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state IN ('done', 'running', 'paused') AND EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = run.id AND state = 'held') ORDER BY id FOR UPDATE")
         .bind(club)
         .execute(&mut **tx)
