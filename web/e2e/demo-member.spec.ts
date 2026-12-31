@@ -195,7 +195,7 @@ test("a class the club moves or cancels says so to the member", async () => {
     await loaded();
   };
   await staff("move");
-  await expect(page.getByText(/^New time: .+, it was .+$/).first()).toBeVisible();
+  await expect(page.getByText(/^New time, it was .+$/).first()).toBeVisible();
   await works("moved");
   await staff("cancel");
   await go("/my/bookings", "Your bookings");
@@ -280,7 +280,7 @@ test("both sides stand next to each other, and each shows what is done on the ot
   await tab("Account").click();
   await phone.getByRole("link", { name: /^Bookings/ }).click();
   await loaded();
-  const lines = phone.locator("button.m-row"), before = await lines.count();
+  const lines = phone.locator("button.m-row"), before = await lines.count(), off = lines.filter({ hasText: "Cancelled by the club" }), gone = await off.count();
   await panel.getByRole("button", { name: "Cancel class" }).click();
   const dialog = page.getByRole("dialog"), reason = page.getByLabel("Reason");
   await reason.fill("The coach is ill");
@@ -294,7 +294,8 @@ test("both sides stand next to each other, and each shows what is done on the ot
   await expect(phone.getByRole("heading", { name: "Your bookings" })).toHaveCount(1);
   await dialog.getByRole("button", { name: "Cancel class" }).click();
   await expect(panel).toContainText("The coach is ill");
-  await expect(lines).toHaveCount(before - 1, { timeout: 10_000 });
+  await expect(off).toHaveCount(gone + 1, { timeout: 10_000 });
+  await expect(lines).toHaveCount(before);
   expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
   await together("cancelled");
 

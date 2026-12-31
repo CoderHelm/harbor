@@ -110,12 +110,12 @@ export function dayWord(day: string, zone: string) {
 /** Where somebody stands on the waitlist, or nothing when they have a place. */
 export const inLine = (b: Booking) => b.state === "waiting" && (b.in_line ? `Number ${b.in_line} on the waitlist` : "On the waitlist");
 /** What the club changed after it was booked. The day is said only when it is another one. */
-export function changed(b: Booking) {
+export function changed(b: Booking, /** The new time stands beside it already. */ beside?: boolean) {
   if (b.cancelled_by_club) return "Cancelled by the club";
   if (!b.moved_from) return undefined;
   const days = [b.starts_at, b.moved_from].map((at) => dayAt(at, b.time_zone));
   const [now, was] = [b.starts_at, b.moved_from].map((at, n) => said(days[0] !== days[1] && dayWord(days[n]!, b.time_zone), hour(at, b.time_zone)));
-  return `New time: ${now}, it was ${was}`;
+  return beside ? `New time, it was ${was}` : `New time: ${now}, it was ${was}`;
 }
 /** Only what is there, with a comma between. */
 export const said = (...words: (string | null | undefined | false)[]) => words.filter(Boolean).join(", ");

@@ -40,7 +40,7 @@ export function Home() {
         <section className="m-next">
           <div className="m-shot">
             {picture && <img src={picture} alt="" />}
-            {first ? <div><h2>{when(first)}</h2><p>{first.name}</p>{changed(first) && <p className="m-news">{changed(first)}</p>}<small>{said(first.room, first.coach, `${minutes(first)} min`, names.size > 1 && names.get(first.person_id))}</small></div>
+            {first ? <div><h2>{when(first)}</h2><p>{first.name}</p>{first.moved_from && <p className="m-news">{changed(first, true)}</p>}<small>{said(first.room, first.coach, `${minutes(first)} min`, names.size > 1 && names.get(first.person_id))}</small></div>
               : <div><h2>Nothing booked</h2><p>{visit?.club.name}</p></div>}
           </div>
           <div className="m-two">

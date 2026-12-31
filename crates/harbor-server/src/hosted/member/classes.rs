@@ -133,7 +133,9 @@ impl ClassRow {
             ("lose_session", _) => Some(format!("{act} uses up the session if you book with a pack.")),
             _ => None,
         };
-        let (late_cost, missed_cost) = (cost(&s.terms.late_cancel, "Cancelling late"), cost(&s.terms.no_show, "Not coming"));
+        let (late, missed) = (&s.terms.late_cancel, &s.terms.no_show);
+        let (late_cost, missed_cost) =
+            if late == missed { (cost(late, "Cancelling late or not coming"), None) } else { (cost(late, "Cancelling late"), cost(missed, "Not coming")) };
         let free_until = late_cost.is_some().then(|| s.terms.free_until(starts));
         let class = Class {
             id: self.id,
