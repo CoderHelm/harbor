@@ -654,32 +654,45 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         }
     }
     if c.tell_coaches == Some(true) && after.starts_at > Utc::now() {
-        let (had, has): (Vec<Uuid>, Vec<Uuid>) = (kept.iter().map(|k| k.instructor_id).collect(), staff.iter().map(|a| a.instructor_id).collect());
-        let instead: Vec<&Uuid> = had.iter().filter(|w| !has.contains(w)).collect();
-        // Whoever leads comes first, and is named to those it is taken from. The others say nothing of them, so they hear it once.
-        let mut new: Vec<&Assign> = staff.iter().filter(|a| !had.contains(&a.instructor_id)).collect();
-        new.sort_by_key(|a| a.role() == "assistant");
-        let about = |instead: &[&Uuid]| {
-            let mut data = json!({ "club_id": site.id, "session_id": id, "instead_of": instead });
-            if let Some(set) = c.part_of {
-                data["part_of"] = json!(set);
-            }
-            data
-        };
-        for (n, a) in new.iter().enumerate() {
-            let mut data = about(if n == 0 { &instead } else { &[] });
-            data["instructor_id"] = json!(a.instructor_id);
-            event(tx, actor, "session.covered", ("session", id), after.version, data).await?;
-        }
-        if new.is_empty() && !instead.is_empty() {
-            event(tx, actor, "session.covered", ("session", id), after.version, about(&instead)).await?;
-        }
+        let had: Vec<Uuid> = kept.iter().map(|k| k.instructor_id).collect();
+        let instead: Vec<Uuid> = had.iter().filter(|w| !staff.iter().any(|a| a.instructor_id == **w)).copied().collect();
+        let new: Vec<&Assign> = staff.iter().filter(|a| !had.contains(&a.instructor_id)).collect();
+        say_who_teaches(tx, actor, &after, new, &instead, c.part_of).await?;
     }
     if capacity > before.capacity {
         bookings::promote(tx, actor, id).await?;
         return one(tx, id).await;
     }
     Ok(after)
+}
+
+/// Writes down who is new on a class and who is off it, for telling them.
+pub(super) async fn say_who_teaches(
+    tx: &mut PgConnection,
+    actor: &By,
+    s: &Session,
+    mut new: Vec<&Assign>,
+    instead: &[Uuid],
+    part_of: Option<Uuid>,
+) -> Result<()> {
+    let about = |instead: &[Uuid]| {
+        let mut data = json!({ "club_id": s.club_id, "session_id": s.id, "instead_of": instead });
+        if let Some(set) = part_of {
+            data["part_of"] = json!(set);
+        }
+        data
+    };
+    // Whoever leads comes first, and is named to those it is taken from. The others say nothing of them, so they hear it once.
+    new.sort_by_key(|a| a.role() == "assistant");
+    for (n, a) in new.iter().enumerate() {
+        let mut data = about(if n == 0 { instead } else { &[] });
+        data["instructor_id"] = json!(a.instructor_id);
+        event(tx, actor, "session.covered", ("session", s.id), s.version, data).await?;
+    }
+    if new.is_empty() && !instead.is_empty() {
+        event(tx, actor, "session.covered", ("session", s.id), s.version, about(instead)).await?;
+    }
+    Ok(())
 }
 
 pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid) -> Result<()> {

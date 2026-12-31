@@ -267,6 +267,36 @@ test("a coach who covers is replaced by the new one, and not kept beside them", 
   expect(sent[0]!.body.staff).toEqual([expect.objectContaining({ role: "lead" })]);
 });
 
+for (const tell of [true, false]) test(`a new coach for a class and all that follow, coaches ${tell ? "told" : "not told"}`, async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const its = page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last(), id = await its.getAttribute("data-id");
+  const s = await page.evaluate(async (at) => (await (await fetch(at)).json()) as { pattern_id: string }, `/v1/schedule/sessions/${id}`);
+  // The week that is open is covered by someone else. The weeks that follow are taken from the coach of the weekly class.
+  const theirs = { id: s.pattern_id, version: 3, weekdays: [3], staff: [{ instructor_id: "00000000-0000-4000-8006-000000000001", name: "Robin Weekly", role: "lead", away: false }] };
+  await page.route("**/v1/schedule/patterns?**", (route) => route.fulfill({ json: [theirs] }));
+  const bodies: Record<string, unknown>[] = [];
+  await page.route("**/v1/schedule/patterns/*", (route) => {
+    bodies.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ json: { pattern: null, made: [], changed: 8, booked: 41, cancelled: 0, gaps: [] } });
+  });
+  await its.click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const look = page.getByRole("dialog", { name: /^Change / }), tick = look.getByLabel(/^Tell the coach/);
+  await look.getByLabel("This one and all that follow").check();
+  await expect(tick).toHaveCount(0);
+  await look.getByLabel("Coach", { exact: true }).click();
+  await page.getByRole("option").first().click();
+  await expect(look.getByText("8 classes change")).toBeVisible();
+  await expect(tick).toBeChecked();
+  await expect(look.getByText(/Robin Weekly/)).toBeVisible();
+  if (!tell) await tick.uncheck();
+  await look.getByRole("button", { name: "Save changes" }).click();
+  await expect(look).toBeHidden();
+  expect(bodies.filter((b) => b.dry_run).map((b) => "tell_coaches" in b)).not.toContain(true);
+  expect(bodies.filter((b) => !b.dry_run)).toEqual([expect.objectContaining({ dry_run: false, tell_coaches: tell, staff: [expect.objectContaining({ role: "lead" })] })]);
+  expect(sent).toEqual([]);
+});
+
 test("taking back many classes is one set, and what got no answer can be sent again, also on a phone", async ({ page }) => {
   const sent = await start(page, "/schedule?view=day", phone);
   const day = await page.evaluate(async () => (await (await fetch("/v1/schedule/uncovered?club_id=00000000-0000-4000-8000-000000000001&from=2027-01-13&to=2027-01-13")).json()) as { classes: Record<string, unknown>[]; total: number });
