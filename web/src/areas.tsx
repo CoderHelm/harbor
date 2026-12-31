@@ -7,7 +7,8 @@ import { Images } from "./pages/content/images";
 import { NewMembers } from "./pages/content/new-members";
 import { ClubHours } from "./pages/lists/club-hours";
 import { Prices } from "./pages/lists/prices";
-import { Discounts, Kept, Rules, Sell, TaxCodes } from "./pages/lists/records";
+import { Discounts, Kept, Sell, TaxCodes } from "./pages/lists/records";
+import { Rules } from "./pages/lists/rules";
 import { Entry } from "./pages/content/record";
 import { InvoicePage } from "./pages/billing/invoices";
 import { Matching, PayoutPage } from "./pages/billing/matching";
@@ -22,6 +23,7 @@ import { Access } from "./pages/desk/access";
 import { Documents } from "./pages/desk/documents";
 import { Entries } from "./pages/desk/entries";
 import { FrontDesk } from "./pages/desk/front";
+import { ScanMode } from "./pages/desk/scan-mode";
 import { Messages } from "./pages/desk/messages";
 import { Sales } from "./pages/desk/sales";
 import { Stock } from "./pages/desk/stock";
@@ -31,6 +33,7 @@ import { Members } from "./pages/lists/members";
 import { Companies } from "./pages/lists/companies";
 import { Invoices } from "./pages/lists/invoices";
 import { Unpaid } from "./pages/lists/unpaid";
+import { Exceptions } from "./pages/memberships/exceptions";
 import { Coming } from "./pages/lists/coming";
 import { CompanyPage } from "./pages/memberships/companies";
 import { Increases } from "./pages/lists/increases";
@@ -56,6 +59,7 @@ import { Running } from "./pages/running";
 import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
+import { NewPasskeys } from "./pages/settings/passkeys";
 import { Check, Compare, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
@@ -106,7 +110,7 @@ export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
   { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read", "content.publish"], also: "jobs exports files download progress", linked: true },
-  { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
+  { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, inner: { scan: ScanMode }, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in not let in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },
   { area: "Front desk", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use"], also: "items barcode prices shop" },
@@ -117,6 +121,7 @@ export const places: Place[] = [
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
   { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
+  { area: "Members", name: "Exceptions", to: "/exceptions", page: Exceptions, needs: ["memberships.write", "memberships.except", "billing.read"], also: "approve against rules waived second person" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },
   { area: "Members", name: "Signatures", to: "/documents", page: Documents, needs: ["documents.read"], inner: { "*": Documents }, also: "waiver contract sign letters texts" },
@@ -131,7 +136,7 @@ export const places: Place[] = [
   { area: "Products", name: "Products", to: "/plans", page: Sell, needs: ["content.read"], inner: { ":kind": Sell, ":kind/:id/*": Entry }, also: "plans memberships packs services fees shop what you sell" },
   { area: "Products", name: "Discounts", to: "/discounts", page: Discounts, needs: ["content.read"], inner: { ":kind": Discounts, ":kind/:id/*": Entry }, also: "offers codes promotions price rules" },
   { area: "Products", name: "Prices", to: "/prices", page: Prices, needs: ["content.read"], inner: { "new-members": NewMembers, ":kind": Prices, ":kind/:id/*": Entry }, also: "price list cost" },
-  { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel unpaid booking policy signature rules agreements" },
+  { area: "Products", name: "Policies", to: "/rules", page: Rules, needs: ["content.read"], inner: { ":kind": Rules, ":kind/:id/*": Entry }, also: "freeze cancel leaving reasons exceptions policy" },
   { area: "Products", name: "Images", to: "/images", page: Images, needs: ["content.read"], menu: ["content.write"], also: "photos pictures media library" },
   { area: "Products", name: "Price changes", to: "/price-increases", page: Increases, needs: ["memberships.write", "billing.read"], inner: { ":id": Increase } },
   { area: "Products", name: "Approvals", to: "/changes", page: Reviews, needs: ["content.read"], inner: { releases: Releases, "releases/:id": OneRelease, calendar: Calendar }, also: "review approve publish release calendar changes yes second person", linked: true },
@@ -145,13 +150,13 @@ export const places: Place[] = [
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
   ...(DEMO ? [] : [{ area: "Settings" as const, part: "Organization" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
-  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
+  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, passkeys: NewPasskeys, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
   { area: "Settings", part: "Rules", name: "Access and doors", to: "/access", page: Access, needs: ["access.manage"], inner: { "*": Access }, also: "doors machines cards rules" },
-  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, also: "accounting revenue ledger category" },
+  { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, linked: true },
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
   { area: "Settings", part: "Connections and data", name: "Webhooks", to: "/webhooks", page: Webhooks, needs: ["webhooks.manage"], inner: { ":id": Webhook }, also: "events deliveries secret" },

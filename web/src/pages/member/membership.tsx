@@ -47,10 +47,10 @@ function One({ m }: { m: Its }) {
       {m.pays && (
         <Part title="Change" asked={options}>
           <ul>
-            {o?.freeze && <Row title="Freeze" text={o.freeze.fee ? `${sum(o.freeze.fee)} a month` : "No fee"} onOpen={() => setOpen("freeze")} />}
+            {o?.freeze && <Row title="Freeze" text={o.freeze.fee ? `${sum(o.freeze.fee)}${o.freeze.fee_once ? "" : " a month"}` : "No fee"} onOpen={() => setOpen("freeze")} />}
             {o?.cancel && <Row title="End membership" text={`Last day would be ${date(o.cancel.first_last_day)}`} onOpen={() => setOpen("cancel")} />}
           </ul>
-          {o?.note && <Nothing>{o.note}</Nothing>}
+          {o?.note && <Nothing>{local(o.note)}</Nothing>}
           {o && !o.freeze && !o.cancel && !o.note && <Nothing>To change this membership, please see the front desk.</Nothing>}
         </Part>
       )}

@@ -142,6 +142,28 @@ class Helper(unittest.TestCase):
         self.assertEqual(self.it.functions.put_function_concurrency.call_count, 2)
         answered.assert_not_called()
 
+    def test_the_log_of_the_database_is_kept_for_as_long_as_the_others(self):
+        def refused(why):
+            error = Exception(why)
+            error.response = {"Error": {"Code": why}}
+            return error
+        logs = self.it.boto3.client("logs")
+        event = {"RequestType": "Create", "ResourceProperties": {"Kind": "log-days", "Log": "/aws/rds/cluster/harbor-test/postgresql", "Days": "90"}}
+        # It is there already, and the right to change it holds only at the second try.
+        logs.create_log_group.side_effect = refused("ResourceAlreadyExistsException")
+        logs.put_retention_policy.side_effect = [refused("AccessDeniedException"), None]
+        with mock.patch.object(self.it.time, "sleep") as slept:
+            self.it.act(event)
+        logs.put_retention_policy.assert_called_with(logGroupName="/aws/rds/cluster/harbor-test/postgresql", retentionInDays=90)
+        self.assertEqual(slept.call_count, 1)
+        logs.delete_log_group.assert_not_called()
+        logs.create_log_group.side_effect = refused("LimitExceededException")
+        with self.assertRaises(Exception):
+            self.it.act(event)
+        logs.delete_log_group.side_effect = refused("ResourceNotFoundException")
+        self.it.act({**event, "RequestType": "Delete"})
+        logs.delete_log_group.assert_called_once()
+
     def test_a_server_with_many_teams_is_not_begun_without_room(self):
         class Gone(Exception):
             response = {"Error": {"Code": "ResourceNotFoundException"}}

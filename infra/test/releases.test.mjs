@@ -123,6 +123,7 @@ test("a release says when it restarts the database, and only then", () => {
   assert.deepEqual(say("New things.\n"), { notes: "New things.", restarts: { "v1.0.0": 20 }, minutes: {}, through: { a: "v1.1.0" } });
   assert.throws(() => say("Restarts the database: 10 seconds\n\nNew things."), /does not restart/);
   const changes = [
+    (t) => { Object.values(t.Resources).find((r) => r.Type === "AWS::RDS::DBClusterParameterGroup").Properties.Parameters.log_error_verbosity = "default"; },
     (t) => { t.Resources.Database.Properties.EngineVersion = "16.1"; },
     (t) => { t.Resources.DatabaseWriter.Properties.DBInstanceClass = "db.r8g.large"; },
   ];

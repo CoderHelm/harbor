@@ -34,7 +34,7 @@ const all = (at: ReturnType<typeof useWhen>): Col<Row>[] => [
   { key: "amount", name: "Amount", width: 120, right: true, sort: "amount", cell: (s) => money(s.amount_minor, s.currency), phone: "right" },
   { key: "reason", name: "Reason", width: 200, off: true, cell: (s) => s.reason },
 ];
-const views: View[] = [{ id: "all", name: "All" }, { id: "returns", name: "Returns", where: ["kind:any:return"], without: ["kind"], order: ["created_at", "person", "items", "reason"] }, { id: "payments", name: "Payments", where: ["kind:any:payment"], without: ["kind", "items"] }];
+const views: View[] = [{ id: "all", name: "All" }, { id: "returns", name: "Returns", empty: "No returns yet", where: ["kind:any:return"], without: ["kind"], order: ["created_at", "person", "items", "reason"] }, { id: "payments", name: "Payments", where: ["kind:any:payment"], without: ["kind", "items"] }];
 const drawersTab = { name: "Cash drawers", to: "/sales?show=drawers" }, differsTab = { name: "Did not add up", to: "/sales?show=differs" }, waysTab = { name: "Ways to pay", to: "/sales?show=ways" };
 const without = (what: Record<string, string>, key: string) => Object.fromEntries(Object.entries(what).filter(([k]) => k !== key));
 

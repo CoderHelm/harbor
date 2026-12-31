@@ -641,7 +641,7 @@ test("forty in line are grouped by what is in the way", async () => {
   const waiting = Array.from({ length: 40 }, (_, n) => ({ person_id: crypto.randomUUID(), name: `Member ${n + 1}`, photo: null, reason: reasons[n % 4], words: "", since: new Date(Date.now() - (40 - n) * 20_000).toISOString(), taken_by: null, mine: false }));
   await page.route("**/v1/desk/floor?*", (route) => route.fulfill({ json: { waiting, came_in: [], in_today: 0, card_lengths: [], machines: 0, not_working: [] } }));
   await openDesk();
-  await expect(line().getByRole("heading", { name: /^Overdue ?10$/ })).toBeVisible();
+  await expect(line().getByRole("heading", { name: /^Payment overdue ?10$/ })).toBeVisible();
   await expect(line().getByRole("button")).toHaveCount(40);
   // The list moves by itself, and the page stays where it is.
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
