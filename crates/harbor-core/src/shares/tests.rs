@@ -324,6 +324,15 @@ fn a_file_that_does_not_come_again_changes_no_part() {
 }
 
 #[test]
+fn a_part_made_in_harbor_is_nothing_an_earlier_file_said() {
+    let known = Known::from([(SHARED_HERE.to_string(), HashSet::from(["M1".to_string()]))]);
+    let c = with(&[], &known);
+    assert_eq!((c.refused(), c.shares.said, c.as_is.len(), c.shared_here.len()), (0, Said::Nobody, 0, 1));
+    assert_eq!(c.problems.len(), 1);
+    assert!(c.problems[0].message.contains("in Harbor, and the files name one payer: M1. Harbor keeps the parts as they are"));
+}
+
+#[test]
 fn companies_under_near_names_are_asked_about_and_never_made_one() {
     let near = |a: &str, b: &str| {
         let rows = format!("id,name,tax_number\nK1,{a},\nK2,{b},\n");

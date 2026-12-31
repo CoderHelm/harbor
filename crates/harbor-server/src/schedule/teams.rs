@@ -299,7 +299,7 @@ pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     caller.need_of("bookings.write", sessions::one(tx, id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, id).await?;
     if s.home_team_id.is_none() || s.state == "cancelled" {
-        return Err(Error::conflict("This is not a game that was played."));
+        return Err(Error::conflict("This game has not been played."));
     }
     if s.starts_at > chrono::Utc::now() {
         return Err(Error::conflict("This game has not started yet."));

@@ -42,7 +42,7 @@ const inWords = (days: number) => (days % 7 ? many(days, "day") : many(days / 7,
 /** Chooses the days of a report. `most` is what can be shown at once, and `what` is shown: only days that work are offered, with the reason. */
 export function Dates({ asked, put, today, shown, most = 364, what }: { asked: Asked; put: Put; today: string; shown?: { from: string; to: string }; most?: number; what?: string }) {
   const [picking, setPicking] = useState(false), { days, from } = asked;
-  const why = most < 364 && what ? `${what} are read class by class. For these clubs that works for up to ${inWords(most)}.` : undefined;
+  const why = most < 364 && what ? `For these clubs, this report can cover up to ${inWords(most)} at a time.` : undefined;
   return (
     <>
       <Menu look="button plain with-icon" label={`Dates: ${shown ? `${date(shown.from)} to ${date(shown.to)}` : ""}`} words={<>{from ? "Chosen dates" : spans.find(([n]) => n === days)?.[1] ?? `Last ${days} days`}<Icon name="calendar" size={16} /></>}
@@ -64,10 +64,10 @@ export function OverTime({ what, line, about, names, says, pair, old, error, aga
         <h2>{what}, by {each}</h2>
         <span className="quiet">{about ?? <Bone width="42ch" />}</span>
         <ul className="keys" aria-hidden="true"><li><i className="is" />{names[0]}</li>{(two || !ready) && <li><i className="was" />{names[1]}</li>}</ul>
-        <button type="button" className="link" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>{asTable ? "As a line" : "As a table"}</button>
+        <button type="button" className="link" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>{asTable ? "Show as chart" : "Show as table"}</button>
       </header>
       {error && !ready ? <State error={error} again={again} /> : !ready ? <div className="line-chart" aria-busy="true" /> : asTable ? (
-        <div className="line-table" tabIndex={0} role="region" aria-label="The line as a table"><table><thead><tr><th scope="col">{line.weekly ? "Week" : "Day"}</th><th scope="col" className="right">{names[0]}</th><th scope="col" className="right">{names[1]}</th>{pair && <th scope="col" className="right">{pair.also}</th>}</tr></thead>
+        <div className="line-table" tabIndex={0} role="region" aria-label="Chart as a table"><table><thead><tr><th scope="col">{line.weekly ? "Week" : "Day"}</th><th scope="col" className="right">{names[0]}</th><th scope="col" className="right">{names[1]}</th>{pair && <th scope="col" className="right">{pair.also}</th>}</tr></thead>
           <tbody>{line.points.map((p) => <tr key={p.key}><th scope="row">{p.name}</th><td className="right">{count(p.now)}</td><td className="right">{p.before === null ? <span className="quiet">No data</span> : count(p.before)}</td>{pair && <td className="right">{count(p.also!.count)}</td>}</tr>)}</tbody></table></div>
       ) : <Line label={`${what}${about ? `, ${about}` : ""}. Use the arrow keys to read each ${each}.`} points={line.points} now={says[0]} before={says[1]} old={old} />}
       <p className="quiet">{note ?? "\u00a0"}</p>
@@ -78,7 +78,7 @@ export function OverTime({ what, line, about, names, says, pair, old, error, aga
 /** Up to 52 weeks, or what the split can show. The last day is one that is over. */
 function PickDates({ today, from, to, most, why, onClose, onChoose }: { today: string; from?: string; to?: string; most: number; why?: string; onClose: () => void; onChoose: (from: string, to: string) => void }) {
   const last = addDays(today, -1), [first, setFirst] = useState<string | null>(from ?? null), [end, setEnd] = useState<string | null>(to ?? null);
-  const wrong = first && end ? end < first ? "The last day lies before the first one." : addDays(first, Math.min(most, 364) - 1) < end ? `Choose at most ${inWords(Math.min(most, 364))}.` : undefined : undefined;
+  const wrong = first && end ? end < first ? "The last day is before the first day." : addDays(first, Math.min(most, 364) - 1) < end ? `Choose at most ${inWords(Math.min(most, 364))}.` : undefined : undefined;
   return (
     <Dialog title="Choose dates" onClose={onClose}>
       <form className="pick-dates" onSubmit={(e) => { e.preventDefault(); if (first && end && !wrong) onChoose(first, end); }}>

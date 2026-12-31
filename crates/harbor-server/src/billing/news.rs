@@ -95,10 +95,10 @@ pub(super) async fn found(app: &App, h: &Heard, asked: &Missed, until: Until) ->
     let (news, more, mut failed) = match &h.said {
         Said::Missed { news, more, failed } => (news.as_slice(), *more, failed.clone()),
         Said::Refused { why, .. } | Said::Unknown { why } => (&[][..], false, Some(why.clone())),
-        _ => (&[][..], false, Some("The provider gave another answer than the one that was asked for.".into())),
+        _ => (&[][..], false, Some("The provider's answer did not match the request.".into())),
     };
     if !each(app, account, news, asked.first, until).await? {
-        failed.get_or_insert_with(|| "Some of it could not be written down.".into());
+        failed.get_or_insert_with(|| "Some of it could not be saved.".into());
     }
     let whole = failed.is_none() && !more;
     let mut tx = app.pool.begin().await?;

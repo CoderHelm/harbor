@@ -11,7 +11,7 @@ const asks = ["cancel", "buy_out", "price"];
 /** How it goes on without the change, in one sentence. */
 function then(kind: string, { currency, outlook: { ends_on, next_payment: next } }: Schemas["Undoing"]) {
   const first = kind === "price" ? "The price stays as it is" : ends_on ? `They stay until ${date(ends_on)}` : "They stay";
-  return `${first}, and ${next ? `the next bill comes on ${date(next.on)}: ${money(next.amount_minor, currency)}` : "no bill is planned"}.`;
+  return `${first}, and ${next ? `the next bill is on ${date(next.on)}: ${money(next.amount_minor, currency)}` : "no bill is planned"}.`;
 }
 
 /** Takes back a planned change and says so. One that ends a membership or sets its price asks first, in the dialog that comes with it. */
@@ -20,7 +20,7 @@ export function useTakeBack() {
   const now = async (e: Entry, done?: () => void) => {
     try {
       await undo({ id: e.id, version: e.version! });
-      toast(`${nameOf(e)} on ${date(e.on)} will not happen.`);
+      toast(`${nameOf(e)} on ${date(e.on)} was cancelled.`);
       done?.();
     } catch (error) {
       toast(error instanceof Error ? error.message : "That could not be undone.");
@@ -37,7 +37,7 @@ function Sure({ e, onSure, onClose }: { e: Entry; onSure: () => Promise<void>; o
     <Dialog title={`Undo: ${nameOf(e).toLowerCase()} on ${date(e.on)}`} onClose={onClose}>
       <form onSubmit={(x) => { x.preventDefault(); if (busy || !q.data) return; setBusy(true); void onSure(); }}>
         {q.error ? <Failed error={q.error} /> : q.data ? <p>{then(e.kind, q.data)}</p> : <Loading rows={1} />}
-        <footer><Button onClick={onClose}>Leave it planned</Button><Button type="submit" kind="main" busy={busy} disabled={!q.data}>Undo this change</Button></footer>
+        <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={busy} disabled={!q.data}>Undo this change</Button></footer>
       </form>
     </Dialog>
   );

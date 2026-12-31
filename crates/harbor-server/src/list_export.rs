@@ -79,7 +79,7 @@ async fn understand(db: &mut PgConnection, caller: &Caller, body: &ListExportAsk
     if let Some(both) = &both
         && !looked_at.map_or(!both.is_empty(), |l| l.iter().any(|c| both.contains(c)))
     {
-        return Err(Error::forbidden("Your role lets you see this list and not take it out of Harbor. Ask an administrator if you need it."));
+        return Err(Error::forbidden("Your role lets you see this list but not export it. Ask an administrator if you need to."));
     }
     let left_out = sqlx::query_scalar(
         "SELECT count(*) FROM platform.club WHERE state <> 'closed' AND ($1::uuid[] IS NULL OR id = ANY($1)) AND NOT ($2::uuid[] IS NULL OR id = ANY($2))",
@@ -215,7 +215,7 @@ async fn write_in(app: &App, job: &Held, deadline: Option<Instant>, path: &PathB
             return Ok(());
         }
         if deadline.is_some_and(|d| d <= Instant::now()) {
-            return Err(went_wrong("This is too much for one file. Choose fewer rows, for example those of one club."));
+            return Err(went_wrong("There are too many rows for one file. Choose fewer, for example one club."));
         }
     }
     drop(tx);

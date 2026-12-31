@@ -416,6 +416,43 @@ async fn nothing_is_charged_for_an_ended_place_until_somebody_decides(pool: PgPo
     c.w.sound().await;
 }
 
+/// The usual case: a parent pays for two children in the same program. Each child has a bill, and ending one leaves the other alone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn two_children_of_one_parent_have_a_bill_each(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    c.retries_at_once().await;
+    let kids = c.kids(2).await;
+    c.price(40_000).await;
+    let older = c.sold(kids[0]).await;
+    c.price(30_000).await;
+    let younger = c.sold(kids[1]).await;
+    let (first, second) = (c.invoice(&older).await, c.invoice(&younger).await);
+    assert_ne!(first["id"], second["id"]);
+    for (made, bill, kid, minor) in [(&older, &first, kids[0], 40_000), (&younger, &second, kids[1], 30_000)] {
+        assert_eq!(made["place"]["payer_id"], json!(c.ada), "{made}");
+        assert_eq!((bill["lines"].as_array().unwrap().len(), &bill["lines"][0]["person_id"], &bill["open_minor"]), (1, &json!(kid), &json!(minor)), "{bill}");
+    }
+    assert_eq!(c.w.owes(0).await, 70_000);
+
+    c.end(&older).await;
+    assert!(c.invoice(&older).await["place"]["waits_since"].is_string());
+    assert_eq!((&c.invoice(&younger).await["place"]["waits_since"], &c.detail().await["taken"]), (&Value::Null, &json!(1)), "the other child stays");
+    c.days(10).await;
+    c.days(10).await;
+    assert_eq!((c.w.provider_took().await, c.w.owes(0).await), (30_000, 40_000), "only the bill of the child who stays is charged, and once");
+    assert_eq!((&c.invoice(&older).await["open_minor"], &c.invoice(&younger).await["open_minor"]), (&json!(40_000), &json!(0)));
+    let list = c.get("/v1/invoices/page?where=undecided:is:yes").await;
+    assert_eq!((list["rows"].as_array().unwrap().len(), &list["rows"][0]["id"]), (1, &first["id"]), "{list}");
+
+    // All of it comes off: the parent owes nothing, and nothing is charged for it later.
+    let off = json!({ "amount_minor": 40_000, "reason": "Never came" });
+    c.ok("POST", &format!("/v1/invoices/{}/credit", first["id"].as_str().unwrap()), off).await;
+    c.days(5).await;
+    c.days(5).await;
+    assert_eq!((c.w.provider_took().await, c.w.owes(0).await), (30_000, 0));
+    c.w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_plan_stops_when_the_place_ends_and_an_amount_off_decides_it(pool: PgPool) {
     let c = Club::new(pool, &["good"]).await;
