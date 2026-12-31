@@ -82417,7 +82417,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "`run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took."
+            "description": "`run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took."
           },
           "club_id": {
             "type": "string",
