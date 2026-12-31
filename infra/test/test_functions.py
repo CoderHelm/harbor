@@ -64,6 +64,21 @@ class Helper(unittest.TestCase):
         self.good = b"the program"
         self.props = {"Kind": "release", "Version": "v1.0.0", "Source": "https://example.com/v1.0.0", "Files": [{"name": "harbor.zip", "sha256": hashlib.sha256(self.good).hexdigest()}]}
 
+    def test_what_was_given_up_goes_back_to_its_own_queue_and_one_that_fails_holds_up_no_other(self):
+        sqs = self.aws.setdefault("sqs", mock.MagicMock())
+        busy = Exception("a task is running")
+        busy.response = {"Error": {"Code": "AWS.SimpleQueueService.UnsupportedOperation"}}
+        for first, fails in ((None, False), (busy, False), (Exception("denied"), True)):
+            sqs.start_message_move_task.reset_mock(side_effect=True)
+            sqs.start_message_move_task.side_effect = [first or {}, {}]
+            event = {"SendBack": [["jobs-holding", "jobs"], ["payments-holding", "payments"]]}
+            if fails:
+                self.assertRaises(RuntimeError, self.it.handler, event, None)
+            else:
+                self.it.handler(event, None)
+            self.assertEqual([c.kwargs for c in sqs.start_message_move_task.call_args_list], [
+                {"SourceArn": "jobs-holding", "DestinationArn": "jobs"}, {"SourceArn": "payments-holding", "DestinationArn": "payments"}])
+
     def test_secrets_go_with_the_install_and_not_before(self):
         pages = [{"Parameters": [{"Name": "/harbor-test/directory/key"}, {"Name": "/harbor-test/directory/1"}]}, {"Parameters": []}]
         ssm = mock.MagicMock()

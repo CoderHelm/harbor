@@ -3,6 +3,7 @@
 //! The functions that reach the database sit in a network with no way out but the bucket.
 //! Longer work and events therefore travel as files, which start the next function.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -307,7 +308,15 @@ async fn worker() -> Result<(), lambda_runtime::Error> {
             };
             // No place means the visitor's time was up and their copy is gone.
             if let Some(place) = place {
-                place.run(serde_json::from_slice(&job)?, Some(time)).await.map_err(anyhow::Error::from)?;
+                let job = serde_json::from_slice(&job)?;
+                if let Err(e) = place.run(job, Some(time)).await {
+                    // Harbor sends the answers of a provider back by itself, so that they fail calls for nobody yet.
+                    if matches!(job, Job::Heard(_)) {
+                        tracing::error!(key, error = %e, "the answer of a provider could not be written down");
+                        return Ok(tried(&event.payload, JOB_TRIES));
+                    }
+                    return Err(anyhow::Error::from(e).into());
+                }
             }
             app.files.remove(&key).await?;
         }
@@ -328,6 +337,18 @@ fn keys(event: &Value) -> anyhow::Result<Vec<String>> {
         }
     }
     Ok(out)
+}
+
+/// How often a queue hands over a question to a provider, and a job. The template has the same numbers.
+const QUESTION_TRIES: u64 = 5;
+const JOB_TRIES: u64 = 3;
+
+/// The queue tries once more, and after the last time it forgets the message. The file stays, and Harbor sends it back later.
+/// So only what stops a function halfway comes to the holding queue.
+fn tried(event: &Value, most: u64) -> Value {
+    let message = &event["Records"][0];
+    let times = message["attributes"]["ApproximateReceiveCount"].as_str().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+    if times >= most { json!({ "batchItemFailures": [] }) } else { json!({ "batchItemFailures": [{ "itemIdentifier": message["messageId"] }] }) }
 }
 
 /// Applies database changes. Called once for each install and each update.
@@ -572,10 +593,16 @@ async fn payments() -> Result<(), lambda_runtime::Error> {
         let until = tokio::time::Instant::now() + left;
         // Read each time, so a changed key counts at once.
         let secret = secrets.get_secret_value().secret_id(name).send().await?;
-        let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}"))
-            .map_err(|_| anyhow::anyhow!("the secret with the payment keys is not in the shape the docs show"))?;
+        // Without a shape it holds no key, and the clubs are told so where they look at billing.
+        let provider_keys = serde_json::from_str(secret.secret_string().unwrap_or("{}")).unwrap_or_else(|_| {
+            tracing::error!("the secret with the payment keys is not in the shape the docs show");
+            HashMap::new()
+        });
         for key in keys(&event.payload)? {
-            crate::billing::payments::tell_until(files, &provider_keys, &key, until).await?;
+            if let Err(e) = crate::billing::payments::tell_announced(files, &provider_keys, &key, until).await {
+                tracing::error!(key, error = %format!("{e:#}"), "a question to a payment provider did not get through");
+                return Ok(tried(&event.payload, QUESTION_TRIES));
+            }
         }
         Ok::<_, lambda_runtime::Error>(json!({}))
     }))
@@ -761,6 +788,20 @@ mod tests {
         assert_eq!(whose(&format!("outgoing/{team}/wake-202601010000.json")), (Some(team), "wake-202601010000.json"));
         assert_eq!(whose("outgoing/look-1.json"), (None, "look-1.json"));
         assert_eq!(whose("outgoing/1-1.json"), (None, "1-1.json"));
+    }
+
+    #[test]
+    fn the_last_try_is_no_failure_any_more() {
+        let event = |times: &str| json!({ "Records": [{ "messageId": "m1", "attributes": { "ApproximateReceiveCount": times } }] });
+        for times in ["1", "4"] {
+            assert_eq!(tried(&event(times), QUESTION_TRIES)["batchItemFailures"][0]["itemIdentifier"], "m1");
+        }
+        for times in ["5", "6"] {
+            assert_eq!(tried(&event(times), QUESTION_TRIES), json!({ "batchItemFailures": [] }));
+        }
+        let template = include_str!("../../../infra/lib/template.mjs");
+        assert!(template.contains(&format!("queue(\"Payments\", \"payments\", 360, {QUESTION_TRIES},")));
+        assert!(template.contains(&format!("queue(\"Jobs\", \"jobs\", 960, {JOB_TRIES})")));
     }
 
     #[test]

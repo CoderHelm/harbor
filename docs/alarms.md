@@ -65,13 +65,14 @@ Part of Harbor failed three times within an hour, or five times within five minu
 
 ### Work that was given up
 
-Something was tried several times and failed each time. Harbor keeps it for 14 days in a holding queue, and does not try again by itself.
+Something was tried several times and failed each time.
+
+For `payments-stuck` and `jobs-stuck`, Harbor tries the work again by itself every six hours. A public demo doesn't. You get an email only when the work has been stuck for a day. The log of the function says why, as under [A failing function](#a-failing-function). For payments, see [Payment work that is waiting](running/stuck-payment-work.md).
+
+All other work is kept in a holding queue for 14 days. Harbor does not try that work again by itself.
 
 1. Find out why in the log of the function, as under [A failing function](#a-failing-function).
 2. When the reason has gone, open the queue whose name ends in `-holding` in the Amazon SQS console, and choose **Start DLQ redrive**.
-
-> [!NOTE]
-> Do not do this for `harbor-<name>-payments`. The hourly work asks the payment provider again about every payment without an answer.
 
 ### Work that waits
 
@@ -124,9 +125,10 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | `billing_stopped` | A monthly run did not start by itself, or paused, or another one stands in its way, or it has not moved for two hours, or a payout report was not read to its end in that time. For a run the line names the club and the month | Open the run under **Billing**. It says why. **Payouts** says when a report is still being read. Put right what it names or start it yourself. If it stands still without a reason, look at the log of `worker`. When it paused in the middle, whoever was charged before that stays charged, and going on charges only the others |
 | `billing_waits` | A monthly run waits for approval, asks whether a price far above the usual is right, left out some payers, or the day of a month passed without a run | Open **Billing**. Approve the run, answer the question, look at the payers under **Needs attention**, or let billing go on when it is paused |
 | `billing_below` | A monthly run came to far less than the month before | Open the run under **Billing**. It names the reasons. See whether anybody is missing |
-| `charging_refused` | The payment provider does not accept the key of so many clubs, and nobody there is charged | Put the key right, test it in **Billing setup**, **Payment provider**, and say there that it works again |
+| `charging_refused` | The payment provider no longer accepts the key of this many clubs, and Harbor can't charge anyone there | Fix the key, then press **Try now** in **Billing setup**, **Payment provider** |
 | `stands_still` | A price increase or an export was begun three times and never came to its end. Harbor leaves it alone until somebody goes on with it | For a price increase, open **Products**, **Price changes** and press **Go on**. For an export, ask for it again. If it stops once more, search the log of `worker` for `did not come to its end` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
+| `work_waits` | This many notices and answers of a payment provider have been waiting for more than a day | Open **Billing** to see why, then follow [Payment work that is waiting](running/stuck-payment-work.md) |
 | `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
 | `update_stuck` | AWS couldn't undo an update completely, and you can't install another one yet | [The stack says UPDATE_ROLLBACK_FAILED](updating.md#the-stack-says-update_rollback_failed) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |

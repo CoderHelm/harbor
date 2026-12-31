@@ -255,6 +255,8 @@ test("a deploy holds the roles in AWS against the new version, and names each ri
   await assert.rejects(before(less((r) => without(r.DemoLimit.PolicyDocument, ":dashboard/"))), /^Error: The roles in AWS lack what this version needs:\n  cloudwatch:PutDashboard, for AWS::CloudWatch::Dashboard\nAn administrator applies .*Nothing was changed\.$/);
   await assert.rejects(before(less((r) => without(r.DemoParts.PolicyDocument, "lambda:GetAccountSettings"))), /  lambda:GetAccountSettings, for \w+/);
   await assert.rejects(before(filled(), product, { gateway: "another001" }), /apigateway:PATCH/);
+  // The demo sends no work back, so it needs no right for that.
+  await before(less((r) => without(r.DemoParts.PolicyDocument, "sqs:StartMessageMoveTask")));
   // A stack that is not there needs the wider rights.
   await assert.rejects(before(filled(), product, { making: true }), /cognito-idp:CreateUserPool/);
   const old = before(filled(), product, { denied: true });

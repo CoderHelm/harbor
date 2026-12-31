@@ -163,6 +163,23 @@ async fn a_try_that_finds_somebody_at_the_run_leaves_it_and_the_regular_work_com
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_job_that_comes_back_does_nothing_for_a_run_that_was_paused_dropped_or_done(pool: PgPool) {
+    let app = app(pool);
+    let w = club(app.clone(), "late", &["good", "good"]).await;
+    let run = w.started().await;
+    let program = crate::common::program(&app).await;
+    let before = items(&w, run).await;
+    for state in ["paused", "dropped", "failed", "done", "ready"] {
+        sqlx::query("UPDATE billing.run SET state = $2 WHERE id = $1").bind(run).bind(state).execute(&w.pool).await.unwrap();
+        for job in [Job::Bill(run), Job::Preview(run)] {
+            program.run(job, None).await.unwrap();
+        }
+        let now = seen(&w, run).await;
+        assert_eq!((now["state"].as_str(), w.provider_took().await, items(&w, run).await), (Some(state), 0, before.clone()), "{now}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn going_back_at_the_moment_of_a_bill_or_a_charge_is_a_no_and_no_error(pool: PgPool) {
     let app = app(pool);
     let w = club(app.clone(), "b", &["good"]).await;

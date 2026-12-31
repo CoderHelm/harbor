@@ -10030,6 +10030,79 @@
         ]
       }
     },
+    "/v1/clubs/{id}/billing/try-now": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Try the waiting payment work of a club again now. This never adds a charge.\nOnly a person who signed in just now can do this.",
+        "operationId": "tryPaymentWorkNow",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WaitingWork"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/clubs/{id}/billing/works-again": {
       "get": {
         "tags": [
@@ -56836,6 +56909,7 @@
               "has_provider",
               "by_itself",
               "left_out",
+              "waiting_work",
               "runs"
             ],
             "properties": {
@@ -56898,6 +56972,13 @@
                     "type": "null"
                   }
                 ]
+              },
+              "waiting_work": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WaitingWork"
+                },
+                "description": "Why payment work is waiting, in one line for each reason."
               }
             }
           }
@@ -57060,6 +57141,7 @@
           "plans",
           "steps",
           "providers",
+          "waiting_work",
           "provider_kinds"
         ],
         "properties": {
@@ -57118,6 +57200,13 @@
             "items": {
               "$ref": "#/components/schemas/TaxRate"
             }
+          },
+          "waiting_work": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WaitingWork"
+            },
+            "description": "Why payment work is waiting, in one line for each reason."
           }
         }
       },
@@ -93705,6 +93794,47 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "WaitingWork": {
+        "type": "object",
+        "description": "Payment work that is waiting, in one line for each reason.",
+        "required": [
+          "provider_account_id",
+          "cause",
+          "text",
+          "pieces",
+          "since"
+        ],
+        "properties": {
+          "cause": {
+            "type": "string",
+            "description": "`refused`: the provider does not accept the key. `signature`: its notices do not match the key. `full`: too many do not match it, and no more are kept.\n`unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers."
+          },
+          "next_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Harbor tries again by itself. None when someone has to fix the key first."
+          },
+          "pieces": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many payers are waiting to be charged, or how many notices or answers are waiting."
+          },
+          "provider_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": "string"
           }
         }
       },

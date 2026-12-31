@@ -512,6 +512,58 @@ impl Files {
         Ok(all)
     }
 
+    /// The same, each with when it was stored last.
+    pub async fn list_with_times(&self, prefix: &str) -> anyhow::Result<Vec<(String, DateTime<Utc>)>> {
+        #[cfg(feature = "aws")]
+        if let Files::Bucket { client, bucket, .. } = self {
+            let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
+            let mut out = Vec::new();
+            while let Some(page) = pages.next().await {
+                for o in page.context("could not list files")?.contents() {
+                    let at = o.last_modified().and_then(|at| DateTime::from_timestamp(at.secs(), at.subsec_nanos()));
+                    out.extend(o.key().filter(|k| !k.ends_with('/')).zip(at).map(|(k, at)| (k.to_owned(), at)));
+                }
+            }
+            return Ok(out);
+        }
+        let mut out = Vec::new();
+        for key in self.list(prefix).await? {
+            if let Some(at) = self.stored_at(&key).await? {
+                out.push((key, at));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Stores a file once more as it is, so that the bucket announces it anew and keeps it for as long as a new one. Nothing
+    /// happens to one that is gone or was changed meanwhile. Says whether it did.
+    pub async fn store_again(&self, key: &str) -> anyhow::Result<bool> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.store_again(&Self::within(place, kinds, key)?)).await,
+            Files::Folder(folder) => match std::fs::File::options().write(true).open(Self::path(folder, key)?) {
+                Ok(file) => file.set_modified(std::time::SystemTime::now()).map(|()| true).context("could not store a file again"),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e).context("could not store a file again"),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => {
+                let object = match client.get_object().bucket(bucket).key(key).send().await {
+                    Ok(object) => object,
+                    Err(e) if e.as_service_error().is_some_and(|s| s.is_no_such_key()) => return Ok(false),
+                    Err(e) => return Err(e).context("could not read a file"),
+                };
+                let is = object.e_tag().context("the store does not say which file this is")?.to_owned();
+                let bytes = object.body.collect().await?.into_bytes();
+                match client.put_object().bucket(bucket).key(key).if_match(is).body(bytes.into()).send().await {
+                    Ok(_) => Ok(true),
+                    // Gone, changed, or being stored by somebody else at this moment.
+                    Err(e) if matches!(e.code(), Some("NoSuchKey" | "PreconditionFailed" | "ConditionalRequestConflict")) => Ok(false),
+                    Err(e) => Err(e).context("could not store a file again"),
+                }
+            }
+        }
+    }
+
     /// Clears away what programs that died left unfinished. After a day nobody is at it any more.
     pub async fn clear_unfinished(&self) -> anyhow::Result<()> {
         // Whoever looks after the whole store does this for each place, and a bucket never has any.

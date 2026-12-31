@@ -17,6 +17,7 @@ use super::failures::{self, COLLECTS_UNTIL, ReturnRate, TO_ANSWER, WAITS_LONG};
 use super::matching::{KEPT, LATE};
 use super::runs::{RunFind, RunRow};
 use super::tries::{self, LeftOutOfRun, StillOpen};
+use super::waiting_work::{self, WaitingWork};
 use super::{owed, payments, runs, settings};
 use crate::app::App;
 use crate::auth::Caller;
@@ -72,6 +73,8 @@ pub struct BillingOverview {
     pub returns: Option<ReturnRate>,
     /// Whoever a run left out because something went wrong, until they are billed or owe nothing for these days.
     pub left_out: Vec<LeftOutOfRun>,
+    /// Why payment work is waiting, in one line for each reason.
+    pub waiting_work: Vec<WaitingWork>,
     #[serde(flatten)]
     pub waits: Waits,
     pub sums: Option<BookSums>,
@@ -441,9 +444,22 @@ pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<Glance
     let nobody_charges = nobody::found(&mut db, Some(&[club.id])).await?.pop();
     let returns = failures::rates(&mut db, Some(&[club.id])).await?.into_iter().find(|r| r.warning);
     let left_out = tries::left_out(&mut db, club.id).await?;
+    let waiting_work = waiting_work::at(&mut db, club.id).await?;
     let sums = if q.sums { Some(sums(&mut db, club.id, first).await?) } else { None };
     drop(db);
     let Json(runs) = runs::list(State(app), caller, Query(RunFind { club_id: Some(club.id), kind: Some("bill".into()) })).await?;
     let next_month = last.map_or(first, |l| l + chrono::Months::new(1)).max(first);
-    Ok(Json(BillingOverview { currency: club.currency, next_month, has_provider, nobody_charges, by_itself, returns, left_out, waits, sums, runs }))
+    Ok(Json(BillingOverview {
+        currency: club.currency,
+        next_month,
+        has_provider,
+        nobody_charges,
+        by_itself,
+        returns,
+        left_out,
+        waiting_work,
+        waits,
+        sums,
+        runs,
+    }))
 }

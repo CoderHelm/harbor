@@ -85,7 +85,7 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 When the provider does not accept the club at all, such as for a key that ran out, Harbor stops at the first answer. The run says **The payment provider does not accept this club's key**, and so does **Billing setup**, **Payment provider**. Your members notice nothing: nobody owes more, gets a message or is stopped at the door for it, and the days it takes do not count against them.
 
 1. Put the key right, or have the provider switch on what is missing. The words of the provider are in **Billing setup**.
-2. Press **Go on billing** in the run, or **The provider accepts it again** in **Billing setup**. Harbor lists every billing run that waited only for this, with the payers and the sums. Leave out the ones that should wait, and confirm once.
+2. Press **Go on billing** in the run, or **Try now** in **Billing setup** to test the key. Harbor then lists every billing run that stopped only because of the key, with the payers and the amounts. Leave out the runs that should wait, and confirm once.
 
 Clubs that share the key stop together. Whoever bills for all of them lets them go on in one step. A run that was paused for another reason stays paused.
 
@@ -93,7 +93,7 @@ Clubs that share the key stop together. Whoever bills for all of them lets them 
 
 - **The payment could not be saved.** Then nothing was sent to the provider and nothing was taken. The bill says so, and Harbor tries it again every day.
 - **It was sent, and the answer could not be saved.** Whoever pressed the button sees the payment as sent, without an end. The money may have been taken, so nothing else is charged until Harbor has asked the provider again, which it does by itself.
-- **It was given up after several tries.** On your own AWS account, whoever installed Harbor gets an email with `payments-stuck` or `jobs-stuck` in it. Ask them to do what is on [Stuck payment work](../running/stuck-payment-work.md), since a notice of the provider that is stuck there does not come a second time.
+- **It did not get through after several tries.** Harbor keeps the notice and tries again by itself. **Billing** says why the notice is waiting, and since when. [Payment work that is waiting](../running/stuck-payment-work.md) explains each line.
 
 ## When nobody knows whether it was taken
 

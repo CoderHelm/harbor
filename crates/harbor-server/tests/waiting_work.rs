@@ -1,0 +1,477 @@
+//! Work with a payment provider that was given up goes back by itself, and billing says why it waits.
+#![allow(clippy::unwrap_used)]
+
+mod adyen_help;
+mod billing_help;
+mod common;
+
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime};
+
+use adyen_help::{ACCOUNT, Fake};
+use axum::http::StatusCode;
+use billing_help::{EVERYTHING, World, paid, send, world};
+use chrono::{TimeDelta, Utc};
+use common::{app, with_key, with_person};
+use harbor::app::{App, Job, Work};
+use harbor::billing::payments::{Heard, tell_announced};
+use harbor::billing::provider::{Answer, Ask, Notice, PayPage, Payout, What};
+use harbor::files::Files;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::{NoContext, Timestamp, Uuid};
+
+/// A club on AWS, where work waits in the bucket.
+async fn queued(pool: PgPool) -> World {
+    let w = world(app(pool), &["good"]).await;
+    let app = App { work: Work::Queue, ..w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    World { app, desk, ..w }
+}
+
+fn id(ago: TimeDelta) -> Uuid {
+    Uuid::new_v7(Timestamp::from_unix(NoContext, (Utc::now() - ago).timestamp().unsigned_abs(), 0))
+}
+
+/// As if a file had been stored so long ago.
+fn stored(files: &Files, key: &str, ago: TimeDelta) {
+    let Files::Folder(root) = files else { unreachable!() };
+    std::fs::File::options().write(true).open(root.join(key)).unwrap().set_modified(SystemTime::now() - ago.to_std().unwrap()).unwrap();
+}
+
+/// Whether somebody stored it in the last minute, which is what the bucket announces.
+async fn announced(files: &Files, key: &str) -> bool {
+    files.stored_at(key).await.unwrap().is_some_and(|at| Utc::now() - at < TimeDelta::minutes(1))
+}
+
+async fn account(w: &World) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE club_id = $1 AND state = 'on'").bind(w.club).fetch_one(&w.pool).await.unwrap()
+}
+
+async fn question(w: &World, what: What, made: TimeDelta, last: TimeDelta) -> String {
+    let ask = Ask { id: id(made), provider_account: account(w).await, provider: "stripe".into(), key_name: "tidewater".into(), settings: json!({}), what };
+    let key = format!("payments/asks/notice-{}-{}.json", ask.provider_account, ask.id);
+    w.app.files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+    stored(&w.app.files, &key, last);
+    key
+}
+
+fn a_notice() -> What {
+    What::Notice { headers: HashMap::new(), body: String::new() }
+}
+
+/// An answer that nobody could write down, and the job for it.
+async fn answer(w: &World, said: Answer, made: TimeDelta) -> (String, String) {
+    let account = account(w).await;
+    let ask = Ask { id: id(made), provider_account: account, provider: "demo".into(), key_name: String::new(), settings: json!({}), what: a_notice() };
+    let of = id(made);
+    let (job, file) = (format!("jobs/heard-{account}-{of}.json"), format!("payments/answers/{of}.json"));
+    w.app.files.put(&file, serde_json::to_vec(&Heard { ask, said }).unwrap()).await.unwrap();
+    w.app.files.put(&job, serde_json::to_vec(&Job::Heard(of)).unwrap()).await.unwrap();
+    for key in [&job, &file] {
+        stored(&w.app.files, key, made);
+    }
+    (job, file)
+}
+
+async fn lines(w: &World) -> Vec<Value> {
+    w.get(&format!("/v1/billing?club_id={}", w.club)).await["waiting_work"].as_array().unwrap().clone()
+}
+
+#[sqlx::test]
+async fn work_that_was_given_up_goes_back_soon_and_then_less_often(pool: PgPool) {
+    let w = queued(pool).await;
+    let hours = TimeDelta::hours;
+    let mut all = Vec::new();
+    // Made so long ago, and stored last so long ago.
+    for (made, last, goes) in [
+        (TimeDelta::minutes(30), TimeDelta::minutes(30), false),
+        (TimeDelta::minutes(50), TimeDelta::minutes(50), true),
+        (TimeDelta::minutes(90), TimeDelta::minutes(40), false),
+        (TimeDelta::minutes(110), TimeDelta::minutes(65), true),
+        (hours(6), hours(2), false),
+        (hours(6), hours(4), true),
+        (hours(48), hours(5), false),
+        (hours(48), hours(7), true),
+        // The bucket would have thrown it away tomorrow. Now it stays as long as a new one.
+        (hours(14 * 24), hours(7), true),
+    ] {
+        all.push((question(&w, a_notice(), made, last).await, goes));
+    }
+    w.app.run(Job::Follow, None).await.unwrap();
+    for (key, goes) in &all {
+        assert_eq!(announced(&w.app.files, key).await, *goes, "{key}");
+    }
+    let said = lines(&w).await;
+    assert_eq!(said.len(), 1, "one line for one reason: {said:?}");
+    assert_eq!((&said[0]["cause"], &said[0]["pieces"]), (&json!("unread"), &json!(8)));
+    // What was done meanwhile is not there any more, and the line goes with it.
+    for (key, _) in &all {
+        w.app.files.remove(key).await.unwrap();
+    }
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert!(lines(&w).await.is_empty());
+    assert!(w.app.files.list("payments/asks").await.unwrap().is_empty(), "a file that is gone stays gone");
+}
+
+#[sqlx::test]
+async fn an_answer_nobody_could_write_down_is_written_in_the_end_and_once(pool: PgPool) {
+    let w = queued(pool).await;
+    let said = Answer::Notices(vec![Notice { id: "late-1".into(), kind: "payment".into(), about: paid(Uuid::now_v7(), 5_000), seen: Default::default() }]);
+    let (job, file) = answer(&w, said, TimeDelta::hours(30)).await;
+    let broken = answer(&w, Answer::Notices(vec![]), TimeDelta::hours(30)).await;
+    w.app.files.put(&broken.1, b"not an answer".to_vec()).await.unwrap();
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert!(announced(&w.app.files, &job).await && announced(&w.app.files, &file).await, "one that cannot be read holds up no other");
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"]), (1, &json!("unwritten"), &json!(2)));
+    let trouble = harbor::watch::overdue(&w.app).await.unwrap();
+    assert!(trouble.contains(&("work_waits", 2)), "somebody hears of it after a day: {trouble:?}");
+    // The bucket announces it twice.
+    for _ in 0..2 {
+        let of: Uuid = job.trim_end_matches(".json").rsplit_once(&format!("{}-", account(&w).await)).unwrap().1.parse().unwrap();
+        w.app.run(Job::Heard(of), None).await.unwrap();
+    }
+    assert_eq!(w.number("SELECT count(*) FROM billing.provider_notice WHERE notice_id = 'late-1'").await, 1);
+}
+
+#[sqlx::test]
+async fn the_rest_of_a_long_payout_report_goes_back_like_any_answer(pool: PgPool) {
+    let w = queued(pool).await;
+    let ask = Ask {
+        id: id(TimeDelta::hours(2)),
+        provider_account: account(&w).await,
+        provider: "demo".into(),
+        key_name: String::new(),
+        settings: json!({}),
+        what: What::Payouts { since: Utc::now().date_naive(), until: Utc::now().date_naive() },
+    };
+    let payout = Payout { provider_ref: "po-1".into(), arrived_on: Utc::now().date_naive(), net_minor: 0, currency: "USD".into(), lines: vec![] };
+    let answer = id(TimeDelta::hours(2));
+    let file = format!("payments/answers/{answer}.json");
+    let heard = Heard { ask, said: Answer::Payouts(vec![payout]) };
+    w.app.files.put(&file, serde_json::to_vec(&heard).unwrap()).await.unwrap();
+    // There is no time for it, so another job is to go on. That one is given up.
+    w.app.run(Job::Heard(answer), Some(Duration::from_secs(1))).await.unwrap();
+    let rest = w.app.files.list("jobs").await.unwrap().remove(0);
+    let old = format!("{}{}.json", &rest[..rest.len() - 41], id(TimeDelta::hours(2)));
+    let bytes = w.app.files.get(&rest).await.unwrap().unwrap();
+    w.app.files.remove(&rest).await.unwrap();
+    w.app.files.put(&old, bytes).await.unwrap();
+    for key in [&old, &file] {
+        stored(&w.app.files, key, TimeDelta::hours(2));
+    }
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert!(announced(&w.app.files, &old).await && announced(&w.app.files, &file).await);
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"]), (1, &json!("unwritten"), &json!(1)), "{said:?}");
+}
+
+#[sqlx::test]
+async fn thousands_of_files_go_back_the_oldest_first_and_are_counted_when_there_is_no_time(pool: PgPool) {
+    let w = queued(pool).await;
+    let mut all = Vec::new();
+    for minutes in 0..4_000 {
+        all.push(question(&w, a_notice(), TimeDelta::hours(30) + TimeDelta::minutes(minutes), TimeDelta::hours(7)).await);
+    }
+    all.reverse();
+    w.app.run(Job::Follow, Some(Duration::ZERO)).await.unwrap();
+    assert!(!announced(&w.app.files, &all[0]).await);
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["pieces"]), (1, &json!(4_000)), "what there was no time for is counted");
+    w.app.run(Job::Follow, Some(Duration::from_millis(150))).await.unwrap();
+    let mut went = Vec::new();
+    for key in &all {
+        went.push(announced(&w.app.files, key).await);
+    }
+    assert!(went.is_sorted_by(|before, after| before >= after), "a newer one went back before an older one");
+    w.app.run(Job::Follow, None).await.unwrap();
+    for key in &all {
+        assert!(announced(&w.app.files, key).await, "{key}");
+    }
+    assert_eq!(lines(&w).await[0]["pieces"], json!(4_000));
+    // Whoever presses without time for it goes on in another job.
+    for key in &all[..20] {
+        stored(&w.app.files, key, TimeDelta::hours(1));
+    }
+    w.app.run(Job::TryAgain(w.club), Some(Duration::ZERO)).await.unwrap();
+    let jobs = w.app.files.list("jobs").await.unwrap();
+    let next: Job = serde_json::from_slice(&w.app.files.get(jobs.last().unwrap()).await.unwrap().unwrap()).unwrap();
+    assert!(matches!(next, Job::TryAgain(club) if club == w.club));
+    w.app.run(next, None).await.unwrap();
+    assert!(announced(&w.app.files, &all[0]).await);
+}
+
+/// Payment work goes back from its files, and exports and price increases from their rows. The queue brings back both.
+#[sqlx::test]
+async fn an_export_and_an_answer_that_were_put_aside_are_each_taken_up_by_one(pool: PgPool) {
+    let w = queued(pool).await;
+    let who = with_person(&w.app, &["export.read", "settings.manage"]).await;
+    let jobs = async || {
+        let mut all = Vec::new();
+        for key in w.app.files.list("jobs").await.unwrap() {
+            all.push((serde_json::from_slice::<Job>(&w.app.files.get(&key).await.unwrap().unwrap()).unwrap(), key));
+        }
+        all
+    };
+    let exports = async || jobs().await.into_iter().filter(|(job, _)| matches!(job, Job::Export(_))).collect::<Vec<_>>();
+    let made = send(&who, "POST", "/v1/exports", json!({}), None).await;
+    assert_eq!(made.status, StatusCode::ACCEPTED, "{}", made.body);
+    let export: Uuid = made.body["id"].as_str().unwrap().parse().unwrap();
+    let (late, first) = exports().await.remove(0);
+    stored(&w.app.files, &first, TimeDelta::hours(6));
+    sqlx::query("UPDATE platform.export SET created_at = now() - interval '6 hours'").execute(&w.pool).await.unwrap();
+    let (heard, _) = answer(&w, Answer::Notices(vec![]), TimeDelta::hours(6)).await;
+
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert!(announced(&w.app.files, &heard).await && !announced(&w.app.files, &first).await, "the file of an export is not payment work");
+    assert_eq!(jobs().await.iter().filter(|(job, _)| matches!(job, Job::Heard(_))).count(), 1, "the answer has no second job");
+    assert_eq!(exports().await.len(), 2, "its row begins it again once");
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["pieces"]), (1, &json!(1)), "{said:?}");
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert_eq!(exports().await.len(), 2, "not again a moment later");
+
+    // The queue brings the first one back at the same moment.
+    let program = App { work: Work::Queue, ..common::program(&w.app).await };
+    let (one, two) = tokio::join!(program.run(late, None), program.run(late, None));
+    one.and(two).unwrap();
+    let state = async || -> (String, bool, i64) {
+        sqlx::query_as("SELECT state, file_removed_at IS NULL, (SELECT count(*) FROM platform.job_try) FROM platform.export WHERE id = $1")
+            .bind(export)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(state().await, ("done".into(), true, 0));
+    // Days later the copy is gone, and a job that comes back then does not write it again.
+    let copy = format!("exports/{export}.zip");
+    w.app.files.remove(&copy).await.unwrap();
+    program.run(late, None).await.unwrap();
+    assert!(w.app.files.get(&copy).await.unwrap().is_none());
+
+    // One that was given up waits for a person, whatever the queue brings back.
+    sqlx::query("UPDATE platform.export SET state = 'writing'").execute(&w.pool).await.unwrap();
+    sqlx::query("INSERT INTO platform.job_try (kind, job_id, tries, given_up_at, reason) VALUES ('export', $1, 3, now(), 'Three times')")
+        .bind(export)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    program.run(late, None).await.unwrap();
+    assert_eq!((state().await.0.as_str(), w.app.files.get(&copy).await.unwrap().is_none()), ("writing", true));
+}
+
+#[sqlx::test]
+async fn what_nobody_could_read_for_a_month_ends(pool: PgPool) {
+    let w = queued(pool).await;
+    let old = question(&w, a_notice(), TimeDelta::days(31), TimeDelta::hours(7)).await;
+    let (job, file) = answer(&w, Answer::Notices(vec![]), TimeDelta::days(31)).await;
+    let not_yet = question(&w, a_notice(), TimeDelta::days(29), TimeDelta::hours(7)).await;
+    w.app.run(Job::Follow, None).await.unwrap();
+    for gone in [&old, &job, &file] {
+        assert!(w.app.files.get(gone).await.unwrap().is_none(), "{gone}");
+    }
+    assert!(announced(&w.app.files, &not_yet).await);
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["pieces"]), (1, &json!(1)), "{said:?}");
+}
+
+#[sqlx::test]
+async fn whoever_runs_the_billing_or_sets_it_up_tests_the_key_and_nobody_else(pool: PgPool) {
+    let w = queued(pool).await;
+    let path = format!("/v1/billing/provider-accounts/{}/test", account(&w).await);
+    for (may, status) in [
+        (vec!["settings.manage"], StatusCode::OK),
+        (vec!["billing.write", "billing.read"], StatusCode::OK),
+        (vec!["billing.read"], StatusCode::FORBIDDEN),
+        (vec!["billing.write"], StatusCode::FORBIDDEN),
+    ] {
+        let who = with_person(&w.app, &may).await;
+        let asked = send(&who, "POST", &path, json!({}), None).await;
+        assert_eq!(asked.status, status, "{may:?}: {}", asked.body);
+        if status == StatusCode::OK {
+            let test = format!("/v1/billing/provider-tests/{}", asked.body["id"].as_str().unwrap());
+            assert_eq!(who.get(&test).await.status, 200, "{may:?}");
+        }
+    }
+    let key = with_key(&w.app, &["billing.read", "billing.write"]).await;
+    assert_eq!(send(&key, "POST", &path, json!({}), None).await.status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test]
+async fn a_page_for_a_card_that_never_came_ends_and_says_so(pool: PgPool) {
+    let w = queued(pool).await;
+    for (minutes, state) in [(50, "asked"), (70, "failed")] {
+        let setup = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO billing.method_setup (id, account_id, provider_account_id, created_at) VALUES ($1, $2, $3, now() - make_interval(mins => $4))",
+        )
+        .bind(setup)
+        .bind(w.accounts[0])
+        .bind(account(&w).await)
+        .bind(minutes)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+        w.app.run(Job::Tidy, None).await.unwrap();
+        let now = w.get(&format!("/v1/billing/setups/{setup}")).await;
+        assert_eq!(now["state"], state, "{now}");
+        assert_eq!(now["failure"].is_string(), state == "failed", "{now}");
+    }
+}
+
+#[sqlx::test]
+async fn nobody_hears_of_work_that_waits_for_less_than_a_day(pool: PgPool) {
+    let w = queued(pool).await;
+    question(&w, a_notice(), TimeDelta::hours(20), TimeDelta::hours(1)).await;
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert_eq!(lines(&w).await.len(), 1);
+    assert!(!harbor::watch::overdue(&w.app).await.unwrap().iter().any(|t| t.0 == "work_waits"));
+}
+
+#[sqlx::test]
+async fn notices_that_do_not_fit_the_key_are_one_line_until_one_fits(pool: PgPool) {
+    let w = queued(pool).await;
+    let account = account(&w).await;
+    for minutes in 1..=30 {
+        let key = format!("notices/unread/{account}/tidewater/0123456789abcdef-{}.json", id(TimeDelta::minutes(minutes)));
+        w.app.files.put(&key, b"{}".to_vec()).await.unwrap();
+    }
+    w.app.run(Job::Follow, None).await.unwrap();
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"], &said[0]["next_at"]), (1, &json!("signature"), &json!(30), &Value::Null));
+    // One that fits says that the key is right, and what does not fit was made up.
+    sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome) VALUES ($1, 'good', 'x', 'done')")
+        .bind(account)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert!(lines(&w).await.is_empty());
+    // So many that Harbor keeps no more is said even then, since a real one could be among those that came later.
+    let Files::Folder(root) = &w.app.files else { unreachable!() };
+    let folder = root.join(format!("notices/unread/{account}/tidewater"));
+    for _ in 0..19_970 {
+        std::fs::write(folder.join(format!("0123456789abcdef-{}.json", id(TimeDelta::days(2)))), b"{}").unwrap();
+    }
+    w.app.run(Job::Follow, None).await.unwrap();
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"]), (1, &json!("full"), &json!(20_000)));
+    assert!(harbor::watch::overdue(&w.app).await.unwrap().contains(&("work_waits", 20_000)));
+}
+
+#[sqlx::test]
+async fn try_now_sends_the_work_of_the_club_back_from_however_many_places(pool: PgPool) {
+    let w = queued(pool).await;
+    let key = question(&w, a_notice(), TimeDelta::hours(30), TimeDelta::hours(2)).await;
+    let path = format!("/v1/clubs/{}/billing/try-now", w.club);
+    let sees = with_person(&w.app, &["billing.read"]).await;
+    assert_eq!(send(&sees, "POST", &path, json!({}), None).await.status, StatusCode::FORBIDDEN);
+    let pressed = futures_util::future::join_all((0..10).map(|_| w.ask("POST", &path, json!({})))).await;
+    assert!(pressed.iter().all(|r| r.status == StatusCode::OK), "{:?}", pressed[0].body);
+    assert!(!announced(&w.app.files, &key).await);
+    futures_util::future::join_all((0..10).map(|_| w.app.run(Job::TryAgain(w.club), None))).await.into_iter().for_each(|r| r.unwrap());
+    assert!(announced(&w.app.files, &key).await);
+    assert_eq!(w.app.files.list("payments/asks").await.unwrap(), [key]);
+    // Nothing of another club moves.
+    let other = question(&w, a_notice(), TimeDelta::hours(30), TimeDelta::hours(2)).await;
+    w.app.run(Job::TryAgain(Uuid::now_v7()), None).await.unwrap();
+    assert!(!announced(&w.app.files, &other).await);
+}
+
+#[sqlx::test]
+async fn a_question_about_money_is_never_sent_back_and_an_old_one_asks_for_nothing(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let fake = Fake::start().await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment_method SET provider = 'adyen', token_ref = 'TOK1', payer_ref = 'SHOP1'").execute(&w.pool).await.unwrap();
+    fake.holds(ACCOUNT, "SHOP1", "TOK1", "1001");
+    fake.switch_on(&w.pool, w.club, ACCOUNT, &["card", "bank"]).await;
+    let app = App { work: Work::Queue, ..w.app.clone() };
+    let desk = with_person(&app, EVERYTHING).await;
+    let w = World { app, desk, ..w };
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Locker", "amount_minor": 5_000 }] })).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 5_000, "how": "stored" })).await;
+    let files = &w.app.files;
+    let first = files.list("payments/asks").await.unwrap().remove(0);
+    let mut ask: Ask = serde_json::from_slice(&files.get(&first).await.unwrap().unwrap()).unwrap();
+    files.remove(&first).await.unwrap();
+    // The queue brings it back after five hours, and somebody let go of the payment meanwhile.
+    let What::Charge(charge) = ask.what.clone() else { panic!("a charge was asked for") };
+    let minute = || tokio::time::Instant::now() + Duration::from_secs(60);
+    ask.id = id(TimeDelta::hours(5));
+    let late = format!("payments/asks/{}.json", ask.id);
+    files.put(&late, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+    files.put(&format!("payments/stopped/{}", charge.reference), Vec::new()).await.unwrap();
+    tell_announced(files, &HashMap::new(), &late, minute()).await.unwrap();
+    assert!(files.get(&late).await.unwrap().is_none() && fake.taken().is_empty(), "what was let go stays let go");
+    for answer in files.list("payments/answers").await.unwrap() {
+        files.remove(&answer).await.unwrap();
+    }
+    assert!(!files.store_again(&late).await.unwrap() && files.get(&late).await.unwrap().is_none(), "a file that is gone does not come back");
+    let page = PayPage {
+        reference: Uuid::now_v7(),
+        amount_minor: 5_000,
+        currency: "USD".into(),
+        country: "US".into(),
+        kind: "card".into(),
+        return_url: "https://club.example/paid".into(),
+        opened_at: Utc::now() - TimeDelta::hours(21),
+        page_ref: None,
+    };
+    for what in [What::PayPage(page), What::Cancel(charge)] {
+        let ask = Ask { id: id(TimeDelta::hours(21)), what, ..ask.clone() };
+        let key = format!("payments/asks/{}.json", ask.id);
+        files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        tell_announced(files, &HashMap::new(), &key, minute()).await.unwrap();
+        assert!(files.get(&key).await.unwrap().is_none() && files.list("payments/answers").await.unwrap().is_empty());
+    }
+    ask.id = id(TimeDelta::hours(21));
+    let old = format!("payments/asks/{}.json", ask.id);
+    files.put(&old, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+    stored(files, &old, TimeDelta::hours(7));
+    w.app.run(Job::Follow, None).await.unwrap();
+    w.app.run(Job::TryAgain(w.club), None).await.unwrap();
+    assert!(!announced(files, &old).await && lines(&w).await.is_empty());
+    // The queue itself brings it back late, although it was stored a moment ago.
+    files.put(&old, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+    tell_announced(files, &HashMap::new(), &old, minute()).await.unwrap();
+    assert!(files.get(&old).await.unwrap().is_none() && files.list("payments/answers").await.unwrap().is_empty());
+    assert!(fake.taken().is_empty());
+}
+
+#[sqlx::test]
+async fn a_notice_is_read_however_late_the_queue_brings_it(pool: PgPool) {
+    let w = queued(pool).await;
+    let key = question(&w, a_notice(), TimeDelta::days(16), TimeDelta::hours(7)).await;
+    let keys = HashMap::from([("tidewater".to_owned(), serde_json::from_value(json!({ "api_key": "sk_test_1", "notice_secret": "whsec_1" })).unwrap())]);
+    tell_announced(&w.app.files, &keys, &key, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
+    assert_eq!(w.app.files.list("notices/unread").await.unwrap().len(), 1, "it does not fit, and is kept");
+}
+
+#[sqlx::test]
+async fn a_server_of_its_own_has_nothing_to_send_back(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let here = App { work: Work::Here, ..w.app.clone() };
+    here.run(Job::Follow, None).await.unwrap();
+    here.run(Job::TryAgain(w.club), None).await.unwrap();
+    let said = w.ask("POST", &format!("/v1/clubs/{}/billing/try-now", w.club), json!({})).await;
+    assert_eq!((said.status, said.body), (StatusCode::OK, json!([])));
+}
+
+#[sqlx::test]
+async fn a_key_that_is_refused_is_the_first_line(pool: PgPool) {
+    let w = queued(pool).await;
+    question(&w, a_notice(), TimeDelta::hours(3), TimeDelta::hours(1)).await;
+    sqlx::query("INSERT INTO billing.provider_refusal (id, provider_account_id, said) VALUES ($1, $2, 'Invalid API Key')")
+        .bind(Uuid::now_v7())
+        .bind(account(&w).await)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    w.app.run(Job::Follow, None).await.unwrap();
+    let causes: Vec<Value> = lines(&w).await.iter().map(|l| l["cause"].clone()).collect();
+    assert_eq!(causes, [json!("refused"), json!("unread")]);
+    let settings = w.get(&format!("/v1/clubs/{}/billing", w.club)).await;
+    assert_eq!(settings["waiting_work"].as_array().unwrap().len(), 2);
+}

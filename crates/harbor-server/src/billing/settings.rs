@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::provider::{PROVIDERS, STRIPE_EVENTS, refused};
 use super::refusals::{self, RefusedConnection};
+use super::waiting_work::{self, WaitingWork};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
@@ -268,6 +269,8 @@ pub struct BillingSettings {
     pub plans: Vec<PlanAccounting>,
     pub steps: Vec<DebtStep>,
     pub providers: Vec<ProviderAccount>,
+    /// Why payment work is waiting, in one line for each reason.
+    pub waiting_work: Vec<WaitingWork>,
     /// The providers a club can choose from.
     pub provider_kinds: Vec<ProviderKind>,
 }
@@ -316,6 +319,7 @@ pub(super) async fn all(app: &App, caller: &Caller, db: &mut PgConnection, id: U
     .fetch_all(&mut *db)
     .await?;
     refusals::show(db, caller, &mut providers).await?;
+    let waiting_work = waiting_work::at(db, id).await?;
     let provider_kinds = PROVIDERS
         .iter()
         .filter(|p| refused(app, p.0).is_none())
@@ -337,6 +341,7 @@ pub(super) async fn all(app: &App, caller: &Caller, db: &mut PgConnection, id: U
         plans,
         steps,
         providers,
+        waiting_work,
         provider_kinds,
     })
 }

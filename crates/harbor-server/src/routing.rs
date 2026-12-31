@@ -513,10 +513,14 @@ pub enum Word {
 
 /// Looks up the records of a sender's domain, or asks the function that can.
 pub async fn check_sender(app: &App, adapter: Uuid) -> Result<()> {
-    let (domain, dkim, ses) = messages::setup::sender(&mut *app.pool.acquire().await?, adapter).await?;
+    // It can come late, when the way out is gone or has another sender. Then there is nothing to look up.
+    let (domain, dkim, ses) = match messages::setup::sender(&mut *app.pool.acquire().await?, adapter).await {
+        Err(Error::Told(_)) => return Ok(()),
+        sender => sender?,
+    };
     if app.calls_out() {
         let found = messages::setup::look_up(domain, dkim, ses).await;
-        return messages::setup::save_check(app, adapter, &found).await;
+        return messages::setup::save_check(app, adapter, &found, Utc::now()).await;
     }
     app.files.put(&format!("outgoing/look-{adapter}.json"), serde_json::to_vec(&Lookup { adapter, domain, dkim, ses })?).await?;
     Ok(())
@@ -540,7 +544,10 @@ pub async fn take_word(app: &App, word: Uuid) -> Result<()> {
             Word::Heard(word) => {
                 messages::setup::heard(app, "email", &word).await?;
             }
-            Word::Looked { adapter, found } => messages::setup::save_check(app, adapter, &found).await?,
+            Word::Looked { adapter, found } => {
+                let looked = word.get_timestamp().and_then(|t| DateTime::from_timestamp(i64::try_from(t.to_unix().0).ok()?, 0));
+                messages::setup::save_check(app, adapter, &found, looked.unwrap_or_else(Utc::now)).await?;
+            }
         }
         app.files.remove(&key).await?;
     }

@@ -7,6 +7,7 @@ import { type Action, Button, type Col, Failed, Icon, LinkButton, List, Loading,
 import { hasNext, LateMonths, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
 import { type ClubLine, OneClub, less, useCan, useDo, WhoCan, Wrong } from "./shared";
+import { WaitingWork } from "./waiting-work";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
@@ -66,6 +67,7 @@ function Those({ club }: { club: Schemas["Club"] }) {
       <LateMonths plan={b.by_itself} />
       <NextRun plan={b.by_itself} club={club} live={live} more={more} waits={[{ n: b.debts }, ...waiting(b)].reduce((s, w) => s + w.n, 0)} />
       <PricesOf id={(said ? live : newest)?.id} />
+      <WaitingWork club={club.id} work={b.waiting_work} />
       {!b.has_provider && <Now title="No payment provider is switched on" action={can("settings.manage") && <LinkButton to="/billing-setup/provider">Set one up</LinkButton>}><p>Members can be billed, but no card or bank account can be charged.</p><WhoCan to="set one up" needs={["settings.manage"]} club={club.id} /></Now>}
       {b.nobody_charges && <NobodyCharges of={b.nobody_charges} />}
       {b.returns && <Now problem title={b.returns.over ? "Too many bank debits come back" : "Many bank debits come back"}><p>Of {many(b.returns.debits, "debit")} in 60 days, {count(b.returns.unauthorized)} came back because the payer did not agree, {count(b.returns.administrative)} because the account is closed or wrong, and {count(b.returns.returned)} in all. The bank network allows 0.5, 3 and 15 percent.</p></Now>}

@@ -389,7 +389,7 @@ Resources:
           Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"]
           Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-demo-kept-*", !Sub "arn:${AWS::Partition}:s3:::harbor-demo-kept-*/*"]
         - Effect: Allow
-          Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
+          Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage", "sqs:StartMessageMoveTask"]
           Resource: [!Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-demo-*"]
         - { Effect: Allow, Action: "events:PutEvents", Resource: [!Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-demo"] }
         - Effect: Allow
@@ -661,7 +661,7 @@ Resources:
           Action: ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"]
           Resource: [!Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*", !Sub "arn:${AWS::Partition}:s3:::harbor-hosted-kept-*/*"]
         - Effect: Allow
-          Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
+          Action: ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage", "sqs:StartMessageMoveTask"]
           Resource: [!Sub "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:harbor-hosted-*"]
         - { Effect: Allow, Action: "events:PutEvents", Resource: [!Sub "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/harbor-hosted"] }
         - Effect: Allow

@@ -22,7 +22,7 @@ use crate::error::{Error, Problem, Result};
 
 /// It takes seconds, so one that nobody is at after this time was lost.
 const STILL: Duration = Duration::from_secs(5 * 60);
-const TRIES: i16 = 3;
+pub(super) const TRIES: i16 = 3;
 const LOST: &str = "Harbor began this three times and never came to the end. Press Go on. If it stops again, ask whoever runs Harbor to look in its log.";
 
 fn key(turn: Uuid) -> i64 {

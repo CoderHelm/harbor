@@ -427,6 +427,7 @@ struct Work {
     snapshot_key: Option<String>,
     started_by: Value,
     returned_by: Option<Value>,
+    taken_up: i16,
 }
 
 /// Finishes a switch or a way back. Safe to run again, and at the same time as itself: each happens in
@@ -461,12 +462,13 @@ async fn run_now(app: &App, id: Uuid) -> Result<()> {
     again::at_it(&mut tx, id).await?;
     alone(&mut tx, false).await?;
     let work: Option<Work> = sqlx::query_as(
-        "SELECT move_id, what, rehearsal, activities, state, snapshot_key, started_by, returned_by FROM platform.move_turn WHERE id = $1 FOR UPDATE",
+        "SELECT move_id, what, rehearsal, activities, state, snapshot_key, started_by, returned_by, taken_up FROM platform.move_turn WHERE id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(work) = work else { return Ok(()) };
+    // Given up, it waits for a person. A job that comes back days later must not switch a club that nobody is looking at.
+    let Some(work) = work.filter(|w| w.taken_up < again::TRIES) else { return Ok(()) };
     let about: MoveRow = sqlx::query_as(crate::db::fixed(format!("{} WHERE id = $1 FOR UPDATE", super::MOVE))).bind(work.move_id).fetch_one(&mut *tx).await?;
     let (club, source) = (about.club()?, about.source()?.to_string());
     let scope = match work.what.as_str() {

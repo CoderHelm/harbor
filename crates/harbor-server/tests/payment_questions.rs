@@ -450,6 +450,25 @@ async fn no_more_than_a_number_of_unread_notices_is_kept_for_an_account() {
     assert_eq!(unread(other), 1, "another account has its own room");
 }
 
+#[cfg(feature = "aws")]
+#[tokio::test]
+async fn many_refused_notices_do_not_list_the_kept_ones_each_time() {
+    let (files, kept) = s3::start().await;
+    let account = Uuid::now_v7();
+    kept.lock().unwrap().files.extend((0..4_500).map(|n| (format!("notices/unread/{account}/tidewater/none-{n:05}.json"), "{}".into())));
+    for _ in 0..1_000 {
+        let what = What::Notice { headers: HashMap::new(), body: String::new() };
+        let ask = Ask { id: Uuid::now_v7(), provider_account: account, provider: "stripe".into(), key_name: "tidewater".into(), settings: json!({}), what };
+        let key = format!("payments/asks/{}.json", ask.id);
+        files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        tell(&files, &HashMap::new(), &key).await.unwrap();
+    }
+    let kept = kept.lock().unwrap();
+    assert_eq!(kept.files.keys().filter(|k| k.starts_with("notices/unread/")).count(), 5_500);
+    // Five pages to count them, and five to see whether another key fits, which is looked at anew when an hour begins.
+    assert!(kept.listed.len() <= 20, "{} pages were listed", kept.listed.len());
+}
+
 /// The question as Harbor wrote it down.
 async fn question(b: &Bucket, what: &str) -> Ask {
     let body: Value = sqlx::query_scalar("SELECT body FROM billing.provider_ask WHERE what = $1 LIMIT 1").bind(what).fetch_one(&b.w.pool).await.unwrap();
