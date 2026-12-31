@@ -406,7 +406,8 @@ test("a bill is paid with an invented card", async () => {
   await expect(page).toHaveURL("/my/bills");
   await expect(page.getByRole("button", { name: "Change Mastercard ending 4444" })).toBeVisible();
   await page.goto(address);
-  await expect(page.getByText("Nothing to pay.")).toBeVisible();
+  await expect(page.getByText(/^Paid on [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
+  await expect(page.getByText("Nothing to pay.")).toHaveCount(0);
   await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
   await works("receipt");
 });
