@@ -131,13 +131,12 @@ async fn no_other_install_has_a_members_side(pool: PgPool) {
             assert_eq!(reply.status, 404, "{method} {path}: {:?}", reply.body);
         }
     }
-    // The page itself says so as well, and the page of a coach is another one.
+    // The page itself says so as well. src/web.rs tests the same without the pages being built.
     for path in ["/my", "/my/", "/my/classes", "/my/sign"] {
         let page = visitor.get(path).await;
         assert_eq!(page.status, 404, "{path}");
         assert!(!String::from_utf8_lossy(&page.bytes).contains("data-demo"), "{path}");
     }
-    assert_eq!(visitor.get("/my-day").await.status, 200);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
