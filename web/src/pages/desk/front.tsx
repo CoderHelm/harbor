@@ -99,6 +99,8 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const choices = points.map((p) => ({ name: p.name, on: p === point, do: () => { localStorage.setItem(POINT, p.id); setKept(p.id); } }));
   // A card can be read before the desks are known. The visit needs its desk, and without an answer the person still comes in.
   const atDesk = async () => (point ?? chosen(desks(await Promise.race([client.ensureQueryData(pointsOf(club.id)).catch(() => undefined), gone]))))?.id;
+  const standing = useRef<string>(undefined);
+  standing.current = point?.id;
   const [text, setText] = useState("");
   const [now, setNow] = useState<Answer>();
   /** Whose card is on its way. Nobody else's stands there meanwhile, so no key reaches the wrong person. */
@@ -143,12 +145,15 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const read = useCallback(async (id: string, name = "", came?: Schemas["CameIn"]) => {
     const same = person === id, mine = same ? turn.current : (show(undefined, !person), ++turn.current);
     if (!same) { coming.current = id; setOpening(name || "Opening"); }
+    const at = standing.current, look = (point_id?: string) => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id, point_id } } }));
     try {
-      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id, point_id: await atDesk() } } }));
+      const fresh = await look(at);
       if (mine !== turn.current) return;
       setOpening(undefined);
       // A refusal is settled by what is read now. That somebody came in stays said.
       setNow((was) => (same && was?.entry?.let_in ? { ...was, card: fresh } : { kind: "person", card: fresh, again: false, entry: came && { id: came.entry_id, happened_at: came.happened_at, let_in: true, overruled: Boolean(came.note), note: came.note } }));
+      // Nobody waits for the desks. What another system says can depend on the desk, so it is read once more with it.
+      if (!at) atDesk().then((desk) => (desk ? look(desk) : undefined)).then((card) => { if (card && mine === turn.current) setNow((was) => was && { ...was, card }); }, () => undefined);
     } catch (e) {
       if (mine === turn.current) { coming.current = undefined; setOpening(undefined); setError(e); }
     }

@@ -246,20 +246,33 @@ async fn a_booking_made_while_an_update_loads_stays_though_the_load_begins_again
     let mut gate = c.f.pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock(1, 1)").execute(&mut *gate).await.unwrap();
     let meanwhile = async {
-        let waits = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))";
-        for _ in 0..500 {
-            if sqlx::query_scalar::<_, bool>(waits).fetch_one(&c.f.pool).await.unwrap() {
-                break;
+        let waits = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+        let waiting = async |many: i64| {
+            for _ in 0..500 {
+                if sqlx::query_scalar::<_, i64>(waits).fetch_one(&c.f.pool).await.unwrap() == many {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+            panic!("{many} do not wait");
+        };
+        // Its first rows are saved, and it stands still before the next ones.
+        waiting(1).await;
+        let mut next = c.f.pool.begin().await.unwrap();
+        let queued = async { sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(harbor::db::lock_key("import writes")).execute(&mut *next).await.unwrap() };
+        let first = async {
+            waiting(2).await;
+            gate.commit().await.unwrap();
+        };
+        tokio::join!(queued, first);
+        waiting(1).await;
         let booked = tokio::time::timeout(std::time::Duration::from_secs(20), c.book(c.f.ada)).await.expect("a load holds nobody up");
         assert_eq!((booked.status.as_u16(), &booked.body["state"]), (201, &json!("booked")), "{}", booked.body);
         let holder = "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND (classid::bigint << 32 | objid::bigint) = $1
              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
         let ended: bool = sqlx::query_scalar(holder).bind(harbor::db::lock_key("import old")).fetch_one(&c.f.pool).await.unwrap();
         assert!(ended);
-        gate.commit().await.unwrap();
+        next.commit().await.unwrap();
     };
     let (done, ()) = tokio::join!(harbor::imports::load(&works, batch, None), meanwhile);
     assert!(!done.unwrap(), "without its lock it stops");

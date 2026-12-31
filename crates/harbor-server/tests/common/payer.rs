@@ -49,6 +49,33 @@ impl Club {
         let staff = Client { app: self.f.app.clone(), headers: self.staff.headers.clone() }.with("idempotency-key", &key.to_string());
         staff.send("POST", "/v1/payments", Some(body)).await
     }
+    /// A debt without a bill. `opening` is one that came over from the other system.
+    pub async fn owe(&self, amount: i64, opening: bool) {
+        let mut tx = self.f.pool.begin().await.unwrap();
+        let txn = Uuid::now_v7();
+        for (code, account, n) in [("receivable", Some(self.account), amount), ("other_income", None, -amount)] {
+            sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
+                .bind(Uuid::now_v7())
+                .bind(txn)
+                .bind(code)
+                .bind(account)
+                .bind(n)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        if opening {
+            sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO billing.opening_balance (id, account_id, amount_minor, as_of) VALUES ($1, $2, $3, current_date)")
+                .bind(Uuid::now_v7())
+                .bind(self.account)
+                .bind(amount)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
     pub async fn pay(&self, amount: i64) -> Reply {
         self.send(Uuid::now_v7(), json!({ "account_id": self.account, "amount_minor": amount, "how": "stored" })).await
     }

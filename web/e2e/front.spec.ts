@@ -162,7 +162,7 @@ test("the switch comes in the middle of a booking and a scan, and nothing is los
   await desk.keyboard.type(code);
   await desk.keyboard.press("Enter");
   await expect(desk.getByRole("heading", { name: "Theo Marsh" })).toBeVisible();
-  await expect(desk.getByText(/^Checked in, /)).toBeVisible();
+  await expect(desk.locator(".answer-said")).toHaveText(/^Checked in\d/);
   await page.bringToFront();
   await expect(page.getByRole("heading", { name: "Switched to Harbor. Billing is not active yet." })).toBeVisible({ timeout: 60_000 });
   expect([201, 202]).toContain((await booking).status());

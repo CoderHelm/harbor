@@ -102,7 +102,7 @@ async fn the_other_system_decides_who_comes_in(pool: PgPool) {
     sqlx::query("DELETE FROM access.asked").execute(&f.pool).await.unwrap();
     let door = door(&f).await;
     let no = at_door(&door, "TW0007").await;
-    assert_eq!((&no["allowed"], &no["words"]), (&json!(false), &json!("Please ask at the front desk.")), "a door says no more than that");
+    assert_eq!((&no["allowed"], &no["words"]), (&json!(false), &json!("Please see the front desk.")), "a door says no more than that");
 }
 
 #[sqlx::test]
@@ -303,7 +303,7 @@ async fn a_refusal_of_the_other_system_is_read_by_staff_only(pool: PgPool) {
     assert_eq!(says(&staff).1, json!("refused_there"));
     let theirs = staff.body["card"]["decision"]["words"].clone();
     let there = at_door(&door, "TW0007").await;
-    assert_eq!((&there["reason"], &there["words"]), (&json!("refused_there"), &json!("Please ask at the front desk.")));
+    assert_eq!((&there["reason"], &there["words"]), (&json!("refused_there"), &json!("Please see the front desk.")));
     assert_ne!(theirs, there["words"]);
 }
 
@@ -420,7 +420,7 @@ async fn a_wrong_person_never_comes_in(pool: PgPool) {
         .execute(&f.pool)
         .await
         .unwrap();
-    assert_eq!(at_door(&door, "TW0007").await["words"], json!("Please ask at the front desk."));
+    assert_eq!(at_door(&door, "TW0007").await["words"], json!("Please see the front desk."));
     assert_eq!(says(&scan(&f, "TW0007").await).1, json!("blocked"));
 }
 

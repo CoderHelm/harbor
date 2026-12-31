@@ -308,6 +308,7 @@ async fn a_gift_card_pays_only_what_is_owed_here(pool: PgPool) {
         assert_eq!(sold.status, 201, "{}", sold.body);
         sold.body["code"].clone()
     };
+    c.owe(8000, true).await;
     let code = sold("cash", 9000).await;
     sold("bill", 2500).await;
     let open =
@@ -404,32 +405,6 @@ async fn a_payment_that_arrives_after_it_was_called_not_done_is_shown_to_a_perso
 #[sqlx::test]
 async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPool) {
     let c = club(pool, false).await;
-    let owe = async |amount: i64, opening: bool| {
-        let mut tx = c.f.pool.begin().await.unwrap();
-        let txn = Uuid::now_v7();
-        for (code, account, n) in [("receivable", Some(c.account), amount), ("other_income", None, -amount)] {
-            sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
-                .bind(Uuid::now_v7())
-                .bind(txn)
-                .bind(code)
-                .bind(account)
-                .bind(n)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
-        }
-        if opening {
-            sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
-            sqlx::query("INSERT INTO billing.opening_balance (id, account_id, amount_minor, as_of) VALUES ($1, $2, $3, current_date)")
-                .bind(Uuid::now_v7())
-                .bind(c.account)
-                .bind(amount)
-                .execute(&mut *tx)
-                .await
-                .unwrap();
-        }
-        tx.commit().await.unwrap();
-    };
     sqlx::query("INSERT INTO desk.club_pay_method (club_id, method) VALUES ($1, 'cash'), ($1, 'check') ON CONFLICT DO NOTHING")
         .bind(c.f.club)
         .execute(&c.f.pool)
@@ -439,10 +414,10 @@ async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPoo
         let body = json!({ "club_id": c.f.club, "person_id": c.f.ada, "payments": [{ "method": how, "amount_minor": amount, "reference": "1042" }] });
         c.person.send("POST", "/v1/desk/payments", Some(body)).await
     };
-    owe(12_900, true).await;
+    c.owe(12_900, true).await;
     let no = take("cash", 12_900).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
-    owe(700, false).await;
+    c.owe(700, false).await;
     assert_eq!(take("cash", 701).await.status, 409);
     let paid = take("check", 700).await;
     assert_eq!(paid.status, 201, "{}", paid.body);
@@ -451,7 +426,7 @@ async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPoo
     let card = json!({ "account_id": c.account, "amount_minor": 2500, "how": "bill" });
     let sold = c.person.send("POST", "/v1/billing/gift-cards", Some(card)).await;
     assert_eq!(sold.status, 201, "{}", sold.body);
-    owe(300, false).await;
+    c.owe(300, false).await;
     let both = take("check", 2800).await;
     assert_eq!(both.status, 409, "{}", both.body);
     assert!(both.body["detail"].as_str().unwrap().contains("25.00, 3.00 USD"), "{}", both.body);
