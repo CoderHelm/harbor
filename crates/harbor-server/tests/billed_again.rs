@@ -1499,6 +1499,35 @@ async fn a_month_that_was_passed_over_is_asked_about_too(pool: PgPool) {
     assert_eq!((in_question(&w).await.len(), took(&w).await), (0, MONTH));
 }
 
+/// Whoever begins to pay a part while a question is open waits as well, and the kept row of a debt says so at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_new_payer_of_a_membership_in_question_waits_too(pool: PgPool) {
+    let w = world(app(pool), &["good", "declined"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    load(&w, &files(&[row("Ma0", next().1)], &[]), false).await;
+    let days = in_question(&w).await;
+    assert_eq!(days.len(), 1);
+    let row = async || -> (bool, bool, bool) {
+        let sql = "SELECT o.sure_until = '-infinity', o.needs_person, (o.*) IS NOT DISTINCT FROM (n.*) FROM billing.owing o CROSS JOIN LATERAL billing.owing_now(ARRAY[o.account_id]) n WHERE o.account_id = $1 AND o.open_minor > 0";
+        sqlx::query_as(sql).bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap()
+    };
+    let (asked, _, same) = row().await;
+    assert_eq!((asked, same), (false, true), "nothing is asked about what this payer pays");
+    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, amount_minor, starts_on) SELECT gen_random_uuid(), id, $2, 4000, $3 FROM memberships.membership WHERE account_id = $1")
+        .bind(w.accounts[0])
+        .bind(w.accounts[1])
+        .bind(next().0)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(row().await, (true, true, true), "a person is needed before this payer is charged");
+    let who = with_person(&w.app, ALL).await;
+    let r = answer(&w, &who, &days, true).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (asked, _, same) = row().await;
+    assert_eq!((asked, same), (false, true), "the answer is given");
+}
+
 /// Another day in a later file takes the question back, and asks its own when it is ahead too.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_newest_file_is_the_one_that_asks(pool: PgPool) {

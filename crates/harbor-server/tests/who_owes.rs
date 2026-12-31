@@ -301,16 +301,20 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // The number of the rules itself, what is read only about a payment another system took, and the failures nobody has read. Such a payer is worked
-    // out again each time the regular work goes round, and that list is filled by the payment or the dispute before the row is renewed.
+    // The number of the rules itself, what is read only about a payment another system took or about days its files call paid, and the failures nobody has
+    // read. Such a payer is worked out again each time the regular work goes round, and that list is filled by the payment or the dispute before the row is
+    // renewed.
     let known = [
         "billing.billed_days",
+        "billing.invoice",
+        "billing.invoice_line",
+        "billing.missed_days",
         "billing.opening_balance",
         "billing.owing_rules",
         "billing.refund",
         "billing.run",
+        "billing.settlement",
         "billing.unread",
-        "memberships.membership",
         "memberships.membership_price_line",
         "platform.balance_out",
         "platform.import_batch",

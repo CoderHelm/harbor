@@ -77,17 +77,28 @@ END $$;
 CREATE VIEW billing.held_by_question AS
   SELECT q.id, q.membership_id, q.club_id, q.paid_to, p.account_id FROM billing.days_in_question q CROSS JOIN LATERAL billing.payers_of(q.membership_id) p (account_id) WHERE q.holds;
 
--- The day up to which files say that this payer has paid, while nobody has answered.
-CREATE FUNCTION billing.said_paid_to(payer uuid) RETURNS date LANGUAGE plpgsql STABLE AS $$
+-- The memberships with an open question for which this payer pays, or pays a part.
+CREATE FUNCTION billing.asked_about(payer uuid) RETURNS uuid[] LANGUAGE plpgsql STABLE AS $$
 DECLARE theirs uuid[];
 BEGIN
   -- Nearly always there is no question at all.
   IF NOT EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.answered_at IS NULL AND s.gone_at IS NULL) THEN
-    RETURN NULL;
+    RETURN '{}';
   END IF;
   theirs := ARRAY(SELECT m.id FROM memberships.membership m WHERE m.account_id = payer UNION SELECT s.membership_id FROM billing.split s WHERE s.account_id = payer
     UNION SELECT s.membership_id FROM memberships.membership_share s JOIN billing.account a ON a.company_id = s.company_id WHERE a.id = payer);
-  RETURN (SELECT max(q.paid_to) FROM billing.days_in_question q WHERE q.membership_id = ANY (theirs) AND q.holds AND payer IN (SELECT billing.payers_of(q.membership_id)));
+  RETURN ARRAY(SELECT DISTINCT s.membership_id FROM billing.said_paid s WHERE s.membership_id = ANY (theirs) AND s.answered_at IS NULL AND s.gone_at IS NULL
+    AND payer IN (SELECT billing.payers_of(s.membership_id)));
+END $$;
+
+-- The day up to which files say that this payer has paid, while nobody has answered.
+CREATE FUNCTION billing.said_paid_to(payer uuid) RETURNS date LANGUAGE plpgsql STABLE AS $$
+DECLARE asked uuid[] := billing.asked_about(payer);
+BEGIN
+  IF asked = '{}' THEN
+    RETURN NULL;
+  END IF;
+  RETURN (SELECT max(q.paid_to) FROM billing.days_in_question q WHERE q.membership_id = ANY (asked) AND q.holds);
 END $$;
 
 -- As before, and the files count like a payment that the other system took.
@@ -116,7 +127,7 @@ CREATE OR REPLACE FUNCTION billing.sure_until(d billing.debt_case) RETURNS times
 BEGIN
   RETURN CASE
     WHEN EXISTS (SELECT 1 FROM billing.old_payment o WHERE (o.account_id = d.account_id OR (o.account_id IS NULL AND o.id IN (SELECT f.old_payment_id FROM billing.old_payment_fits f WHERE f.account_id = d.account_id)))
-      AND o.heard_by = 'notice' AND o.decided_at IS NULL) OR billing.said_paid_to(d.account_id) IS NOT NULL THEN '-infinity'
+      AND o.heard_by = 'notice' AND o.decided_at IS NULL) OR billing.asked_about(d.account_id) <> '{}' THEN '-infinity'
     ELSE coalesce((
       SELECT min(x.at) + interval '30 days' - interval '1 hour' FROM billing.payment_method m CROSS JOIN LATERAL (
           SELECT f.created_at AS at FROM billing.payment_failure f WHERE f.method_id = ANY (billing.same_card(m.id))
@@ -134,3 +145,18 @@ BEGIN
 END $$;
 CREATE TRIGGER owing_came AFTER INSERT ON billing.said_paid REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_said_paid();
 CREATE TRIGGER owing_changed AFTER UPDATE ON billing.said_paid REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_said_paid();
+
+-- Whoever begins to pay for a membership with an open question waits for the answer as well.
+CREATE FUNCTION billing.owing_new_payer() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE asked uuid := (to_jsonb(NEW) ->> CASE WHEN TG_TABLE_NAME = 'membership' THEN 'id' ELSE 'membership_id' END)::uuid;
+BEGIN
+  IF EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.membership_id = asked AND s.answered_at IS NULL AND s.gone_at IS NULL) THEN
+    PERFORM billing.keep_owing(array_agg(d.account_id)) FROM billing.payers_of(asked) p (account_id) JOIN billing.debt_case d ON d.account_id = p.account_id AND d.state = 'open' HAVING count(*) > 0;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER owing_payer AFTER UPDATE ON memberships.membership FOR EACH ROW WHEN (OLD.account_id IS DISTINCT FROM NEW.account_id) EXECUTE FUNCTION billing.owing_new_payer();
+CREATE TRIGGER owing_payer AFTER INSERT ON billing.split FOR EACH ROW EXECUTE FUNCTION billing.owing_new_payer();
+CREATE TRIGGER owing_payer_changed AFTER UPDATE ON billing.split FOR EACH ROW WHEN ((OLD.account_id, OLD.ends_on) IS DISTINCT FROM (NEW.account_id, NEW.ends_on)) EXECUTE FUNCTION billing.owing_new_payer();
+CREATE TRIGGER owing_payer AFTER INSERT ON memberships.membership_share FOR EACH ROW EXECUTE FUNCTION billing.owing_new_payer();
+CREATE TRIGGER owing_payer_changed AFTER UPDATE ON memberships.membership_share FOR EACH ROW WHEN ((OLD.company_id, OLD.ends_on) IS DISTINCT FROM (NEW.company_id, NEW.ends_on)) EXECUTE FUNCTION billing.owing_new_payer();
