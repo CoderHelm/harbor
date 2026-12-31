@@ -79,7 +79,7 @@ test("a field is divided, and the calendar says why a half is not free", async (
   await page.getByRole("button", { name: "Close a room" }).first().click();
   const close = page.getByRole("dialog", { name: "Close a room" });
   await close.getByLabel("Room", { exact: true }).selectOption({ label: north.name });
-  await close.getByLabel("What for").fill("Mowing");
+  await close.getByLabel("Purpose").fill("Mowing");
   await close.getByLabel("Day", { exact: true }).fill(day);
   await close.getByLabel("Day", { exact: true }).press("Tab");
   await close.getByLabel("From").fill("10:30");
