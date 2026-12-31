@@ -567,8 +567,8 @@ pub(crate) fn may_open(before: &Life, after: &Life, today: NaiveDate) -> bool {
     if last_there(after) != last_there(before) && last_there(after).is_some() {
         return true;
     }
-    // No run is ever further ahead.
-    let until = today + Months::new(2);
+    // No run is ever further ahead, also when the change is written down as of an earlier day.
+    let until = today + Months::new(12);
     let costs = |life: &Life| {
         let mut days: HashMap<(Option<Uuid>, Uuid), Vec<(NaiveDate, NaiveDate)>> = HashMap::new();
         for p in harbor_core::membership::owed(life, life.starts_on, until, 1) {
