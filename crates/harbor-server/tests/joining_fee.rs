@@ -611,7 +611,11 @@ async fn the_fee_is_no_part_of_a_fixed_amount(pool: PgPool) {
         sqlx::query_scalar::<_, i64>(sql).bind(id).bind(w.accounts[account]).bind(from).fetch_one(&w.pool).await.unwrap()
     };
     desk.change(id, json!({ "kind": "cancel", "last_day": first + Days::new(9), "waive": true })).await;
-    bill(&w, 1).await;
+    let run = bill(&w, 1).await;
+    let told: Vec<String> = sqlx::query_scalar("SELECT concat_ws(' ', state, note, net_minor, odd::text, group_no, array_length(memberships, 1)) FROM billing.run_item WHERE run_id = $1").bind(run).fetch_all(&w.pool).await.unwrap();
+    let life: Vec<String> = sqlx::query_scalar("SELECT concat_ws(' ', state, starts_on, ends_on, void_from, billed_through) FROM memberships.membership").fetch_all(&w.pool).await.unwrap();
+    let due: Vec<String> = sqlx::query_scalar("SELECT concat_ws(' ', d.first_day, d.last_day, l.net_minor, l.once_key IS NULL) FROM billing.billed_days d LEFT JOIN billing.invoice_line l ON l.billed_days_id = d.id").fetch_all(&w.pool).await.unwrap();
+    println!("ITEMS {told:?}\nLIFE {life:?}\nDAYS {due:?}");
     let length = i64::from((first + Months::new(1) - Days::new(1)).day());
     assert_eq!((paid(0, first).await, paid(1, first).await), (PRICE * 10 / length + FEE, 0));
     desk.change(id, json!({ "kind": "extend", "waive": true })).await;
