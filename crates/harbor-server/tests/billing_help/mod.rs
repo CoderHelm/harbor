@@ -8,6 +8,7 @@ use chrono::{Datelike, Days, Months, NaiveDate};
 use harbor::app::App;
 use harbor::billing::provider::{About, Notice, Outcome, sign_demo_notice};
 use harbor::imports::run_folder;
+use harbor_core::check::Folder;
 use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -125,32 +126,37 @@ pub async fn world(app: App, tokens: &[&str]) -> World {
     club(app, "a", tokens).await
 }
 
-/// `name` keeps clubs in one database apart.
-pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
+/// The files a club of these tests comes from. With a last day, everybody leaves then.
+pub fn club_files(name: &str, tokens: &[&str], billed_through: NaiveDate, ends_on: Option<NaiveDate>) -> Folder {
     let (first, _) = month();
-    let before = first - chrono::Days::new(1);
+    let ends = ends_on.map(|d| d.to_string()).unwrap_or_default();
     let joined = first - Months::new(5);
     let mut people = String::from("id,first_name,last_name,birth_date\n");
-    let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,billed_through,amount,currency\n");
+    let mut memberships = String::from("id,plan_id,club_id,payer_person_id,state,starts_on,ends_on,billed_through,amount,currency\n");
     let mut covered = String::from("id,membership_id,person_id\n");
     let mut methods = String::from("id,payer_person_id,club_id,provider,token_ref,kind,label,is_default\n");
     for (n, token) in tokens.iter().enumerate() {
         let id = format!("{name}{n}");
         people += &format!("P{id},Ada{n},Moss{name},1980-02-03\n");
-        memberships += &format!("M{id},L{name},C{name},P{id},active,{joined},{before},129.00,USD\n");
+        memberships += &format!("M{id},L{name},C{name},P{id},active,{joined},{ends},{billed_through},129.00,USD\n");
         covered += &format!("MP{id},M{id},P{id}\n");
         if !token.is_empty() {
             methods += &format!("T{id},P{id},C{name},demo,tok_{token}_{id},card,Visa ending 4242,true\n");
         }
     }
-    let files = folder(&[
+    folder(&[
         ("clubs", &format!("id,name,time_zone,currency,country\nC{name},Tidewater {name},America/New_York,USD,US\n")),
         ("people", &people),
         ("plans", &format!("id,name,billing_cadence\nL{name},One Club,monthly\n")),
         ("memberships", &memberships),
         ("membership_people", &covered),
         ("payment_methods", &methods),
-    ]);
+    ])
+}
+
+/// `name` keeps clubs in one database apart.
+pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
+    let files = club_files(name, tokens, month().0 - Days::new(1), None);
     let done = run_folder(&app, &files, name, false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
     let pool = app.pool.clone();

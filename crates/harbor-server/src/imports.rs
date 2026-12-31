@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::owed::opened_by_import;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
 use crate::db::{Held, fixed};
 use crate::error::{Error, Problem, Result, Sent};
@@ -1198,6 +1199,7 @@ async fn load_chunk(
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
+            open_days(&mut together, w.spec.name, &ready).await?;
             together.commit().await?;
             vec![true; ready.len()]
         }
@@ -1209,6 +1211,7 @@ async fn load_chunk(
                 let mut alone = db.begin().await?;
                 match w.write(&mut alone, one).await {
                     Ok(()) => {
+                        open_days(&mut alone, w.spec.name, one).await?;
                         alone.commit().await?;
                         written.push(true);
                     }
@@ -1229,6 +1232,16 @@ async fn load_chunk(
     keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
     entered(db, &arrived).await?;
     Ok((refused, told))
+}
+
+/// Days these rows leave open in months whose run is over are listed at once.
+async fn open_days(db: &mut PgConnection, file: &str, ready: &[Ready<'_>]) -> Result<()> {
+    let ids: Vec<Uuid> = match file {
+        "memberships" => ready.iter().map(|r| r.target).collect(),
+        "freezes" | "price_changes" => ready.iter().filter_map(|r| r.values["membership_id"].as_str()?.parse().ok()).collect(),
+        _ => return Ok(()),
+    };
+    opened_by_import(db, &ids).await
 }
 
 fn is_own(row: &Row) -> bool {

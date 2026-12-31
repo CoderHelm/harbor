@@ -5,11 +5,12 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, ago, change, club, end_of, left_out, membership, month, world};
+use billing_help::{World, ago, change, club, club_files, end_of, left_out, membership, month, world};
 use chrono::{Datelike, Days, NaiveDate, Utc};
 use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
 use harbor::billing::owed::{Before, billed_before};
 use harbor::db::migrate;
+use harbor::imports::run_folder;
 use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use harbor_core::membership::{Cadence, What};
 use serde_json::{Value, json};
@@ -180,6 +181,27 @@ async fn days_sold_after_a_run_are_listed_once_the_member_leaves(pool: PgPool) {
         .unwrap();
     assert_eq!(billed, one_day);
     w.sound().await;
+}
+
+/// An import that says somebody stays after all opens the rest of a month as a change at the desk does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_an_import_opens_are_listed_at_once(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let first = month().0;
+    let last = first + Days::new(9);
+    let import = async |billed: NaiveDate, ends_on: Option<NaiveDate>| {
+        let done = run_folder(&w.app, &club_files("a", &["good", "good"], billed, ends_on), "again", true, &actor()).await.unwrap();
+        assert_eq!(done.state, "done", "{:?} {:?}", done.failure, done.counts);
+        sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+    };
+    import(first - Days::new(1), Some(last)).await;
+    w.billed().await;
+    assert_eq!(listed(&w).await, []);
+    import(last, None).await;
+    let rest = PRICE - PRICE * 10 / i64::from(end_of(first).day());
+    let mut found = listed(&w).await;
+    found.sort_by_key(|f| w.accounts.iter().position(|a| *a == f.1));
+    assert_eq!(found, [(first, w.accounts[0], rest), (first, w.accounts[1], rest)]);
 }
 
 /// No run came for months. The next one is about the membership and no longer about an extra that was paid once.

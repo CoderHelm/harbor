@@ -3247,6 +3247,40 @@ async fn left_alone(pool: &PgPool, runs: Vec<Uuid>) {
     }
 }
 
+/// Sold after the run of the month. No run of Harbor comes any more once the club goes back, so the days are listed by then.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_no_run_billed_are_listed_when_the_club_goes_back(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &export("fay", month(0), "80.00")).await;
+    let (path, _) = two_months_here(&app, &boss, &north, 2).await;
+    let (n, m4, sold) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await, Uuid::now_v7());
+    let today = harbor::billing::settings::today("America/New_York");
+    for sql in [
+        "INSERT INTO memberships.membership SELECT (jsonb_populate_record(m, jsonb_build_object('id', $2, 'starts_on', $3, 'billed_through', NULL))).* FROM memberships.membership m WHERE id = $1",
+        "INSERT INTO memberships.membership_price_line SELECT (jsonb_populate_record(l, jsonb_build_object('id', gen_random_uuid(), 'membership_id', $2, 'starts_on', $3))).* FROM memberships.membership_price_line l WHERE membership_id = $1",
+        "INSERT INTO memberships.membership_person SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'membership_id', $2, 'starts_on', $3))).* FROM memberships.membership_person p WHERE membership_id = $1",
+    ] {
+        sqlx::query(sql).bind(m4).bind(sold).bind(today).execute(&pool).await.unwrap();
+    }
+    let kept = async || {
+        sqlx::query_as::<_, (Uuid, chrono::NaiveDate, chrono::NaiveDate)>(
+            "SELECT membership_id, first_day, last_day FROM billing.missed_days WHERE club_id = $1",
+        )
+        .bind(n)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(kept().await, []);
+    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
+    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    crate::common::program(&app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    assert_eq!(kept().await, [(sold, today, today)], "the other system bills the days after it");
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_billed_before_going_back_keep_their_payer_and_their_price(pool: PgPool) {
     let app = app(pool.clone());
