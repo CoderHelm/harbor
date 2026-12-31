@@ -39,7 +39,7 @@ async fn ends(w: &World, n: usize, day: Option<NaiveDate>) {
         (_, None) => Wanted::Extend { ends_on: None },
         (_, last_day) => Wanted::Cancel { last_day },
     };
-    let ask = NewChange { on: None, reason: "They asked for it".into(), waive: true, change };
+    let ask = NewChange { on: None, reason: "They asked for it".into(), reason_id: None, waive: true, change };
     let mut tx = w.pool.begin().await.unwrap();
     make_at(&mut tx, &actor(), id, &ask, ago(3).and_hms_opt(17, 0, 0).unwrap().and_utc()).await.unwrap();
     tx.commit().await.unwrap();

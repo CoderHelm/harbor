@@ -3311,7 +3311,7 @@ impl Fay {
     }
 
     async fn change(&self, change: Wanted) {
-        let ask = NewChange { on: None, reason: "They asked for it".into(), waive: true, change };
+        let ask = NewChange { on: None, reason: "They asked for it".into(), reason_id: None, waive: true, change };
         let mut tx = self.app.pool.begin().await.unwrap();
         make_at(&mut tx, &actor(), self.m4, &ask, Utc::now()).await.unwrap();
         tx.commit().await.unwrap();

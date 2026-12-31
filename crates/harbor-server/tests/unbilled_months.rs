@@ -162,7 +162,7 @@ async fn days_sold_after_a_run_are_listed_once_the_member_leaves(pool: PgPool) {
     begins(today).await;
     assert_eq!(listed(&w).await, [], "the next run bills them");
 
-    let ask = NewChange { on: None, reason: "They move away".into(), waive: true, change: Wanted::Cancel { last_day: Some(today) } };
+    let ask = NewChange { on: None, reason: "They move away".into(), reason_id: None, waive: true, change: Wanted::Cancel { last_day: Some(today) } };
     let mut tx = w.pool.begin().await.unwrap();
     make_at(&mut tx, &actor(), id, &ask, Utc::now()).await.unwrap();
     tx.commit().await.unwrap();
