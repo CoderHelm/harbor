@@ -487,25 +487,40 @@ fn rows() -> String {
     )
 }
 
-/// Works out again what time, new rules or a question about paid days may have changed, club by club and for a minute at most. What is left waits for
-/// the next time. Until then the lists show what was kept, and say so.
+/// Works out again what time, new rules or a question about paid days may have changed, for a minute at most. What is left waits for the
+/// next time. Until then the lists show what was kept, and say so.
 pub async fn refresh(app: &App) -> Result<()> {
-    let due: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT a.account_id FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
+    refresh_some(app, TOGETHER, Duration::from_secs(60)).await
+}
+
+/// As many payers at once, and the first of them also when there is no time. Whoever is worked out each time takes turns, so that all of them
+/// are reached when the time is not enough for one round.
+pub async fn refresh_some(app: &App, together: usize, limit: Duration) -> Result<()> {
+    let due: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT a.account_id, a.sure_until = '-infinity' FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
          WHERE d.state = 'open' AND (a.sure_until <= now() OR a.rules <> coalesce(r.number, 0) OR a.account_id IN (
-             SELECT x.payer FROM (SELECT membership_id AS id FROM billing.said_paid WHERE answered_at IS NULL AND gone_at IS NULL) q CROSS JOIN LATERAL (
-               SELECT m.account_id AS payer FROM memberships.membership m WHERE m.id = q.id UNION ALL SELECT s.account_id FROM billing.split s WHERE s.membership_id = q.id
-               UNION ALL SELECT c.id FROM memberships.membership_share h JOIN billing.account c ON c.company_id = h.company_id WHERE h.membership_id = q.id) x))
-         ORDER BY a.sure_until = '-infinity', a.club_id, a.account_id",
+             SELECT x.payer FROM (SELECT DISTINCT membership_id AS id FROM billing.said_paid WHERE answered_at IS NULL AND gone_at IS NULL) q JOIN memberships.membership m ON m.id = q.id
+               JOIN billing.account o ON o.id = m.account_id CROSS JOIN LATERAL (SELECT billing.today(m.club_id) - 62 AS day OFFSET 0) l CROSS JOIN LATERAL (
+               SELECT m.account_id AS payer UNION ALL SELECT s.account_id FROM billing.split s WHERE s.membership_id = m.id AND (s.ends_on IS NULL OR s.ends_on >= l.day)
+               UNION ALL SELECT c.id FROM memberships.membership_share h JOIN billing.account c ON c.company_id = h.company_id AND c.club_id = m.club_id AND c.currency = o.currency
+                 WHERE h.membership_id = m.id AND (h.ends_on IS NULL OR h.ends_on >= l.day)) x))
+         ORDER BY a.sure_until = '-infinity', a.sure_until = '-infinity' AND a.account_id <= (SELECT after FROM billing.owing_turn), a.account_id",
     )
     .fetch_all(&app.pool)
     .await?;
     let begun = Instant::now();
-    for some in due.chunks(TOGETHER) {
-        if begun.elapsed() > Duration::from_secs(60) {
+    for some in due.chunks(together) {
+        let payers: Vec<Uuid> = some.iter().map(|d| d.0).collect();
+        sqlx::query("SELECT billing.keep_owing($1)").bind(payers).execute(&app.pool).await?;
+        if let Some((last, true)) = some.last() {
+            sqlx::query("INSERT INTO billing.owing_turn (after) VALUES ($1) ON CONFLICT (one) DO UPDATE SET after = excluded.after")
+                .bind(last)
+                .execute(&app.pool)
+                .await?;
+        }
+        if begun.elapsed() >= limit {
             break;
         }
-        sqlx::query("SELECT billing.keep_owing($1)").bind(some).execute(&app.pool).await?;
     }
     sqlx::query(
         "UPDATE billing.owing_rules r SET done = r.number WHERE r.club_id IN (SELECT club_id FROM billing.owing_rules WHERE done <> number FOR UPDATE SKIP LOCKED)

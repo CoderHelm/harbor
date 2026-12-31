@@ -147,3 +147,9 @@ CREATE OR REPLACE FUNCTION billing.owing_off(club uuid) RETURNS SETOF uuid LANGU
         IS DISTINCT FROM (n.club_id, n.currency, n.person_id, n.company_id, n.payer, n.open_minor, n.method_until, n.declined)
       OR (o.sure_until > now() AND n.sure_until > '-infinity' AND o.rules = n.rules AND o.needs_person <> n.needs_person) END
 $$;
+
+-- The payer up to whom the regular work came when its time was over. The next time it begins after them.
+CREATE TABLE billing.owing_turn (
+  one    boolean PRIMARY KEY DEFAULT true CHECK (one),
+  after  uuid NOT NULL
+);

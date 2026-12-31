@@ -388,6 +388,9 @@ impl App {
         if let Err(e) = Box::pin(again::take_up(self, false)).await {
             tracing::error!(error = %e, "switches that stood still could not be begun again");
         }
+        if let Err(e) = Box::pin(billing::said_paid::take_up(self)).await {
+            tracing::error!(error = %e, "payers nobody is asked about any more could not go on in their run");
+        }
         if let Err(e) = Box::pin(billing::debts::refresh(self)).await {
             tracing::error!(error = %e, "could not look again at who needs somebody");
         }

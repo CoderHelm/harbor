@@ -15,7 +15,7 @@ use billing_help::{World, club, membership, month, send, world};
 use chrono::{Days, Months, NaiveDate};
 use common::{Client, actor, app, folder, with_key, with_person};
 use harbor::app::Job;
-use harbor::billing::{debts, runs, stops};
+use harbor::billing::{debts, runs, said_paid, stops};
 use harbor::imports::{Counts, Import, run_folder, zip_up};
 use harbor_core::check::Folder;
 use serde_json::{Value, json};
@@ -1576,9 +1576,9 @@ async fn once_it_waits<T>(w: &World, other: impl Future<Output = T>, then: impl 
     tokio::join!(other, then)
 }
 
-/// Files that ask about days, somebody who begins to pay, a payment notice and a run take turns, whoever comes first.
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_question_a_new_payer_and_a_run_never_wait_in_a_circle(pool: PgPool) {
+/// Files that ask about days, somebody who begins to pay, a payment notice and a run take turns, whoever comes first. Those whom the run
+/// left out go on in it once somebody has answered, or once later files take the question back.
+async fn never_in_a_circle(pool: PgPool, answered: bool) {
     let w = world(app(pool), &["good", "good"]).await;
     assert_eq!(took(&w).await, 2 * MONTH);
     let m = membership(&w, 0).await;
@@ -1611,10 +1611,64 @@ async fn a_question_a_new_payer_and_a_run_never_wait_in_a_circle(pool: PgPool) {
     notice.commit().await.unwrap();
 
     // A run waits for them, and then leaves both payers of the membership out.
-    let (_, waited) = once_it_waits(&w, bills_next(&w), async { files_first.commit().await.unwrap() }).await;
+    let (run, waited) = once_it_waits(&w, bills_next(&w), async { files_first.commit().await.unwrap() }).await;
     assert!(waited, "the run came to the membership while the files held it");
     assert_eq!(w.provider_took().await, 2 * MONTH, "both payers of this membership wait");
+    let left_out = async || w.get(&format!("/v1/billing/runs/{run}/items?waits=true")).await["count"].clone();
+    said_paid::take_up(&w.app).await.unwrap();
+    assert_eq!(left_out().await, 2, "nobody has answered yet");
+
+    // The same run bills them, and not the next one.
+    if answered {
+        let who = with_person(&w.app, ALL).await;
+        let r = answer(&w, &who, &in_question(&w).await, true).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    } else {
+        load(&w, &files(&[row("Ma0", before())], &[]), false).await;
+        assert_eq!(in_question(&w).await.len(), 0);
+        said_paid::take_up(&w.app).await.unwrap();
+    }
+    assert_eq!(left_out().await, 0);
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    assert_eq!((w.provider_took().await, left_out().await), (4 * MONTH, json!(0)));
+    assert_eq!(w.number("SELECT count(*) FROM billing.run WHERE club_id = $1 AND kind = 'bill'").await, 2, "one for each month");
     w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_run_bills_whom_it_left_out_after_an_answer(pool: PgPool) {
+    never_in_a_circle(pool, true).await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_run_bills_whom_it_left_out_when_the_files_take_the_question_back(pool: PgPool) {
+    never_in_a_circle(pool, false).await
+}
+
+/// When the time is not enough for everybody, the next round goes on after the last one, and nobody is worked out twice before all were.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_regular_work_goes_on_where_it_stopped(pool: PgPool) {
+    let w = world(app(pool), &["declined"; 5]).await;
+    w.billed().await;
+    sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) SELECT gen_random_uuid(), id, 'again', $2 FROM memberships.membership WHERE club_id = $1")
+        .bind(w.club)
+        .bind(next().1)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    debts::refresh(&w.app).await.unwrap();
+    assert_eq!(w.number("SELECT count(*) FROM billing.owing WHERE club_id = $1 AND sure_until = '-infinity' AND needs_person").await, 5);
+    let wrong =
+        "SELECT count(*) FROM billing.owing o CROSS JOIN LATERAL billing.owing_now(ARRAY[o.account_id]) n WHERE o.club_id = $1 AND o.declined <> n.declined";
+    for _ in 0..2 {
+        sqlx::query("UPDATE billing.owing SET declined = NOT declined WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+        for left in [5, 3, 1, 0] {
+            assert_eq!(w.number(wrong).await, left);
+            if left > 0 {
+                debts::refresh_some(&w.app, 2, Duration::ZERO).await.unwrap();
+            }
+        }
+    }
 }
 
 /// Another day in a later file takes the question back, and asks its own when it is ahead too.

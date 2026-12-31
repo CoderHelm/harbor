@@ -90,6 +90,36 @@ pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said:
     Ok(())
 }
 
+/// Lets payers go on in the run that left them out when nobody has to answer any more: a later file took the question back, or the days are settled.
+/// Whoever answers does this at once.
+pub async fn take_up(app: &App) -> Result<()> {
+    let runs: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "WITH asked AS MATERIALIZED (SELECT DISTINCT account_id FROM billing.held_by_question)
+         SELECT r.id, r.club_id FROM billing.run r WHERE r.kind = 'bill' AND r.state IN ('done', 'running', 'paused')
+           AND NOT EXISTS (SELECT 1 FROM billing.run n WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.state <> 'dropped' AND n.period_start > r.period_start)
+           AND EXISTS (SELECT 1 FROM billing.run_item i WHERE i.run_id = r.id AND i.state = 'held' AND i.note = ANY($1)
+             AND NOT EXISTS (SELECT 1 FROM billing.run_item g JOIN asked h ON h.account_id = g.account_id WHERE g.run_id = r.id AND g.group_no = i.group_no)) ORDER BY r.club_id, r.id",
+    )
+    .bind([SAID_PAID, SHARES].as_slice())
+    .fetch_all(&app.pool)
+    .await?;
+    for (run, club) in runs {
+        if let Err(e) = goes_on_in(app, club, run).await {
+            tracing::error!(error = %e, %run, "payers nobody is asked about any more could not go on in this run");
+        }
+    }
+    Ok(())
+}
+
+async fn goes_on_in(app: &App, club: Uuid, run: Uuid) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    by_itself::hold(&mut tx, &[club]).await?;
+    sqlx::query("SELECT id FROM billing.run WHERE id = $1 FOR UPDATE").bind(run).execute(&mut *tx).await?;
+    let goes_on = slips::go_on(&mut tx, club, run, &harbor()).await?;
+    tx.commit().await?;
+    if goes_on { app.start(Job::Bill(run)).await } else { Ok(()) }
+}
+
 /// Of these memberships, the ones where a person said that Harbor is right about this very day.
 pub(crate) async fn harbor_is_right(db: &mut PgConnection, source: &str, said: &[(Uuid, NaiveDate)]) -> Result<BTreeSet<Uuid>> {
     let (ids, days): (Vec<Uuid>, Vec<NaiveDate>) = said.iter().copied().unzip();
