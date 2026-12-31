@@ -20,7 +20,7 @@ use super::{By, Said, begin, day, differences, event, filled, full, lock_schedul
 use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
-use crate::billing::places::{self, Place, ProgramPrice, Selling};
+use crate::billing::places::{self, ProgramPrice, Selling, SoldPlace};
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
@@ -636,8 +636,8 @@ pub struct Enrolment {
     pub came: i64,
     pub missed: i64,
     /// What was agreed about the money. Only for whoever may read the billing of the club, and empty when Harbor asked for none.
-    #[schema(value_type = Option<Place>)]
-    pub place: Option<sqlx::types::Json<Place>>,
+    #[schema(value_type = Option<SoldPlace>)]
+    pub place: Option<sqlx::types::Json<SoldPlace>>,
     pub created_at: DateTime<Utc>,
     pub version: i32,
 }

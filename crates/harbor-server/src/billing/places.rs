@@ -41,7 +41,7 @@ pub struct ProgramPrice {
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
-pub struct SetPrice {
+pub struct SetProgramPrice {
     /// `here` when whoever gets a place pays in Harbor, or gets it for free. `outside` when Harbor asks for no money.
     pub money: String,
     /// The price for the whole program, as the club writes its prices. 0 is free. Needed with `here`.
@@ -51,9 +51,9 @@ pub struct SetPrice {
 }
 
 /// Set what a program costs. Whoever has a place already keeps the price they got it for. Only a person can, and needs `If-Match`.
-#[utoipa::path(put, path = "/v1/programs/{id}/price", operation_id = "setProgramPrice", tag = "Programs", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SetPrice,
+#[utoipa::path(put, path = "/v1/programs/{id}/price", operation_id = "setProgramPrice", tag = "Programs", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = SetProgramPrice,
     responses((status = 200, body = Offering), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn set_price(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SetPrice>) -> Result<Answer> {
+pub async fn set_price(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SetProgramPrice>) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["schedule.write"])?;
     caller.need_any(&["billing.write"])?;
@@ -437,7 +437,7 @@ pub async fn sell(
 
 /// What was agreed for a place, and how its bill stands.
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
-pub struct Place {
+pub struct SoldPlace {
     /// `billed`, `free` or `outside`, when it is paid outside Harbor.
     pub how: String,
     pub invoice_id: Option<Uuid>,
