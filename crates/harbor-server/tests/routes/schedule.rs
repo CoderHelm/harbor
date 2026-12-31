@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::Asks::{Any, May};
 use super::Where::{Every, Its, Named};
-use super::{NOBODY, Route, none};
+use super::{NOBODY, Route, none, person};
 
 pub fn routes() -> Vec<Route> {
     let query = |q: &str| Value::from(q);
@@ -38,7 +38,14 @@ pub fn routes() -> Vec<Route> {
         ("withdrawCover", May("schedule.write", Its), none()),
         ("cancelEnrollment", May("bookings.write", Its), none()),
         ("setScore", May("bookings.write", Its), json!({ "home": 30, "away": 30 })),
-        ("endInstructorAway", May("schedule.write", Its), none()),
+        ("endInstructorAway", Any(&["schedule.away", "schedule.write"]), none()),
+        ("previewInstructorAway", Any(&["schedule.away", "schedule.write"]), query("first_day=2030-01-07&last_day=2030-01-07")),
+        ("listUncovered", May("schedule.write", Its), none()),
+        (
+            "settleUncovered",
+            Any(&["schedule.away", "schedule.write"]),
+            json!({ "classes": [{ "session_id": NOBODY, "version": 1, "action": "cancel", "reason": "x" }] }),
+        ),
         ("endInstructorQualification", May("schedule.write", Its), none()),
         ("listInstructors", May("schedule.read", Its), none()),
         ("pageInstructors", May("schedule.read", Its), none()),
@@ -48,7 +55,7 @@ pub fn routes() -> Vec<Route> {
         ("listInstructorExceptions", May("schedule.read", Its), none()),
         ("readInstructor", May("schedule.read", Its), none()),
         ("changeInstructor", May("schedule.write", Named), json!({ "name": "x", "club_ids": [NOBODY] })),
-        ("addInstructorAway", May("schedule.write", Its), json!({ "first_day": "2030-01-07", "last_day": "2030-01-07" })),
+        ("addInstructorAway", Any(&["schedule.away", "schedule.write"]), json!({ "first_day": "2030-01-07", "last_day": "2030-01-07" })),
         ("setInstructorHours", May("schedule.write", Its), json!({ "hours": [] })),
         ("readInstructorPhoto", May("schedule.read", Its), none()),
         ("setInstructorPhoto", May("schedule.write", Its), none()),
@@ -57,7 +64,7 @@ pub fn routes() -> Vec<Route> {
         ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
         ("readMyDay", Any(&["schedule.own", "schedule.read"]), none()),
         ("readPayroll", May("schedule.write", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
-        ("readPayrollFile", May("schedule.write", Named), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
+        ("readPayrollFile", person(May("schedule.write", Named)), query(&format!("club_id={NOBODY}&from=2030-01-07&to=2030-01-07"))),
         ("listPersonBookings", May("schedule.read", Its), none()),
         ("addProgram", May("schedule.write", Its), json!({ "season_id": NOBODY, "activity_id": NOBODY, "name": "x", "capacity": 30 })),
         ("readProgram", May("schedule.read", Its), none()),

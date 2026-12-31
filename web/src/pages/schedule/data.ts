@@ -20,16 +20,16 @@ export type Place = Schemas["Place"];
 export type Instructor = Schemas["Instructor"];
 
 /** A schedule is always of one club. With none chosen at the top it is the last one used, or else the one with the most classes today. */
-export function useOneClub() {
-  const its = useFirstClub();
-  useOnly(its.id);
+export function useOneClub(/** Opened at this one when none is chosen. */ first?: string, other?: (id: string) => void) {
+  const its = useFirstClub(first);
+  useOnly(its.id, other);
   return its;
 }
 
 /** The same for a form that has its own choice of club, on a page about all of them. */
-export function useFirstClub() {
+export function useFirstClub(first?: string) {
   const client = useQueryClient();
-  const { clubs, club, last } = useClub();
+  const { clubs, club, last: before } = useClub(), last = clubs.find((c) => c.id === first) ?? before;
   const asks = !club && !last && clubs.length > 1;
   // Asked once, so that nobody is moved to another club while they work.
   const busiest = useQuery({ queryKey: ["busiest-club"], enabled: asks, staleTime: Infinity, queryFn: async () => (await client.fetchQuery(setupQuery)).busiest_club_id ?? null });

@@ -1,8 +1,11 @@
 //! Several clubs at one Harbor, and more than one currency.
 
 use anyhow::{Context, Result, ensure};
+use chrono::Datelike;
 use harbor_proof::bank::Event;
+use harbor_proof::payouts::{Beside, OfPayouts};
 use harbor_proof::places::{Club, FIRST, Month, Places};
+use harbor_proof::world::PRICE;
 
 /// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each. This says nothing
 /// about one card at several clubs.
@@ -13,30 +16,6 @@ async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     let runs = [p.preview(0).await?, p.preview(1).await?, p.preview(2).await?];
     p.all_start(&runs).await?;
     p.finish(&runs).await?;
-    p.proven(&[0, 1, 2]).await
-}
-
-/// The key of one club is wrong. The two others bill as if it were not there. The third is told, and its members are
-/// not: for five nights nobody of them is a debtor, is written to or is kept out. Once the key is right, each of its
-/// months is taken once.
-#[tokio::test]
-async fn a_club_that_cannot_charge_stops_no_other() -> Result<()> {
-    let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(1, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(2, 2, "USD", 5_900)];
-    let mut p = Places::open(3, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD").with_a_wrong_key()], more).await?;
-    let runs = [p.preview(2).await?, p.preview(0).await?, p.preview(1).await?];
-    p.goes_on(&runs[0]).await?;
-    p.all_start(&runs[1..]).await?;
-    p.finish(&runs[1..]).await?;
-    p.w.days(5).await?;
-    p.each_was_taken_once(&[0, 1]).await?;
-    p.no_member_hears_of_it(2).await?;
-    let stopped = &p.runs(&runs[..1]).await?[0];
-    ensure!(stopped["state"] != "done", "the run of a club without a key says it is done: {stopped}");
-
-    p.key_is_right().await?;
-    p.goes_on(&runs[0]).await?;
-    p.w.days(1).await?;
-    p.finish(&runs[..1]).await?;
     p.proven(&[0, 1, 2]).await
 }
 
@@ -61,6 +40,42 @@ async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {
     p.w.payout().await?;
     p.payouts_are_right().await?;
     p.proven(&[0, 1, 2]).await
+}
+
+/// Three clubs collect through one account at the provider, which pays out to all of them at once and keeps a fee that is about
+/// no payment. Each notice comes twice. A key cannot say whose the fee is. A person can, once, and the next one goes there too.
+#[tokio::test]
+async fn each_club_has_its_own_part_of_a_payout() -> Result<()> {
+    const FEE: i64 = 1_250;
+    let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(1, 1, "USD", 4_900), Month::new(2, 2, "USD", 5_900)];
+    let mut p = Places::open(4, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD")], more).await?;
+    p.w.notices_come(2);
+    let runs = [p.preview(0).await?, p.preview(1).await?, p.preview(2).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.w.bank(Event::Payouts(OfPayouts::Beside { what: Beside::Fee, amount: -FEE, many: 1 })).await?;
+    p.w.payout().await?;
+    let lines = p.each_has_its_own_part(-FEE).await?;
+    ensure!(lines.len() == 1, "one fee was taken, and these wait: {lines:?}");
+    let press = p.goes_to(&lines[0], 1);
+    let key = p.w.key(&["billing.read", "billing.write"]).await?;
+    p.w.refused_to_a_key(&key, &press).await?;
+    let who = p.w.sign_in().await?;
+    p.w.press(&who, &press).await?.done()?;
+    let again = p.w.press(&who, &p.goes_to(&lines[0], 2)).await?;
+    ensure!(again.status == 409, "a second club got the same fee: {} {}", again.status, again.body);
+    p.each_has_its_own_part(0).await?;
+
+    // One of the first club, and one of the second.
+    p.give_back(0).await?;
+    p.give_back(4).await?;
+    p.w.bank(Event::Payouts(OfPayouts::Beside { what: Beside::Fee, amount: -FEE, many: 1 })).await?;
+    p.w.payout().await?;
+    p.each_has_its_own_part(0).await?;
+    p.w.power_cut().await?;
+    p.w.start().await?;
+    p.w.days(3).await?;
+    p.each_has_its_own_part(0).await.map(drop)
 }
 
 /// One club has a member who pays in another currency than the others, besides a membership in the usual one.
@@ -483,4 +498,95 @@ async fn what_is_told_to_one_club_counts_for_all_of_its_key_at_stripe() -> Resul
         }
     }
     Ok(())
+}
+
+/// What the first member pays of the membership of the second.
+const PART: i64 = 5_000;
+
+/// The first member pays 50.00 a month of what the second has. In April the second belongs to another club, which collects through
+/// an account of its own at the provider. Its bills and its money are its own, also those of the other payer.
+async fn a_shared_member_moved(the_other_has_a_card_there: bool) -> Result<(Places, i64)> {
+    let swims = |person, amount| Month::new(person, 1, "USD", amount);
+    let mut more = vec![swims(1, 5_900)];
+    if the_other_has_a_card_there {
+        more.push(swims(0, 4_900));
+    }
+    let swimming: i64 = more.iter().map(|m| m.amount).sum();
+    let mut p = Places::open(3, &[Club::new("Tidewater South", "USD").with_another_account()], more).await?;
+    p.w.split(1, 0, PART).await?;
+    p.bills(0).await?;
+    p.is_paid_to_the_second(swimming).await?;
+    p.sells_the_plan(1, "USD").await?;
+    p.moves_to(1, 1, "2031-04-01").await?;
+    while p.w.today()?.month() < 4 {
+        p.w.days(1).await?;
+    }
+    p.bills(0).await?;
+    Ok((p, swimming))
+}
+
+async fn a_shared_member_moves(the_other_has_a_card_there: bool) -> Result<()> {
+    let (p, swimming) = a_shared_member_moved(the_other_has_a_card_there).await?;
+    let from_the_other = if the_other_has_a_card_there { PART } else { 0 };
+    p.is_paid_to_the_second(swimming + PRICE - PART + from_the_other).await?;
+    p.w.bills_stay_at_their_club().await?;
+    let there = p.number_of(1);
+    let (one, other) = (p.w.is_billed_at(there, 1).await?, p.w.is_billed_at(there, 0).await?);
+    let wanted = (2 * 5_900 + PRICE - PART, if the_other_has_a_card_there { 2 * 4_900 } else { 0 } + PART);
+    ensure!((one, other) == wanted, "the second club has billed the two of them {wanted:?} by now, and Harbor says {:?}", (one, other));
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_pays_a_part_pays_it_to_the_club_the_member_moved_to() -> Result<()> {
+    a_shared_member_moves(true).await
+}
+
+/// Whatever Harbor does with that bill by itself in the days after the run, the money is for the second club.
+#[tokio::test]
+async fn harbor_collects_the_part_of_the_other_only_for_the_club_that_billed_it() -> Result<()> {
+    let (mut p, _) = a_shared_member_moved(true).await?;
+    p.bills(1).await?;
+    let bill = p.bill_of_the_second(0, PART).await?;
+    p.w.days(12).await?;
+    let taken = p.taken_for_the_second(&bill.0).await?;
+    let listed = p.is_listed_as_owing(0).await?;
+    ensure!(taken == PART, "{PART} is owed to the second club, {taken} was taken for it in twelve days, and the clubs list {listed:?} as owed");
+    ensure!(listed == [0, 0], "all is paid, and the clubs list {listed:?} as owed");
+    Ok(())
+}
+
+/// Staff press the button to charge the stored card for that bill, when it was not paid in the run.
+#[tokio::test]
+async fn staff_charge_the_part_of_the_other_only_for_the_club_that_billed_it() -> Result<()> {
+    let (mut p, _) = a_shared_member_moved(true).await?;
+    p.bills(1).await?;
+    let bill = p.bill_of_the_second(0, PART).await?;
+    if p.taken_for_the_second(&bill.0).await? < PART {
+        p.w.days(1).await?;
+        let said = p.staff_charge_a_bill(&bill, PART).await?;
+        let taken = p.taken_for_the_second(&bill.0).await?;
+        ensure!(taken == PART, "{PART} is owed to the second club, {taken} was taken for it, and staff were told {}: {}", said.status, said.body);
+    }
+    Ok(())
+}
+
+/// Without a card at the second club nothing is taken. That club lists what is owed to it, and the first one does not.
+#[tokio::test]
+async fn the_second_club_lists_the_part_that_nobody_paid() -> Result<()> {
+    let (mut p, _) = a_shared_member_moved(false).await?;
+    p.bills(1).await?;
+    let bill = p.bill_of_the_second(0, PART).await?;
+    p.w.days(12).await?;
+    let taken = p.taken_for_the_second(&bill.0).await?;
+    ensure!(taken == 0, "they have no card at the second club, and {taken} was taken");
+    let listed = p.is_listed_as_owing(0).await?;
+    ensure!(listed == [0, PART], "{PART} is owed to the second club, and the clubs list {listed:?} as owed");
+    Ok(())
+}
+
+/// They have never paid at that club. Until they give it a card they owe it there, and the club from before takes nothing for it.
+#[tokio::test]
+async fn whoever_has_no_card_at_the_new_club_pays_nothing_to_the_old_one() -> Result<()> {
+    a_shared_member_moves(false).await
 }

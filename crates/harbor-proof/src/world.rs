@@ -23,6 +23,7 @@ use crate::checks::{Bar, Bill, Books, Broken, GivenBack, Paid, PaidOut, Payer, P
 use crate::cloud::{Cloud, Rented};
 use crate::history::{self, Whose};
 use crate::page::PAGE;
+use crate::payouts::PageAsked;
 use crate::reader::AtReader;
 use crate::relay::{Cut, Relay};
 use crate::stands::Asked;
@@ -61,6 +62,11 @@ const DATABASE_USERS: &str = "
 /// No command of Harbor's works this long in a story, so one that does hangs.
 const COMMAND_LIMIT: Duration = Duration::from_secs(300);
 
+/// The alarm about a club that its payment provider refuses.
+pub(crate) const REFUSED: &str = "charging_refused";
+/// What Harbor logs when it took a payment and has heard nothing from the provider for three days.
+pub const NO_WORD: &str = "news that never came";
+
 /// The clock belongs to the database server, so one story runs at a time.
 pub(crate) static LANE: Mutex<()> = Mutex::const_new(());
 
@@ -91,12 +97,18 @@ impl Clock {
 
     pub(crate) fn story_begins(&self) -> Result<()> {
         let begins: DateTime<Utc> = BEGINS.parse().context("the day the story begins")?;
+        self.files_stay_open(0)?;
         self.set((begins - Utc::now()).num_seconds()).context("moving the clock")
     }
 
     /// In one write, so that nobody ever reads half of it.
     fn set(&self, seconds: i64) -> Result<()> {
         Ok(self.file.write_all_at(&seconds.to_le_bytes(), 0)?)
+    }
+
+    /// How much longer every file that Harbor writes stays open.
+    fn files_stay_open(&self, millis: i64) -> Result<()> {
+        Ok(self.file.write_all_at(&millis.to_le_bytes(), 8)?)
     }
 
     pub(crate) fn now(&self) -> Result<DateTime<Utc>> {
@@ -107,7 +119,7 @@ impl Clock {
 /// A member of the story's club, who pays with a card of their own unless the story says otherwise.
 #[derive(Clone, Debug)]
 pub struct Member {
-    /// `visa`, a bank debit such as `ach`, or empty for nobody's.
+    /// `visa`, a bank debit such as `sepadirectdebit`, or empty for nobody's.
     pub method: String,
     /// They have a second card, which is not the usual one.
     pub spare: bool,
@@ -122,7 +134,13 @@ impl Member {
         Self { method: "visa".into(), spare: false, elsewhere: false, paid_before: false }
     }
 
+    /// By a bank debit that is under way for days.
     pub fn debit() -> Self {
+        Self { method: "sepadirectdebit".into(), ..Self::card() }
+    }
+
+    /// By a bank debit in the United States, which Adyen says at once that it has taken.
+    pub fn ach() -> Self {
         Self { method: "ach".into(), ..Self::card() }
     }
 
@@ -153,6 +171,14 @@ pub(crate) struct Program {
     pub(crate) url: String,
 }
 
+/// What had come twice, once a person said that it is credit.
+#[derive(Clone)]
+pub(crate) struct Kept {
+    pub(crate) at: DateTime<Utc>,
+    pub(crate) account: String,
+    pub(crate) amount: i64,
+}
+
 /// What the story knows about a member besides the member.
 #[derive(Default)]
 pub(crate) struct Told {
@@ -171,6 +197,7 @@ pub(crate) struct Told {
     pub(crate) forgiven: i64,
     pub(crate) hand_in: i64,
     pub(crate) gifts_used: i64,
+    pub(crate) gifts_as_credit: i64,
     pub(crate) gifts_spent: i64,
     /// Harbor charges them, and the system from before may not.
     pub(crate) with_harbor: bool,
@@ -208,6 +235,10 @@ pub struct World {
     pub(crate) proxy: Option<String>,
     /// What a command may complain about in this story.
     pub grumbles: &'static [&'static str],
+    /// Somebody looks every morning whether the provider refuses the club, and says that it works again.
+    pub(crate) looked_after: bool,
+    /// Harbor begins the months of this club by itself, so its servers have to come to the end of that before a day goes by.
+    pub(crate) begins_by_itself: bool,
     /// Where Harbor is reached, one after the other.
     pub(crate) doors: Vec<String>,
     /// Harbor's functions, when the stories run on the path it takes on AWS.
@@ -229,6 +260,12 @@ pub struct World {
     pub(crate) billed: Option<NaiveDate>,
     /// What each preview showed, by run and payer.
     pub(crate) previews: HashMap<(String, String), Value>,
+    /// Credit that somebody got after the preview of a run and before their charge, by the run and the payer.
+    pub(crate) credit_since: HashMap<(String, String), i64>,
+    /// How much of a payer's credit nobody had decided about when this payment was asked for.
+    pub(crate) undecided: HashMap<String, (i64, DateTime<Utc>)>,
+    /// What came twice and is credit since somebody pressed for that, and it went through.
+    pub(crate) kept: std::sync::Mutex<Vec<Kept>>,
     pub(crate) bars: Vec<Bar>,
     /// Accounts at the provider that send their notices to an address of their own, by the name of the account and what
     /// Harbor calls it.
@@ -274,6 +311,21 @@ impl ProviderSide {
         Ok(())
     }
 
+    /// Sends the notices that wait, and gives what Harbor said to each.
+    pub(crate) async fn delivers(&self, letters: &[Deliver]) -> Result<Vec<Delivered>> {
+        let mut sent = Vec::new();
+        for some in letters {
+            let said = self.http.post(format!("{}/bank/deliver", self.url)).json(some).send().await?;
+            ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
+            sent.extend(said.json::<Vec<Delivered>>().await?);
+        }
+        Ok(sent)
+    }
+
+    pub(crate) async fn pages(&self) -> Result<Vec<PageAsked>> {
+        Ok(self.http.get(format!("{}/bank/pages", self.url)).send().await?.json().await?)
+    }
+
     /// Waits a while until so many answers are ready, where they are held.
     pub async fn answers_ready(&self, many: u32) -> Result<()> {
         for _ in 0..300 {
@@ -300,17 +352,19 @@ impl Reply {
         Ok(self.body)
     }
 
-    /// Whether it was done. A no is an answer too, as long as it is said clearly.
+    /// Whether it was done. A no is an answer too, as long as it is said clearly. Whoever is not signed in, or sits before a
+    /// locked screen, was told nothing about what they asked for.
     pub fn went(&self) -> Result<bool> {
         match self.status {
             200..300 => Ok(true),
+            401 => bail!("{} was not even looked at: {}", self.to, self.body),
             400..500 => Ok(false),
             _ => bail!("{} was answered {}: {}", self.to, self.status, self.body),
         }
     }
 }
 
-pub(crate) fn string(v: &Value, path: &str) -> String {
+pub fn string(v: &Value, path: &str) -> String {
     v.pointer(path).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
@@ -350,7 +404,7 @@ pub(crate) fn program(path: &Path, clock: &Path) -> Result<Command> {
     let mut c = Command::new(path);
     let load = if cfg!(target_os = "macos") { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" };
     // With PROOF_FILES the disk has the same time. Without it five minutes never pass between two files, and nobody can let
-    // go of a payment: run 51506242525 of the workflows had eight red stories of it.
+    // go of a payment.
     c.env(load, setting("PROOF_SHIFT")?).env("PROOF_CLOCK", clock).env("PROOF_FILES", "yes").stdin(Stdio::null()).kill_on_drop(true);
     Ok(c)
 }
@@ -514,6 +568,8 @@ impl World {
             older: false,
             proxy: None,
             grumbles: &[],
+            looked_after: false,
+            begins_by_itself: false,
             doors: Vec::new(),
             rented: None,
             house: None,
@@ -528,6 +584,9 @@ impl World {
             members,
             billed: None,
             previews: HashMap::new(),
+            credit_since: HashMap::new(),
+            undecided: HashMap::new(),
+            kept: std::sync::Mutex::default(),
             bars: Vec::new(),
             old: None,
             own_address: Vec::new(),
@@ -741,6 +800,42 @@ impl World {
 
     /// The work of a night, as a clock starts it.
     pub async fn nightly(&self) -> Result<()> {
+        if !self.looked_after {
+            return self.regular_night().await;
+        }
+        let (refused, unheard) = (self.is_refused().await?, self.hears_nothing().await?);
+        self.regular_night().await?;
+        // Nobody is charged there, so Harbor sounds its alarm once a night. The provider may have begun in this very night.
+        if self.is_refused().await? {
+            causes_between(REFUSED, refused.into(), 1)?;
+        }
+        let still = self.hears_nothing().await?;
+        if unheard || still { causes_between(NO_WORD, (unheard && still).into(), 1) } else { Ok(()) }
+    }
+
+    /// Whether the provider took something three days ago and has sent no notice since, which Harbor takes for trouble. Adyen
+    /// says nothing of a bank debit that is under way, so there it is trouble after two weeks.
+    async fn hears_nothing(&self) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM billing.payment p JOIN billing.provider_account a ON a.id = p.provider_account_id
+             WHERE p.provider_ref IS NOT NULL AND p.created_at < now() - interval '3 days'
+             AND (a.provider <> 'adyen' OR p.how <> 'bank' OR p.state <> 'pending' OR p.created_at < now() - interval '14 days')
+             AND p.created_at > coalesce((SELECT max(received_at) FROM billing.provider_notice WHERE NOT found), '-infinity'))";
+        Ok(sqlx::query_scalar(sql).fetch_one(&self.pool).await?)
+    }
+
+    /// The provider sends no notice for days in this story, and Harbor sounds its alarm about that. It has to in every night
+    /// that begins and ends three days or more after a charge nobody heard about, and may in no other.
+    pub fn nobody_sends_word(&mut self) {
+        (self.looked_after, self.grumbles) = (true, &[NO_WORD]);
+    }
+
+    /// Fails when there was no reason to sound that alarm, since then the story does not show what it says.
+    pub async fn was_silent_for_long(&self) -> Result<()> {
+        ensure!(self.hears_nothing().await?, "the provider was silent, and there was nothing to sound an alarm about");
+        Ok(())
+    }
+
+    async fn regular_night(&self) -> Result<()> {
         if self.pages {
             self.pages_are_asked_about().await?;
         }
@@ -749,7 +844,10 @@ impl World {
                 cloud.invoke("worker", &json!({ "source": "aws.events" })).await?;
                 cloud.quiet().await
             }
-            None => self.command(&["tidy"]).await.map(drop),
+            None => {
+                self.command(&["tidy"]).await?;
+                if self.begins_by_itself { self.servers_work_it_off().await } else { Ok(()) }
+            }
         }
     }
 
@@ -861,7 +959,7 @@ impl World {
         let press = async {
             // The answer may be lost with everything else, and somebody would then look and press again.
             let _ = self.post_version(FINANCE, "POST", &path, version, json!({ "action": "start" })).await;
-            self.run_in(&run, &["done"]).await.map(drop)
+            self.stands_still(&run).await
         };
         let off = tokio::select! {
             off = self.relay.went_off(Duration::from_secs(90)) => off,
@@ -890,8 +988,25 @@ impl World {
         self.signed_in(0).await?;
         let before = self.relay.statements();
         self.act(&run, json!({ "action": "start" })).await?;
+        self.stands_still(&run).await?;
+        let all = self.relay.statements() - before;
         self.finished(&run).await?;
-        Ok(self.relay.statements() - before)
+        println!("Billing took {all} statements, and {} with the questions and the notices after it.", self.relay.statements() - before);
+        Ok(all)
+    }
+
+    /// Waits until a run has come to its end. It asks the database past the relay, since a question to Harbor would be counted
+    /// as a part of the billing, and a slow machine asks more of them.
+    async fn stands_still(&self, run: &str) -> Result<()> {
+        for _ in 0..600 {
+            let state: String = sqlx::query_scalar("SELECT state::text FROM billing.run WHERE id = $1::uuid").bind(run).fetch_one(&self.pool).await?;
+            ensure!(state != "failed", "the run failed");
+            if state == "done" || self.looked_after && state == "paused" {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Err(anyhow!("the run did not come to its end in a minute"))
     }
 
     /// Everything that reads the time has to read the same one, or no result means anything.
@@ -1176,6 +1291,13 @@ impl World {
         theirs.with_context(|| format!("nobody is told that {} owes anything", self.told[n].name))
     }
 
+    /// Nobody is told that a member is late, and they are let in.
+    pub async fn has_no_debt(&self, n: usize) -> Result<bool> {
+        let page = self.get(&format!("/v1/billing/debts?club_id={}&limit=200", self.club)).await?;
+        let mut theirs = list(&page["debts"]).iter().filter(|d| d["account_id"] == self.account(n));
+        Ok(theirs.all(|d| d["id"].is_null() && d["blocked_since"].is_null()))
+    }
+
     /// Another member pays a part of a membership from the first month on that is not billed yet.
     pub async fn split(&mut self, n: usize, other: usize, amount: i64) -> Result<()> {
         let (membership,): (String,) =
@@ -1204,6 +1326,14 @@ impl World {
             self.told[n].forgiven = self.told[n].monthly.max(self.told[n].forgiven);
         }
         Ok(went)
+    }
+
+    /// Gives a payment back in full that was for no membership, and what it was for is not owed any more.
+    pub async fn gives_back(&mut self, n: usize, payment: &str, amount: i64) -> Result<()> {
+        let body = json!({ "reason": "They never had the key", "owes_less": true });
+        self.post_as(FINANCE, &format!("/v1/payments/{payment}/refunds"), body).await?.done()?;
+        self.told[n].forgiven += amount;
+        Ok(())
     }
 
     /// How the latest refund of a member stands in Harbor.
@@ -1243,10 +1373,37 @@ impl World {
         Ok((string(&card, "/code"), bill))
     }
 
+    /// All that is on it, and whoever does it means that also when less is owed.
     pub async fn use_gift_card(&mut self, n: usize, bought_by: usize, code: &str, amount: i64) -> Result<()> {
-        self.at_the_desk(&format!("/v1/billing/accounts/{}/gift-card", self.account(n)), json!({ "code": code })).await?.done()?;
+        self.at_the_desk(&format!("/v1/billing/accounts/{}/gift-card", self.account(n)), json!({ "code": code, "more_than_owed": true })).await?.done()?;
         self.told[n].gifts_used += amount;
         self.told[bought_by].gifts_spent += amount;
+        Ok(())
+    }
+
+    /// One of the two at the desk uses a gift card for somebody. `also` can say how much of it, and that more is meant than is owed.
+    pub async fn presses_gift_card(&self, who: usize, n: usize, code: &str, also: Value) -> Result<Reply> {
+        let mut body = json!({ "code": code });
+        for (name, value) in also.as_object().into_iter().flatten() {
+            body[name] = value.clone();
+        }
+        self.post_as(who, &format!("/v1/billing/accounts/{}/gift-card", self.account(n)), body).await
+    }
+
+    /// That press went through. So much was used, and so much is left on the card.
+    pub fn gift_card_went(&mut self, said: &Reply, n: usize, bought_by: usize, (used, left): (i64, i64)) -> Result<()> {
+        ensure!(said.status == 200, "a gift card was not taken: {} {}", said.status, said.body);
+        let told = (number(&said.body, "/used_minor"), number(&said.body, "/left_minor"));
+        ensure!(told == (used, left), "{used} of a gift card is to be used and {left} to stay on it, and Harbor says {told:?}");
+        self.told[n].gifts_used += used;
+        self.told[bought_by].gifts_spent += used;
+        Ok(())
+    }
+
+    /// A person said yes to more than is owed, that press went through, and so much of it is to be credit.
+    pub fn gift_card_went_as_credit(&mut self, said: &Reply, n: usize, bought_by: usize, taken: (i64, i64), credit: i64) -> Result<()> {
+        self.gift_card_went(said, n, bought_by, taken)?;
+        self.told[n].gifts_as_credit += credit;
         Ok(())
     }
 
@@ -1341,6 +1498,95 @@ impl World {
             }
         }
         Ok(dated)
+    }
+
+    /// From now on every file that Harbor writes stays open so much longer.
+    pub fn files_stay_open(&self, millis: i64) -> Result<()> {
+        self.clock.files_stay_open(millis)
+    }
+
+    /// The files on the disk of a server that were begun and are not in their place yet.
+    pub fn begun_files(&self) -> Result<Vec<String>> {
+        let (mut begun, mut folders) = (Vec::new(), vec![self.files.path().join("files")]);
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).with_context(|| format!("listing {}", folder.display()))? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) {
+                    begun.push(path.display().to_string());
+                }
+            }
+        }
+        Ok(begun)
+    }
+
+    /// The email a server keeps as files: what it is, its state and why, and whether its file is there, whole.
+    pub async fn kept_mail(&self) -> Result<Vec<(String, String, bool)>> {
+        let all: Vec<(String, String, String, Option<String>)> =
+            sqlx::query_as("SELECT id::text, kind, state, why FROM messages.message WHERE state <> 'not_sent' ORDER BY id").fetch_all(&self.pool).await?;
+        let whole = |id: &str| {
+            let file = std::fs::read(self.files.path().join(format!("files/outbox/{id}.json")));
+            file.is_ok_and(|bytes| serde_json::from_slice::<Value>(&bytes).is_ok())
+        };
+        Ok(all.into_iter().map(|(id, kind, state, why)| (kind, format!("{state} {}", why.unwrap_or_default()), whole(&id))).collect())
+    }
+
+    /// Email is stored on its way out, and the store says that it was not. On AWS it is on its way to the function that
+    /// sends it, and on a server it is in its folder already when the disk fails.
+    pub async fn mail_is_stored_without_a_clear_answer(&self, so: bool) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(cloud) = self.cloud() {
+            // The outbox is only on a server, so somebody set up another way out. The names of messages begin with a number.
+            let way = "INSERT INTO messages.adapter (id, name, kind, channel, settings, links_by)
+                 VALUES (gen_random_uuid(), 'Email', 'ses', 'email', '{\"from\": \"club@example.com\"}', '{\"kind\": \"system\", \"name\": \"Harbor\"}')";
+            if so {
+                sqlx::query(way).execute(&self.pool).await?;
+            }
+            cloud.is_unclear_about(if so { "outgoing/0" } else { "" });
+            return Ok(());
+        }
+        let place = self.files.path().join("files/outbox");
+        std::fs::create_dir_all(&place)?;
+        // A file still gets its name in there, and whoever wants to open the folder to be sure of that cannot.
+        std::fs::set_permissions(&place, std::fs::Permissions::from_mode(if so { 0o300 } else { 0o755 }))?;
+        Ok(())
+    }
+
+    /// The function on AWS that sends email comes late, or comes now. On a server there is none.
+    pub fn mail_is_sent_late(&self, late: bool) -> Result<()> {
+        self.cloud().context("there is no such function on a server")?.sends_late(late)
+    }
+
+    /// Every time an email about this left: which one, and on a server when its file was written.
+    pub async fn mail_that_left(&self, kind: &str) -> Result<Vec<String>> {
+        let all: Vec<(String,)> = sqlx::query_as("SELECT id::text FROM messages.message WHERE kind = $1 ORDER BY id").bind(kind).fetch_all(&self.pool).await?;
+        let mut left = Vec::new();
+        for (id,) in all {
+            if let Some(cloud) = self.cloud() {
+                left.extend(std::iter::repeat_n(id.clone(), cloud.times_sent(&id)));
+            } else if let Ok(file) = std::fs::metadata(self.files.path().join(format!("files/outbox/{id}.json"))) {
+                left.push(format!("{id} of {:?}", file.modified()?));
+            }
+        }
+        Ok(left)
+    }
+
+    /// Nothing can be written where a server keeps its email, until this is taken away again.
+    pub fn no_mail_can_be_written(&self, so: bool) -> Result<()> {
+        let (place, aside) = (self.files.path().join("files/outbox"), self.files.path().join("outbox-aside"));
+        if so {
+            if place.exists() {
+                std::fs::rename(&place, &aside)?
+            } else {
+                std::fs::create_dir_all(&aside)?
+            }
+            std::fs::write(&place, b"")?;
+        } else {
+            std::fs::remove_file(&place)?;
+            std::fs::rename(&aside, &place)?;
+        }
+        Ok(())
     }
 
     /// Makes two records of one person one. The second goes into the first.
@@ -1492,14 +1738,18 @@ impl World {
 
     /// Waits until one stands there.
     pub async fn until_one_stands_at_the_door(&self, n: usize) -> Result<()> {
+        self.comes_to_the_door(&token(n)).await
+    }
+
+    pub(crate) async fn comes_to_the_door(&self, token: &str) -> Result<()> {
         for _ in 0..600 {
             let there: HashMap<String, u32> = self.http.get(format!("{}/bank/door", self.provider.url)).send().await?.json().await?;
-            if there.get(&token(n)).is_some_and(|came| *came > 0) {
+            if there.get(token).is_some_and(|came| *came > 0) {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        bail!("no request to charge came to the provider's door, so this story shows nothing")
+        bail!("no request came to the provider's door, so this story shows nothing")
     }
 
     /// From now on nobody hears from the provider about charges of a member, however often and in whatever way Harbor asks.
@@ -1553,7 +1803,8 @@ impl World {
         self.send_as(if backwards { Order::NewestFirst } else { Order::OldestFirst }, only).await
     }
 
-    async fn send_as(&self, order: Order, only: Option<&str>) -> Result<Vec<Delivered>> {
+    /// To each address of Harbor what the provider has for it, in one order.
+    fn letters_as(&self, order: Order, only: Option<&str>) -> Vec<Deliver> {
         let to = |account: &str, of: Option<String>, not_of: Vec<String>| Deliver {
             times: self.notice_times,
             backwards: order == Order::NewestFirst,
@@ -1567,13 +1818,22 @@ impl World {
         };
         let mut all = vec![to(&self.provider_account, None, self.own_address.iter().map(|(name, _)| name.clone()).collect())];
         all.extend(self.own_address.iter().map(|(name, account)| to(account, Some(name.clone()), Vec::new())));
-        let mut sent = Vec::new();
-        for some in all {
-            let said = self.http.post(format!("{}/bank/deliver", self.provider.url)).json(&some).send().await?;
-            ensure!(said.status().is_success(), "the notices could not be sent: {}", said.text().await?);
-            sent.extend(said.json::<Vec<Delivered>>().await?);
+        all
+    }
+
+    pub(crate) fn letters(&self) -> Vec<Deliver> {
+        self.letters_as(Order::OldestFirst, None)
+    }
+
+    async fn send_as(&self, order: Order, only: Option<&str>) -> Result<Vec<Delivered>> {
+        self.provider_side().delivers(&self.letters_as(order, only)).await
+    }
+
+    /// While the provider keeps an answer back, one function of Harbor waits for it, and nobody here waits for that one.
+    pub(crate) fn keeps_waiting(&self, so: Option<bool>) {
+        if let Some(so) = so {
+            self.answers_wait.store(so, Ordering::Relaxed);
         }
-        Ok(sent)
     }
 
     pub(crate) fn is_at_stripe(&self) -> bool {
@@ -1614,7 +1874,10 @@ impl World {
         );
         sqlx::raw_sql(sqlx::AssertSqlSafe(waits_there)).execute(&self.pool).await?;
         let both = async {
-            let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND (wait_event = 'advisory') = $1)";
+            // Harbor has locks of this kind too, so the one above is told by its number.
+            let waits =
+                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE a.datname = current_database() AND NOT l.granted
+               AND ((l.locktype = 'advisory' AND l.classid = 0 AND l.objid = 77 AND l.objsubid = 1) IS TRUE) = $1)";
             let mut here = false;
             for _ in 0..100 {
                 (here,) = sqlx::query_as(waits).bind(true).fetch_one(&self.pool).await?;
@@ -1741,6 +2004,15 @@ impl World {
         self.nightly().await
     }
 
+    /// An hour goes by, and the hourly work of a server begins. The story goes on beside it, and ends it with the power.
+    pub async fn the_hourly_work_begins(&self) -> Result<Child> {
+        self.minutes(61)?;
+        self.database_follows().await?;
+        let mut work = self.harbor()?;
+        work.arg("tidy").stdout(Stdio::null()).stderr(Stdio::null());
+        work.spawn().context("the hourly work did not start")
+    }
+
     // ------------------------------------------------------------- the billing run
 
     pub async fn run_in(&self, run: &str, states: &[&str]) -> Result<Value> {
@@ -1827,11 +2099,12 @@ impl World {
 
     /// Waits until a run has asked for all it can and heard what there is to hear. No notice comes.
     pub async fn finished_without_word(&mut self, run: &str) -> Result<()> {
-        self.asked_everybody(run, true).await?;
-        self.month_is_billed()
+        if self.asked_everybody(run, true).await? { self.month_is_billed() } else { Ok(()) }
     }
 
-    async fn asked_everybody(&self, run: &str, and_heard: bool) -> Result<()> {
+    /// Whether it could ask everybody. A run stands still when the provider refuses the club, and only where somebody looks after
+    /// that is it no failure.
+    async fn asked_everybody(&self, run: &str, and_heard: bool) -> Result<bool> {
         let mut waited = 0;
         loop {
             let (left,): (i64,) = sqlx::query_as(
@@ -1843,13 +2116,48 @@ impl World {
             .await?;
             let state = self.get(&format!("/v1/billing/runs/{run}")).await?;
             if left == 0 && matches!(string(&state, "/state").as_str(), "running" | "done") {
-                return Ok(());
+                return Ok(true);
+            }
+            if self.looked_after && state["state"] == "paused" && state["refused"] == true {
+                return Ok(false);
             }
             waited += 1;
             // The regular work looks once a minute for a run that nobody is at.
             ensure!(waited < 1500 && state["state"] != "failed", "the run did not finish: {state}");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// Whether Harbor charges nobody because the provider refused the club.
+    pub(crate) async fn is_refused(&self) -> Result<bool> {
+        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_refusal WHERE ended_at IS NULL)").fetch_one(&self.pool).await?)
+    }
+
+    /// A signed in person says that the provider accepts the club again, and every run that waited for it goes on. Where the
+    /// provider accepts it, each of them has to come to its end. They may be too early, and then it is refused once more.
+    /// Gives whether nothing waits any more.
+    pub(crate) async fn somebody_says_it_works(&mut self) -> Result<bool> {
+        if !self.is_refused().await? {
+            return Ok(true);
+        }
+        let path = format!("/v1/clubs/{}/billing/works-again", self.club);
+        let waits = self.get(&path).await?;
+        let runs: Vec<(String, NaiveDate)> =
+            list(&waits["runs"]).iter().map(|r| Ok((string(r, "/run_id"), string(r, "/month").parse()?))).collect::<Result<_>>()?;
+        let (paused,): (i64,) = sqlx::query_as("SELECT count(*) FROM billing.run WHERE state = 'paused'").fetch_one(&self.pool).await?;
+        ensure!(paused == runs.len() as i64, "{paused} runs stand still because the provider refused the club, and a person is shown {waits}");
+        let ids: Vec<&String> = runs.iter().map(|r| &r.0).collect();
+        self.at_the_desk(&path, json!({ "runs": ids })).await?.done()?;
+        for (run, month) in runs {
+            if self.asked_everybody(&run, true).await? {
+                let last = month + chrono::Months::new(1) - Days::new(1);
+                self.billed = Some(self.billed.map_or(last, |b| b.max(last)));
+            }
+        }
+        let still = self.is_refused().await?;
+        let refuses: bool = self.http.get(format!("{}/bank/refuses", self.provider.url)).send().await?.json().await?;
+        ensure!(!still || refuses, "NOBODY IS CHARGED: the provider accepts the club, a person said so, and Harbor still waits");
+        Ok(!still)
     }
 
     /// Waits until a run has made a payment of every bill, whether or not anybody answered.
@@ -1903,6 +2211,10 @@ impl World {
                 why.push("a payment without an answer".into());
             }
         }
+        // The release from before has no list of what waits for a decision.
+        if !self.older && self.to_decide(n).await?.iter().any(|f| f["kind"] == "refused") {
+            why.push("a charge that the provider did not try".into());
+        }
         let runs = self.get(&format!("/v1/billing/runs?club_id={}&kind=bill", self.club)).await?;
         // Days that Harbor leaves to another system count only with the amount the list gives. Two runs of a month list the same days.
         let mut waits: HashMap<String, i64> = HashMap::new();
@@ -1923,6 +2235,16 @@ impl World {
             *most = in_this.max(*most);
         }
         not_billed += waits.values().sum::<i64>();
+        // The page with every month that nobody was billed for, also when later bills have passed over it and no run is about it any
+        // more. The check of a run can be about the same days, so they count once. A program that has no such page lists nothing there.
+        let page = self.send(0, "GET", &format!("/v1/billing/unbilled?club_id={}", self.club), &[], None).await?;
+        if page.status != 404 {
+            let mine: Vec<i64> = list(&page.done()?["months"]).iter().filter(|l| l["account_id"] == account).map(|l| number(l, "/amount_minor")).collect();
+            if !mine.is_empty() {
+                why.push("the months nobody was billed for".into());
+                not_billed = not_billed.max(mine.iter().sum());
+            }
+        }
         // A bill that is a few days old, or is sent with terms, is nobody's work yet.
         let (due,): (Option<NaiveDate>,) = sqlx::query_as("SELECT min(due_on) FROM billing.invoice_standing WHERE account_id = $1::uuid AND open_minor > 0")
             .bind(account)
@@ -1959,6 +2281,7 @@ impl World {
                 p.forgiven += t.forgiven;
                 p.hand_in += t.hand_in;
                 p.gifts_used += t.gifts_used;
+                p.gifts_as_credit += t.gifts_as_credit;
                 p.gifts_spent += t.gifts_spent;
                 p.taken_wrongly += t.taken_wrongly + t.paid_late;
                 p.paid_late += t.paid_late;
@@ -1991,6 +2314,8 @@ impl World {
                 .bind(&id)
                 .fetch_one(&self.pool)
                 .await?;
+                let (waited, since) = self.undecided.get(&id).map_or((0, None), |(amount, at)| (*amount, Some(*at)));
+                let kept = self.kept.lock().map_err(|_| anyhow!("nobody knows what was kept"))?.clone();
                 b.payments.push(Paid {
                     id: id.clone(),
                     state: string(p, "/state"),
@@ -2000,6 +2325,8 @@ impl World {
                     look: !p["look"].is_null(),
                     note: string(p, "/look"),
                     credit_before: credit,
+                    beside_undecided: waited,
+                    decided: since.and_then(|since| kept.iter().map(|k| k.at).filter(|at| *at >= since).min()),
                     by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history" | "link"),
                     for_bill,
                     asked,
@@ -2030,10 +2357,13 @@ impl World {
                 .bind(&id)
                 .fetch_optional(&self.pool)
                 .await?;
-                if let Some(shown) = item.and_then(|key| self.previews.get(&key)) {
+                if let Some((run, shown)) = item.and_then(|key| Some((key.0.clone(), self.previews.get(&key)?))) {
                     // The label is what a person sees, and ends with the number of the member.
                     let token = shown["method"].as_str().and_then(behind);
-                    b.shown.push(Shown { payment: id, amount: number(shown, "/total_minor"), currency: string(shown, "/currency"), token });
+                    // A preview promises what it says is charged. Only credit that came later makes it less.
+                    let amount = shown["charged_minor"].as_i64().unwrap_or_else(|| number(shown, "/total_minor"));
+                    let credit = self.credit_since.get(&(run, self.account(n).to_owned())).copied().unwrap_or_default();
+                    b.shown.push(Shown { payment: id, amount, currency: string(shown, "/currency"), token, credit });
                 }
             }
         }
@@ -2063,6 +2393,8 @@ impl World {
         .bind(&accounts)
         .fetch_all(&self.pool)
         .await?;
+        let kept = self.kept.lock().map_err(|_| anyhow!("nobody knows what was kept"))?;
+        p.kept = kept.iter().filter(|k| accounts.contains(&k.account)).map(|k| (k.at, k.amount)).collect();
         Ok(())
     }
 

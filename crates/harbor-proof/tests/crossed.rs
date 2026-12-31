@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, OfDebits, State};
 use harbor_proof::beside::Stop;
-use harbor_proof::world::{Member, PRICE, World};
+use harbor_proof::world::{Member, NO_WORD, PRICE, World, causes};
 use serde_json::json;
 
 /// The regular work, twice, before anybody hears from the provider.
@@ -213,7 +213,12 @@ async fn at(stripe: bool, since: Since) -> Result<()> {
     let mut wrong = Vec::new();
     for arrives in [false, true] {
         let members = vec![Member::card()];
-        let (w, reason) = if stripe { (World::open_with_stripe(members).await?, "fraudulent") } else { (World::open(members).await?, "10.4 Other fraud") };
+        let (mut w, reason) = if stripe { (World::open_with_stripe(members).await?, "fraudulent") } else { (World::open(members).await?, "10.4 Other fraud") };
+        // Harbor finds the charge in Stripe's list. Its notice comes on the evening of the third day, after the work of that day.
+        if stripe && arrives && matches!(since, Since::LessOwed) {
+            causes(NO_WORD, 1)?;
+            w.grumbles = &[NO_WORD];
+        }
         if let Err(e) = may_not_be_taken_since(w, since, arrives, reason).await {
             wrong.push(format!("the first request arrived: {arrives}. {e:#}"));
         }
@@ -468,4 +473,25 @@ async fn a_payment_disputed_as_it_is_taken_is_seen_after_the_power_was_cut() -> 
 #[tokio::test]
 async fn a_bank_debit_that_is_not_collected_in_the_moment_it_is_taken_is_owed() -> Result<()> {
     in_one_moment(Member::debit, "CAPTURE_FAILED", false).await
+}
+
+/// The provider pays out a payment in the moment in which Harbor hears that it was taken. The report is read while the
+/// payment is not saved yet, so neither can see the other.
+#[tokio::test]
+async fn a_payment_paid_out_in_the_moment_it_is_taken_finds_its_place() -> Result<()> {
+    let mut w = World::open(vec![Member::card()]).await?;
+    w.goes_silent(0, true).await?;
+    let run = w.preview().await?;
+    w.act(&run, json!({ "action": "start" })).await?;
+    w.finished_without_word(&run).await?;
+    w.bank(Event::Payout).await?;
+    w.notices_cross("AUTHORISATION", "REPORT_AVAILABLE", false).await?;
+    ensure!(w.payment(0).await?["state"] == "paid", "Harbor does not know that it was taken, so this story shows nothing");
+    ensure!(w.books().await?.paid_out.len() == 1, "Harbor has not read the report, so this story shows nothing");
+    let at_once = w.holds().await;
+    w.nightly().await?;
+    w.holds().await.context("the regular work came by")?;
+    at_once.context("the regular work puts it right, and until then")?;
+    w.speaks(0).await?;
+    w.proven().await
 }

@@ -1,5 +1,8 @@
 """Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
+import concurrent.futures
 import hashlib
+import http.client
+import itertools
 import json
 import os
 import re
@@ -14,25 +17,56 @@ data = boto3.client("rds-data")
 functions = boto3.client("lambda", config=Config(read_timeout=895, retries={"max_attempts": 0}))
 
 
+def fetch(url, limit=150_000_000, seconds=240):
+    """The whole file, or an error once `seconds` are over. In parts, because the timeout only counts from one byte to the next."""
+    until, parts, size = time.monotonic() + seconds, [], 0
+    with urllib.request.urlopen(url, timeout=30) as reply:
+        while part := reply.read1(1 << 20):
+            size += len(part)
+            if size > limit:
+                raise ValueError("The file is larger than it should be. Nothing was installed.")
+            if time.monotonic() > until:
+                raise TimeoutError("GitHub took too long to answer. Nothing was installed.")
+            parts.append(part)
+        # A connection that breaks looks like the end of the file. What was promised and didn't come is counted here.
+        if getattr(reply, "length", None):
+            raise ConnectionError("The connection broke before the whole file was there.")
+    return b"".join(parts)
+
+
+def is_there(key, expected):
+    """A file in the release bucket is taken only when it is exactly the right one, whoever put it there."""
+    try:
+        return hashlib.sha256(s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()).hexdigest() == expected
+    except s3.exceptions.ClientError:
+        return False
+
+
 def release(props):
     """Fetches the release's files and refuses any that is not exactly the one this template names."""
+    # An account that cannot reach the release has this long to put the file there by hand. CloudFormation waits 890 seconds.
+    end, told = time.monotonic() + 600, False
     for file in props["Files"]:
         name, expected = file["name"], file["sha256"]
         if not re.fullmatch(r"[a-z0-9.-]+", name) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("The template names a file it should not.")
         key = f"{props['Version']}/{name}"
-        try:
-            # Put there by hand for an account that cannot reach the release. Checked all the same.
-            body = s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()
-        except s3.exceptions.ClientError:
-            body = b""
-        if hashlib.sha256(body).hexdigest() == expected:
-            continue
-        with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=120) as reply:
-            body = reply.read()
-        if hashlib.sha256(body).hexdigest() != expected:
-            raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
-        s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
+        # An update from Harbor puts it there first, and so may a person where GitHub can't be reached.
+        while not is_there(key, expected):
+            try:
+                # What is still on its way when the ten minutes are over has four more.
+                body = fetch(f"{props['Source']}/{name}", seconds=min(240, end + 240 - time.monotonic()))
+            except (OSError, http.client.HTTPException) as error:
+                if not told:
+                    print(json.dumps({"waits": f"{name} could not be downloaded: {error}. Put it in the bucket {os.environ['RELEASE']} as {key} within ten minutes."}))
+                    told = True
+                if time.monotonic() > end:
+                    raise RuntimeError(f"{name} could not be downloaded: {error}. It was not put in the release bucket by hand either.") from error
+                time.sleep(10)
+                continue
+            if hashlib.sha256(body).hexdigest() != expected:
+                raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
+            s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
 
 
 USERS = """
@@ -100,14 +134,27 @@ def migrate(_props):
         time.sleep(15)
 
 
+def delete_page(bucket, page):
+    keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+    kept = s3.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True}).get("Errors", []) if keys else []
+    if kept:
+        raise RuntimeError(f"S3 kept {len(kept)} files in {bucket}, such as {kept[0]['Key']}: {kept[0].get('Code')}")
+
+
 def empty(bucket):
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        for item in page.get("Contents", []):
-            s3.delete_object(Bucket=bucket, Key=item["Key"])
+    """Deletes everything in a bucket, a thousand at a time and eight times at once."""
+    # CloudFormation waits 890 seconds for an answer, so this ends before.
+    end = time.monotonic() + 780
+    pages = iter(s3.get_paginator("list_objects_v2").paginate(Bucket=bucket))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        while some := list(itertools.islice(pages, 8)):
+            list(pool.map(lambda page: delete_page(bucket, page), some))
+            if time.monotonic() > end:
+                raise RuntimeError(f"There was not enough time for all of {bucket}, so not all of it is deleted. Empty and delete it by hand.")
 
 
 def forget_secrets(path):
-    """Takes the secrets of company directories away with the install."""
+    """Takes the secrets Harbor kept away with the install."""
     ssm = boto3.client("ssm")
     for page in ssm.get_paginator("get_parameters_by_path").paginate(Path=path, Recursive=True, WithDecryption=False):
         names = [item["Name"] for item in page["Parameters"]]
@@ -207,6 +254,29 @@ def enough():
         raise ValueError(f"This account has {max(free, 0)} of Lambda's concurrent executions to spare in this region, and a server with many teams needs {MANY}. Ask AWS for more under Service Quotas, Lambda, Concurrent executions. The database was not made.")
 
 
+# What names or fills the database and the files. AWS would make new, empty ones for another value.
+MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
+
+
+
+
+def going_back(event):
+    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
+    try:
+        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]["StackStatus"].startswith("UPDATE_ROLLBACK")
+    except Exception as error:
+        print(json.dumps({"unknown": "stack", "why": str(error)}))
+        return False
+
+
+def stays(event):
+    """Refuses an update that would replace the data. Everything else in the stack waits for this."""
+    old, new = event["OldResourceProperties"], event["ResourceProperties"]
+    changed = [name for name in MADE_WITH if name in old and old[name] != new.get(name)]
+    if changed and not going_back(event):
+        raise ValueError(" ".join(f"{name} is chosen when Harbor is installed and stays {old[name] or 'empty'}." for name in changed) + " Nothing was replaced, and Harbor goes on with the settings it had.")
+
+
 def act(event):
     """Answers with True when it has to be called once more for the same thing, or with what the stack may read."""
     props, kind, deleting = event["ResourceProperties"], event["ResourceProperties"]["Kind"], event["RequestType"] == "Delete"
@@ -222,7 +292,9 @@ def act(event):
     elif kind == "room":
         # What was set goes with the function.
         return {"Says": ""} if deleting else room(props)
-    elif kind == "enough" and event["RequestType"] == "Create" and props["Hosting"] == "many":
+    elif kind == "enough" and event["RequestType"] == "Update":
+        stays(event)
+    elif kind == "enough" and not deleting and props["Hosting"] == "many":
         enough()
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])

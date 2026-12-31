@@ -64,10 +64,34 @@ async fn who_owes_is_one_number_everywhere(pool: PgPool) {
         let today = today["attention"].as_array().unwrap().iter().find(|a| a["code"] == "owes").unwrap()["count"].as_i64();
         let members = here.get(&format!("/v1/people?standing=owes&{at}")).await;
         let owed = here.get(&format!("/v1/billing/debts?{at}")).await;
-        assert_eq!((today, members["count"].as_i64(), owed["people"].as_i64()), (Some(people), Some(people), Some(people)), "{at}");
+        assert_eq!((today, members["count"].as_i64(), owed["people"].as_i64()), (Some(people + companies), Some(people), Some(people)), "{at}");
+        let unpaid = here.get(&format!("/v1/unpaid/page?{}", at.replace("club_id=", "scope=club:"))).await;
+        assert_eq!(unpaid["total"], json!({ "count": people + companies, "exact": true }), "{at}");
+        assert_eq!(unpaid["sums"]["owes_minor"], owed["total"], "{at}");
+        assert_eq!(unpaid["rows"].as_array().unwrap().iter().filter(|r| r["kind"] == "company").count() as i64, companies, "{at}");
         assert_eq!((owed["companies"].as_i64(), owed["count"].as_i64()), (Some(companies), Some(count)), "{at}");
         assert_eq!(owed["debts"].as_array().map(Vec::len), Some(count as usize), "{at}");
         assert!(members["people"].as_array().unwrap().iter().all(|p| p["owes_minor"].as_i64() > Some(0)), "{members}");
+    }
+
+    // The company says as much of its debt as a person, and is found by its name, by what it is and by the club.
+    let row = &here.get("/v1/unpaid/page?where=kind:any:company").await["rows"][0];
+    assert_eq!(
+        (&row["id"], &row["name"], &row["kind"], &row["status"]),
+        (&json!(company), &json!("Quayside Books"), &json!("company"), &json!("none")),
+        "{row}"
+    );
+    assert_eq!((&row["owes_minor"], &row["why"], &row["invoices"], &row["late_days"]), (&json!(4_000), &json!("invoice"), &json!(1), &json!(0)), "{row}");
+    for (query, count) in [("search=quayside", 1), ("where=kind:any:person", 6), ("where=why:any:invoice", 1), ("sort=name", 7)] {
+        assert_eq!(here.get(&format!("/v1/unpaid/page?{query}")).await["total"]["count"], count, "{query}");
+    }
+    for (club, count) in [(here.club, 1), (there.club, 0)] {
+        let found = here.get(&format!("/v1/unpaid/page?where=kind:any:company&where=club_id:any:{club}")).await;
+        assert_eq!(found["total"]["count"], count);
+    }
+    let clubs = here.get("/v1/clubs/page").await;
+    for (club, count) in [(here.club, 6), (there.club, 2)] {
+        assert_eq!(clubs["rows"].as_array().unwrap().iter().find(|c| c["id"] == json!(club)).unwrap()["owing"], count);
     }
 
     // Whoever is not being collected from says why, with a day only where one is known.
@@ -114,6 +138,7 @@ async fn a_payment_is_late_only_where_payouts_are_reported(pool: PgPool) {
 
     let (a, b) = (w.last(0).await.2, w.last(1).await.2);
     let line = |n: &str, provider_ref: Option<String>| PayoutLine {
+        what: None,
         line_ref: n.into(),
         kind: "payment".into(),
         provider_ref,
@@ -135,5 +160,46 @@ async fn a_payment_is_late_only_where_payouts_are_reported(pool: PgPool) {
     assert_eq!(w.get("/v1/billing/clubs").await[0]["late"], 1);
     // It is only shown. Nobody owes anything for it.
     assert_eq!((w.owes(2).await, w.get("/v1/billing/debts").await["count"].as_i64()), (0, Some(0)));
+    w.sound().await;
+}
+
+/// Harbor works in the database as a user who may delete only where src/grants.sql says so.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_program_itself_keeps_the_list_of_what_is_not_in_the_bank(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let open = async || w.number("SELECT count(*) FROM billing.not_banked WHERE club_id = $1").await;
+    let usual = "SELECT count(*) FROM billing.payout_usual u JOIN billing.provider_account v ON v.id = u.provider_account_id WHERE v.club_id = $1";
+    let usual_is_a_day =
+        "SELECT count(*) FROM billing.payout_usual u JOIN billing.provider_account v ON v.id = u.provider_account_id WHERE v.club_id = $1 AND u.days = 1";
+    w.billed().await;
+    assert_eq!((open().await, w.number(usual).await), (2, 0));
+    let payout = |n: &str, provider_ref: &str| Payout {
+        provider_ref: format!("po_{n}"),
+        arrived_on: today(),
+        net_minor: 12_555,
+        currency: "USD".into(),
+        lines: vec![PayoutLine {
+            what: None,
+            line_ref: n.into(),
+            kind: "payment".into(),
+            provider_ref: Some(provider_ref.into()),
+            payment_ref: None,
+            gross_minor: 12_900,
+            fee_minor: 345,
+        }],
+    };
+    // Nobody knows the payment of the first one, so it says nothing about how long a payout takes.
+    assert_eq!(w.notice(About::Payouts(vec![payout("1", "demo_nobody")]), "1").await, 200);
+    assert_eq!((w.number("SELECT count(*) FROM billing.payout_line l JOIN billing.payout o ON o.id = l.payout_id JOIN billing.provider_account v ON v.id = o.provider_account_id WHERE v.club_id = $1").await, open().await, w.number(usual).await), (1, 2, 0));
+    assert_eq!(w.notice(About::Payouts(vec![payout("2", &w.last(0).await.2.unwrap())]), "2").await, 200);
+    assert_eq!((open().await, w.number(usual).await), (1, 1));
+
+    // The daily work finds rows that are wrong and puts them right, as the same user.
+    let wrong = "INSERT INTO billing.not_banked SELECT id, club_id, true, provider_account_id, now(), platform.today(club_id) FROM billing.payment WHERE account_id = $1";
+    sqlx::query(wrong).bind(w.accounts[0]).execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payout_usual SET days = 40").execute(&w.pool).await.unwrap();
+    assert_eq!(open().await, 2);
+    harbor::billing::daily(&common::program(&w.app).await).await;
+    assert_eq!((open().await, w.number(usual_is_a_day).await), (1, 1));
     w.sound().await;
 }

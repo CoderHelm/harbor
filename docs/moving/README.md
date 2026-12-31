@@ -1,17 +1,17 @@
 ---
 menu: How migration works
-description: The ten steps from your first export to the day your old system can go, and who runs what on the way.
+description: The eleven steps from your first export to the day your old system can go, and who runs what on the way.
 who: A person who leads the move, with finance and the front desk
 also: migrate migration change system cutover plan steps transfer overview
 ---
 
 # Moving a club to Harbor
 
-A club moves to Harbor in ten steps. Your current system stays in charge until the ninth, so you can check, prove and rehearse everything first. You can go back until you close the move.
+A club moves to Harbor in eleven steps. Your current system stays in charge until the tenth, so you can check, prove and rehearse everything first. You can go back until you close the move.
 
-Harbor charges nobody before you have confirmed that your current system has stopped. From then on no file can make days billable again that were billed before.
+Harbor charges nobody before you have confirmed that your current system has stopped, and an export made after that agrees. From then on no file can make days billable again that were billed before.
 
-## The ten steps
+## The eleven steps
 
 | | Step | What you do | It is done when |
 | --- | --- | --- | --- |
@@ -19,12 +19,13 @@ Harbor charges nobody before you have confirmed that your current system has sto
 | 2 | [Match](02-match.md) | Tell Harbor what each column is, once | No column or word is left open |
 | 3 | [Check](03-check.md) | Correct what was refused | Every refused row has a reason |
 | 4 | [Trial load](04-trial.md) | Load a copy | Rows and money agree on both sides |
-| 5 | [Look](05-look.md) | Compare members you know | Everyone picked is right |
+| 5 | [Compare](05-look.md) | Compare members you know | Everyone picked is right |
 | 6 | [Keep current](06-current.md) | Let the copy follow your current system | Three deliveries in a row came in well |
 | 7 | [Prove billing](07-billing.md) | Compare two months of bills | Both match, or are explained |
-| 8 | [Rehearse](08-rehearse.md) | Do the whole switch, and go back | It went there and back |
-| 9 | [Switch](09-switch.md) | Press once, before you open | Harbor runs the club |
-| 10 | [Close](10-close.md) | Watch the first week and the first bills | The first month has closed |
+| 8 | [Prices for new members](08-prices.md) | Publish what each plan costs from now on | Every plan you sell has a price |
+| 9 | [Rehearse](09-rehearse.md) | Do the whole switch, and go back | It went there and back |
+| 10 | [Switch](10-switch.md) | Press once, before you open | Harbor runs the club |
+| 11 | [Close](11-close.md) | Watch the first week and the first bills | The first month has closed |
 
 ## Start a move
 
@@ -34,7 +35,9 @@ Harbor charges nobody before you have confirmed that your current system has sto
 
 The club now has a page of its own. Harbor looks at its data to say which steps are done, what is next and what is in the way.
 
-![The page of a move: the next step on top, and the ten steps below, each with what Harbor saw](../images/move-steps-light.webp)
+A step that says **Needs you** has a fault that somebody has to deal with, such as a membership nobody would bill. It comes before every other step. A newer file can bring one back to a step that was done.
+
+![The page of a move: the next step on top, and the eleven steps below, each with what Harbor saw](../images/move-steps-light.webp)
 
 ## Which system runs what
 
@@ -48,7 +51,7 @@ The club now has a page of its own. Harbor looks at its data to say which steps 
 | | Until the switch | After it |
 | --- | --- | --- |
 | Members, memberships, notes | Your current system | Harbor |
-| Charging | Your current system | Nobody, until you confirm that your current system has stopped. Then Harbor |
+| Charging | Your current system | Nobody, until your current system has stopped and a new export agrees. Then Harbor |
 | Classes and bookings | Your current system, unless you [take the classes over first](classes.md) | Harbor |
 | Names, descriptions and photographs of classes | Harbor | Harbor |
 
@@ -64,7 +67,7 @@ You can [go back](going-back.md) until you close the move. Harbor lists what cha
 
 ## Hosted and self-hosted
 
-The ten steps are the same. When Harbor runs [on our servers](../hosted.md), files come in through the page or [through the API](by-a-program.md). An install in your own account can also take them from a command or from its storage.
+The eleven steps are the same. When Harbor runs [on our servers](../hosted.md), files come in through the page or [through the API](by-a-program.md). An install in your own account can also take them from a command or from its storage.
 
 ## Move several clubs
 
@@ -78,3 +81,4 @@ Press **Try it with invented files** under **Move data**. You get the exports of
 
 - [Timeline of a move](how-long-it-takes.md)
 - [What to ask for](what-to-ask-for.md), with a letter you can send today
+- [Connect your current system](connect.md), if you may read its database. Nobody has to make files then

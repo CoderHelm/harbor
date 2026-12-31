@@ -28,6 +28,8 @@ use tokio::sync::{Mutex as Turn, Notify, Semaphore, mpsc, oneshot, watch};
 use crate::world::{Clock, listens, program, setting};
 
 const BUCKET: &str = "files";
+/// Where the storage itself refuses to change or delete anything.
+const KEPT: &str = "kept";
 const EDGE: &str = "edge";
 /// Where a person's word stands that a payment must not be asked for any more.
 const MARKS: &str = "/payments/stopped/";
@@ -85,6 +87,16 @@ struct Function {
     env: Vec<(&'static str, String)>,
 }
 
+/// Stands in for the function outside that sends messages. It gives no word back about any of them.
+#[derive(Default)]
+struct Courier {
+    /// It is told of each file, however often one is stored, and comes to them later.
+    late: bool,
+    told_of: Vec<String>,
+    /// The messages it sent, one entry for each time.
+    sent: Vec<String>,
+}
+
 pub struct Cloud {
     /// Where people reach Harbor.
     pub door: String,
@@ -93,7 +105,12 @@ pub struct Cloud {
     files: Mutex<BTreeMap<String, Stored>>,
     /// The bucket answers nothing about files whose names begin like this.
     broken: Mutex<&'static str>,
+    /// The bucket stores files whose names begin like this, and answers that something went wrong.
+    unclear: Mutex<&'static str>,
+    courier: Mutex<Courier>,
     secret: Mutex<String>,
+    /// The functions that are still of the release from before.
+    of_before: Mutex<&'static [&'static str]>,
     /// The only way out to Stripe, which leads to the stand-in.
     proxy: Mutex<Option<String>>,
     functions: HashMap<&'static str, Function>,
@@ -220,7 +237,12 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
         return ([("content-type", "application/x-amz-json-1.1")], said.to_string()).into_response();
     }
     let path = uri.path().trim_start_matches('/');
-    let Some(key) = path.strip_prefix(BUCKET).map(|k| k.trim_start_matches('/').to_string()) else { return StatusCode::NOT_IMPLEMENTED.into_response() };
+    let (bucket, key) = path.split_once('/').unwrap_or((path, ""));
+    let key = match bucket {
+        BUCKET => key.to_string(),
+        KEPT if !key.is_empty() && method != Method::DELETE => format!("{KEPT}:{key}"),
+        _ => return StatusCode::NOT_IMPLEMENTED.into_response(),
+    };
     let asked = uri.query().unwrap_or_default();
     let prefix = asked.split('&').find_map(|p| p.strip_prefix("prefix=")).unwrap_or_default().replace("%2F", "/").replace("%2f", "/");
     let broken = *hold(&cloud.broken);
@@ -228,9 +250,13 @@ fn service(cloud: &Arc<Cloud>, method: Method, uri: Uri, headers: HeaderMap, bod
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if method == Method::PUT {
-        let only_new = headers.get("if-none-match").is_some_and(|v| v == "*") && !cloud.overwrites;
+        let only_new = bucket == KEPT || headers.get("if-none-match").is_some_and(|v| v == "*") && !cloud.overwrites;
         if !cloud.put(key, whole(&headers, body), only_new) {
             return there_already();
+        }
+        let unclear = *hold(&cloud.unclear);
+        if !unclear.is_empty() && path.split_once('/').is_some_and(|(_, key)| key.starts_with(unclear)) {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
         return ([("etag", "\"0\"")], "").into_response();
     }
@@ -345,6 +371,7 @@ impl Cloud {
             clock: Clock::open()?,
             files: Mutex::default(),
             secret: Mutex::new(keys.to_string()),
+            of_before: Mutex::default(),
             proxy: Mutex::default(),
             functions,
             post: Mutex::default(),
@@ -352,6 +379,8 @@ impl Cloud {
             falls: Mutex::default(),
             fell: AtomicUsize::new(0),
             broken: Mutex::default(),
+            unclear: Mutex::default(),
+            courier: Mutex::default(),
             arrives: watch::Sender::new(0),
             kept_away: watch::Sender::new(false),
             away: AtomicUsize::new(0),
@@ -374,6 +403,14 @@ impl Cloud {
         *hold(&self.proxy) = Some(proxy.into());
     }
 
+    /// Only these functions are of the release from before, from the next event on. What works on one now ends it.
+    pub(crate) fn of_before(&self, roles: &'static [&'static str]) {
+        *hold(&self.of_before) = roles;
+        for f in self.functions.values() {
+            hold(&f.idle).clear();
+        }
+    }
+
     fn number(&self) -> String {
         format!("00000000-0000-4000-8000-{:012}", self.made.fetch_add(1, Ordering::Relaxed))
     }
@@ -391,6 +428,14 @@ impl Cloud {
         let Ok(at) = self.clock.now() else { return false };
         if !stored(&mut hold(&self.files), &key, file, at, only_new) {
             return false;
+        }
+        if key.starts_with("outgoing/") {
+            let mut courier = hold(&self.courier);
+            courier.told_of.push(key);
+            if !courier.late {
+                self.delivers(&mut courier, at);
+            }
+            return true;
         }
         if let Some((name, tries, role)) = queue(&key) {
             let how = hold(&self.post).get_mut(name).and_then(VecDeque::pop_front);
@@ -469,7 +514,8 @@ impl Cloud {
             .with_state(seat);
         let (name, falls) = (format!("{role}-{}", self.made.fetch_add(1, Ordering::Relaxed)), Arc::new(Notify::new()));
         hold(&self.fallible).insert(name.clone(), falls.clone());
-        let mut c = program(&PathBuf::from(setting("PROOF_HARBOR")?), &self.clock.path)?;
+        let which = if hold(&self.of_before).contains(&role) { "PROOF_BEFORE" } else { "PROOF_HARBOR" };
+        let mut c = program(&PathBuf::from(setting(which)?), &self.clock.path)?;
         c.env("AWS_LAMBDA_RUNTIME_API", listen(app).await?)
             .env("AWS_LAMBDA_FUNCTION_NAME", role)
             .env("AWS_LAMBDA_FUNCTION_MEMORY_SIZE", "1024")
@@ -483,6 +529,7 @@ impl Cloud {
             .env("AWS_EC2_METADATA_DISABLED", "true")
             .env("HARBOR_ROLE", role)
             .env("HARBOR_BUCKET", BUCKET)
+            .env("HARBOR_KEPT", KEPT)
             .stdout(Stdio::null());
         for (name, value) in &self.functions[role].env {
             c.env(name, value);
@@ -572,6 +619,42 @@ impl Cloud {
     /// The bucket answers nothing any more about files whose names begin like this, and with an empty name it is whole again.
     pub fn breaks(&self, names: &'static str) {
         *hold(&self.broken) = names;
+    }
+
+    /// The bucket stores files whose names begin like this and says that it failed. With an empty name it says how it is again.
+    pub(crate) fn is_unclear_about(&self, names: &'static str) {
+        *hold(&self.unclear) = names;
+    }
+
+    /// It sends a parcel only when it is the first to store the parcel's mark, and takes the parcel away afterwards.
+    fn delivers(&self, courier: &mut Courier, at: DateTime<Utc>) {
+        for key in std::mem::take(&mut courier.told_of) {
+            let file = hold(&self.files).get(&key).map(|f| f.bytes.clone());
+            let Some(parcel) = file.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else { continue };
+            let (Some(id), Some(number)) = (parcel["id"].as_str(), parcel["number"].as_i64()) else { continue };
+            // The release from before does not say when a try began.
+            let began = parcel["began"].as_i64().map(|at| format!("-{at}")).unwrap_or_default();
+            let mut files = hold(&self.files);
+            if stored(&mut files, &format!("sent/{id}-{number}{began}.mark"), Bytes::new(), at, true) {
+                courier.sent.push(id.into());
+            }
+            files.remove(&key);
+        }
+    }
+
+    /// The function that sends messages comes late from now on, or comes now to all that it was told of.
+    pub(crate) fn sends_late(&self, late: bool) -> Result<()> {
+        let mut courier = hold(&self.courier);
+        courier.late = late;
+        if !late {
+            self.delivers(&mut courier, self.clock.now()?);
+        }
+        Ok(())
+    }
+
+    /// How often this message was sent.
+    pub(crate) fn times_sent(&self, message: &str) -> usize {
+        hold(&self.courier).sent.iter().filter(|id| *id == message).count()
     }
 
     /// The names of the files that begin like this.
