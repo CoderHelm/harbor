@@ -41,7 +41,7 @@ function One({ b }: { b: Its }) {
       <div className="m-cols">
         <Part title="What it is for">
           <ul>{b.lines.map((l, n) => <Row key={n} title={l.what} text={said(l.person && `For ${l.person}`, l.detail)} end={<b className="m-money">{sum(l.amount_minor)}</b>} />)}</ul>
-          <dl className="m-total"><Fact name="Total">{sum(b.total_minor)}</Fact>{b.tax_minor > 0 && <Fact name="Of it tax">{sum(b.tax_minor)}</Fact>}</dl>
+          <dl className="m-total"><Fact name="Total">{sum(b.total_minor)}</Fact>{b.tax_minor > 0 && <Fact name="Tax included">{sum(b.tax_minor)}</Fact>}</dl>
         </Part>
         <Part title="Paid">
           {b.put.length ? <ul>{b.put.map((p, n) => <Row key={n} title={(p.kind === "payment" && (p.label ?? hows[p.how ?? ""])) || kinds[p.kind] || "Payment"} text={date(dayAt(p.at, b.time_zone))} end={<b className="m-money">{sum(p.amount_minor)}</b>} />)}</ul> : <Nothing>Nothing yet.</Nothing>}
