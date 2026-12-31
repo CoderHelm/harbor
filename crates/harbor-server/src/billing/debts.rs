@@ -487,12 +487,16 @@ fn rows() -> String {
     )
 }
 
-/// Works out again what time or new rules may have changed, club by club and for a minute at most. What is left waits for
+/// Works out again what time, new rules or a question about paid days may have changed, club by club and for a minute at most. What is left waits for
 /// the next time. Until then the lists show what was kept, and say so.
 pub async fn refresh(app: &App) -> Result<()> {
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT a.account_id FROM billing.debt_case d JOIN billing.owing a ON a.account_id = d.account_id LEFT JOIN billing.owing_rules r ON r.club_id = a.club_id
-         WHERE d.state = 'open' AND (a.sure_until <= now() OR a.rules <> coalesce(r.number, 0)) ORDER BY a.sure_until = '-infinity', a.club_id, a.account_id",
+         WHERE d.state = 'open' AND (a.sure_until <= now() OR a.rules <> coalesce(r.number, 0) OR a.account_id IN (
+             SELECT x.payer FROM (SELECT membership_id AS id FROM billing.said_paid WHERE answered_at IS NULL AND gone_at IS NULL) q CROSS JOIN LATERAL (
+               SELECT m.account_id AS payer FROM memberships.membership m WHERE m.id = q.id UNION ALL SELECT s.account_id FROM billing.split s WHERE s.membership_id = q.id
+               UNION ALL SELECT c.id FROM memberships.membership_share h JOIN billing.account c ON c.company_id = h.company_id WHERE h.membership_id = q.id) x))
+         ORDER BY a.sure_until = '-infinity', a.club_id, a.account_id",
     )
     .fetch_all(&app.pool)
     .await?;

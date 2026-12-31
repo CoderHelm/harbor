@@ -5,7 +5,9 @@ mod adyen_help;
 mod billing_help;
 mod common;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use adyen_help::moved;
 use axum::http::StatusCode;
@@ -13,7 +15,7 @@ use billing_help::{World, club, membership, month, send, world};
 use chrono::{Days, Months, NaiveDate};
 use common::{Client, actor, app, folder, with_key, with_person};
 use harbor::app::Job;
-use harbor::billing::{runs, stops};
+use harbor::billing::{debts, runs, stops};
 use harbor::imports::{Counts, Import, run_folder, zip_up};
 use harbor_core::check::Folder;
 use serde_json::{Value, json};
@@ -1499,7 +1501,7 @@ async fn a_month_that_was_passed_over_is_asked_about_too(pool: PgPool) {
     assert_eq!((in_question(&w).await.len(), took(&w).await), (0, MONTH));
 }
 
-/// Whoever begins to pay a part while a question is open waits as well, and the kept row of a debt says so at once.
+/// Whoever begins to pay a part while a question is open waits as well, and the regular work says so in the kept row of a debt.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_payer_of_a_membership_in_question_waits_too(pool: PgPool) {
     let w = world(app(pool), &["good", "declined"]).await;
@@ -1508,6 +1510,7 @@ async fn a_new_payer_of_a_membership_in_question_waits_too(pool: PgPool) {
     let days = in_question(&w).await;
     assert_eq!(days.len(), 1);
     let row = async || -> (bool, bool, bool) {
+        debts::refresh(&w.app).await.unwrap();
         let sql = "SELECT o.sure_until = '-infinity', o.needs_person, (o.*) IS NOT DISTINCT FROM (n.*) FROM billing.owing o CROSS JOIN LATERAL billing.owing_now(ARRAY[o.account_id]) n WHERE o.account_id = $1 AND o.open_minor > 0";
         sqlx::query_as(sql).bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap()
     };
@@ -1520,12 +1523,98 @@ async fn a_new_payer_of_a_membership_in_question_waits_too(pool: PgPool) {
         .execute(&w.pool)
         .await
         .unwrap();
+    let off = "SELECT count(*) FROM billing.owing_off($1)";
+    assert_eq!(w.number(off).await, 0, "a row that waits for the regular work is no fault");
     assert_eq!(row().await, (true, true, true), "a person is needed before this payer is charged");
     let who = with_person(&w.app, ALL).await;
     let r = answer(&w, &who, &days, true).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let (asked, _, same) = row().await;
     assert_eq!((asked, same), (false, true), "the answer is given");
+}
+
+/// Holds a payer and their payment, as a run and a payment notice do, while `other` goes on as far as it can. Then it takes the
+/// membership, as a run does. Whoever waits for the payer must not hold that one.
+async fn beside<T>(w: &World, other: impl Future<Output = T>) -> T {
+    let mut tx = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM billing.account WHERE id = $1 FOR UPDATE").bind(w.accounts[0]).execute(&mut *tx).await.unwrap();
+    once_it_waits(w, other, async {
+        for next in [
+            "SELECT 1 FROM memberships.membership WHERE account_id = $1 FOR UPDATE NOWAIT",
+            "SELECT 1 FROM billing.payment WHERE account_id = $1 FOR UPDATE NOWAIT",
+        ] {
+            sqlx::query(next).bind(w.accounts[0]).execute(&mut *tx).await.expect("the payer is taken first");
+        }
+        tx.commit().await.unwrap();
+    })
+    .await
+    .0
+}
+
+/// Does `then` when `other` has ended or waits for somebody. Says whether it waited.
+async fn once_it_waits<T>(w: &World, other: impl Future<Output = T>, then: impl Future) -> (T, bool) {
+    let done = Cell::new(false);
+    let other = async {
+        let said = other.await;
+        done.set(true);
+        said
+    };
+    let then = async {
+        let waits = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')";
+        let mut waited = false;
+        for n in 0.. {
+            waited = sqlx::query_scalar(waits).fetch_one(&w.pool).await.unwrap();
+            if waited || done.get() {
+                break;
+            }
+            assert!(n < 600, "it neither waits nor ends");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        then.await;
+        waited
+    };
+    tokio::join!(other, then)
+}
+
+/// Files that ask about days, somebody who begins to pay, a payment notice and a run take turns, whoever comes first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_a_new_payer_and_a_run_never_wait_in_a_circle(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    assert_eq!(took(&w).await, 2 * MONTH);
+    let m = membership(&w, 0).await;
+    let ben: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap();
+
+    // The run and the notice are first.
+    let part = json!({ "membership_id": m, "person_id": ben, "amount_minor": 4000, "starts_on": next().0 });
+    let r = beside(&w, send(&w.desk, "POST", "/v1/billing/splits", part, None)).await;
+    assert!(r.status.is_success(), "{}", r.body);
+    beside(&w, load(&w, &files(&[row("Ma0", next().1)], &[]), false)).await;
+    assert_eq!(in_question(&w).await.len(), 1);
+
+    // The files are first, and hold no payer: a notice goes on at once.
+    sqlx::query("UPDATE billing.said_paid SET gone_at = now() WHERE membership_id = $1").bind(m).execute(&w.pool).await.unwrap();
+    let mut files_first = w.pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM memberships.membership WHERE id = $1 FOR UPDATE").bind(m).execute(&mut *files_first).await.unwrap();
+    sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) VALUES (gen_random_uuid(), $1, 'again', $2)")
+        .bind(m)
+        .bind(next().1 + Days::new(1))
+        .execute(&mut *files_first)
+        .await
+        .unwrap();
+    let mut notice = w.pool.begin().await.unwrap();
+    for held in [
+        "SELECT 1 FROM billing.account WHERE id = ANY($1) ORDER BY id FOR UPDATE NOWAIT",
+        "SELECT 1 FROM billing.payment WHERE account_id = ANY($1) FOR UPDATE NOWAIT",
+    ] {
+        sqlx::query(held).bind(&w.accounts).execute(&mut *notice).await.expect("the files hold no payer");
+    }
+    notice.commit().await.unwrap();
+
+    // A run waits for them, and then leaves both payers of the membership out.
+    let (_, waited) = once_it_waits(&w, bills_next(&w), async { files_first.commit().await.unwrap() }).await;
+    assert!(waited, "the run came to the membership while the files held it");
+    assert_eq!(w.provider_took().await, 2 * MONTH, "both payers of this membership wait");
+    w.sound().await;
 }
 
 /// Another day in a later file takes the question back, and asks its own when it is ahead too.

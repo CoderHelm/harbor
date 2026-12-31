@@ -137,26 +137,13 @@ BEGIN
         AND (m.kind <> 'card' OR billing.cannot_charge(d.account_id, NULL, 'retry') = 'rest')), 'infinity')
   END;
 END $$;
-CREATE FUNCTION billing.owing_said_paid() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  PERFORM billing.keep_owing(array_agg(DISTINCT d.account_id)) FROM came c CROSS JOIN LATERAL billing.payers_of(c.membership_id) p (account_id)
-    JOIN billing.debt_case d ON d.account_id = p.account_id AND d.state = 'open' HAVING count(*) > 0;
-  RETURN NULL;
-END $$;
-CREATE TRIGGER owing_came AFTER INSERT ON billing.said_paid REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_said_paid();
-CREATE TRIGGER owing_changed AFTER UPDATE ON billing.said_paid REFERENCING NEW TABLE AS came FOR EACH STATEMENT EXECUTE FUNCTION billing.owing_said_paid();
 
--- Whoever begins to pay for a membership with an open question waits for the answer as well.
-CREATE FUNCTION billing.owing_new_payer() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE asked uuid := (to_jsonb(NEW) ->> CASE WHEN TG_TABLE_NAME = 'membership' THEN 'id' ELSE 'membership_id' END)::uuid;
-BEGIN
-  IF EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.membership_id = asked AND s.answered_at IS NULL AND s.gone_at IS NULL) THEN
-    PERFORM billing.keep_owing(array_agg(d.account_id)) FROM billing.payers_of(asked) p (account_id) JOIN billing.debt_case d ON d.account_id = p.account_id AND d.state = 'open' HAVING count(*) > 0;
-  END IF;
-  RETURN NULL;
-END $$;
-CREATE TRIGGER owing_payer AFTER UPDATE ON memberships.membership FOR EACH ROW WHEN (OLD.account_id IS DISTINCT FROM NEW.account_id) EXECUTE FUNCTION billing.owing_new_payer();
-CREATE TRIGGER owing_payer AFTER INSERT ON billing.split FOR EACH ROW EXECUTE FUNCTION billing.owing_new_payer();
-CREATE TRIGGER owing_payer_changed AFTER UPDATE ON billing.split FOR EACH ROW WHEN ((OLD.account_id, OLD.ends_on) IS DISTINCT FROM (NEW.account_id, NEW.ends_on)) EXECUTE FUNCTION billing.owing_new_payer();
-CREATE TRIGGER owing_payer AFTER INSERT ON memberships.membership_share FOR EACH ROW EXECUTE FUNCTION billing.owing_new_payer();
-CREATE TRIGGER owing_payer_changed AFTER UPDATE ON memberships.membership_share FOR EACH ROW WHEN ((OLD.company_id, OLD.ends_on) IS DISTINCT FROM (NEW.company_id, NEW.ends_on)) EXECUTE FUNCTION billing.owing_new_payer();
+-- Whoever is asked about is worked out again each time the regular work goes round, so an import and a new payer renew no row here
+-- and hold no payer. Until then the kept row may lag behind, which is no fault.
+CREATE OR REPLACE FUNCTION billing.owing_off(club uuid) RETURNS SETOF uuid LANGUAGE sql STABLE AS $$
+  SELECT n.account_id FROM billing.owing_now(ARRAY(SELECT id FROM billing.account WHERE club_id = club)) n LEFT JOIN billing.owing o ON o.account_id = n.account_id
+  WHERE CASE WHEN o.account_id IS NULL THEN n.open_minor <> 0 OR n.needs_person
+    ELSE (o.club_id, o.currency, o.person_id, o.company_id, o.payer, o.open_minor, o.method_until, o.declined)
+        IS DISTINCT FROM (n.club_id, n.currency, n.person_id, n.company_id, n.payer, n.open_minor, n.method_until, n.declined)
+      OR (o.sure_until > now() AND n.sure_until > '-infinity' AND o.rules = n.rules AND o.needs_person <> n.needs_person) END
+$$;
