@@ -135,7 +135,7 @@ function Told({ said }: { said: Said }) {
       </div>
     </>
   );
-  if (said !== "none" && said.answer === "again") return <><Sign of="again" /><strong>Scan again</strong><p>Hold your card or phone to the scanner once more</p></>;
+  if (said !== "none" && said.answer === "again") return <><Sign of="again" /><strong>Scan again</strong><p>Hold your card or phone up to the scanner again</p></>;
   return <><AtDesk /><strong className="long">Please see the front desk</strong></>;
 }
 
