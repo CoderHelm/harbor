@@ -33,3 +33,5 @@ To take it back, open it and press **Open the room again**.
 ## Troubleshooting
 
 **Room is taken**: a class or another closure is there at that time. Move the class first, or choose another time.
+
+**A room is not free, and nothing is in it**: it is part of a larger room that is in use, or one of its parts is. The message says what is on and where. The calendar shows it with stripes. Press it to open it.

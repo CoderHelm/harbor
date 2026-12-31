@@ -1,15 +1,15 @@
 import { type CSSProperties, type KeyboardEvent, memo, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Schemas } from "../../../api";
-import { hourOf, minutesOf, type Place, type Session, startOf } from "../plan";
+import { type Elsewhere, hourOf, lanes, minutesOf, type Place, type Session, startOf } from "../plan";
 import { Block, isPast, type Kinds, minuteOfDay } from "./block";
 import { type Handling, type Surface, useHands } from "./hands";
 import { inSight, sideBySide } from "./layout";
 import { lineMinutes, zooms } from "./view";
 
-export type Column = { key: string; day: string; name: string; sub?: string; head?: ReactNode; now?: boolean; /** The room it is, so that a class put here goes there. */ space?: string | null; group?: string; sessions: Session[]; holds: Schemas["Hold"][] };
+export type Column = { key: string; day: string; name: string; sub?: string; head?: ReactNode; now?: boolean; /** The room it is, so that a class put here goes there. */ space?: string | null; group?: string; sessions: Session[]; holds: Schemas["Hold"][]; /** What is on in a room that touches this one. */ others?: Elsewhere[] };
 
 const HOURS = 56, STRIP = 34;
-type Thing = Session | Schemas["Hold"];
+type Thing = Session | Schemas["Hold"] | Elsewhere;
 const spanOf = (x: Thing) => { const from = minutesOf(x.starts_local) % 1440; return { from, to: from + x.minutes }; };
 
 type Props = {
@@ -101,8 +101,9 @@ export function TimeGrid({ label, columns, least, block, hours: [from, to], zoom
   const first = shown.some((c) => c.sessions.some((s) => s.id === stop)) ? stop : shown.flatMap((c) => c.sessions)[0]?.id;
   const press = (e: MouseEvent) => {
     if (hands.wasDrag()) return;
-    const at = (e.target as HTMLElement).closest<HTMLElement>("[data-id], [data-rest]");
+    const at = (e.target as HTMLElement).closest<HTMLElement>("[data-id], [data-rest], [data-goes]");
     if (at?.dataset.id) { setStop(at.dataset.id); onPress(at.dataset.id, e); }
+    else if (at?.dataset.goes) onPress(at.dataset.goes, e);
     else if (at?.dataset.rest && onRest) { const [key, hour] = at.dataset.rest.split("|"); const c = columns.find((x) => x.key === key); if (c) onRest(c, Number(hour)); }
   };
   const lines = lineMinutes[zoom]!;
@@ -134,7 +135,7 @@ type InsideProps = { c: Column; left: number; width: number; block: number; from
 
 const Inside = memo(function Inside({ c, left, width, block, from, px, now, kinds, tells, open, stop, chosen }: InsideProps) {
   const { put, rest } = useMemo(() => sideBySide(c.sessions, spanOf, Math.max(1, Math.floor((width - STRIP) / block))), [c, width, block]);
-  const at = minutesOf(now);
+  const at = minutesOf(now), beside = useMemo(() => lanes(c.others ?? [], (x) => spanOf(x).from, (x) => spanOf(x).to), [c.others]);
   const box = (x: { from: number; to: number }, lane: number, of: number, tight?: boolean) => { const room = (width - 5 - (tight ? STRIP : 0)) / of; return { top: (x.from - from * 60) * px + 1, height: Math.max(15, (x.to - x.from) * px - 2), left: 2 + room * lane, width: room - 2 } satisfies CSSProperties; };
   return (
     <section aria-label={c.name} className={c.now ? "cal-column now-day" : "cal-column"} style={{ width, transform: `translateX(${left}px)` }}>
@@ -142,6 +143,10 @@ const Inside = memo(function Inside({ c, left, width, block, from, px, now, kind
         // Its words stand above the first class that covers it, in whole lines.
         const own = spanOf(h), style = box(own, 0, 1), next = Math.min(own.to, ...c.sessions.map((s) => startOf(s) % 1440).filter((x) => x >= own.from));
         return <div key={h.id} className="cal-hold" style={style} title={`${h.title}, ${h.kind_name}`}><div style={{ height: Math.floor(((next - own.from) * px - 4) / 16) * 16 }}><b>{h.title}</b><span>{h.kind_name}</span></div></div>;
+      })}
+      {c.others?.map((x) => {
+        const words = <div><b>{x.room}</b><span>{x.name}</span></div>, its = { className: "cal-hold", style: box(spanOf(x), beside.get(x)!.lane, beside.get(x)!.of), title: `${x.room}: ${x.name}` };
+        return x.hold ? <div key={x.id} {...its}>{words}</div> : <button type="button" key={x.id} data-goes={x.id} {...its}>{words}</button>;
       })}
       {put.map(({ item, lane, of, tight }) => {
         const style = box(spanOf(item), lane, of, tight);

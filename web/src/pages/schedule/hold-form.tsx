@@ -3,6 +3,7 @@ import api, { type Schemas } from "../../api";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Failed, Field, Loading } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useSetup, wrong } from "./data";
+import { Blocker } from "./parts";
 import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
 
 /** Time a room is closed or kept, as it stands. */
@@ -34,7 +35,7 @@ export function NewHold({ club, space: first, local, onClose }: { club: string; 
     <Dialog title="Close a room" onClose={onClose}>
       {!lists.ready ? <Loading rows={3} /> : (
         <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
-          {loose(save.error, ...own) && <Failed error={save.error} />}
+          {loose(save.error, ...own) && <><Failed error={save.error} /><Blocker error={save.error} /></>}
           <div className="two">
             <Choose label="Room" value={space} error={wrong(save.error, "space_id")} onChange={(e) => setSpace(e.target.value)}><option value="">Choose a room</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
             <Choose label="For" value={kind} error={wrong(save.error, "kind")} onChange={(e) => setKind(e.target.value)}>{kinds.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>

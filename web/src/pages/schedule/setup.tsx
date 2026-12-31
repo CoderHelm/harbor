@@ -5,6 +5,7 @@ import { useClub } from "../../club";
 import { count, length, many } from "../../format";
 import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
+import { PartsForm, PartsLine } from "./parts";
 import "../schedule.css";
 
 type Activity = Lists["activities"][number];
@@ -24,8 +25,8 @@ export function ScheduleSetup() {
   const [query, setQuery] = useSearchParams(), asked = query.get("edit"), [adds, setAdds] = useState(false);
   const open = asked ? { what: view, id: asked === "new" ? undefined : asked } : adds ? { what: "qualification", id: undefined } : undefined;
   const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
-  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); return q; }, { replace: true }); };
-  const s = q.data;
+  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); return q; }, { replace: true }); };
+  const s = q.data, divided = s?.spaces.find((x) => x.id === asked && x.club_id === id);
   const buttons: Record<string, string> = { "": "Add a class type", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
   const titles: Record<string, string> = { "": "Class types", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
   const lessons = useMemo((): Lesson[] => (s?.activities ?? []).filter((a) => !a.club_id || a.club_id === id).map((a) => { const h = here(a, id); return {
@@ -48,7 +49,7 @@ export function ScheduleSetup() {
         </>
       )}
       {s && open?.what === "" && <ActivityForm s={s} a={s.activities.find((a) => a.id === open.id)} club={id} onClose={close} />}
-      {s && open?.what === "rooms" && <SpaceForm s={s} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />}
+      {s && open?.what === "rooms" && (query.get("parts") && divided ? <PartsForm key={divided.id} r={divided} spaces={s.spaces.filter((x) => x.club_id === id)} onClose={close} /> : <SpaceForm s={s} onParts={(x) => setQuery((q) => { q.set("edit", x); q.set("parts", "yes"); return q; })} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />)}
       {s && open?.what === "rules" && <RuleForm r={s.rules.find((r) => r.id === open.id)} currency={club?.currency ?? "USD"} onClose={close} />}
       {s && (open?.what === "levels" || open?.what === "qualification") && <NameForm s={s} level={open.what === "levels"} onClose={close} />}
     </Page>
@@ -83,6 +84,7 @@ function Rooms({ rows, kinds }: { rows: Space[]; kinds: Lists["space_kinds"] }) 
   return <Rows<Space> name="setup-rooms" label="Rooms" rows={rows} first={{ name: "Room", width: 240, sort: "name", cell: (r) => r.name }} by={roomBy} sort="name" to={(r) => `/schedule-setup/rooms?edit=${r.id}`} hint="Find a room" words={(r) => `${r.name} ${kind(r) ?? ""}`} columns={[
     { key: "kind", name: "Kind", width: 160, sort: "kind", cell: kind, phone: "below" }, { key: "holds", name: "People", width: 100, right: true, sort: "holds", cell: (r) => (r.holds ? count(r.holds) : null), phone: "right", small: (r) => (r.holds ? many(r.holds, "person", "people") : null) },
     { key: "spots", name: "Spots to choose", width: 150, right: true, sort: "spots", held: (r) => r.spots.some((x) => x.open), cell: (r) => count(r.spots.filter((x) => x.open).length) },
+    { key: "parts", name: "Parts", width: 180, held: (r) => r.floor_id ?? r.rows, cell: (r) => (r.floor_id ? `Part of ${rows.find((x) => x.id === r.floor_id)?.name ?? "another room"}` : r.rows ? many(rows.filter((x) => x.floor_id === r.id).length, "part") : null) },
     { key: "state", name: "Status", width: 110, held: (r) => r.state !== "open", cell: (r) => (r.state === "open" ? null : "Closed") },
   ]} />;
 }
@@ -165,7 +167,7 @@ function Differs({ a, club, onClose }: { a: Activity; club: { id: string; name: 
   );
 }
 
-function SpaceForm({ s, r, club, onClose }: { s: Lists; r?: Space; club: string; onClose: () => void }) {
+function SpaceForm({ s, r, club, onParts, onClose }: { s: Lists; r?: Space; club: string; /** Opens the picture of this room. */ onParts: (id: string) => void; onClose: () => void }) {
   const [name, setName] = useState(r?.name ?? "");
   const [kind, setKind] = useState(r?.kind ?? s.space_kinds[0]?.code ?? "");
   const [holds, setHolds] = useState(String(r?.holds ?? ""));
@@ -186,6 +188,7 @@ function SpaceForm({ s, r, club, onClose }: { s: Lists; r?: Space; club: string;
           <Field label="How many people fit" optional inputMode="numeric" value={holds} error={wrong(save.error, "holds")} onChange={(e) => setHolds(digits(e.target.value))} />
         </div>
         <fieldset className="which"><legend>Spots people can choose, such as bikes</legend><div className="two"><Field label="Rows" optional inputMode="numeric" value={rows} onChange={(e) => { setRows(digits(e.target.value).slice(0, 2)); setTouched(true); }} /><Field label="In each row" optional inputMode="numeric" value={across} onChange={(e) => { setAcross(digits(e.target.value).slice(0, 2)); setTouched(true); }} /></div></fieldset>
+        {r?.state === "open" && <PartsLine r={r} spaces={s.spaces} onOpen={onParts} />}
         {r && <Tick label="Closed for good" checked={closed} onChange={(e) => setClosed(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>{r ? "Save changes" : "Add room"}</Button></footer>
       </form>

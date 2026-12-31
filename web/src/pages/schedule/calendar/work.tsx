@@ -6,7 +6,7 @@ import { count, many } from "../../../format";
 import { useKeptEach } from "../../../kept";
 import { Button, Choose, DateField, Dialog, Effect, Failed, Field, PickerButton, PickerField, Problem, Tick, toast } from "../../../ui";
 import { ask, changeSession, fresh, longDay, putAhead, type useLists } from "../data";
-import { type Clash, clash, clock, clockOf, dayOf, localOf, minutesOf, type Place, placeOf, type Session, startOf, type Timetable } from "../plan";
+import { type Clash, clash, clock, clockOf, dayOf, localOf, minutesOf, type Place, placeOf, type RoomNames, type Session, startOf, type Timetable } from "../plan";
 import { bodyOf, couldTake, type Going, inTheWay, inTurn, moved, nearDay, onceDone, qualified, told, useOf } from "./plans";
 
 export type Doing = "move" | "copy" | "coach" | "room" | "cancel";
@@ -52,7 +52,7 @@ export function useWork({ timetable, queryKey, lists, chosen, clear }: { timetab
 }
 
 /** Before a class with people in it changes: what changes, and who is told. */
-function One({ s, to, rooms, names, onClose, onSave }: { s: Session; to: Place; rooms: Map<string, string>; names: Map<string, string>; onClose: () => void; onSave: () => void }) {
+function One({ s, to, rooms, names, onClose, onSave }: { s: Session; to: Place; rooms: RoomNames; names: Map<string, string>; onClose: () => void; onSave: () => void }) {
   const from = placeOf(s), when = (p: Place) => `${longDay(dayOf(localOf(p.start)))}, ${words(p.start, p.minutes)}`;
   const rows = [
     from.start !== to.start || from.minutes !== to.minutes ? ["Time", when(from), when(to)] : null,

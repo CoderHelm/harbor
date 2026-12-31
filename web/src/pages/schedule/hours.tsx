@@ -2,11 +2,11 @@ import { memo, useMemo, useRef } from "react";
 import { trouble } from "./grid";
 import { type Held, useMove } from "./move";
 import { Link } from "react-router";
-import { clock, clockOf, dayOf, endOf, hourOf, localOf, minutesOf, type Place, type Session, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, hourOf, localOf, minutesOf, type Place, type RoomNames, type Session, type Timetable } from "./plan";
 import { dayName } from "./data";
 
 type Props = {
-  days: string[]; timetable: Timetable; rooms: Map<string, string>; may: (s: Session) => boolean; open?: string;
+  days: string[]; timetable: Timetable; rooms: RoomNames; may: (s: Session) => boolean; open?: string;
   onOpen: (s: Session) => void; onMove: (s: Session, to: Place) => void; onEmpty?: (local: string) => void; say: (day: string) => string;
   /** Where a day is shown alone. */ alone: (day: string) => string;
 };

@@ -13,7 +13,7 @@ export default client;
 
 /** A failure in words a person can act on. */
 export class Failure extends Error {
-  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number) {
+  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number, /** What fills the room at that time. */ readonly blocked?: Schemas["BlockedBy"] | null) {
     super(message);
   }
 }
@@ -46,7 +46,7 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
   const { status, headers } = reply.response;
-  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
+  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined, problem.blocked_by);
 }
 
 let prove: (() => Promise<boolean>) | undefined;

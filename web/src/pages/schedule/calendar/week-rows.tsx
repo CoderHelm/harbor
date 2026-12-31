@@ -1,14 +1,14 @@
 import { type KeyboardEvent, memo, type MouseEvent, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { dayOf, localOf, minutesOf, type Place, type Session } from "../plan";
+import { clockOf, dayOf, type Elsewhere, localOf, minutesOf, type Place, type Session } from "../plan";
 import { brief, coachOf, isPast, type Kinds, people, said, Word, wrongWith } from "./block";
 import { type Handling, type Surface, useHands } from "./hands";
 
-export type Row = { key: string; name: string; sub?: string; days: Session[][]; /** A heading over the rows that follow, pressed to fold them away. */ group?: { folded: boolean } };
+export type Row = { key: string; name: string; sub?: string; days: Session[][]; /** For each day what is on in a room that touches this one. */ others?: Elsewhere[][]; /** A heading over the rows that follow, pressed to fold them away. */ group?: { folded: boolean } };
 const SPACE = 9, GROUP = 30, HEAD = 40, SIDE = 132, NAME = 44;
 /** A day narrower than this has the count under the name, so that the name stays whole. */
 const ONE = 195;
 const lineOf = (roomy: boolean) => (roomy ? 40 : 22);
-const heightOf = (r: Row, line: number) => r.group ? GROUP : Math.max(NAME, Math.max(...r.days.map((d) => d.length)) * line + SPACE);
+const heightOf = (r: Row, line: number) => r.group ? GROUP : Math.max(NAME, Math.max(...r.days.map((d, n) => d.length + (r.others?.[n]?.length ?? 0))) * line + SPACE);
 
 /** A week of many rooms or coaches: one row each, and in every day its classes in the order of time. Only the rows on the screen are in the page. */
 export function WeekRows({ label, first, days, rows, now, kinds, open, chosen, lines, by, handling, onPress, onFold }: { label: string; /** What the rows are. */ first: string; days: { day: string; head: ReactNode }[]; rows: Row[]; now: string; kinds: Kinds; open?: string; chosen: Set<string>; /** One line for each class or two. Without it as many as its name needs. */ lines?: "one" | "two"; by: "room" | "coach"; handling: Handling; onPress: (id: string, e: MouseEvent) => void; onFold: (key: string) => void }) {
@@ -57,8 +57,8 @@ export function WeekRows({ label, first, days, rows, now, kinds, open, chosen, l
   useLayoutEffect(() => { const el = wants.current && box.current!.querySelector<HTMLElement>(wants.current); if (el) { wants.current = undefined; el.focus({ preventScroll: true }); } });
   const press = (e: MouseEvent) => {
     if (hands.wasDrag()) return;
-    const at = (e.target as HTMLElement).closest<HTMLElement>("[data-id], [data-fold]");
-    if (at?.dataset.id) { setStop(at.dataset.id); onPress(at.dataset.id, e); } else if (at?.dataset.fold) onFold(at.dataset.fold);
+    const at = (e.target as HTMLElement).closest<HTMLElement>("[data-id], [data-fold], [data-goes]");
+    if (at?.dataset.id) { setStop(at.dataset.id); onPress(at.dataset.id, e); } else if (at?.dataset.goes) onPress(at.dataset.goes, e); else if (at?.dataset.fold) onFold(at.dataset.fold);
   };
   const inPage = rows.map((r, n) => ({ r, n })).filter(({ n }) => tops[n + 1]! > top && tops[n]! < end), has = (r: Row, id?: string) => id !== undefined && r.days.some((d) => d.some((s) => s.id === id));
   const at1 = inPage.some(({ r }) => has(r, stop)) ? stop : inPage.flatMap(({ r }) => r.days.flat())[0]?.id;
@@ -94,6 +94,7 @@ const OneRow = memo(function OneRow({ r, n, top, height, at, days, today, kinds,
               </button>
             );
           })}
+          {r.others?.[i]?.map((x) => { const words = <><span className="cal-at">{brief(x.starts_local)}</span><b>{roomy ? x.room : `${x.room}: ${x.name}`}</b>{roomy && <small><span>{x.name}</span></small>}</>, its = { className: "cal-entry cal-other", title: `${x.room}: ${x.name}, ${clockOf(x.starts_local)}` }; return x.hold ? <div key={x.id} {...its}>{words}</div> : <button type="button" key={x.id} data-goes={x.id} {...its}>{words}</button>; })}
         </div>
       ))}
     </div>

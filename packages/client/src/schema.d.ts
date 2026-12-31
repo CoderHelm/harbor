@@ -9906,6 +9906,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/spaces/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change a space. Needs `If-Match`. */
+        put: operations["divideSpace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -19494,6 +19511,7 @@ export interface components {
             status: number;
             /** @description A stable name for the kind of problem. */
             type: string;
+            blocked_by?: null | components["schemas"]["BlockedBy"];
         };
         Profile: {
             /** @description Whether they count as an adult today: by the birth date, else by what staff said, else by the rest of the record. */
@@ -22519,6 +22537,14 @@ export interface components {
             state: string;
             /** Format: int32 */
             version: number;
+            /** Format: uuid */
+            floor_id?: string | null;
+            /** Format: int32 */
+            rows?: number | null;
+            /** Format: int32 */
+            across?: number | null;
+            cells: number[];
+            touches: string[];
         };
         SpaceForm: {
             closed?: boolean;
@@ -24065,6 +24091,46 @@ export interface components {
         WorksAgain: {
             /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
             runs?: string[];
+        };
+        BlockedBy: {
+            kind: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: uuid */
+            space_id: string;
+            space: string;
+            starts_local: string;
+            /** Format: int32 */
+            minutes: number;
+        };
+        SpacePart: {
+            /** Format: uuid */
+            id?: string | null;
+            name?: string | null;
+            /** Format: int32 */
+            holds?: number | null;
+            cells: number[];
+        };
+        SpaceDivision: {
+            /** Format: int32 */
+            rows: number;
+            /** Format: int32 */
+            across: number;
+            parts: components["schemas"]["SpacePart"][];
+            close?: string[];
+            let_go?: string[];
+            dry_run?: boolean;
+        };
+        Meeting: {
+            one: components["schemas"]["BlockedBy"];
+            other: components["schemas"]["BlockedBy"];
+        };
+        DivisionResult: {
+            spaces: components["schemas"]["Space"][];
+            in_the_way: components["schemas"]["Meeting"][];
+            /** Format: int64 */
+            in_the_way_count: number;
         };
     };
     responses: never;
@@ -59557,6 +59623,70 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    divideSpace: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceDivision"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DivisionResult"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

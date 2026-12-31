@@ -37,14 +37,38 @@ export const samePlace = (a: Place, b: Place) => a.start === b.start && a.minute
 
 export type Clash = { with: string | null; says: string; next: string };
 
-type Use = { id: string | null; from: number; to: number; ends: number; what: string };
+/** The names of the rooms of a club, and for each the others that cannot be used while it is: the whole it is part of, its parts, and parts that overlap it. */
+export class RoomNames extends Map<string, string> {
+  readonly touches: Map<string, string[]>;
+  constructor(spaces: Pick<Schemas["Space"], "id" | "name" | "touches">[]) {
+    super(spaces.map((s) => [s.id, s.name]));
+    this.touches = new Map(spaces.filter((s) => s.touches.length > 0).map((s) => [s.id, s.touches]));
+  }
+}
 
-/** What already fills a room, in the order of the day. */
-function roomUse(t: Timetable, space: string, except: string): Use[] {
+/** Something in another room that keeps this one from being used. */
+export type Elsewhere = { id: string; name: string; room: string; starts_local: string; minutes: number; hold?: Schemas["Hold"] };
+
+/** For each room what is on in the rooms that touch it, in the order of time. It is never counted as a class of that room. */
+export function elsewhere(t: Pick<Timetable, "sessions" | "holds">, rooms: RoomNames): Map<string, Elsewhere[]> {
+  const out = new Map<string, Elsewhere[]>();
+  if (!rooms.touches.size) return out;
+  const add = (space: string, x: Omit<Elsewhere, "room">) => { for (const other of rooms.touches.get(space) ?? []) { const its = out.get(other), one = { ...x, room: rooms.get(space) ?? "" }; if (its) its.push(one); else out.set(other, [one]); } };
+  for (const s of t.sessions) if (s.space_id && s.state !== "cancelled") add(s.space_id, { id: s.id, name: s.name, starts_local: s.starts_local, minutes: s.minutes });
+  for (const h of t.holds) add(h.space_id, { id: h.id, name: h.title, starts_local: h.starts_local, minutes: h.minutes, hold: h });
+  for (const its of out.values()) its.sort((a, b) => a.starts_local.localeCompare(b.starts_local));
+  return out;
+}
+
+type Use = { id: string | null; /** Another room than the one that is asked about. */ room?: string; from: number; to: number; ends: number; what: string };
+
+/** What already fills a room, or another that touches it, in the order of the day. */
+function roomUse(t: Timetable, space: string, except: string, rooms: RoomNames): Use[] {
+  const others = rooms.touches.get(space) ?? [], counts = (id?: string | null) => id === space || (id ? others.includes(id) : false), other = (id?: string | null) => (id && id !== space ? { room: rooms.get(id) ?? "another room" } : {});
   return [
-    ...t.sessions.filter((s) => s.space_id === space && s.id !== except && s.state !== "cancelled")
-      .map((s) => ({ id: s.id, from: startOf(s), to: endOf(s) + s.turnover_minutes, ends: endOf(s), what: s.name })),
-    ...t.holds.filter((h) => h.space_id === space).map((h) => ({ id: h.id, from: minutesOf(h.starts_local), to: minutesOf(h.starts_local) + h.minutes, ends: minutesOf(h.starts_local) + h.minutes, what: h.title })),
+    ...t.sessions.filter((s) => counts(s.space_id) && s.id !== except && s.state !== "cancelled")
+      .map((s) => ({ id: s.id, from: startOf(s), to: endOf(s) + s.turnover_minutes, ends: endOf(s), what: s.name, ...other(s.space_id) })),
+    ...t.holds.filter((h) => counts(h.space_id)).map((h) => ({ id: h.id, from: minutesOf(h.starts_local), to: minutesOf(h.starts_local) + h.minutes, ends: minutesOf(h.starts_local) + h.minutes, what: h.title, ...other(h.space_id) })),
   ].sort((a, b) => a.from - b.from);
 }
 
@@ -64,14 +88,15 @@ const hits = (u: Use, from: number, to: number) => u.from < to && u.to > from;
  * What is in the way of a session at a place, or nothing. The server decides in the end:
  * this answers while something is still being dragged.
  */
-export function clash(t: Timetable, moving: Pick<Session, "id" | "turnover_minutes" | "staff">, to: Place, rooms: Map<string, string>): Clash | null {
+export function clash(t: Timetable, moving: Pick<Session, "id" | "turnover_minutes" | "staff">, to: Place, rooms: RoomNames): Clash | null {
   const end = to.start + to.minutes;
   if (to.space_id) {
-    const uses = roomUse(t, to.space_id, moving.id);
+    const uses = roomUse(t, to.space_id, moving.id, rooms);
     const hit = uses.find((u) => hits(u, to.start, end + moving.turnover_minutes));
     if (hit) {
       const until = hit.to > hit.ends && to.start >= hit.ends ? `being cleared until ${clock(hit.to % 1440)}` : `taken by ${hit.what} until ${clock(hit.ends % 1440)}`;
-      return { with: hit.id, says: `${rooms.get(to.space_id) ?? "The room"} is ${until}`, next: freeNext(uses, to, moving.turnover_minutes) };
+      const name = rooms.get(to.space_id) ?? "The room", says = !hit.room ? `${name} is ${until}` : to.start >= hit.ends ? `${name} is not free. ${hit.room} is ${until}` : `${name} is not free. ${hit.what} is on ${hit.room} until ${clock(hit.ends % 1440)}`;
+      return { with: hit.id, says, next: freeNext(uses, to, moving.turnover_minutes) };
     }
   }
   for (const who of to.staff) {
