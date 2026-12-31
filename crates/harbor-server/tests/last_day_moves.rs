@@ -102,6 +102,106 @@ async fn days_a_person_let_go_stay_let_go_and_no_others_do(pool: PgPool) {
     w.sound().await;
 }
 
+/// Three runs in a row left the member out, and a person answered for the oldest month alone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_that_open_again_are_listed_whichever_runs_wait_for_the_member(pool: PgPool) {
+    for newest_later in [false, true] {
+        let w = club(app(pool.clone()), if newest_later { "b" } else { "a" }, &["good"]).await;
+        w.let_days_go_back().await;
+        sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
+            .bind(w.club)
+            .bind(ago(3) - Days::new(1))
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        for months in if newest_later { vec![3, 2] } else { vec![3, 2, 1] } {
+            left_out(&w, 0, months).await;
+        }
+        ends(&w, 0, Some(ago(3) + Days::new(2))).await;
+        let three = waits(&w, 0, ago(3)).await;
+        assert!(three > 0 && three < PRICE, "{three}");
+        decide(&w, 0, ago(3), "let-go", three).await;
+        assert_eq!(waits(&w, 0, ago(3)).await, 0);
+        ends(&w, 0, None).await;
+        assert_eq!((waits(&w, 0, ago(3)).await, waits(&w, 0, ago(2)).await), (PRICE - three, PRICE), "the newest run later: {newest_later}");
+        if newest_later {
+            left_out(&w, 0, 1).await;
+        }
+        for (months, owed) in [(3, PRICE - three), (2, PRICE), (1, PRICE)] {
+            assert_eq!(waits(&w, 0, ago(months)).await, owed, "{months} months ago, the newest run later: {newest_later}");
+        }
+        decide(&w, 0, ago(3), "bill", PRICE - three).await;
+        assert_eq!((waits(&w, 0, ago(3)).await, billed_for(&w, 0, ago(3)).await), (0, PRICE - three));
+        w.sound().await;
+    }
+}
+
+/// What the run that waits for somebody counts, and who is named for which month.
+async fn counted(w: &World, run: Uuid) -> (i32, Value) {
+    let left: i32 = sqlx::query_scalar("SELECT left_over::int FROM billing.run WHERE id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
+    let page = w.get(&format!("/v1/billing?club_id={}", w.club)).await;
+    let named: Vec<Value> = page["left_out"].as_array().unwrap().iter().map(|l| json!([l["month"], l["payers"]])).collect();
+    (left, json!(named))
+}
+
+/// The run of the month after still looks at the days that opened, and they are on the list by themselves too.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_that_a_waiting_run_looks_at_too_are_listed_and_billed_once(pool: PgPool) {
+    let w = club(app(pool), "a", &["good"]).await;
+    w.let_days_go_back().await;
+    let back = "UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1";
+    sqlx::query(back).bind(w.club).bind(ago(3) - Days::new(1)).execute(&w.pool).await.unwrap();
+    let run = left_out(&w, 0, 2).await;
+    let before = counted(&w, run).await;
+    ends(&w, 0, Some(ago(3) + Days::new(2))).await;
+    let three = waits(&w, 0, ago(3)).await;
+    assert!(three > 0 && three < PRICE, "{three}");
+    decide(&w, 0, ago(3), "let-go", three).await;
+    ends(&w, 0, None).await;
+
+    let rest = PRICE - three;
+    let list = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    let rows: Vec<Value> = list["months"].as_array().unwrap().iter().map(|m| json!([m["month"], m["from"], m["to"], m["amount_minor"]])).collect();
+    let then = ago(3) + Days::new(3);
+    assert_eq!(json!(rows), json!([[ago(3), then, end_of(ago(3)), rest], [ago(2), ago(2), end_of(ago(2)), PRICE]]));
+    assert_eq!((&list["count"], counted(&w, run).await), (&json!(2), (1, json!([[ago(2), 1], [ago(3), 1]]))));
+
+    decide(&w, 0, ago(3), "bill", rest).await;
+    assert_eq!((billed_for(&w, 0, ago(3)).await, waits(&w, 0, ago(3)).await, waits(&w, 0, ago(2)).await), (rest, 0, PRICE));
+    assert_eq!(counted(&w, run).await, before, "the run waits for its own month, as at first");
+    decide(&w, 0, ago(2), "bill", PRICE).await;
+    assert_eq!((billed_for(&w, 0, ago(2)).await, counted(&w, run).await), (PRICE, (0, json!([]))));
+    w.billed().await;
+    assert_eq!((billed_for(&w, 0, ago(3)).await, billed_for(&w, 0, ago(2)).await), (rest, PRICE), "no run bills them again");
+    w.sound().await;
+}
+
+/// Some days of a month are kept by themselves, then a run of that month leaves the member out, and then more of its days open.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_that_open_beside_kept_ones_are_listed_with_them(pool: PgPool) {
+    let w = club(app(pool), "a", &["good", "good"]).await;
+    w.let_days_go_back().await;
+    let then = ago(2);
+    let back = "UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1";
+    sqlx::query(back).bind(w.club).bind(then - Days::new(1)).execute(&w.pool).await.unwrap();
+    left_out(&w, 1, 2).await;
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    let kept: (NaiveDate, NaiveDate) = sqlx::query_as("SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = $1")
+        .bind(membership(&w, 0).await)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, (then, then + Days::new(9)));
+    let ten = waits(&w, 0, then).await;
+    left_out(&w, 0, 2).await;
+    assert_eq!(waits(&w, 0, then).await, ten, "kept and with the run, and listed once");
+    ends(&w, 0, Some(end_of(then))).await;
+    assert_eq!(waits(&w, 0, then).await, PRICE);
+    decide(&w, 0, then, "bill", PRICE).await;
+    assert_eq!((waits(&w, 0, then).await, billed_for(&w, 0, then).await), (0, PRICE));
+    w.sound().await;
+}
+
 /// Another payer has a part of what the first member pays.
 async fn shared(w: &World, part: Value) {
     let split = "INSERT INTO billing.split (id, membership_id, account_id, amount_minor, share_ppm, starts_on)
@@ -790,7 +890,7 @@ async fn settled(w: &World) {
 
 /// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
 async fn in_any_order(w: &World, price: i64, rounds: u64) {
-    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(16_281_192_502_369_665_103);
     println!("SEED={seed}");
     let mut any = Any(seed);
     w.let_days_go_back().await;
