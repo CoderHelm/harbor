@@ -181,8 +181,8 @@ test("a paper is signed inside the member's pages, and nothing of its link is le
   await expect(done).toBeVisible();
   await keepsNothing();
   await page.getByRole("link", { name: "Back to papers" }).click();
-  await loaded();
-  expect(await signed.count()).toBeGreaterThan(before);
+  await expect(page).toHaveURL("/my/papers");
+  await expect.poll(() => signed.count()).toBeGreaterThan(before);
 });
 
 test("the bar shows the member's side at once to somebody who never chose it", async () => {
