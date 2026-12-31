@@ -104,6 +104,12 @@ pub async fn read(db: &mut PgConnection, id: Uuid) -> Result<Command> {
     found.ok_or_else(|| Error::not_found("request"))
 }
 
+/// What a member asked for that is still open.
+pub(super) async fn open_of(db: &mut PgConnection, member: Uuid) -> Result<Vec<Command>> {
+    let sql = format!("SELECT {COLUMNS} FROM platform.command WHERE member_id = $1 AND state NOT IN ('done', 'refused') ORDER BY asked_at LIMIT 100");
+    Ok(sqlx::query_as(fixed(sql)).bind(member).fetch_all(db).await?)
+}
+
 pub(super) async fn locked(db: &mut PgConnection, id: Uuid) -> Result<Command> {
     Ok(sqlx::query_as(fixed(format!("SELECT {COLUMNS} FROM platform.command WHERE id = $1 FOR UPDATE"))).bind(id).fetch_one(db).await?)
 }

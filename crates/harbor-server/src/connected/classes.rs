@@ -56,9 +56,16 @@ async fn compared(tx: &mut PgConnection, command: Uuid, would: impl AsyncFnOnce(
     }
 }
 
-/// The other system says that a class is not open yet only when somebody tries to book it. Its refusal counts for the class
-/// until the next full hour on the club's clock, so that it is not asked at each look. Gives the words for it.
-pub async fn not_open(db: &mut PgConnection, club: Uuid, session: Uuid) -> Result<Option<String>> {
+/// The other system says that a class is not open yet only when somebody tries to book it. A club can let the booking rules in
+/// Harbor say when it opens. The refusal has the last word all the same: it counts for the class until the next full hour on the
+/// club's clock, so that it is not asked at each look. Gives the words for it.
+pub async fn not_open(db: &mut PgConnection, link: &Link, s: &Session) -> Result<Option<String>> {
+    if link.opens_by_rules {
+        let terms = rules::terms(db, s.activity_id, s.club_id).await?;
+        if Utc::now() < terms.opens(s.starts_at) {
+            return rules::opens_words(db, s, &terms).await.map(Some);
+        }
+    }
     let again: Option<NaiveDateTime> = sqlx::query_scalar(
         "SELECT date_trunc('hour', x.now) + interval '1 hour' FROM platform.club k
          CROSS JOIN LATERAL (SELECT c.reason, c.decided_at FROM platform.command c
@@ -66,8 +73,8 @@ pub async fn not_open(db: &mut PgConnection, club: Uuid, session: Uuid) -> Resul
          CROSS JOIN LATERAL (SELECT platform.local(now(), k.zone_moments, k.zone_offsets) AS now, platform.local(c.decided_at, k.zone_moments, k.zone_offsets) AS said) x
          WHERE k.id = $1 AND c.reason = 'booking_not_open' AND x.said >= date_trunc('hour', x.now)",
     )
-    .bind(club)
-    .bind(session)
+    .bind(s.club_id)
+    .bind(s.id)
     .fetch_optional(db)
     .await?;
     Ok(again.map(|at| format!("Booking for this class is not open yet. Try again after {}.", at.format("%H:%M"))))
@@ -87,7 +94,7 @@ pub async fn book(tx: &mut PgConnection, link: &Link, s: &Session, b: &NewBookin
         return Err(not_there("Harbor cannot choose the spot in your current system. Choose it there."));
     }
     let (session, person) = both(tx, link, s, b.person_id).await?;
-    if let Some(words) = not_open(tx, s.club_id, s.id).await? {
+    if let Some(words) = not_open(tx, link, s).await? {
         return Err(Error::because(409, "booking_not_open", words));
     }
     let act = Act::Book { person, session, or_wait: b.or_wait };

@@ -39,6 +39,9 @@ pub struct ClubFront {
     pub system: String,
     pub areas: Vec<FrontArea>,
     pub doors: FrontDoors,
+    /// Whether the booking rules in Harbor say when booking for a class opens. The current system says so only when somebody tries
+    /// to book, and its refusal counts all the same.
+    pub opens_by_rules: bool,
     /// The desks and doors of the club, and which ones they are there.
     pub places: Vec<PlaceThere>,
     /// The current system says who may come in only for a desk or door it knows. Without an id a desk lets nobody in by itself,
@@ -116,7 +119,7 @@ pub struct FrontArea {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FrontDoors {
     /// The longest a door waits for the other system.
-    #[schema(minimum = 200, maximum = 3000, example = 1200)]
+    #[schema(minimum = 200, maximum = 3000, example = 3000)]
     pub door_ms: i32,
     /// How long an answer that was asked ahead is used.
     #[schema(minimum = 1, maximum = 60, example = 10)]
@@ -137,7 +140,7 @@ pub struct FrontDoors {
 
 impl Default for FrontDoors {
     fn default() -> Self {
-        Self { door_ms: 1200, fresh_minutes: 10, copy_hours: 48, without_answer: "desk".into(), gates_without_id: false }
+        Self { door_ms: 3000, fresh_minutes: 10, copy_hours: 48, without_answer: "desk".into(), gates_without_id: false }
     }
 }
 
@@ -146,6 +149,9 @@ pub struct ClubFrontChoice {
     /// What Harbor sends to the current system, out of `access`, `classes`, `memberships` and `people`.
     pub areas: Vec<String>,
     pub doors: FrontDoors,
+    /// Whether the booking rules in Harbor say when booking for a class opens. Left out, it stays as it is.
+    #[serde(default)]
+    pub opens_by_rules: Option<bool>,
     /// Which desk or door is which there. Any that is left out stays as it is.
     #[serde(default)]
     pub places: Vec<ChosenPlace>,
@@ -183,13 +189,14 @@ struct Row {
     copy_hours: Option<i32>,
     without_answer: Option<String>,
     gates_without_id: Option<bool>,
+    opens_by_rules: Option<bool>,
     holding_until: Option<DateTime<Utc>>,
     version: Option<i32>,
 }
 
 async fn row(db: &mut PgConnection, club: Uuid) -> Result<Row> {
     let found: Option<Row> = sqlx::query_as(
-        "SELECT b.name AS club, m.source, m.id AS move_id, a.id AS connection_id, a.connector, a.found, c.areas, c.door_ms, c.gates_without_id, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until, c.version
+        "SELECT b.name AS club, m.source, m.id AS move_id, a.id AS connection_id, a.connector, a.found, c.areas, c.door_ms, c.gates_without_id, c.opens_by_rules, c.fresh_minutes, c.copy_hours, c.without_answer, c.holding_until, c.version
          FROM platform.club b JOIN platform.move m ON m.club_id = b.id AND m.state IN ('preparing', 'switched') JOIN platform.feed f ON f.source = m.source
          JOIN platform.app_connection a ON a.feed_id = f.id LEFT JOIN platform.connected c ON c.club_id = b.id WHERE b.id = $1",
     )
@@ -388,6 +395,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
             without_answer: row.without_answer.unwrap_or(set.without_answer),
             gates_without_id: row.gates_without_id.unwrap_or(set.gates_without_id),
         },
+        opens_by_rules: row.opens_by_rules.unwrap_or_default(),
         unknown: about.unknown.iter().copied().chain([UNSEEN]).chain(ends::may_end(&mut *db, club, &about).await?).map(Into::into).collect(),
         checking,
         places,
@@ -486,9 +494,9 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
         return Err(Error::conflict("Some requests have no confirmed result yet. Wait until none is open, or check them in the other system."));
     }
     sqlx::query(
-        "INSERT INTO platform.connected (club_id, connection_id, areas, door_ms, fresh_minutes, copy_hours, without_answer, gates_without_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "INSERT INTO platform.connected (club_id, connection_id, areas, door_ms, fresh_minutes, copy_hours, without_answer, gates_without_id, opens_by_rules) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (club_id) DO UPDATE SET connection_id = excluded.connection_id, areas = excluded.areas, door_ms = excluded.door_ms, fresh_minutes = excluded.fresh_minutes,
-           copy_hours = excluded.copy_hours, without_answer = excluded.without_answer, gates_without_id = excluded.gates_without_id, version = platform.connected.version + 1, updated_at = now()",
+           copy_hours = excluded.copy_hours, without_answer = excluded.without_answer, gates_without_id = excluded.gates_without_id, opens_by_rules = excluded.opens_by_rules, version = platform.connected.version + 1, updated_at = now()",
     )
     .bind(club)
     .bind(connection)
@@ -498,6 +506,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(club): Path<Uuid>
     .bind(d.copy_hours)
     .bind(&d.without_answer)
     .bind(d.gates_without_id)
+    .bind(body.opens_by_rules.unwrap_or(before.opens_by_rules))
     .execute(&mut **tx)
     .await?;
     for p in &body.places {

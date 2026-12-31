@@ -109,10 +109,11 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | 409 `full` or another refusal | The other system said no, in its words |
 | 202 with a request | Not confirmed yet. `GET /v1/requests/{id}` gives the result, and so does the same request with the same key |
 
-- **Harbor's own booking rules do not count there,** so it shows none beforehand.
+- **Harbor's own booking rules do not count there,** so it shows none beforehand. The time when booking opens is the exception, where the club chose that.
 - **The waitlist is decided there,** and shows here with the next update.
 - **A booking cancelled there is cancelled here.** Some systems remove it from their lists, so an update only shows that it is missing. That counts when the update has read the whole class and says so with [`all_bookings`](../import-format-v1.md), and never when an answer is missing or a row was refused. The place is free here before anybody who moved up is written.
 - **A class that is not open for booking yet** is refused there as `booking_not_open`. Harbor remembers it for the class until the next full hour on the club's clock, and does not ask again before.
+- **The club can type in when booking opens.** With `opens_by_rules` in the connection, the booking rule of the class says so, in days and hours before the start. Staff and members then read the day and the time, and nothing is sent before. After that the current system can still refuse.
 - **An update older than a booking leaves it alone.** This goes by the time the files were taken. A system that sends old data under a new time can still undo a booking here until its next update.
 
 ### In the club's own app
@@ -129,7 +130,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 **Members** book and cancel with `POST /v1/me/bookings` and `DELETE /v1/me/bookings/{id}`, in the club's own site and app as well. The site and the app show the club and its timetable as soon as Harbor sends something to the current system, and no plan there can be joined online until the switch.
 
 - **The app keeps its sign-in with Harbor.** When the current system does not answer, a member gets Harbor's entry code, 503 `not_reachable` or 202, never 401 or 403, so no app signs them out.
-- **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked.
+- **202 has the request with its `url`.** `GET /v1/me/requests/{id}` gives the result, and only to the member who asked. `GET /v1/me/requests` lists what is still open, so a page that is opened again shows it.
 - **A refusal is in Harbor's words.** Staff see what the current system answered.
 
 ## Memberships and people
@@ -152,7 +153,7 @@ The same routes as before again. A 202 whose request is `done` means done there,
 
 ## Entry
 
-A person is standing at the door, so it never waits for the other system longer than the club allows, 1.2 seconds at first.
+A person is standing at the door, so it never waits for the other system longer than the club allows, 3 seconds at first. The desk says at once that it is checking. A gate waits a second more than that for Harbor, so that it never goes by its own list while an answer is on its way. When its link is down, it notices within 1.5 seconds.
 
 1. **An answer asked ahead.** Harbor asks when a member opens their card and before a class they booked. A fresh one, 10 minutes at first, decides, whether yes or no.
 2. **Asking now**, where Harbor can call out by itself.

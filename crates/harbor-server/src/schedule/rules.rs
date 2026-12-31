@@ -15,6 +15,7 @@ use crate::error::Result;
 pub struct Terms {
     pub who: String,
     pub opens_days: i32,
+    pub opens_hours: i32,
     pub closes_minutes: i32,
     pub cancel_minutes: i32,
     pub waitlist_cutoff_minutes: i32,
@@ -25,7 +26,7 @@ pub struct Terms {
 
 impl Terms {
     pub fn opens(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
-        starts - Duration::days(self.opens_days.into())
+        starts - Duration::days(self.opens_days.into()) - Duration::hours(self.opens_hours.into())
     }
     pub fn closes(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
         starts - Duration::minutes(self.closes_minutes.into())
@@ -42,13 +43,20 @@ impl Terms {
 
 pub async fn terms(db: &mut PgConnection, activity: Uuid, club: Uuid) -> Result<Terms> {
     Ok(sqlx::query_as(
-        "SELECT r.who, r.opens_days, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor
+        "SELECT r.who, r.opens_days, r.opens_hours, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor
          FROM bookings.activity_at a JOIN bookings.booking_rule r ON r.id = a.rule_id WHERE a.id = $1 AND a.club_id = $2",
     )
     .bind(activity)
     .bind(club)
     .fetch_one(db)
     .await?)
+}
+
+/// When booking opens, on the club's clock.
+pub async fn opens_words(db: &mut PgConnection, s: &Session, terms: &Terms) -> Result<String> {
+    let (zone,): (String,) = sqlx::query_as("SELECT time_zone FROM platform.club WHERE id = $1").bind(s.club_id).fetch_one(db).await?;
+    let opens = time::local(time::zone(&zone)?, terms.opens(s.starts_at));
+    Ok(format!("Booking opens on {} at {}.", opens.date(), opens.format("%H:%M")))
 }
 
 /// What lets a person in.

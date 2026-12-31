@@ -23,6 +23,8 @@ const UP: u8 = 0;
 const CUT: u8 = 1;
 /// The question arrives and the answer is lost on the way back.
 const HALF: u8 = 2;
+/// The answer comes, and takes two seconds.
+const LATE: u8 = 3;
 
 /// Stands between the door and Harbor, and can be cut.
 struct Wire {
@@ -58,7 +60,12 @@ fn carry(near: TcpStream, harbor: &str, now: &Arc<AtomicU8>) {
     let there = now.clone();
     std::thread::spawn(move || pass(&mut from_near, &mut to_far, || there.load(Ordering::SeqCst) != CUT));
     let (mut from_far, mut to_near) = (far, near);
-    pass(&mut from_far, &mut to_near, || now.load(Ordering::SeqCst) == UP);
+    pass(&mut from_far, &mut to_near, || {
+        if now.load(Ordering::SeqCst) == LATE {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        [UP, LATE].contains(&now.load(Ordering::SeqCst))
+    });
 }
 
 fn pass(from: &mut TcpStream, to: &mut TcpStream, open: impl Fn() -> bool) {
@@ -282,4 +289,39 @@ async fn a_changed_list_opens_no_door(pool: PgPool) {
     std::fs::write(&file, text.replace("2020-01-01", "2019-01-01")).unwrap();
     let at = folder.clone();
     away(move || assert_eq!(start(&at).scan("TW1").unwrap().decision.reason, "not_on_list")).await;
+}
+
+/// Where Harbor asks another system first, its answer may take longer, and the list says how long. The list lets Ada in, so a door
+/// that gives up too soon would open while Harbor's no is on the way.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_door_waits_for_harbor_while_harbor_waits_for_another_system(pool: PgPool) {
+    let p = place(pool).await;
+    let folder = tempfile::tempdir().unwrap().keep();
+    let (server, code, at) = (p.wire.address.clone(), p.code.clone(), folder.clone());
+    away(move || Store::save_identity(&at, &Identity { paired: link::pair(&server, &code).unwrap(), server }).unwrap()).await;
+    let desk = start(&folder);
+    let scan = async |state: u8| {
+        p.wire.set(UP);
+        let d = desk.clone();
+        away(move || d.fetch_list().unwrap()).await;
+        p.wire.set(state);
+        let d = desk.clone();
+        away(move || d.scan("TW1").unwrap()).await
+    };
+    assert!(scan(LATE).await.offline, "Harbor decides alone and is quick, so two seconds are no link");
+
+    sqlx::raw_sql(
+        "INSERT INTO platform.feed (id, source) VALUES (gen_random_uuid(), 'old');
+         INSERT INTO platform.app_connection (id, feed_id, connector) SELECT gen_random_uuid(), id, 'harbour-cloud' FROM platform.feed;
+         INSERT INTO platform.connected (club_id, connection_id, areas, without_answer) SELECT c.id, a.id, '{access}', 'copy' FROM platform.club c, platform.app_connection a;
+         INSERT INTO platform.run_by (id, club_id, area, runner) SELECT gen_random_uuid(), id, 'access', 'there' FROM platform.club ON CONFLICT DO NOTHING",
+    )
+    .execute(&p.pool)
+    .await
+    .unwrap();
+    let late = scan(LATE).await;
+    assert!(!late.offline, "the door waited: {late:?}");
+    let begun = std::time::Instant::now();
+    assert!(scan(CUT).await.offline);
+    assert!(begun.elapsed() < std::time::Duration::from_secs(3), "a link that is down does not take that long");
 }

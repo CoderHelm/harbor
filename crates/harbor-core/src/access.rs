@@ -295,6 +295,9 @@ pub struct AllowList {
     pub issued_at: DateTime<Utc>,
     pub good_until: DateTime<Utc>,
     pub code_seconds: i64,
+    /// How long Harbor may take to answer a scan, when it asks another system first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u32>,
     pub salt: String,
     pub people: Vec<Listed>,
 }
@@ -575,6 +578,7 @@ mod tests {
             issued_at: now,
             good_until: now + chrono::Duration::hours(24),
             code_seconds: 30,
+            wait_ms: None,
             salt,
             people: vec![Listed { id: who, cards: vec![card], phones: vec![], holds: vec![hold("2020-01-01", None)], places: vec![] }],
         };

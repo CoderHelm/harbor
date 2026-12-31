@@ -1,7 +1,7 @@
 import { HarborError, type Schemas } from "@harborforclubs/client";
 import { useState } from "react";
 import { type ElementProps, Frame, Panel, carry } from "./frame.tsx";
-import { isRequest, useBook, useBookings, useCancelBooking, useHousehold, useMember, useRequest, useSignIn } from "./hooks.ts";
+import { isRequest, useBook, useBookings, useCancelBooking, useHousehold, useMember, useRequest, useRequests, useSignIn, isLate } from "./hooks.ts";
 import { useInside } from "./provider.tsx";
 
 type Class = Schemas["Class"];
@@ -19,6 +19,8 @@ export function useBooking(item: Class, timeZone: string) {
   const [told, say] = useState("");
   // The club may take a while to answer. Until then nobody is told that they are booked.
   const [asked, follow] = useState<Schemas["MyRequest"]>();
+  const earlier = useRequests().data?.find((r) => r.class_id === item.id);
+  if (!asked && earlier) follow(earlier);
   const request = useRequest(asked);
   const checking = request?.state === "checking";
   const setOpen = (what: typeof open) => {
@@ -34,7 +36,7 @@ export function useBooking(item: Class, timeZone: string) {
   const bookable = item.state === "open" || item.state === "waitlist";
 
   const result = (b: Schemas["MemberBooking"]) => (b.state === "cancelled" ? words.isCancelled : b.state === "waiting" ? words.isWaiting : words.isBooked)(item.name, when);
-  const said = !request ? told : request.booking ? result(request.booking) : request.state === "refused" ? "" : checking ? (request.what === "book" ? words.isChecking : words.isDropping)(item.name) : request.detail;
+  const said = !request ? told : request.booking ? result(request.booking) : request.state === "refused" ? "" : checking ? isLate(request) ? words.notAnswered : (request.what === "book" ? words.isChecking : words.isDropping)(item.name) : request.detail;
   const refused = request?.state === "refused" ? new HarborError({ type: "refused", detail: request.detail }) : undefined;
 
   async function run(person_id?: string) {

@@ -145,7 +145,7 @@ pub struct At<'a> {
 pub async fn scan(app: &App, club: &Club, at: At<'_>, text: &str) -> Result<Asked> {
     let mut db = app.pool.acquire().await?;
     let Some(link) = door_link(&mut db, club.id).await? else { return Ok(Asked::default()) };
-    let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(1200));
+    let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(3000));
     let here = who(&mut db, text, club.id, Some(at.reader), Utc::now()).await?;
     let about = link.connector.about();
     let person = match &here {
@@ -229,7 +229,7 @@ pub async fn scan(app: &App, club: &Club, at: At<'_>, text: &str) -> Result<Aske
 pub async fn person(app: &App, club: &Club, place: &str, person: Uuid) -> Result<Asked> {
     match door_link(&mut *app.pool.acquire().await?, club.id).await? {
         Some(link) => {
-            let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(1200));
+            let until = Instant::now() + Duration::from_millis(u64::try_from(link.door_ms).unwrap_or(3000));
             decide(app, &link, club, At { reader: club.id, place, gate: false }, person, until).await
         }
         None => Ok(Asked::default()),
@@ -534,6 +534,14 @@ pub async fn copy_as_of(db: &mut PgConnection, source: &str) -> Result<Option<Da
         .bind(source)
         .fetch_one(db)
         .await?)
+}
+
+/// Harbor's own part of an answer, and the way to the door and back.
+const ON_TOP_MS: u32 = 1000;
+
+/// How long a door waits for Harbor while Harbor waits for the other system. Empty where Harbor decides.
+pub async fn may_take(db: &mut PgConnection, club: Uuid) -> Result<Option<u32>> {
+    Ok(door_link(db, club).await?.map(|link| u32::try_from(link.door_ms).unwrap_or(0) + ON_TOP_MS))
 }
 
 /// Until when this gate may open by the copy alone. Empty where Harbor decides.

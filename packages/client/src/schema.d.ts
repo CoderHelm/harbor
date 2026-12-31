@@ -5568,6 +5568,11 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/requests": {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        get: operations["listMyRequests"];
+        put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
+    };
     "/v1/me/requests/{id}": {
         parameters: {
             query?: never;
@@ -17802,6 +17807,8 @@ export interface components {
             /** Format: date-time */
             asked_at: string;
             booking?: components["schemas"]["MemberBooking"] | null;
+            class_id?: string | null;
+            result_id: string;
             /** @description What to tell the member, in words. */
             detail: string;
             /** Format: uuid */
@@ -45685,6 +45692,11 @@ export interface operations {
                 };
             };
         };
+    };
+    listMyRequests: {
+        parameters: { query?: never; header?: never; path?: never; cookie?: never };
+        requestBody?: never;
+        responses: { 200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["MyRequest"][] } } };
     };
     readMyRequest: {
         parameters: {

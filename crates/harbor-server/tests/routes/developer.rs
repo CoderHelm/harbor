@@ -46,6 +46,7 @@ pub fn routes() -> Vec<Route> {
         ("listMyBookings", ItsOwnKey, none()),
         ("bookClass", ItsOwnKey, none()),
         ("cancelMyBooking", ItsOwnKey, none()),
+        ("listMyRequests", ItsOwnKey, none()),
         ("readMyRequest", ItsOwnKey, none()),
         ("readMyEntryCards", ItsOwnKey, none()),
         ("listMyVisits", ItsOwnKey, none()),

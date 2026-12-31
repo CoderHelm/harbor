@@ -18,7 +18,7 @@ use super::{About, Way, classes, members, way};
 use crate::app::App;
 use crate::change::{Answer, Change};
 use crate::developer::door::Member;
-use crate::developer::me::may;
+use crate::developer::me::{acts_for, may};
 use crate::developer::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, MemberBooking, Shared};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::changes::{NewChange, Wanted};
@@ -46,6 +46,10 @@ pub struct MyRequest {
     pub state: String,
     /// Who it is for.
     pub person_id: Option<Uuid>,
+    /// The class of a booking or of its cancellation.
+    pub class_id: Option<Uuid>,
+    /// The booking or the membership it is about. A new booking has this id once it is done.
+    pub result_id: Uuid,
     pub asked_at: DateTime<Utc>,
     /// What to tell the member, in words.
     pub detail: String,
@@ -94,6 +98,8 @@ pub(super) fn refused(reason: &str) -> Error {
 /// Our words for a refusal before anything was sent.
 fn told(e: Error) -> Error {
     match e {
+        // Harbor's own words, with the day and the time.
+        Error::Told(no) if no.kind == "booking_not_open" => Error::Told(no),
         Error::Told(no) if no.status != 404 => refused(&no.kind),
         other => other,
     }
@@ -263,10 +269,38 @@ async fn seen(db: &mut PgConnection, parts: &Shared, c: &Command) -> Result<MyRe
         what: c.kind.clone(),
         state: state.into(),
         person_id: c.person_id,
+        class_id: c.asked.get("session_id").filter(|_| books).and_then(Value::as_str).and_then(|id| id.parse().ok()),
+        result_id: c.subject_id,
         asked_at: c.asked_at,
         detail: detail.into(),
         booking,
     })
+}
+
+/// Which of these a member can follow, and the scope an app needs for it.
+fn scope(kind: &str) -> Option<&'static str> {
+    match kind {
+        "book" | "cancel_booking" => Some("bookings"),
+        "freeze" | "cancel_membership" => Some("membership"),
+        _ => None,
+    }
+}
+
+/// What the member asked for and nobody has answered yet, the oldest first. A page that is opened again shows by it what is still open.
+#[utoipa::path(get, path = "/v1/me/requests", operation_id = "listMyRequests", tag = "Me", responses((status = 200, body = Vec<MyRequest>), (status = 401, body = Problem)))]
+pub async fn all(State(app): State<App>, Extension(parts): Extension<Shared>, me: Member) -> Result<Response> {
+    let mut db = app.pool.acquire().await?;
+    let people = acts_for(&mut db, &me, "book_for").await?;
+    let mut open = Vec::new();
+    for c in command::open_of(&mut db, me.id).await? {
+        let allowed = scope(&c.kind).is_some_and(|s| me.asks(s).is_ok());
+        // A right to act for a child may have ended since.
+        let theirs = scope(&c.kind) != Some("bookings") || c.person_id.is_some_and(|p| people.contains(&p));
+        if allowed && theirs && me.site.shows(c.club_id).is_ok() {
+            open.push(seen(&mut db, &parts, &c).await?);
+        }
+    }
+    Ok(([(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))], Json(open)).into_response())
 }
 
 /// What came of something the member asked for. Only their own requests are here.
@@ -279,15 +313,11 @@ pub async fn one(State(app): State<App>, Extension(parts): Extension<Shared>, me
     if command.member_id != Some(me.id) {
         return Err(none());
     }
-    let books = match command.kind.as_str() {
-        "book" | "cancel_booking" => true,
-        "freeze" | "cancel_membership" => false,
-        _ => return Err(none()),
-    };
-    me.asks(if books { "bookings" } else { "membership" })?;
+    let needs = scope(&command.kind).ok_or_else(none)?;
+    me.asks(needs)?;
     me.site.shows(command.club_id).map_err(|_| none())?;
     // A right to act for a child may have ended since.
-    if books {
+    if needs == "bookings" {
         may(&mut db, &me, command.person_id.ok_or_else(none)?, "book_for").await.map_err(|_| none())?;
     }
     let request = seen(&mut db, &parts, &command).await?;

@@ -326,6 +326,45 @@ async fn a_class_that_is_not_open_yet_is_not_asked_about_at_each_look(pool: PgPo
     assert_eq!(look().await, json!([]));
 }
 
+/// The club has typed in when booking opens there, so nobody has to try it first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_booking_rules_say_when_booking_opens_there(pool: PgPool) {
+    let c = class(pool).await;
+    let look = async || c.staff.get(&format!("/v1/bookings/check?session_id={}&person_id={}", c.id, c.ben)).await.body["refusals"].clone();
+    let asked = async || -> i64 { sqlx::query_scalar("SELECT count(*) FROM platform.command").fetch_one(&c.f.pool).await.unwrap() };
+    let before = |days: i32, hours: i32| {
+        let sql = format!("UPDATE bookings.booking_rule SET opens_days = {days}, opens_hours = {hours}");
+        let pool = c.f.pool.clone();
+        async move { sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await.unwrap() }
+    };
+    // The class is two days ahead.
+    before(1, 1).await;
+    assert_eq!(look().await, json!([]), "the rules of Harbor count there only once the club says so");
+    sqlx::query("UPDATE platform.connected SET opens_by_rules = true").execute(&c.f.pool).await.unwrap();
+    let said = look().await;
+    let words: String = sqlx::query_scalar(
+        "SELECT to_char((s.starts_at - interval '25 hours') AT TIME ZONE k.time_zone, '\"Booking opens on \"YYYY-MM-DD\" at \"HH24:MI\".\"') FROM bookings.session s JOIN platform.club k ON k.id = s.club_id WHERE s.id = $1",
+    )
+    .bind(c.id)
+    .fetch_one(&c.f.pool)
+    .await
+    .unwrap();
+    assert_eq!((&said[0]["code"], &said[0]["text"]), (&json!("booking_not_open"), &json!(words)), "{said}");
+    let no = c.book(c.f.ada).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"], &no.body["detail"]), (409, &json!("booking_not_open"), &json!(words)), "{}", no.body);
+    assert_eq!(asked().await, 0, "nothing was asked there");
+
+    // Open by the rule, and refused there: the refusal counts.
+    before(2, 1).await;
+    assert_eq!(look().await, json!([]));
+    let mut system = c.f.system().await.other;
+    system.sessions.get_mut("S1").unwrap().opens_at = Some(Utc::now() + Duration::days(1));
+    c.f.faults(system, &[]).await;
+    let no = c.book(c.f.ada).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("booking_not_open")), "{}", no.body);
+    assert_eq!(asked().await, 1);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_full_class_is_full_by_the_same_name(pool: PgPool) {
     let c = class(pool).await;

@@ -92,6 +92,21 @@ test("nobody reads that they are booked before the club has said so", async () =
   expect(w.asked("POST /v1/me/bookings")).toHaveLength(1);
 }, 10_000);
 
+test("a page that is opened again still says what the club has not answered", async () => {
+  const w = world({ signedIn: true });
+  const open = { id: "q1", url: "/v1/me/requests/q1", what: "book", state: "checking", person_id: "ada", class_id: "c1", result_id: "b1", asked_at: new Date().toISOString(), detail: "", booking: null };
+  w.state.slow = open;
+  render(<w.Wrap hour12={false}><Schedule /></w.Wrap>);
+  expect(await screen.findByText(/^The club is checking your booking of Ride 45/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Book Ride 45, 06:00" })).toBeNull();
+  cleanup();
+  // After two minutes the member has to know what to do.
+  const later = world({ signedIn: true });
+  later.state.slow = { ...open, asked_at: new Date(Date.now() - 180_000).toISOString() };
+  render(<later.Wrap hour12={false}><Schedule /></later.Wrap>);
+  expect(await screen.findByText("The club has not answered yet. Please see the front desk before you come.")).toBeTruthy();
+});
+
 test("a no that comes late is said where it happened, and the class can be booked again", async () => {
   const w = world({ signedIn: true });
   w.state.slow = {};
@@ -113,11 +128,11 @@ test("the account says when a place in line has no number, and when a cancellati
     { ...one, id: "b4", class_id: "c4", name: "Row 45", state: "cancelled", in_line: null, can_cancel: false },
   );
   render(<w.Wrap hour12={false}><Account /></w.Wrap>);
-  for (const text of ["On the waitlist", "Number 2 on the waitlist", "Cancelled"]) expect(await screen.findByText(text)).toBeTruthy();
+  for (const text of ["On the waitlist", "Number 2 on the waitlist", "Cancelled by the club"]) expect(await screen.findByText(text)).toBeTruthy();
   w.state.slow = {};
   press(/^Cancel Ride 45/);
   press("Cancel the booking");
-  expect(await screen.findByText("The club is checking your change. You do not need to ask again.")).toBeTruthy();
+  expect(await screen.findByText("The club is checking your cancellation of Ride 45. You do not need to ask again.")).toBeTruthy();
   w.state.slow = { ...w.state.slow, state: "refused", detail: "It is too late to change this online. Please ask the club." };
   expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toBe("It is too late to change this online. Please ask the club.");
 }, 10_000);

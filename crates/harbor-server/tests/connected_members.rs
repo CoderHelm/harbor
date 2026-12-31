@@ -219,11 +219,18 @@ async fn an_answer_that_is_late_is_checked_and_only_its_member_can_read_it(pool:
     let url = first.body["url"].as_str().unwrap();
     assert_eq!(p.ada("GET", url, None).await.body["state"], "checking");
     assert_eq!(p.send(&p.other, "x", "GET", url, None).await.status, 404, "somebody else finds nothing there");
+    let open = p.ada("GET", "/v1/me/requests", None).await;
+    assert_eq!((open.status, open.body.as_array().unwrap().len()), (200, 1), "{}", open.text);
+    assert_eq!((&open.body[0]["id"], &open.body[0]["class_id"]), (&first.body["id"], &json!(p.class)), "a page that is opened again finds it at the class");
+    let result = open.body[0]["result_id"].clone();
+    assert_eq!(p.send(&p.other, "x", "GET", "/v1/me/requests", None).await.body, json!([]), "and nobody else does");
 
     p.f.pass(60).await;
     due(&program(&p.f.app).await).await.unwrap();
     let now = p.ada("GET", url, None).await;
     assert_eq!((&now.body["state"], &now.body["booking"]["state"]), (&json!("done"), &json!("booked")), "{}", now.text);
+    assert_eq!(now.body["booking"]["id"], result);
+    assert_eq!(p.ada("GET", "/v1/me/requests", None).await.body, json!([]), "nothing is open any more");
     let again = p.send(&p.bearer, "the same", "POST", "/v1/me/bookings", p.ask()).await;
     assert_eq!((again.status, &again.body["id"]), (201, &now.body["booking"]["id"]), "the same key hears how it ended: {}", again.text);
     assert_eq!(p.there().await, ["P1 booked"], "it was asked for once");
@@ -261,6 +268,7 @@ async fn what_staff_asked_for_is_not_the_members_to_read(pool: PgPool) {
     assert_eq!((same.status, same.error()), (409, "still_checking"), "{}", same.text);
     let theirs = p.ada("GET", &format!("/v1/me/requests/{}", asked.body["id"].as_str().unwrap()), None).await;
     assert_eq!(theirs.status, 404, "{}", theirs.text);
+    assert_eq!(p.ada("GET", "/v1/me/requests", None).await.body, json!([]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

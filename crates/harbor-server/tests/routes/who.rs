@@ -703,6 +703,7 @@ pub const ANYONE: &[&str] = &[
     "linkMyAccount",
     "listMyVisits",
     "readMyEntryCards",
+    "listMyRequests",
     "readMyRequest",
     "health",
     "ready",

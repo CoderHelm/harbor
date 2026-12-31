@@ -5,7 +5,7 @@ import { yearsSince } from "./format.ts";
 import { type ElementProps, Field, Frame, Panel } from "./frame.tsx";
 import {
   useBalance, useBookings, useCancelBooking, useChangeMember, useChangeMembership, useDocuments, useHousehold, useMember, useMemberships, useMembershipOptions,
-  usePaymentPage, usePreviewChange, useReceipts, useRequest, useSignIn, useSignLink, isRequest,
+  usePaymentPage, usePreviewChange, useReceipts, useRequest, useRequests, useSignIn, useSignLink, isLate, isRequest,
 } from "./hooks.ts";
 import { Facts } from "./plans.tsx";
 import { useInside } from "./provider.tsx";
@@ -191,6 +191,8 @@ function One({ m }: { m: Schemas["MyMembership"] }) {
   const [open, setOpen] = useState<"freeze" | "cancel" | null>(null);
   const [saved, setSaved] = useState(false);
   const [asked, follow] = useState<Schemas["MyRequest"]>();
+  const earlier = useRequests().data?.find((r) => r.result_id === m.id);
+  if (!asked && earlier) follow(earlier);
   const close = (done?: Changed) => (setOpen(null), setSaved(Boolean(done)), follow(done && isRequest(done) ? done : undefined));
   const link = (kind: "freeze" | "cancel", text: string) => (
     <parts.Button kind="link" aria-expanded={open === kind} onClick={() => (setSaved(false), setOpen(open === kind ? null : kind))}>{text}</parts.Button>
@@ -221,10 +223,10 @@ const Quiet = ({ children }: { children: ReactNode }) => <span {...useInside().p
 type Changed = Schemas["ChangeEffect"] | Schemas["MyRequest"];
 
 /** Something the club still has to confirm, and then how it ended. */
-function Request({ asked }: { asked: Schemas["MyRequest"] }) {
+function Request({ asked, name = "" }: { asked: Schemas["MyRequest"]; name?: string }) {
   const { words, parts } = useInside();
   const now = useRequest(asked) ?? asked;
-  return now.state === "refused" ? <parts.Problem error={new HarborError({ type: "refused", detail: now.detail })} /> : <p role="status">{now.state === "checking" ? words.changeChecking : now.detail}</p>;
+  return now.state === "refused" ? <parts.Problem error={new HarborError({ type: "refused", detail: now.detail })} /> : <p role="status">{now.state !== "checking" ? now.detail : now.class_id ? (isLate(now) ? words.notAnswered : now.what === "book" ? words.isChecking(name) : words.isDropping(name)) : isLate(now) ? words.changeNotAnswered : words.changeChecking}</p>;
 }
 
 /** A form that first says what it will do, and then does it. */
@@ -294,6 +296,9 @@ function ComingUp() {
   const [open, setOpen] = useState<string>();
   const [many, setMany] = useState(5);
   const [asked, follow] = useState<Schemas["MyRequest"]>();
+  const waiting = useRequests().data ?? [];
+  const first = waiting.find((r) => r.class_id);
+  if (!asked && first) follow(first);
   async function drop(id: string) {
     const made = await cancel.run(id);
     if (!made) return;
@@ -302,7 +307,7 @@ function ComingUp() {
   }
   return (
     <Section title={words.comingUp}>
-      {asked && <Request asked={asked} />}
+      {asked && <Request key={asked.id} asked={asked} name={all.data?.find((b) => b.class_id === asked.class_id)?.name ?? words.aClass} />}
       {all.error ? (
         <parts.Problem error={all.error} onRetry={all.reload} />
       ) : !all.data ? (
@@ -324,10 +329,10 @@ function ComingUp() {
                 <div {...p("cell")}>
                   {b.room}
                   {b.state === "waiting" && <span {...p("quiet")}>{b.in_line ? words.waiting(b.in_line) : words.onWaitlist}</span>}
-                  {b.state === "cancelled" && <span {...p("quiet")}>{words.cancelled}</span>}
+                  {b.state === "cancelled" && <span {...p("quiet")}>{words.cancelledByClub}</span>}
                 </div>
                 <div {...p("cell", "action")}>
-                  {b.can_cancel && <parts.Button small aria-label={words.cancelNamed(b.name, when)} aria-expanded={open === b.id} onClick={() => (cancel.clear(), setOpen(open === b.id ? undefined : b.id))}>{words.cancel}</parts.Button>}
+                  {waiting.some((r) => r.result_id === b.id) ? <span {...p("quiet")}>{words.checking}</span> : b.can_cancel && <parts.Button small aria-label={words.cancelNamed(b.name, when)} aria-expanded={open === b.id} onClick={() => (cancel.clear(), setOpen(open === b.id ? undefined : b.id))}>{words.cancel}</parts.Button>}
                 </div>
                 {open === b.id && (
                   <Panel label={words.cancelAsk(b.name)} onClose={() => setOpen(undefined)}>

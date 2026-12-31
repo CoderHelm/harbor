@@ -1,13 +1,16 @@
 -- Harbor in front of a club's current system. Who decides stays in platform.run_by and platform.person_here.
 -- This only says that Harbor may act there, and keeps what it asked for.
 
+-- Some clubs open booking 25 hours before a class, which whole days cannot say.
+ALTER TABLE bookings.booking_rule ADD COLUMN opens_hours int NOT NULL DEFAULT 0 CHECK (opens_hours BETWEEN 0 AND 23);
+
 CREATE TABLE platform.connected (
   club_id        uuid PRIMARY KEY REFERENCES platform.club (id),
   connection_id  uuid NOT NULL REFERENCES platform.app_connection (id) ON DELETE CASCADE,
   -- what Harbor passes on. The program allows payments only for the invented system so far
   areas          text[] NOT NULL DEFAULT '{}' CHECK (areas <@ ARRAY['people', 'memberships', 'classes', 'access', 'payments']),
   -- the longest a door waits for the other system
-  door_ms        int NOT NULL DEFAULT 1200 CHECK (door_ms BETWEEN 200 AND 3000),
+  door_ms        int NOT NULL DEFAULT 3000 CHECK (door_ms BETWEEN 200 AND 3000),
   -- an answer asked ahead is used at the door for this long
   fresh_minutes  int NOT NULL DEFAULT 10 CHECK (fresh_minutes BETWEEN 1 AND 60),
   -- a copy older than this opens no door
@@ -16,6 +19,8 @@ CREATE TABLE platform.connected (
   without_answer text NOT NULL DEFAULT 'desk' CHECK (without_answer IN ('copy', 'desk')),
   -- where that system answers only for doors it knows, whether a gate it does not know opens by the copy
   gates_without_id boolean NOT NULL DEFAULT false,
+  -- that system says that a class is not open yet only when somebody tries to book it. With this, Harbor's booking rules say when
+  opens_by_rules boolean NOT NULL DEFAULT false,
   -- a switch is waiting for the last answers, and new actions are held until then
   holding_until  timestamptz,
   -- questions in a row that nobody answered, and until when none is asked

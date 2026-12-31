@@ -62,6 +62,7 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::end_session))
         .routes(routes!(me::bookings, me::book))
         .routes(routes!(me::cancel_booking))
+        .routes(routes!(mine::all))
         .routes(routes!(mine::one))
         .routes(routes!(entry::cards))
         .routes(routes!(me::visits))

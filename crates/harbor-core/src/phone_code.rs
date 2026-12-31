@@ -202,6 +202,7 @@ mod tests {
             issued_at: now,
             good_until: now + Duration::hours(24),
             code_seconds: 30,
+            wait_ms: None,
             salt: "x".into(),
             people: vec![Listed {
                 id: who,

@@ -10,7 +10,7 @@ use harbor_core::phone_code::{Seen, is_phone_code};
 use uuid::Uuid;
 
 use crate::drivers::{Door, Scanner};
-use crate::link::{Link, Trouble};
+use crate::link::{AT_THE_DOOR, Link, Trouble};
 use crate::store::{Identity, Store};
 
 const BATCH: usize = 200;
@@ -70,9 +70,15 @@ impl Desk {
         lock(&self.store).waiting()
     }
 
+    /// Harbor takes longer where it asks another system first, and says in the list how long. Giving up before that would let the
+    /// list decide while a no is on its way.
+    fn patience(&self) -> Duration {
+        lock(&self.list).as_ref().and_then(|l| l.wait_ms).map_or(AT_THE_DOOR, |ms| AT_THE_DOOR.max(Duration::from_millis(ms.into())))
+    }
+
     /// Decides, writes it down, and only then opens.
     pub fn scan(&self, text: &str) -> anyhow::Result<Shown> {
-        let (answer, offline) = match self.link.check(text) {
+        let (answer, offline) = match self.link.check(text, self.patience()) {
             Ok(answer) => (answer, false),
             Err(Trouble::Down(_)) => (self.alone(text), true),
             Err(Trouble::SwitchedOff) => {

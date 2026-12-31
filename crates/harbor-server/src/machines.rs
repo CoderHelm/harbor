@@ -520,8 +520,16 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
         .collect();
     listed.sort_by_key(|l| l.id);
     sqlx::query("UPDATE access.machine SET list_at = $2, list_until = $3 WHERE id = $1").bind(at.id).bind(now).bind(good_until).execute(&mut *db).await?;
-    let list =
-        AllowList { club: at.club.id, time_zone: at.club.time_zone, issued_at: now, good_until, code_seconds: rule.code_seconds.into(), salt, people: listed };
+    let list = AllowList {
+        club: at.club.id,
+        time_zone: at.club.time_zone,
+        issued_at: now,
+        good_until,
+        code_seconds: rule.code_seconds.into(),
+        wait_ms: door::may_take(&mut db, at.club.id).await?,
+        salt,
+        people: listed,
+    };
     Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))
 }
 

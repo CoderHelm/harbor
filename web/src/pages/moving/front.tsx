@@ -79,6 +79,7 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
     save.mutate({
       areas: form.getAll("area").map(String),
       doors: { door_ms: Math.round(Number(form.get("seconds")) * 1000), fresh_minutes: f.doors.fresh_minutes, copy_hours: Number(form.get("hours")), without_answer: form.get("copy") ? "copy" : "desk", gates_without_id: Boolean(form.get("gates")) },
+      opens_by_rules: Boolean(form.get("opens")),
       places: f.places.map((p) => ({ point_id: p.point_id, id_there: String(form.get(p.point_id) ?? "") })),
     });
   };
@@ -88,6 +89,8 @@ function Choose({ club, front: f, onClose }: { club: string; front: Front; onClo
       <form onSubmit={submit}>
         <p>Staff and members make these changes in Harbor. Harbor sends them to {f.system}, which stays the system of record, and shows its response.</p>
         <fieldset className="ticks"><legend>Sent to {f.system}</legend>{f.areas.filter((a) => a.state !== "harbor" && !a.why_not).map((a) => <Tick key={a.area} name="area" value={a.area} defaultChecked={a.state === "connected"} label={a.name} />)}</fieldset>
+        <Tick name="opens" defaultChecked={f.opens_by_rules} label="Use the booking rules in Harbor to show when booking opens" />
+        <p className="quiet">{f.system} says that a class is not open yet only when someone tries to book it. Set the days and hours under Settings, Booking rules. {f.system} can still refuse a booking.</p>
         <Field label="Door timeout in seconds" name="seconds" type="number" min={0.2} max={3} step={0.1} required defaultValue={f.doors.door_ms / 1000} error={wrong("door_ms")} />
         <Tick name="copy" defaultChecked={f.doors.without_answer === "copy"} label="If there is no response, use the data in Harbor" />
         <p className="quiet">Somebody whose membership was frozen or ended in {f.system} since the last import could then come in. Each entry without a response is in the activity log. If this is off, staff decide.</p>

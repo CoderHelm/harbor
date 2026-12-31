@@ -133,9 +133,7 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     }
     if window && s.ends_at > now {
         if now < terms.opens(s.starts_at) {
-            let (zone,): (String,) = sqlx::query_as("SELECT time_zone FROM platform.club WHERE id = $1").bind(s.club_id).fetch_one(&mut *db).await?;
-            let opens = time::local(time::zone(&zone)?, terms.opens(s.starts_at));
-            no("not_open", true, format!("Booking opens on {} at {}.", opens.date(), opens.format("%H:%M")));
+            no("not_open", true, rules::opens_words(db, s, &terms).await?);
         }
         if now > terms.closes(s.starts_at) {
             no("too_late", true, "Booking for this session has closed.".into());
@@ -223,9 +221,8 @@ pub async fn check(State(app): State<App>, caller: Caller, Query(q): Query<Check
     let person = people::seen(&mut db, &caller, "schedule.read", q.person_id).await?;
     let mut asked = ask(&mut db, &s, person, true).await?;
     // The other system has the rules, and says no itself when it comes to it.
-    let passed_on = matches!(connected::way_now(&mut db, about(&s, person)).await, Ok(Way::There(_)));
-    if passed_on {
-        let not_open = classes::not_open(&mut db, s.club_id, s.id).await?;
+    if let Ok(Way::There(link)) = connected::way_now(&mut db, about(&s, person)).await {
+        let not_open = classes::not_open(&mut db, &link, &s).await?;
         let refusals = not_open.map(|text| Refusal { code: "booking_not_open".into(), text, staff_may: false }).into_iter().collect();
         asked = Asked { refusals, cover: None };
     }

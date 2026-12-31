@@ -70,11 +70,13 @@ const lessonBy = { name: (a: Lesson) => a.name, group: (a: Lesson) => a.group, m
 const ruleCols: Col<Rule>[] = [
   { key: "default", name: "Used", width: 200, held: (r) => r.is_default, cell: (r) => (r.is_default ? <span className="quiet">When a class has no other</span> : null) },
   { key: "who", name: "Who may book", width: 140, cell: (r) => who[r.who], phone: "below" },
-  { key: "opens", name: "Opens", width: 140, sort: "opens", cell: (r) => `${many(r.opens_days, "day")} before` },
+  { key: "opens", name: "Opens", width: 140, sort: "opens", cell: (r) => `${opensBefore(r)} before` },
   { key: "cancel", name: "Free to cancel until", width: 180, sort: "cancel", cell: (r) => hours(r.cancel_minutes), phone: "right" },
   { key: "late", name: "Cancelled late", width: 170, cell: (r) => cost[r.late_cancel] }, { key: "missed", name: "Missed", width: 170, cell: (r) => cost[r.no_show] },
 ];
-const ruleBy = { name: (r: Rule) => r.name, opens: (r: Rule) => r.opens_days, cancel: (r: Rule) => r.cancel_minutes };
+/** "1 day and 1 hour", and "1 hour" when there are no whole days. */
+const opensBefore = (r: Rule) => [(r.opens_days > 0 || r.opens_hours === 0) && many(r.opens_days, "day"), r.opens_hours > 0 && many(r.opens_hours, "hour")].filter(Boolean).join(" and ");
+const ruleBy = { name: (r: Rule) => r.name, opens: (r: Rule) => r.opens_days * 24 + r.opens_hours, cancel: (r: Rule) => r.cancel_minutes };
 const roomBy = { name: (r: Space) => r.name, holds: (r: Space) => r.holds ?? 0, kind: (r: Space) => r.kind, spots: (r: Space) => r.spots.filter((x) => x.open).length };
 
 function Rooms({ rows, kinds }: { rows: Space[]; kinds: Lists["space_kinds"] }) {
@@ -194,13 +196,13 @@ function SpaceForm({ s, r, club, onClose }: { s: Lists; r?: Space; club: string;
 }
 
 function RuleForm({ r, currency, onClose }: { r?: Rule; currency: string; onClose: () => void }) {
-  const [f, setF] = useState({ name: r?.name ?? "", who: r?.who ?? "members", opens: String(r?.opens_days ?? 14), closes: String(r?.closes_minutes ?? 0), cancel: String((r?.cancel_minutes ?? 720) / 60), cutoff: String(r?.waitlist_cutoff_minutes ?? 60), late: r?.late_cancel ?? "lose_session", missed: r?.no_show ?? "lose_session" });
+  const [f, setF] = useState({ name: r?.name ?? "", who: r?.who ?? "members", opens: String(r?.opens_days ?? 14), hours: String(r?.opens_hours ?? 0), closes: String(r?.closes_minutes ?? 0), cancel: String((r?.cancel_minutes ?? 720) / 60), cutoff: String(r?.waitlist_cutoff_minutes ?? 60), late: r?.late_cancel ?? "lose_session", missed: r?.no_show ?? "lose_session" });
   const [fee, setFee] = useState<number | null>(r?.fee_minor ?? null);
   const set = (change: Partial<typeof f>) => setF({ ...f, ...change });
   const pays = f.late === "fee" || f.missed === "fee";
-  const body = { name: f.name, who: f.who, opens_days: Number(f.opens), closes_minutes: Number(f.closes), cancel_minutes: Math.round(Number(f.cancel) * 60), waitlist_cutoff_minutes: Number(f.cutoff), late_cancel: f.late, no_show: f.missed, fee_minor: pays ? fee : null };
+  const body = { name: f.name, who: f.who, opens_days: Number(f.opens), opens_hours: Number(f.hours), closes_minutes: Number(f.closes), cancel_minutes: Math.round(Number(f.cancel) * 60), waitlist_cutoff_minutes: Number(f.cutoff), late_cancel: f.late, no_show: f.missed, fee_minor: pays ? fee : null };
   const save = useChange((_: void, key) => (r ? ask(api.PUT("/v1/booking-rules/{id}", { params: { path: { id: r.id }, header: match(r.version) }, headers: key, body })) : ask(api.POST("/v1/booking-rules", { headers: key, body }))), () => { onClose(); return "Rule saved. It counts for every booking from now on."; });
-  const own = ["name", "opens_days", "closes_minutes", "cancel_minutes", "waitlist_cutoff_minutes", "fee_minor"];
+  const own = ["name", "opens_days", "opens_hours", "closes_minutes", "cancel_minutes", "waitlist_cutoff_minutes", "fee_minor"];
   const choices = Object.entries(cost).map(([v, w]) => <option key={v} value={v}>{w}</option>);
   return (
     <Dialog title={r ? `Edit ${r.name}` : "Add a rule"} wide onClose={onClose}>
@@ -210,6 +212,7 @@ function RuleForm({ r, currency, onClose }: { r?: Rule; currency: string; onClos
           <Field label="Name" value={f.name} error={wrong(save.error, "name")} onChange={(e) => set({ name: e.target.value })} />
           <Choose label="Who may book" value={f.who} onChange={(e) => set({ who: e.target.value })}>{Object.entries(who).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose>
           <Field label="Opens, days before" inputMode="numeric" value={f.opens} error={wrong(save.error, "opens_days")} onChange={(e) => set({ opens: digits(e.target.value) })} />
+          <Field label="Plus hours before" hint="1 day and 1 hour is 25 hours." inputMode="numeric" value={f.hours} error={wrong(save.error, "opens_hours")} onChange={(e) => set({ hours: digits(e.target.value) })} />
           <Field label="Closes, minutes before" inputMode="numeric" value={f.closes} error={wrong(save.error, "closes_minutes")} onChange={(e) => set({ closes: digits(e.target.value) })} />
           <Field label="Free to cancel, hours before" inputMode="decimal" value={f.cancel} error={wrong(save.error, "cancel_minutes")} onChange={(e) => set({ cancel: e.target.value.replace(/[^\d.]/g, "") })} />
           <Field label="Waitlist stops, minutes before" hint="After this nobody is moved up by surprise." inputMode="numeric" value={f.cutoff} error={wrong(save.error, "waitlist_cutoff_minutes")} onChange={(e) => set({ cutoff: digits(e.target.value) })} />

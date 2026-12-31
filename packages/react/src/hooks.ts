@@ -106,13 +106,24 @@ export const useBookings = () => useMine("bookings", "bookings", async (h) => (a
 /** The newest receipts, `size` of them. */
 export const useReceipts = (size = 5) => useMine(`receipts:${size}`, "billing", (h) => ask(h.api.GET("/v1/me/receipts", { params: { query: { limit: size } } })));
 
-const BOOKED = ["me:bookings", "schedule:"];
+const BOOKED = ["me:bookings", "me:requests", "schedule:"];
 /** Books a class: `book.run({ class_id })`. */
 export const useBook = () => useDoing((h, body: Schemas["NewBookingAsk"]) => ask(h.api.POST("/v1/me/bookings", { body })), BOOKED);
 export const useCancelBooking = () => useDoing((h, id: string) => ask(h.api.DELETE("/v1/me/bookings/{id}", { params: { path: { id } } })), BOOKED);
 
 /** Whether the club still has to answer. A booking or a change then comes back as a request in place of the thing itself. */
 export const isRequest = (made: object): made is Schemas["MyRequest"] => "what" in made && "asked_at" in made;
+
+/** What the club has not answered yet, so a page that is opened again still shows it. */
+export function useRequests() {
+  const { signedIn, may } = useSignIn();
+  const some = signedIn && (may("bookings") || may("membership"));
+  return useAsked(some ? "me:requests" : null, (h) => ask(h.api.GET("/v1/me/requests", { cache: "no-store" })));
+}
+
+const LATE = 120_000;
+/** Open for so long that the member should talk to the club. */
+export const isLate = (r: Schemas["MyRequest"]) => r.state === "checking" && Date.now() - Date.parse(r.asked_at) > LATE;
 
 /** Follows a request until it is `done` or `refused`: every 2 seconds in its first half minute, and every 10 seconds after that. */
 export function useRequest(first: Schemas["MyRequest"] | undefined): Schemas["MyRequest"] | undefined {
@@ -134,7 +145,7 @@ export function useRequest(first: Schemas["MyRequest"] | undefined): Schemas["My
   return now;
 }
 const BOOKS = ["book", "cancel_booking"];
-const MEMBERSHIP = ["me:memberships", "me:options"];
+const MEMBERSHIP = ["me:memberships", "me:options", "me:requests"];
 
 /** What joining would cost, asked again when the question changes. */
 export function useQuote(body: Schemas["JoinAsk"] | null) {

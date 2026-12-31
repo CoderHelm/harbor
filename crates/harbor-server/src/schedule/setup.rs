@@ -109,6 +109,8 @@ pub struct Rule {
     /// `members`, `everyone` or `staff`.
     pub who: String,
     pub opens_days: i32,
+    /// On top of the days.
+    pub opens_hours: i32,
     pub closes_minutes: i32,
     pub cancel_minutes: i32,
     pub waitlist_cutoff_minutes: i32,
@@ -159,7 +161,7 @@ const ACTIVITY: &str = "SELECT id, group_id, kind, club_id, name, description, m
 const SPACE: &str = "SELECT id, club_id, kind, name, holds, state, version,
      coalesce((SELECT jsonb_agg(jsonb_build_object('label', label, 'row_no', row_no, 'col_no', col_no, 'open', open) ORDER BY row_no, col_no) FROM bookings.spot WHERE space_id = s.id), '[]') AS spots
    FROM bookings.space s";
-const RULE: &str = "SELECT id, name, who, opens_days, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor, is_default, version FROM bookings.booking_rule";
+const RULE: &str = "SELECT id, name, who, opens_days, opens_hours, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor, is_default, version FROM bookings.booking_rule";
 
 /// Activities, spaces, rules and every list the schedule chooses from.
 #[utoipa::path(get, path = "/v1/schedule/setup", operation_id = "readScheduleSetup", tag = "Schedule", responses((status = 200, body = ScheduleSetup)))]
@@ -578,6 +580,10 @@ pub struct RuleForm {
     pub name: String,
     pub who: String,
     pub opens_days: i32,
+    /// On top of the days.
+    #[serde(default)]
+    #[schema(minimum = 0, maximum = 23)]
+    pub opens_hours: i32,
     pub closes_minutes: i32,
     pub cancel_minutes: i32,
     pub waitlist_cutoff_minutes: i32,
@@ -613,6 +619,7 @@ async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMa
     one_of("late_cancel", &body.late_cancel, &["none", "lose_session", "fee"])?;
     one_of("no_show", &body.no_show, &["none", "lose_session", "fee"])?;
     within("opens_days", body.opens_days, 0, 730)?;
+    within("opens_hours", body.opens_hours, 0, 23)?;
     for (field, minutes) in
         [("closes_minutes", body.closes_minutes), ("cancel_minutes", body.cancel_minutes), ("waitlist_cutoff_minutes", body.waitlist_cutoff_minutes)]
     {
@@ -634,11 +641,11 @@ async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMa
     }
     let id = id.unwrap_or_else(Uuid::now_v7);
     sqlx::query(
-        "INSERT INTO bookings.booking_rule (id, name, who, opens_days, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        "INSERT INTO bookings.booking_rule (id, name, who, opens_days, closes_minutes, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor, opens_hours)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, who = excluded.who, opens_days = excluded.opens_days, closes_minutes = excluded.closes_minutes,
            cancel_minutes = excluded.cancel_minutes, waitlist_cutoff_minutes = excluded.waitlist_cutoff_minutes, late_cancel = excluded.late_cancel,
-           no_show = excluded.no_show, fee_minor = excluded.fee_minor, version = booking_rule.version + 1, updated_at = now()",
+           no_show = excluded.no_show, fee_minor = excluded.fee_minor, opens_hours = excluded.opens_hours, version = booking_rule.version + 1, updated_at = now()",
     )
     .bind(id)
     .bind(name)
@@ -650,6 +657,7 @@ async fn save_rule(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMa
     .bind(&body.late_cancel)
     .bind(&body.no_show)
     .bind(body.fee_minor.filter(|_| charges))
+    .bind(body.opens_hours)
     .execute(&mut **tx)
     .await?;
     let after = rule(tx, id).await?;

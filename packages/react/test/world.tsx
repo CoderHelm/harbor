@@ -56,13 +56,14 @@ export function world(options: { signedIn?: boolean; clubs?: number; children?: 
       case "POST /v1/me/bookings": {
         const c = state.classes.find((one) => one.id === body?.class_id);
         const made = { id: `b${state.bookings.length + 1}`, person_id: body?.person_id ?? "ada", class_id: c?.id, name: c?.name, club_id: "club-1", time_zone: CLUB.time_zone, starts_at: c?.starts_at, ends_at: c?.ends_at, coach: c?.coach, room: c?.room, state: c?.state === "open" ? "booked" : "waiting", in_line: null, free_until: "2030-01-06T00:00:00Z", late_cost: "You lose the session.", can_cancel: true };
-        if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "book", state: "checking", person_id: made.person_id, asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
+        if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "book", state: "checking", person_id: made.person_id, class_id: made.class_id, result_id: made.id, asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
         state.bookings.push(made);
         return [made, 201];
       }
+      case "GET /v1/me/requests": return [state.slow?.state === "checking" ? [state.slow] : []];
       case "GET /v1/me/requests/q1": return [state.slow];
       case "DELETE /v1/me/bookings/ID": {
-        if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "cancel_booking", state: "checking", person_id: "ada", asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
+        if (state.slow) return [(state.slow = { id: "q1", url: "/v1/me/requests/q1", what: "cancel_booking", state: "checking", person_id: "ada", class_id: state.bookings.find((b) => path.endsWith(String(b.id)))?.class_id, result_id: path.split("/").pop(), asked_at: new Date().toISOString(), detail: "We are checking whether this went through.", booking: null }), 202];
         const [gone] = state.bookings.splice(state.bookings.findIndex((b) => path.endsWith(String(b.id))), 1);
         return [{ ...gone, state: "cancelled" }];
       }
