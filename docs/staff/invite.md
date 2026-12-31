@@ -9,20 +9,28 @@ also: add user staff employee account invite remove offboarding leave
 # Invite a colleague
 
 1. Open **Settings**, **Staff** and press **Invite someone**.
-2. Write the name and the work email.
+2. Enter their name and work email.
 3. Choose how they sign in: with your company's directory, or with a password.
 4. Press **Add a role**, and choose for which clubs it counts.
 5. Press **Send the invitation**.
 
-With a password, Harbor sends a first password by email and asks for an authenticator app. With your company's directory, tell your colleague to open Harbor and sign in as usual.
+![Inviting a colleague: the name, the work email, how they sign in, and the role](../images/invite-wide-light.webp)
 
-Without a role a person can sign in and see nothing.
+If you choose a password, Harbor emails them a temporary one and asks for an authenticator app. With your company's directory, tell your colleague to open Harbor and sign in as usual.
+
+Without a role, a person can sign in but doesn't see anything.
+
+## See who has access
+
+**Staff** lists everyone with their role, their clubs and when they last signed in. Use the views above the list to see who is invited, who has no role yet and whose access is off.
+
+![The list of staff with status, role and clubs](../images/staff-wide-light.webp)
 
 ## Remove access when a colleague leaves
 
 Open the person under **Staff** and press **Turn off access**. They are signed out everywhere. What they did stays under **Activity** with their name.
 
-If they signed in with your company's directory and are removed there, they are out of Harbor within the hour.
+If they signed in with your company's directory and are removed there, they lose access to Harbor within an hour.
 
 ## Troubleshooting
 
@@ -30,5 +38,6 @@ If they signed in with your company's directory and are removed there, they are 
 | --- | --- |
 | Someone with that email is already here. Give them roles in the list. | Open them under **Staff**. |
 | That way to sign in is for addresses at your company's domain. | Use the work email, or choose a password. |
+| Staff sign in with the company directory only. Choose that. | Choose the directory. [Signing in](../sign-in.md#require-the-company-directory) explains this setting. |
 | You cannot take away your own access. Ask another administrator. | Harbor keeps you from locking yourself out. |
-| This needs a sign in from the last ten minutes. | Sign in once more, and go on where you were. |
+| This needs a sign in from the last ten minutes. | Sign in again, and continue where you left off. |

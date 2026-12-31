@@ -63,7 +63,7 @@ impl Asking {
         self.open.send_modify(|n| *n += 1);
         let open = Open(self.open.clone());
         if self.ended.load(Ordering::SeqCst) && ASKS.try_with(|()| ()).is_err() {
-            return Err(Error::because(503, "busy", "Harbor is being restarted. Try again in a moment."));
+            return Err(Error::because(503, "busy", "Harbor is restarting. Try again in a moment."));
         }
         Ok(open)
     }

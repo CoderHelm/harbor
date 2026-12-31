@@ -22,9 +22,9 @@ use crate::billing::owed::month_of;
 use crate::billing::payments::{provider_account, question, send};
 use crate::billing::provider::{Answer as Said, Look, What};
 use crate::billing::settings;
-use crate::change::{Answer, audit, begin_change, event};
+use crate::change::{Answer, audit, begin_change, event, fetched};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 /// How many payers one question asks about.
 const AT_A_TIME: i64 = 50;
@@ -112,7 +112,7 @@ pub async fn heard(tx: &mut PgConnection, run: Uuid, ask: Uuid, look: &Look, sai
     let Some((club, next_run)) = row else { return Ok(()) };
     let held = match said {
         Said::Held(held) => held,
-        Said::Refused { why } | Said::Unknown { why } => {
+        Said::Refused { why, .. } | Said::Unknown { why } => {
             sqlx::query("UPDATE billing.proof_item SET state = 'new', ask_id = NULL WHERE run_id = $1 AND ask_id = $2 AND state = 'asked'")
                 .bind(run)
                 .bind(ask)
@@ -274,10 +274,11 @@ pub struct ProvingAction {
 /// Look every stored card and bank account of a club up at its provider. Nothing is charged.
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving", operation_id = "changeProving", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = ProvingAction,
     responses((status = 202, body = Proving), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProvingAction>) -> Result<Answer> {
+pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ProvingAction>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving"));
     let tx = &mut change.tx;
     let club = settings::club(tx, id).await?;
@@ -424,10 +425,12 @@ pub async fn list(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
 }
 
 /// The same list as a file, to work through in the old system or at the provider.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/clubs/{id}/proving/methods.csv", operation_id = "downloadProvedMethods", tag = "Moving payments", params(("id" = Uuid, Path), MethodFind),
-    responses((status = 200, content_type = "text/csv", body = String)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem)))]
 pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<MethodFind>) -> Result<axum::response::Response> {
     caller.need_at("billing.read", id)?;
+    caller.proved_person()?;
     let rows: Vec<ProvedMethod> = sqlx::query_as(fixed(methods(""))).bind(id).bind(&q.finding).bind(None::<String>).fetch_all(&app.pool).await?;
     let keys: HashMap<Uuid, String> = sqlx::query_as("SELECT target_id, min(source_key) FROM platform.import_record WHERE file = 'payment_methods' GROUP BY 1")
         .fetch_all(&app.pool)
@@ -438,6 +441,7 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     let broken = |e: csv::Error| Error::Broken(e.into());
     csv.write_record(["id", "payer", "kind", "label", "finding", "payer_ref", "token_ref", "provider_token_ref", "provider_label", "expires_on"])
         .map_err(broken)?;
+    let count = rows.len();
     for r in rows {
         let fits = r.fits.as_ref();
         csv.write_record([
@@ -454,7 +458,9 @@ pub async fn download(State(app): State<App>, caller: Caller, Path(id): Path<Uui
         ])
         .map_err(broken)?;
     }
-    super::history::file("stored-methods.csv", csv)
+    let file = super::history::file("stored-methods.csv", csv)?;
+    fetched(&app, &caller, "payment_methods.fetched", id, json!({ "count": count, "finding": q.finding })).await?;
+    Ok(file)
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -481,11 +487,12 @@ pub struct Fixed {
 /// Take the provider's own reference in place of a number that was only the old system's.
 #[utoipa::path(post, path = "/v1/clubs/{id}/proving/fix", operation_id = "fixStoredMethods", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = Fixes,
     responses((status = 200, body = Fixed), (status = 422, body = Problem)))]
-pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Fixes>) -> Result<Answer> {
+pub async fn fix(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Fixes>) -> Result<Answer> {
     for permission in caller.bills_a_club() {
         caller.need_at(permission, id)?;
     }
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/clubs/{id}/proving/fix"));
     let tx = &mut change.tx;
     let next_run: Option<NaiveDate> = sqlx::query_scalar("SELECT next_run FROM billing.proof_run WHERE club_id = $1 ORDER BY created_at DESC LIMIT 1")

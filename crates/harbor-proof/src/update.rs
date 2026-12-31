@@ -48,7 +48,7 @@ impl World {
         Ok(w)
     }
 
-    async fn pays_through_stripe(&mut self) -> Result<()> {
+    pub(crate) async fn pays_through_stripe(&mut self) -> Result<()> {
         let proxy: Option<String> = self.http.get(format!("{}/bank/proxy", self.provider.url)).send().await?.json().await?;
         let proxy = proxy.context("the stand-in provider has no proxy. PROOF_STRIPE_CERT and PROOF_STRIPE_KEY are not set")?;
         if let Some(cloud) = self.cloud() {
@@ -75,6 +75,10 @@ impl World {
         self.update().await?;
         self.connect().await.context("connecting the provider after the update")?;
         self.deliver().await?;
+        // A file that comes in says as well who charges, so what the update said has to hold before that.
+        for n in 0..self.told.len() {
+            self.harbor_tries_to_charge(n).await.context("after the update, before a file came")?;
+        }
         self.follow().await.context("bringing the same files after the update")?;
         self.plans_the_move().await
     }

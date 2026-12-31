@@ -1,0 +1,77 @@
+name: A file that is being written
+
+on:
+  push:
+    branches: [try-first-settled-one]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  server:
+    name: server_open_again_1
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-server
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --bin harbor
+      - run: crates/harbor-proof/run.sh
+        env:
+          PROOF_PLACES: "12"
+          PROOF_PARTS: open_again
+          PROOF_SHARE: 1/2
+          PROOF_LIMIT: "4200"
+
+  aws:
+    name: aws_one
+    needs: server
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-aws
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --features aws --bin harbor
+      - run: crates/harbor-proof/run.sh a_few_of_the_days_given_back_are_on_the_list_once_when_the_club_goes_back
+        env:
+          PROOF_PATH: aws
+          PROOF_PARTS: open_again
+          PROOF_LIMIT: "1500"
+
+  breaks:
+    name: breaks_one
+    needs: [server, aws]
+    if: ${{ !cancelled() && needs.server.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-server
+          save-if: false
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - run: python3 -u crates/harbor-proof/breaks.py --on server --only "days given back are forgotten when the club goes back"
+        env:
+          PROOF_PRODUCT: 964da4a078a04558fd62f80910fbeb96776e12b8

@@ -8,6 +8,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use harbor_core::bring::{self, FieldKind, Recipe, Review, SUBJECTS, Sketch, Subject};
+use harbor_core::zone::day_of_import;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row as _;
@@ -16,9 +17,8 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::imports::{Import, fetch};
-use crate::memberships::today_in;
 
 /// What was seen in the files, and whether an earlier answer fits them.
 #[derive(Serialize, Deserialize)]
@@ -110,10 +110,19 @@ async fn stored(app: &App, id: Uuid) -> Result<(Seen, Recipe, DateTime<Utc>)> {
 
 /// The files have no day of their own, so it is the day the import was made, where the club is.
 fn look(tables: &[Sketch], recipe: &Recipe, made_at: DateTime<Utc>) -> Review {
-    bring::review(tables, recipe, today_in(&recipe.defaults.time_zone, made_at))
+    bring::review(tables, recipe, day_of_import(&recipe.defaults.time_zone, made_at))
 }
 
-/// What the files hold and what Harbor takes each column to be.
+/// A key learns what is open, and gets no row and no value of the files.
+fn shown_to(caller: &Caller, mut review: Review) -> Review {
+    if caller.is_key() {
+        review.examples.clear();
+        review.unknown.iter_mut().for_each(|u| u.value.clear());
+    }
+    review
+}
+
+/// What the files hold and what Harbor takes each column to be. A key gets the headings, and no row and no value.
 #[utoipa::path(get, path = "/v1/imports/{id}/mapping", operation_id = "readMapping", tag = "Moving data", params(("id" = Uuid, Path)), responses((status = 200, body = Mapping), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<Mapping>> {
     caller.need("imports.run")?;
@@ -126,8 +135,15 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     });
     let words = ["status", "state", "cadence", "family_role"]
         .map(|f| (f.to_string(), bring::choices(f).iter().map(|c| WordChoice { value: c.0.into(), label: c.1.into() }).collect()));
-    let review = look(&seen.tables, &recipe, made_at);
-    Ok(Json(Mapping { recipe, remembered: seen.remembered, review, kinds: kinds.collect(), words: words.into(), tables: seen.tables }))
+    let review = shown_to(&caller, look(&seen.tables, &recipe, made_at));
+    let mut tables = seen.tables;
+    if caller.is_key() {
+        for t in &mut tables {
+            t.head.clear();
+            t.columns.iter_mut().for_each(|c| c.few.clear());
+        }
+    }
+    Ok(Json(Mapping { recipe, remembered: seen.remembered, review, kinds: kinds.collect(), words: words.into(), tables }))
 }
 
 fn sound(recipe: &Recipe, tables: &[Sketch]) -> Result<()> {
@@ -148,26 +164,28 @@ fn sound(recipe: &Recipe, tables: &[Sketch]) -> Result<()> {
     Ok(())
 }
 
-/// Try answers without saving them. Shows people as they will be in Harbor.
+/// Try answers without saving them. Shows a person how people will be in Harbor.
 #[utoipa::path(post, path = "/v1/imports/{id}/mapping/try", operation_id = "tryMapping", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Recipe, responses((status = 200, body = Review), (status = 422, body = Problem)))]
-pub async fn attempt(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(recipe): Json<Recipe>) -> Result<Json<Review>> {
+pub async fn attempt(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, recipe: Sent<Recipe>) -> Result<Json<Review>> {
     caller.need("imports.run")?;
+    let Json(recipe) = recipe?;
     let (seen, _, made_at) = stored(&app, id).await?;
     sound(&recipe, &seen.tables)?;
-    Ok(Json(look(&seen.tables, &recipe, made_at)))
+    Ok(Json(shown_to(&caller, look(&seen.tables, &recipe, made_at))))
 }
 
 /// Save what the files are and check every row. Read the import again until it is `ready`.
 #[utoipa::path(put, path = "/v1/imports/{id}/mapping", operation_id = "saveMapping", tag = "Moving data", params(("id" = Uuid, Path)), request_body = Recipe, responses((status = 202, body = Import), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Json(recipe): Json<Recipe>) -> Result<(StatusCode, Json<Import>)> {
+pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, recipe: Sent<Recipe>) -> Result<(StatusCode, Json<Import>)> {
     caller.need("imports.run")?;
+    let Json(recipe) = recipe?;
     let (seen, _, made_at) = stored(&app, id).await?;
     sound(&recipe, &seen.tables)?;
     if let Some(need) = look(&seen.tables, &recipe, made_at).needs.into_iter().find(|n| n.must) {
         return Err(Error::invalid("mapping", need.message));
     }
     let saved = sqlx::query(
-        "UPDATE platform.import_batch SET state = 'checking', recipe = $2, failure = NULL, updated_at = now()
+        "UPDATE platform.import_batch SET state = 'checking', recipe = $2, failure = NULL, taken_up = 0, updated_at = now()
          WHERE id = $1 AND (state IN ('mapping', 'ready') OR state = 'failed' AND rows_done = 0)",
     )
     .bind(id)
@@ -177,7 +195,7 @@ pub async fn save(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     if saved.rows_affected() == 0 {
         return Err(Error::conflict("This import has moved on, so its columns cannot be changed now."));
     }
-    let now = fetch(&app, id).await?;
+    let now = fetch(&app, id).await?.shown_to(&caller);
     app.start(Job::Check(id)).await?;
     Ok((StatusCode::ACCEPTED, Json(now)))
 }

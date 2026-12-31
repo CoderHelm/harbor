@@ -63,7 +63,7 @@ If the clubs turn out to collect in different accounts, the card is good only wh
 Card numbers go from the old provider to the new one, and never through you or Harbor.
 
 1. Load the people, the memberships and the old list of agreements, as in A.
-2. Download **the list to send**. It has a reference for each payer and for each stored card, the last four digits, and no names, addresses or card numbers.
+2. Download **the list to send**. It has a reference for each payer and for each stored card, the last four digits, and no names, addresses or card numbers. Harbor asks you to sign in once more when your last sign in is over ten minutes ago, and the download is in **Activity**.
 3. Ask the old provider to export the cards to the new one, with your list. Both have a team for this, and they exchange the file encrypted. Ask for the payer reference to be the first column of your list, and for the second column to be sent along untouched. Adyen calls these `shopperReference` and `echodata`.
 4. The new provider gives you a file with its own references. Read it under **Read a file from the provider**. Harbor first shows what it would store: who was matched, who was skipped and why, and who is not in the file. A row with a number that Harbor does not know is listed as such. That says nothing about the card: the payer may not be loaded yet, or belong to another club.
 5. Go on with [Proving it](#proving-it). The file says a card was brought in. Only the lookup shows that it is there.
@@ -151,10 +151,10 @@ Choose a day right after a run of the old system, never the middle of one.
 2. Bring in the last files, look up what changed, and compare the last run once more.
 3. Switch in the club's move. Harbor now runs the club, and still charges nobody.
 4. Go through the bills that fell due since the last import, and say for each who billed it. What the old system billed, Harbor never bills again. What it did not, Harbor bills from the first of those days.
-5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it.
-6. Work out the run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
+5. **Confirm that the old system bills none of the payers on the list any more.** Harbor refuses while anything under [Look at what is left](#proving-it) is neither fixed nor taken on by name. It charges from the day you confirm, as the calendar at the club has it. Here you also choose whether Harbor bills the club by itself after the first run.
+6. Work out the first run. Each membership is billed from the day after it is paid through, so a run in the middle of a month charges only what is not paid yet.
 7. Somebody else approves the first run. Compare it with the old system's last one on the same page.
-8. **Charge a few first.** The first run always starts with a small group you choose. Look at them in Harbor and at the provider.
+8. **Charge a few first.** The first run in which somebody has to pay always starts with a small group you choose. When your old system has billed the whole month already, that is the run of the next month. Look at them in Harbor and at the provider.
 9. Press **Go on** for the rest. **Stop** works at any time: charges on their way finish, and no new ones begin.
 
 If some members come early, everyone who pays a part for them has to come along. Until they have, Harbor refuses to add them as a payer. Do the same steps for these members alone. Only what is open about them counts then, and their first run also starts with a small group.
@@ -176,7 +176,7 @@ Harbor can only hold back what it has heard of in time. When both charge in the 
 ## Going back
 
 1. Press **Go back** in the club's move and say why. From then on Harbor charges none of them. It refuses while a charge has no answer yet, since the old system might take the same money again.
-2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each.
+2. Download **what Harbor billed**. It has the old number of each member, the days, the amounts and what became of each. A bill you gave up says **written off**, with what was paid on it, so do not enter it as paid.
 3. Move the paid through dates in the old system by that list **before** you switch its billing on.
 
 Try this once with the test club.

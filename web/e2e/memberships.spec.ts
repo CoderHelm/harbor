@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
+import { own, toLookAt } from "./own";
 import { problems } from "./readable";
-import { test } from "./sign-in";
+import { choosePlan, test } from "./sign-in";
 
 type Row = { id: string; first_name: string; last_name: string };
 const read = async <T>(page: Page, path: string) => (await page.request.get(path)).json() as Promise<T>;
@@ -34,13 +35,51 @@ async function ownClass(page: Page) {
 }
 async function sell(page: Page, person: Row) {
   await page.goto(`/members/join?person=${person.id}`);
-  await page.locator(".plans").getByText("One Club", { exact: true }).click();
+  await choosePlan(page, "One Club");
   await page.getByLabel("Why they join").fill("Walked in");
   await expect(page.getByText("First payment")).toBeVisible();
   await page.getByRole("button", { name: "Start the membership" }).click();
   await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
   await expect(page.getByRole("button", { name: "Freeze", exact: true })).toBeVisible();
 }
+
+test("a price that changed while selling is shown before anything is sold", async ({ page }) => {
+  const person = await someone(page, "Price");
+  await page.goto(`/members/join?person=${person.id}`);
+  await choosePlan(page, "One Club");
+  await page.getByLabel("Why they join").fill("Walked in");
+  const start = page.getByRole("button", { name: "Start the membership" });
+  await expect(start).toBeEnabled();
+  // The page still has a price from before the newest version.
+  await page.route("**/v1/memberships", async (route) => {
+    const body = route.request().postDataJSON() as { shown: { price_minor: number } };
+    body.shown.price_minor -= 100;
+    await route.continue({ postData: body });
+  }, { times: 1 });
+  await start.click();
+  await expect(page.getByText("The price is not the one that was shown any more.")).toBeVisible();
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
+});
+
+test("a plan without a published price is not for sale, and its page is a click away", async ({ page }) => {
+  const n = Date.now(), name = `Mornings ${n}`;
+  const file = (name: string, text: string) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles([
+    file("harbor.json", JSON.stringify({ format: "harbor-import", version: 1, source: "browser-test" })),
+    file("plans.csv", `id,name,billing_cadence\n${n}-p,${name},monthly\n`),
+  ]);
+  await page.getByRole("button", { name: /^Load 1 row/ }).click();
+  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+  await page.goto(`/members/join?person=${(await someone(page, "Early")).id}`);
+  await expect(page.getByText(`${name} has no published price at`)).toBeVisible();
+  await expect(page.locator(".plans").getByRole("radio", { name: new RegExp(name) })).toHaveCount(0);
+  await accessible(page);
+  await page.getByRole("link", { name: `Open ${name}` }).click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+});
 
 // One of these is on another day than the club at any hour.
 for (const timezoneId of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
@@ -71,16 +110,42 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   // A reason is always asked for.
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box.getByLabel("Reason")).toHaveAttribute("aria-invalid", "true");
-  await box.getByLabel("Reason").fill("Broken wrist");
+  await box.getByLabel("Reason").selectOption("Health");
+  await box.getByLabel("Note").fill("Broken wrist");
   await box.getByRole("button", { name: /^Freeze until/ }).click();
   await expect(box).toBeHidden();
   await expect(page.locator(".facts").getByText(/^Frozen until/)).toBeVisible();
 
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
   await expect(page.getByText(/^Active since/)).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
-  await expect(page.getByText("Reason: Broken wrist")).toBeVisible();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
+  await expect(page.getByText("Reason: Health. Broken wrist")).toBeVisible();
   await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
+});
+
+test("whoever freezes by the rules at the desk cannot check in, and the answer says until when", async ({ page }) => {
+  const person = await someone(page, "Firth");
+  await sell(page, person);
+  const club = await clubCalled(page, "Tidewater Harbour");
+  await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+  await page.goto("/desk");
+  await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
+  await page.getByRole("option", { name: person.last_name }).click();
+  const card = page.getByRole("article", { name: `Wren ${person.last_name}` }), answer = card.locator(".answer-said");
+  // Only a photo is missing before the freeze, so nothing else stops them.
+  await expect(answer).toHaveText(/^Photo needed/);
+  await card.getByRole("button", { name: /^Freeze/ }).click();
+  const box = page.getByRole("dialog");
+  await box.getByRole("group", { name: "Reason" }).getByRole("radio").first().check();
+  await box.getByRole("button", { name: /^Freeze to / }).click();
+  await expect(box).toBeHidden();
+  await expect(answer).toHaveText(/^Not checked in yetOne Club is frozen until .+\.$/);
+  await expect(card.getByRole("button", { name: /^Check in(?! anyway)/ })).toHaveCount(0);
+  await accessible(page);
+  await card.getByRole("button", { name: /^End the freeze/ }).click();
+  await expect(box.getByRole("heading", { name: "What changes" })).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
 });
 
 test("the terms are said before somebody leaves early", async ({ page }) => {
@@ -88,7 +153,7 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await page.getByRole("button", { name: "End", exact: true }).click();
   const box = page.getByRole("dialog");
   await box.getByRole("button", { name: "Today" }).click();
-  await box.getByLabel("Reason").fill("Moving away");
+  await box.getByLabel("Reason").selectOption("Moved away");
   const terms = box.getByLabel("Do it anyway, against the terms");
   await expect(terms).toBeVisible();
   await box.getByRole("button", { name: "End the membership" }).click();
@@ -96,7 +161,32 @@ test("the terms are said before somebody leaves early", async ({ page }) => {
   await terms.check();
   await box.getByRole("button", { name: "End the membership" }).click();
   await expect(box).toBeHidden();
-  await expect(page.getByText(/^Cancel/).or(page.getByText(/: Cancel/)).first()).toBeVisible();
+  await expect(page.getByText(/^Leaving/).or(page.getByText(/: Leaving/)).first()).toBeVisible();
+});
+
+test("nobody goes against the terms at the front desk, and a manager can on the member's page", async ({ page }) => {
+  const person = await someone(page, "Reed");
+  await sell(page, person);
+  const club = await clubCalled(page, "Tidewater Harbour");
+  await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+  await page.goto("/desk");
+  await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
+  await page.getByRole("option", { name: person.last_name }).click();
+  await page.getByRole("article", { name: `Wren ${person.last_name}` }).getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "End the membership", exact: true }).click();
+  const box = page.getByRole("dialog"), anyway = box.getByLabel("Do it anyway, against the terms");
+  await box.getByRole("button", { name: "Today" }).click();
+  await box.getByLabel("Reason").selectOption("Moved away");
+  await expect(box.getByText("You can do it against the terms on the member's page.")).toBeVisible();
+  await expect(anyway).toHaveCount(0);
+  await expect(box.getByRole("button", { name: "End the membership" })).toBeDisabled();
+  await accessible(page);
+  await box.getByRole("link", { name: "the member's page" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: person.last_name })).toBeVisible();
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  await box.getByRole("button", { name: "Today" }).click();
+  await expect(anyway).toBeVisible();
+  await page.evaluate(() => localStorage.removeItem("harbor-club"));
 });
 
 test("a household is started, somebody joins it and gets rights", async ({ page }) => {
@@ -169,10 +259,84 @@ test("somebody is blocked and the block is lifted", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /^Blocked from/ })).toBeHidden();
 });
 
+/** Blocks somebody on their page, from one thing only. */
+async function blockFrom(page: Page, person: Row, what: string) {
+  await page.goto(`/members/${person.id}`);
+  await page.getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: "Block" }).click();
+  const box = page.getByRole("dialog");
+  for (const each of ["Coming in", "Booking", "Buying", "Signing in online"]) await box.getByLabel(each, { exact: true }).setChecked(each === what);
+  await box.getByLabel("Reason").fill("Unpaid damage");
+  await box.getByRole("button", { name: "Block", exact: true }).click();
+  await expect(page.getByRole("heading", { name: `Blocked from ${what.toLowerCase()}`, exact: true })).toBeVisible();
+}
+async function liftBlock(page: Page, person: Row) {
+  await page.goto(`/members/${person.id}`);
+  await page.getByRole("button", { name: "Lift the block" }).click();
+  await expect(page.getByRole("heading", { name: /^Blocked from/ })).toBeHidden();
+}
+/** What each part of Harbor says to somebody who has no membership yet, and whether the block is what it says. */
+const asks = {
+  async "Coming in"(page: Page, person: Row, blocked: boolean) {
+    const club = await clubCalled(page, "Tidewater Harbour");
+    await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+    await page.goto("/desk");
+    await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
+    await page.getByRole("option", { name: person.last_name }).click();
+    const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
+    await expect(card.getByText(blocked ? "Can’t check in" : /^(Can’t check in|Not checked in yet)$/)).toBeVisible();
+    // Why is between them and the club, so it is said once a manager asks for it.
+    await expect(card.getByText("Unpaid damage")).toHaveCount(0);
+    if (blocked) {
+      await expect(card.getByText("Please ask a manager.")).toBeVisible();
+      await card.getByRole("button", { name: "Why", exact: true }).click();
+      await expect(card.getByText("Unpaid damage")).toBeVisible();
+    }
+    // Whoever is blocked is not let in with a reason either.
+    await expect(card.getByRole("button", { name: "Check in anyway" })).toHaveCount(blocked ? 0 : 1);
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  },
+  async Booking(page: Page, person: Row, blocked: boolean) {
+    const session = await ownClass(page), day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const club = await clubCalled(page, "Tidewater Foundry");
+    await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+    await page.goto(`/schedule?day=${day}&class=${session.id}`);
+    await page.getByRole("button", { name: "Book someone" }).click();
+    const box = page.getByRole("dialog", { name: `Book ${session.name}` });
+    await box.getByRole("combobox", { name: "Person" }).fill(person.last_name);
+    await page.getByRole("option", { name: person.last_name }).click();
+    await expect(box.locator(".standing")).toBeVisible();
+    await expect(box.getByText("may not book: Unpaid damage")).toHaveCount(blocked ? 1 : 0);
+    await expect(box.getByLabel("Let them in anyway because")).toHaveCount(blocked ? 0 : 1);
+    await expect(box.getByRole("button", { name: "Book", exact: true })).toBeDisabled();
+    await page.evaluate(() => localStorage.removeItem("harbor-club"));
+  },
+  async Buying(page: Page, person: Row, blocked: boolean) {
+    await page.goto(`/members/join?person=${person.id}`);
+    await choosePlan(page, "One Club");
+    await page.getByLabel("Why they join").fill("Walked in");
+    const start = page.getByRole("button", { name: "Start the membership" });
+    if (blocked) {
+      await expect(page.getByText("is blocked from buying: Unpaid damage")).toBeVisible();
+      await expect(start).toBeDisabled();
+    } else await expect(start).toBeEnabled();
+  },
+};
+for (const what of ["Coming in", "Booking", "Buying"] as const) {
+  test(`a block from ${what.toLowerCase()} stops that and nothing else, until it is lifted`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const person = await someone(page, "Thorn");
+    await blockFrom(page, person, what);
+    for (const each of ["Coming in", "Booking", "Buying"] as const) await asks[each](page, person, each === what);
+    await liftBlock(page, person);
+    await asks[what](page, person, false);
+  });
+}
+
 test("a price increase is looked at, one member is left out, and it is planned", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto("/price-increases");
-  await page.getByRole("button", { name: "New price increase" }).click();
+  await page.getByRole("button", { name: "Add a price increase" }).click();
   const box = page.getByRole("dialog");
   await box.getByLabel("Plan").selectOption({ index: 1 });
   await box.getByLabel("How").selectOption("percent");
@@ -225,8 +389,16 @@ async function first(page: Page, has: (person: Row) => Promise<boolean>) {
   throw new Error("nobody has it");
 }
 
+/** An active member who pays for themselves, owes nothing and is billed for today, so that a freeze gives something back. */
 async function active(page: Page) {
-  return `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}`;
+  return `/members/${await toLookAt(async () => {
+    const { people } = await read<{ people: (Row & { owes_minor: number })[] }>(page, "/v1/people?standing=active&limit=200");
+    const all = people.filter((p) => p.owes_minor === 0).map((p) => ({ ...p, person_id: p.id }));
+    return (await own(all, async (p) => {
+      const its = await read<{ state: string; payer_id: string; today: string; billed_through: string | null; freezes: unknown[] }[]>(page, `/v1/people/${p.id}/memberships`), one = its[0];
+      return its.length === 1 && one!.state === "active" && one!.payer_id === p.id && !one!.freezes.length && (one!.billed_through ?? "") >= one!.today;
+    })).id;
+  })}`;
 }
 
 /** What opens on top of a page. */

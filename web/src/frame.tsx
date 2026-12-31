@@ -2,13 +2,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
 import api, { ask } from "./api";
-import { areasFor, parts, type Place, placeOf } from "./areas";
+import { type areasFor, parts, type Place, placeOf, useMenu } from "./areas";
 import { useShown } from "./club";
 import { frontDoor, HOSTED } from "./hosting";
+import { going, useWork, wants } from "./jobs";
 import { among, type Found } from "./lists";
 import { Palette } from "./palette";
+import { StepsLeft } from "./pages/set-up";
 import { signOut } from "./pages/sign-in";
-import { useScope } from "./scope";
+import { type Region, useScope, useShowsRegions } from "./scope";
 import { may, type Session } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, command, Icon, type IconName, Keys, lettersOf, Menu, PickerButton, Toasts } from "./ui";
@@ -24,7 +26,7 @@ const icons: Record<string, IconName> = { Overview: "overview", "Front desk": "d
 type Area = ReturnType<typeof areasFor>[number];
 
 /** The frame of every page: the menu at the left, one thin bar on top, and room at the right for a panel. */
-export function Frame({ session, above, alone, children }: { session: Session; above?: ReactNode; alone?: boolean; children: ReactNode }) {
+export function Frame({ session, above, alone, still, children }: { session: Session; above?: ReactNode; alone?: boolean; /** Somebody else is about to be signed in here. */ still?: boolean; children: ReactNode }) {
   const { pathname } = useLocation();
   const [finding, setFinding] = useState(false);
   const size = useSyncExternalStore(sizes, sizeNow);
@@ -32,7 +34,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
   const [open, setOpen] = useState(false);
   const top = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const areas = areasFor(session), here = placeOf(pathname), members = may(session, ["people.read"]);
+  const here = placeOf(pathname), areas = useMenu(session, here?.to), members = may(session, ["people.read"]);
   // On a tablet the pages get the room. In the settings the menu is what people came for, so it stays open there.
   const folded = size !== "small" && (chosen ? chosen === "yes" : size === "tight" && here?.area !== "Settings");
   useEffect(() => setOpen(false), [pathname]);
@@ -57,13 +59,15 @@ export function Frame({ session, above, alone, children }: { session: Session; a
     <>
       <a className="skip" href="#main">Skip to content</a>
       <div className="over" ref={top}>{above}</div>
-      {alone ? children : (
+      {still ? <Blank /> : alone ? children : (
         <div className={folded ? "frame folded" : "frame"} data-open={open || undefined}>
           <header className="topbar">
             <button type="button" ref={button} className="icon-button only-small" aria-expanded={open} aria-controls="menu" aria-label={open ? "Close the menu" : "Menu"} onClick={() => setOpen(!open)}><Icon name={open ? "close" : "menu"} /></button>
-            <ScopeSwitch />
-            {(members || areas.flatMap((a) => a.pages).length > 1) && <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>{members ? "Search members and pages" : "Search pages"}</span><kbd aria-hidden="true">{command} K</kbd></button>}
+            {!session.emergency && <ScopeSwitch />}
+            {!session.emergency && (members || areas.flatMap((a) => a.pages).length > 1) && <button type="button" className="find" onClick={() => setFinding(true)}><Icon name="search" size={16} /><span>{members ? "Search members and pages" : "Search pages"}</span><kbd aria-hidden="true">{command} K</kbd></button>}
             <div className="tools">
+              <RunningWork session={session} />
+              <StepsLeft />
               <Approvals session={session} />
               <Account session={session} />
             </div>
@@ -72,7 +76,7 @@ export function Frame({ session, above, alone, children }: { session: Session; a
             {settings ? <SettingsMenu area={settings} here={here} back={areas[0]?.pages[0]?.to ?? "/"} folded={folded} /> : <AreaMenu areas={areas} here={here} folded={folded} />}
             <footer>
               {!settings && areas.some((a) => a.name === "Settings") && <Link className="area" to="/settings" title="Settings"><Icon name="settings" /><span>Settings</span></Link>}
-              <button type="button" className="area fold" aria-pressed={folded} aria-label={folded ? "Unfold the menu" : "Fold the menu"} title={folded ? "Unfold the menu" : undefined} onClick={fold}><Icon name="fold" /><span>Fold the menu</span></button>
+              <button type="button" className="area fold" aria-pressed={folded} aria-label={folded ? "Expand the menu" : "Collapse the menu"} title={folded ? "Expand the menu" : undefined} onClick={fold}><Icon name="fold" /><span>Collapse the menu</span></button>
             </footer>
           </nav>
           {children}
@@ -80,13 +84,13 @@ export function Frame({ session, above, alone, children }: { session: Session; a
         </div>
       )}
       <Toasts />
-      <Keys />
-      {finding && <Palette onClose={() => setFinding(false)} />}
+      {!still && <Keys />}
+      {finding && !still && !session.emergency && <Palette onClose={() => setFinding(false)} />}
     </>
   );
 }
 
-const item = (p: Place, here?: Place) => <li key={p.to}><Link to={p.to} aria-current={p === here ? "page" : undefined}>{p.name}</Link></li>;
+const item = (p: Place, here?: Place) => <li key={p.to}><Link to={p.to} aria-current={p === here ? "page" : here?.under === p.to ? "true" : undefined}>{p.name}</Link></li>;
 
 /** The areas with the pages of the open one. When there are few, all of them stand open. */
 function AreaMenu({ areas, here, folded }: { areas: Area[]; here?: Place; folded: boolean }) {
@@ -129,43 +133,58 @@ function SettingsMenu({ area, here, back, folded }: { area: Area; here?: Place; 
       <ul className="areas settings">
         {parts.map((part) => { const its = shown.filter((p) => p.part === part); return its.length > 0 && <li key={part}><span className="part">{part}</span><ul>{its.map((p) => item(p, here))}</ul></li>; })}
       </ul>
-      {!shown.length && <p className="none" role="status">No setting is called "{text}".</p>}
+      {!shown.length && <p className="none" role="status">No settings match "{text}".</p>}
     </>
   );
 }
 
 const LATEST = "harbor-scopes";
+const none: Region[] = [];
 /** What is shown everywhere: every club, a region or one club. The last ones used stand first. A page that can only show one club says its name here, and offers the clubs. */
 function ScopeSwitch() {
   const scope = useScope();
-  const { regions, all: clubs } = scope;
-  const shown = useShown(), only = shown.one ? shown.club : undefined, name = only?.name ?? scope.name;
+  const { all: clubs } = scope, regional = useShowsRegions(), regions = regional ? scope.regions : none, outside = scope.kind === "region" && !regional;
+  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole || outside ? everyClub : scope.name);
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
-      { id: "all", name: clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs" },
-      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: many(r.clubs.length, "club"), group: "regions" })),
-      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.clubs.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
+      { id: "all", name: everyClub },
+      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: [many(r.clubs.length, "club"), r.inside && `in ${r.inside}`].filter(Boolean).join(", "), group: "regions" })),
+      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.own.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
     ];
     const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
     const first = clubs.length > 8 ? last.flatMap((id) => all.find((r) => r.id === id) ?? []).map((r) => ({ ...r, group: "recent" })) : [];
     return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
   }, [clubs, regions, scope.param, only?.id]);
-  const now = only ? `club:${only.id}` : scope.kind === "all" ? "all" : `${scope.kind}:${scope.id}`;
-  const words = <span className="scope-name">{name || "\u00a0"}</span>;
+  const now = only ? `club:${only.id}` : scope.kind === "all" || whole || outside ? "all" : `${scope.kind}:${scope.id}`;
+  // Here the bar names a club that nobody chose, because the page cannot show all of them.
+  const single = only && scope.kind !== "club" ? "One club at a time" : undefined;
+  const words = <span className="scope-name">{name || "\u00a0"}{single && <>{" "}<small>{single}</small></>}</span>;
   if (clubs.length < 2) return <span className="scope">{words}</span>;
   return (
     <PickerButton
-      look="scope" label={`Shown: ${name}. Change`} words={words} value={[now]} find={among(`scope ${now}`, rows)}
+      look="scope" label={`Shown: ${name}. ${single ? `${single}. ` : ""}Change`} words={words} value={[now]} find={among(`scope ${now}`, rows)}
       onChange={([id = "all"]) => {
         const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
         if (id !== "all") localStorage.setItem(LATEST, JSON.stringify([id, ...last.filter((x) => x !== id)].slice(0, 4)));
         const [kind, of] = id.split(":") as ["region" | "club", string];
         if (only) return shown.choose(of);
         scope.choose(id === "all" ? "all" : kind, of);
+        if (kind === "club") shown.every?.(of);
       }}
     />
   );
+}
+
+/** Shown while something goes on, and until its file is taken. */
+function RunningWork({ session }: { session: Session }) {
+  return may(session, ["export.read", "content.publish"]) ? <WorkButton /> : null;
+}
+function WorkButton() {
+  const { work } = useWork(), on = work.filter(going).length, n = work.filter(wants).length;
+  if (!on && !n) return null;
+  const words = [on && `${on} running`, n && `${n} to review`].filter(Boolean).join(", ");
+  return <Link className="icon-button" to="/running" title={`Running work, ${words}`} aria-label={`Running work, ${words}`}><Icon name="jobs" />{n > 0 ? <span className="mark-count" aria-hidden="true">{n}</span> : <span className="mark-dot" aria-hidden="true" />}</Link>;
 }
 
 /** Everything that waits for a second person. */
@@ -180,7 +199,7 @@ function Approvals({ session }: { session: Session }) {
 function Account({ session }: { session: Session }) {
   const client = useQueryClient();
   const [now, setNow] = useState<Theme>(theme);
-  const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
+  const colors: [Theme, string][] = [["system", "Same as this device"], ["light", "Light"], ["dark", "Dark"]];
   const items: Action[] = [
     { name: "Your account", to: "/account", note: session.email || session.name },
     ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })),

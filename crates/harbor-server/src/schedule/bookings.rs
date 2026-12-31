@@ -16,11 +16,12 @@ use uuid::Uuid;
 use super::rules::{self, Cover};
 use super::sessions::{self, Assign, Make, Session};
 use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
+use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::{fixed, not_long};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 /// Someone's place in a session, or on its waitlist.
@@ -79,6 +80,9 @@ pub struct Refusal {
     /// Whether staff may let them in anyway, with a reason.
     pub staff_may: bool,
 }
+
+/// Their plan covers the class and does not open the club for it.
+const PLAN_CLOSED: &str = "plan_closed";
 
 struct Asked {
     refusals: Vec<Refusal>,
@@ -144,8 +148,8 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
             }
         }
     }
-    for reason in rules::blocks(db, person, date).await? {
-        no("blocked", true, format!("{name} may not book: {reason}"));
+    for (_, reason) in blocked(db, s.club_id, &[person], "book", date).await? {
+        no("blocked", false, format!("{name} may not book: {reason}"));
     }
     if let Some(document) = document
         && !rules::has_document(db, person, &document, date).await?
@@ -166,8 +170,10 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let cover = rules::cover(db, person, entitlement.as_deref(), date).await?;
-    if cover.is_none() {
+    let (cover, closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
+    if let (None, Some(why)) = (&cover, closed) {
+        no(PLAN_CLOSED, true, why);
+    } else if cover.is_none() {
         no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
     } else if terms.who == "members" && matches!(cover, Some(Cover::Open)) && !rules::is_member(db, person, date).await? {
         no("members_only", true, format!("This is for members, and {name} has no membership on {}.", day(date)));
@@ -301,7 +307,7 @@ fn gone(s: &Session, b: &NewBooking) -> bool {
 }
 
 /// Refuses somebody who may not have a place, or for whom none is left. Answers what covers them, and why staff let them in.
-async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
+async fn may(tx: &mut PgConnection, by: &Caller, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
     let reason = optional(&b.reason);
     if let Some(holder) = b.booked_by_id {
         if reason.is_some() {
@@ -321,6 +327,9 @@ async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Opti
     }
     let asked = ask(tx, s, b.person_id, true).await?;
     let stop: Vec<&Refusal> = asked.refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();
+    if stop.is_empty() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
+        by.person()?;
+    }
     if !stop.is_empty() {
         let text = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
         return Err(Error::invalid("person_id", text));
@@ -341,8 +350,8 @@ async fn may(tx: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<(Opti
 }
 
 /// Books a place, or joins the waitlist. The caller holds the session.
-async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
-    let (cover, reason) = may(tx, s, b).await?;
+async fn book(tx: &mut PgConnection, by: &Caller, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
+    let (cover, reason) = may(tx, by, s, b).await?;
     let has_place = s.taken < s.capacity;
     let id = Uuid::now_v7();
     // Everyone starts out waiting. Whoever finds a place is seated in the same change.
@@ -371,8 +380,9 @@ async fn book(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) ->
 /// Book a place for a person.
 #[utoipa::path(post, path = "/v1/bookings", operation_id = "addBooking", tag = "Bookings", request_body = NewBooking,
     responses((status = 201, body = Place), (status = 403, body = Problem), (status = 409, description = "Full, or already booked", body = Problem), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewBooking>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewBooking>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/bookings");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let now = sessions::one(tx, body.session_id).await?;
@@ -385,14 +395,14 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     // a place waits for the others.
     if gone(&now, &body) || taken(tx, &now, body.spot_id).await? {
         let now = sessions::changeable(tx, &actor, body.session_id).await?;
-        may(tx, &now, &body).await?;
+        may(tx, &caller, &now, &body).await?;
         if now.taken < now.capacity {
             spot(tx, &now, body.spot_id).await?;
         }
     }
     not_long(tx).await?;
     let s = sessions::held(tx, &actor, body.session_id).await?;
-    let id = book(tx, &actor, &s, &body).await?;
+    let id = book(tx, &caller, &actor, &s, &body).await?;
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;
@@ -455,6 +465,9 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
     if let Some(stop) = asked.refusals.iter().find(|r| !r.staff_may) {
         return Err(Error::conflict(stop.text.clone()));
     }
+    if w.reason.is_none() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
+        caller.person()?;
+    }
     move_up(tx, &actor, &s, &w, asked.cover).await?;
     let after = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local });
@@ -477,15 +490,19 @@ pub(super) async fn refund(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
 
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct CancelBooking {
-    /// Why staff let a late cancel go without its cost.
+    /// Why staff let a late cancel go without its cost. Only a person can.
     pub waive: Option<String>,
 }
 
 /// Cancel a booking, or leave the waitlist. Cancelling late costs what the booking rule says, unless staff let it go.
 #[utoipa::path(post, path = "/v1/bookings/{id}/cancel", operation_id = "cancelBooking", tag = "Bookings", params(("id" = Uuid, Path)), request_body = CancelBooking,
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
-pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CancelBooking>) -> Result<Answer> {
+pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CancelBooking>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
+    if optional(&body.waive).is_some() {
+        caller.person()?;
+    }
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
@@ -589,8 +606,9 @@ pub struct SpotChoice {
 /// Move someone to another seat, bike or mat.
 #[utoipa::path(post, path = "/v1/bookings/{id}/spot", operation_id = "chooseSpot", tag = "Bookings", params(("id" = Uuid, Path)), request_body = SpotChoice,
     responses((status = 200, body = Place), (status = 409, body = Problem)))]
-pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SpotChoice>) -> Result<Answer> {
+pub async fn choose_spot(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SpotChoice>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/bookings/{id}/spot"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let session = place(tx, id).await?.session_id;
@@ -630,8 +648,9 @@ pub struct Marks {
 /// Check people in, or mark them as not there.
 #[utoipa::path(post, path = "/v1/schedule/sessions/{id}/attendance", operation_id = "markAttendance", tag = "Bookings", params(("id" = Uuid, Path)), request_body = Marks,
     responses((status = 200, body = [Place]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Marks>) -> Result<Answer> {
+pub async fn attendance(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Marks>) -> Result<Answer> {
     caller.need_any(&["bookings.write", "schedule.own"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/schedule/sessions/{id}/attendance"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let club = sessions::one(tx, id).await?.club_id;
@@ -887,7 +906,9 @@ pub struct NewAppointment {
 /// Book an instructor's time.
 #[utoipa::path(post, path = "/v1/appointments", operation_id = "bookAppointment", tag = "Bookings", request_body = NewAppointment,
     responses((status = 201, body = Place), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(mut body): Json<NewAppointment>) -> Result<Answer> {
+pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewAppointment>) -> Result<Answer> {
+    caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     caller.need_at("bookings.write", body.club_id)?;
     let mut change = begin!(&app, &caller, &headers, &body, "POST /v1/appointments");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -924,7 +945,7 @@ pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: H
     let session = sessions::make(tx, &actor, &site, &make).await?;
     let s = sessions::held(tx, &actor, session).await?;
     let ask = NewBooking { session_id: session, person_id: body.person_id, booked_by_id: body.booked_by_id, spot_id: None, or_wait: false, reason };
-    let id = book(tx, &actor, &s, &ask).await?;
+    let id = book(tx, &caller, &actor, &s, &ask).await?;
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;

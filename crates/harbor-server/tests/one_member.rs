@@ -148,7 +148,10 @@ async fn who_plans_the_schedule_sees_no_money(pool: PgPool) {
     assert_eq!((&owing["count"], &owing["people"][0]["owes_minor"]), (&json!(1), &json!(w.owes(1).await)), "{owing}");
     let today = finance.get("/v1/overview").await.body;
     assert_eq!(today["clubs"][0]["monthly_minor"], json!(25_800), "{today}");
-    assert!(today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "count": 1 })), "{today}");
+    assert!(
+        today["attention"].as_array().unwrap().contains(&json!({ "code": "owes", "list": "unpaid", "filters": [], "filter": "owes:empty:no", "count": 1 })),
+        "{today}"
+    );
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -184,7 +187,10 @@ async fn the_front_desk_is_refused_the_club_s_money_its_changes_and_its_settings
         format!("/v1/clubs/{club}/moving/payments"),
         "/v1/companies".into(),
         "/v1/membership-changes".into(),
+        "/v1/membership-changes/page".into(),
+        "/v1/membership-exceptions".into(),
         "/v1/price-increases".into(),
+        "/v1/price-increases/page".into(),
         "/v1/reports".into(),
         "/v1/reports/overview".into(),
         "/v1/content/reviews".into(),
@@ -355,6 +361,13 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
     let open = |state: &str, more: &str| {
         format!("UPDATE billing.payment SET state = '{state}', decline_code = NULL, decline_text = NULL, settled_at = NULL, {more} WHERE id = $1")
     };
+    // The provider said something that Harbor could not act on. It may be that the payment was taken after all.
+    let look_first = "This payment has to be reviewed first. Do not refund it, and do not take it again. Billing is looking at it.";
+    let unread = |state: &str| {
+        format!(
+            "UPDATE billing.payment SET {state}, look = 'The provider said something about this payment that Harbor could not act on. Look at it at the provider.' WHERE id = $1"
+        )
+    };
     let late = "created_at = now() - interval '30 days', provider_ref = NULL, look = NULL";
     for (case, (n, id, sql, says)) in [
         (0, taken, "UPDATE billing.payment SET look = 'Raw words of the provider.' WHERE id = $1".into(), "Do not take it again. Billing is looking at it."),
@@ -371,6 +384,19 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
                 .into(),
             another_way,
         ),
+        (0, taken, unread("state = 'paid'"), look_first),
+        (
+            0,
+            taken,
+            format!(
+                "WITH back AS ({} RETURNING payment_id) {} OR id IN (SELECT payment_id FROM back)",
+                dispute("lost", "fraudulent 10.4", "dp_3"),
+                unread("version = version")
+            ),
+            look_first,
+        ),
+        (1, refused, unread("state = 'missed', decline_text = NULL"), look_first),
+        (1, refused, unread("state = 'declined', decline_code = 'expired_card', decline_text = 'Raw words of the provider.'"), look_first),
     ]
     .into_iter()
     .enumerate()
@@ -391,7 +417,9 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
                 for words in kept_back(whole).into_iter().filter(|w| w.len() > 5) {
                     assert!(!answer.contains(words), "{name} reads what is kept back, case {case}");
                 }
-                assert!(!answer.contains("10.4") && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
+                // With what stands before it, because a time of day can end in 10.4 seconds.
+                let code = [" 10.4", "\"10.4"].iter().any(|c| answer.contains(c));
+                assert!(!code && !answer.contains("Raw words"), "{name} reads the words of the provider case {case}");
                 for k in ["amount_minor", "created_at", "label", "state", "how", "taken_minor"] {
                     assert_eq!(seen[k], whole[k], "{name}: {k} case {case}");
                 }
@@ -434,8 +462,8 @@ async fn the_desk_reads_a_plain_reason_and_no_name_or_number_of_the_provider(poo
         let seen = desk.get(&format!("/v1/payments/{refused}")).await.body;
         assert_eq!(seen["decline_text"], json!("There was not enough money."), "{role}");
         let refunds = desk.get(&format!("/v1/payments/{taken}")).await.body["refunds"].clone();
-        assert_eq!(refunds[0]["failure"], json!("It did not reach the payer. Billing is looking at it."), "{role}");
-        assert!(refunds[1]["failure"].as_str().unwrap().contains("Do not give it back again."), "{role}");
+        assert_eq!(refunds[0]["failure"], json!("The refund did not reach the payer. Billing is looking at it."), "{role}");
+        assert!(refunds[1]["failure"].as_str().unwrap().contains("Do not refund it again."), "{role}");
         assert_eq!((&refunds[0]["amount_minor"], &refunds[0]["reason"]), (&json!(1), &json!("Too much")), "{role}");
         let account = desk.get(&format!("/v1/billing/accounts/{}", w.accounts[1])).await.body;
         assert_eq!((&account["provider"], &account["methods"][0]["provider"]), (&Value::Null, &Value::Null), "{role}");

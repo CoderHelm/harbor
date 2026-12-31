@@ -24,7 +24,7 @@ use crate::billing::provider::{About, Notice, Outcome, RefundOutcome, Seen};
 use crate::billing::{accounts, failures, payments};
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 
 pub fn file(name: &str, csv: csv::Writer<Vec<u8>>) -> Result<Response> {
     let bytes = csv.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
@@ -133,7 +133,7 @@ pub async fn told(tx: &mut PgConnection, account: Uuid, notice: &Notice) -> Resu
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, merchant_account, heard_by, taken_at)
-                 SELECT $1, $11, ($2::timestamptz AT TIME ZONE c.time_zone)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
+                 SELECT $1, $11, platform.local($2::timestamptz, c.zone_moments, c.zone_offsets)::date, $3, $4, $5, $6, $7, $8, $9, 'notice', $2 FROM billing.account a JOIN platform.club c ON c.id = a.club_id WHERE a.id = $10",
             )
             .bind(id)
             .bind(seen.at.unwrap_or_else(Utc::now))
@@ -198,7 +198,7 @@ pub(crate) async fn disputed(tx: &mut PgConnection, account: Uuid, payment_ref: 
         .bind(state)
         .execute(&mut *tx)
         .await?;
-    if payments::may_charge(tx, payer).await? {
+    if payments::began(tx, payer).await? {
         let payment = adopt(tx, old).await?;
         let (payer, pay) = payments::held(tx, payment).await?;
         payments::dispute_said(tx, &payer, &pay, back).await?;
@@ -300,7 +300,7 @@ async fn adopt(tx: &mut PgConnection, id: Uuid) -> Result<Uuid> {
     sqlx::query(
         "INSERT INTO billing.payment (id, club_id, account_id, method_id, provider_account_id, how, amount_minor, taken_minor, currency, state, cause, provider, provider_ref, actor, created_at, settled_at)
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, 'paid', 'history', $10, $11, '{\"kind\": \"harbor\", \"name\": \"Harbor\"}', d.at, d.at
-         FROM (SELECT o.paid_on::timestamp AT TIME ZONE c.time_zone AS at FROM billing.old_payment o, platform.club c WHERE o.id = $12 AND c.id = $2) d",
+         FROM (SELECT platform.moment(o.paid_on::timestamp, c.zone_moments, c.zone_offsets) AS at FROM billing.old_payment o, platform.club c WHERE o.id = $12 AND c.id = $2) d",
     )
     .bind(payment)
     .bind(old.club_id)
@@ -341,7 +341,7 @@ pub async fn take_on(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     caller.need_of("billing.write", club, "payment")?;
     let mut change = begin_change!(app, caller, headers, json!({}), &format!("POST /v1/old-payments/{id}/take-on"));
     let tx = &mut change.tx;
-    if !payments::may_charge(tx, account).await? {
+    if !payments::began(tx, account).await? {
         return Err(Error::conflict("The old system still charges this payer. Give the money back there, so that both know of it."));
     }
     let payment_id = adopt(tx, id).await?;
@@ -499,9 +499,10 @@ async fn may_be_from(app: &App, caller: &Caller, payment: Uuid, body: &WhatFor) 
 /// belongs to the one you name, and Harbor goes on charging the others.
 #[utoipa::path(post, path = "/v1/old-payments/{id}/what-for", operation_id = "sayWhatOldPaymentWasFor", tag = "Moving payments", params(("id" = Uuid, Path)), request_body = WhatFor,
     responses((status = 200, body = [PaidDays]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<WhatFor>) -> Result<Answer> {
+pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<WhatFor>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let why = reason(&body.reason)?;
     let (all, meant) = may_be_from(&app, &caller, id, &body).await?;
     let Whose { club_id: club, account_id: account, person_id: person } = meant;
@@ -533,7 +534,7 @@ pub async fn what_for(State(app): State<App>, caller: Caller, Path(id): Path<Uui
     }
     sqlx::query(
         "UPDATE billing.old_payment p SET decided_at = now(), decided_by = $2, decided_why = $3, updated_at = now(), account_id = $4,
-           paid_on = CASE WHEN p.account_id IS NULL THEN (p.taken_at AT TIME ZONE c.time_zone)::date ELSE p.paid_on END FROM platform.club c WHERE p.id = $1 AND c.id = $5",
+           paid_on = CASE WHEN p.account_id IS NULL THEN platform.local(p.taken_at, c.zone_moments, c.zone_offsets)::date ELSE p.paid_on END FROM platform.club c WHERE p.id = $1 AND c.id = $5",
     )
         .bind(id)
         .bind(caller.actor())

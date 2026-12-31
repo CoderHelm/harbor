@@ -8,8 +8,8 @@ import { test } from "node:test";
  */
 const WITHOUT = [
   // Only asks, and saves nothing.
-  "POST /v1/billing/splits/preview", "POST /v1/content/{id}/check", "POST /v1/imports/{id}/mapping/try", "POST /v1/memberships/preview", "POST /v1/memberships/{id}/changes/preview",
-  "POST /v1/method-links/read", "POST /v1/moves/{id}/people",
+  "POST /v1/billing/splits/preview", "POST /v1/billing/by-itself/look", "POST /v1/content/{id}/check", "POST /v1/desk/gift-cards/look", "POST /v1/imports/{id}/mapping/try", "POST /v1/memberships/preview", "POST /v1/memberships/{id}/changes/preview",
+  "POST /v1/method-links/read", "POST /v1/moves/{id}/people", "POST /v1/message-kinds/{kind}/preview",
   // Asks with dry_run first. The same routes save with a key.
   "POST /v1/schedule/patterns", "POST /v1/schedule/publish", "POST /v1/seasons/{id}/roll",
   // Names the version it was made for, and the second finds another.
@@ -17,13 +17,17 @@ const WITHOUT = [
   "POST /v1/content/releases/{id}/publish", "PATCH /v1/content/images/{id}", "PATCH /v1/people/{id}", "PATCH /v1/household-people/{id}", "POST /v1/household-people/{id}/leave", "POST /v1/households/{id}/people",
   // Sets something to what it is already, or takes away what is gone.
   "POST /v1/schedule/sessions/{id}/attendance", "PUT /v1/imports/{id}/mapping", "POST /v1/content/{id}/draft", "POST /v1/content/{id}/call-off", "POST /v1/content/{id}/restore", "POST /v1/content/images/{id}/finish", "POST /v1/imports/{id}/arrivals",
-  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock",
+  "DELETE /v1/moves/{id}/gates/{gate}/pass", "DELETE /v1/switch-exceptions/{id}", "DELETE /v1/terminals/{id}", "DELETE /v1/session", "DELETE /v1/session/open/{id}", "POST /v1/session/lock", "POST /v1/sign-in/emergency/read",
+  // Asks AWS to look, which the server passes on once a minute however often it is sent.
+  "POST /v1/setup/look",
+  "POST /v1/desk/waiting/take", "POST /v1/desk/waiting/leave", "POST /v1/unsubscribe/{code}",
   // Refused while the first one is under way.
   "POST /v1/imports/{id}/check", "POST /v1/imports/{id}/load", "POST /v1/updates",
   // The answer holds an address that is given out once, so a repeat has to make a new one. What was begun before stays empty.
   "POST /v1/imports", "POST /v1/content/images", "POST /v1/content/{id}/preview",
   // Before anybody is signed in. The code in a link says who it is.
   "POST /v1/session", "POST /v1/session/begin", "POST /v1/session/return", "POST /v1/method-links/open", "POST /v1/method-links/back",
+  "POST /v1/sign/code", "POST /v1/sign/code/check", "POST /v1/sign/electronic",
 ];
 
 /** These send to routes that are not in the published API, or a file to storage, with a fetch of their own. */
@@ -46,7 +50,7 @@ function wrongIn(name, text, used = new Set()) {
     let end = m.index + m[0].length;
     for (let depth = 1; depth && end < text.length; end++) depth += { "(": 1, ")": -1 }[text[end]] ?? 0;
     const call = text.slice(m.index, end);
-    if (/, \{\}, |"(POST|PUT|PATCH|DELETE)"/.test(call) && !/, key\)$/.test(call) && !call.includes("dry_run: true")) say(m.index, "is sent without a key. Send it with useKept from kept.ts.");
+    if (/, \{\}, |"(POST|PUT|PATCH|DELETE)"/.test(call) && !/, (key|\{ \.\.\.key, .*\})\)$/.test(call) && !call.includes("dry_run: true")) say(m.index, "is sent without a key. Send it with useKept from kept.ts.");
   }
   if (!["api.ts", "kept.ts"].includes(name)) for (const m of text.matchAll(/\bonce\(\)|\bconst key = useState|useState\(once\)|useRef\(once/g)) say(m.index, "makes a key of its own. Use useKept from kept.ts.");
   if (name !== "api.ts" && !FETCHES.includes(name)) for (const m of text.matchAll(/(?<![\w.])fetch\(/g)) say(m.index, "sends a request past api.ts.");

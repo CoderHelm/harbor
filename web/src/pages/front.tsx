@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ask, Failure } from "../api";
+import { fetch } from "../release";
 import { countries, likelyCountry } from "../countries";
 import { frontDoor, HOSTING, INSTALL, OURS } from "../hosting";
 import { moment } from "../format";
@@ -94,8 +95,8 @@ function Start() {
   if (!(me.data ? me.data.may_make : start.data.open)) return (
     <Frame title="By invitation">
       {start.data.base === OURS
-        ? <p>To have your organization here, <a className="link" href="https://github.com/CoderHelm/harbor/issues/new?title=Hosting">ask us on GitHub</a>. That page is public, so write no names of members.</p>
-        : <p>To have your organization here, ask whoever runs this server.</p>}
+        ? <p>To have your organization here, <a className="link" href="https://github.com/CoderHelm/harbor/issues/new?title=Hosting">ask us on GitHub</a>. That page is public, so don't include any member names.</p>
+        : <p>To set up your organization here, ask the person who runs this server.</p>}
       <p>Or have Harbor in your own AWS account. <a className="link" href={INSTALL}>Host it yourself</a></p>
       <p>Were you invited, or is your organization here already? <a className="link" href="/">Sign in</a></p>
       {foot}
@@ -148,7 +149,7 @@ function Code({ asked, onAgain, onBack, onProven }: { asked: { email: string; id
         {error !== undefined && !wrong && <Failed error={error} />}
         <div className="actions"><Button type="submit" kind="main" busy={busy}>Create organization</Button></div>
       </form>
-      <p className="foot quiet">Nothing there? Look in the spam folder, or <TextButton onClick={another}>send another code</TextButton>.</p>
+      <p className="foot quiet">Didn't get it? Check your spam folder, or <TextButton onClick={another}>send another code</TextButton>.</p>
       <p className="quiet"><TextButton onClick={onBack}>Back</TextButton></p>
     </Frame>
   );
@@ -174,12 +175,12 @@ function AskLink({ problem }: { problem?: unknown }) {
   if (sent) return (
     <Frame title="Check your email">
       <p>We sent a link to <strong>{sent}</strong>. It works once, for 20 minutes.</p>
-      <p>Nothing there? Look in the spam folder, or <TextButton onClick={() => setSent(undefined)}>use another email</TextButton>.</p>
+      <p>Didn't get it? Check your spam folder, or <TextButton onClick={() => setSent(undefined)}>use another email</TextButton>.</p>
     </Frame>
   );
   return (
     <Frame title="Sign in to Harbor">
-      <p>We email you a link. It opens your organization, so you need not remember its address.</p>
+      <p>We'll email you a link that opens your organization, so you don't have to remember its address.</p>
       <form noValidate onSubmit={send}>
         <Field label="Email" type="email" autoComplete="email" autoFocus value={email} error={field} onChange={(e) => setEmail(e.target.value)} />
         {error !== undefined && !field && <Failed error={error} />}
@@ -204,10 +205,10 @@ function Teams({ teams, mayMake, foot, onWait }: { teams: Team[]; mayMake: boole
     setBusy(true);
     try { await call("POST", `teams/${team.id}/open`, {}); await enter(team.id); } catch (e) { setError(e); setBusy(false); setClosed(undefined); client.invalidateQueries({ queryKey: ["front"] }); }
   };
-  const words = { open: "Open", making: "Being made", closed: "Closed" };
+  const words = { open: "Open", making: "Being set up", closed: "Closed" };
   if (!teams.length) return (
     <Frame title="No organizations yet">
-      <p>{mayMake ? "There is no organization with your email." : "There is no organization with your email. Ask whoever looks after yours to invite you."}</p>
+      <p>{mayMake ? "There is no organization with your email." : "There is no organization with your email. Ask your administrator to invite you."}</p>
       {mayMake && <div className="actions"><Button kind="main" onClick={newTeam}>New organization</Button></div>}
       {foot}
     </Frame>
@@ -226,7 +227,7 @@ function Teams({ teams, mayMake, foot, onWait }: { teams: Team[]; mayMake: boole
       {closed && (
         <Dialog title={`${closed.name} is closed`} onClose={() => setClosed(undefined)}>
           <p>Everything in it is deleted on {moment(closed.ends_at!)}. Until then an administrator can open it again.</p>
-          <div className="actions end"><Button onClick={() => setClosed(undefined)}>Leave it closed</Button><Button kind="main" busy={busy} onClick={() => back(closed)}>Open it again</Button></div>
+          <div className="actions end"><Button onClick={() => setClosed(undefined)}>Keep it closed</Button><Button kind="main" busy={busy} onClick={() => back(closed)}>Open it again</Button></div>
         </Dialog>
       )}
     </Frame>
@@ -265,7 +266,7 @@ function NewTeam({ form, setForm, base, terms, proven, foot, refused, onDone }: 
   const fields = ["name", "address", "country", "your_name", "email", "agreed"];
   return (
     <Frame title={proven ? "New organization" : "Start with Harbor"}>
-      <p>Your organization gets a Harbor of its own, with one club or many, its own staff and its own members.</p>
+      <p>Your organization gets its own Harbor, with its own staff and members, for one club or many.</p>
       <form noValidate onSubmit={go}>
         <Field label="Name of your organization" autoComplete="organization" autoFocus value={form.name} error={wrong("name")} onChange={(e) => set({ name: e.target.value, ...(!chosen && { address: addressOf(e.target.value) }) })} />
         <Labelled label="Address" error={wrong("address") ?? taken} hint={settled && free.data ? "This address is free." : "Your staff sign in here. It cannot be changed later."}>
@@ -273,7 +274,7 @@ function NewTeam({ form, setForm, base, terms, proven, foot, refused, onDone }: 
         </Labelled>
         <Choose label="Country" value={form.country} error={wrong("country")} onChange={(e) => set({ country: e.target.value })}><option value="">Choose</option>{all.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
         <Field label="Your name" autoComplete="name" value={form.your_name} error={wrong("your_name")} onChange={(e) => set({ your_name: e.target.value })} />
-        {!proven && <Field label="Your email" type="email" autoComplete="email" hint="We send a code to it." value={email} error={wrong("email")} onChange={(e) => { setError(undefined); setEmail(e.target.value); }} />}
+        {!proven && <Field label="Your email" type="email" autoComplete="email" hint="We'll send a code to this address." value={email} error={wrong("email")} onChange={(e) => { setError(undefined); setEmail(e.target.value); }} />}
         {terms && (
           <div>
             <Tick label={<span>I agree to the <a className="link" href={terms} target="_blank" rel="noreferrer">terms</a></span>} checked={form.agreed} aria-invalid={wrong("agreed") ? true : undefined} aria-describedby={wrong("agreed") ? "agreed-error" : undefined} onChange={(e) => set({ agreed: e.target.checked })} />
@@ -304,10 +305,10 @@ function Waiting({ team, foot }: { team: Team; foot: ReactNode }) {
     enter(team.id).catch((e) => { going.current = false; setError(e); });
   }, [open, team.id]);
   return (
-    <Frame title={`Making ${team.name}`}>
+    <Frame title={`Setting up ${team.name}`}>
       {error !== undefined ? <Failed error={error} again={() => { setError(undefined); enter(team.id).catch(setError); }} /> : (
         <>
-          <p role="status">{now.error ? "Harbor cannot be reached right now. It goes on by itself." : long || now.data.slow ? "This takes longer than usual. Harbor goes on by itself." : "This takes a minute or two."} You can close this page. We email you when it is ready.</p>
+          <p role="status">{now.error ? "Harbor can't be reached right now. Setup continues on its own." : long || now.data.slow ? "This is taking longer than usual. Setup continues on its own." : "This takes a minute or two."} You can close this page. We email you when it is ready.</p>
           <ol className="making">
             {steps.map(([step, words], n) => <li key={step} aria-current={n === at ? "step" : undefined}><span>{words}</span>{n < at ? "Done" : n === at ? <span className="spinner" role="img" aria-label="Now" /> : <span className="quiet">Next</span>}</li>)}
           </ol>
@@ -323,10 +324,10 @@ export function NoTeam() {
   const again = HOSTING === "updating" || HOSTING === "making";
   useEffect(() => { if (!again) return; const t = setTimeout(() => window.location.reload(), 10_000); return () => clearTimeout(t); }, [again]);
   const [title, words] = {
-    closed: ["This organization is closed", "Nobody can sign in here now. Ask whoever looks after yours."],
-    updating: ["Harbor is updating", "This takes a few minutes. The page opens by itself when it is done."],
-    making: ["This organization is being made", "This takes a minute. The page opens by itself when it is done."],
-  }[HOSTING as string] ?? ["There is no organization here", "Check the address, or find yours by your email."];
+    closed: ["This organization is closed", "Nobody can sign in here right now. Ask your administrator."],
+    updating: ["Harbor is updating", "This takes a few minutes. This page will open when it's ready."],
+    making: ["This organization is being set up", "This takes a minute. This page will open when it's ready."],
+  }[HOSTING as string] ?? ["There is no organization here", "Check the address, or find your organization with your email."];
   return (
     <Frame title={title!}>
       <p role={again ? "status" : undefined}>{words}</p>

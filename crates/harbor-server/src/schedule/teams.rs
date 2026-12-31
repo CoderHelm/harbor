@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 #[derive(Serialize, Deserialize, ToSchema, Clone, Debug)]
@@ -123,8 +123,9 @@ pub struct NewTeam {
 /// Add a team. Its captain plays in it.
 #[utoipa::path(post, path = "/v1/programs/{id}/teams", operation_id = "addTeam", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewTeam,
     responses((status = 201, body = [Team]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<NewTeam>) -> Result<Answer> {
+pub async fn add_team(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewTeam>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let name = filled("name", &body.name)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/teams"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -165,8 +166,9 @@ pub struct Invite {
 /// Invite someone to a team.
 #[utoipa::path(post, path = "/v1/teams/{id}/invites", operation_id = "inviteToTeam", tag = "Programs", params(("id" = Uuid, Path)), request_body = Invite,
     responses((status = 201, body = [Team]), (status = 409, body = Problem)))]
-pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(mut body): Json<Invite>) -> Result<Answer> {
+pub async fn invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Invite>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/teams/{id}/invites"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let (o, _, name) = team_of(tx, &caller, id, "team").await?;
@@ -197,8 +199,9 @@ pub struct InviteAnswer {
 /// Accept or decline an invitation, or leave a team.
 #[utoipa::path(post, path = "/v1/team-members/{id}/answer", operation_id = "answerTeamInvite", tag = "Programs", params(("id" = Uuid, Path)), request_body = InviteAnswer,
     responses((status = 200, body = [Team]), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<InviteAnswer>) -> Result<Answer> {
+pub async fn answer_invite(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<InviteAnswer>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     if !["playing", "declined", "left"].contains(&body.state.as_str()) {
         return Err(Error::invalid("state", "Answer with playing, declined or left."));
     }
@@ -243,8 +246,9 @@ pub struct NewGame {
 /// Put a game on the schedule. Both teams are booked into it.
 #[utoipa::path(post, path = "/v1/programs/{id}/games", operation_id = "addGame", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewGame,
     responses((status = 201, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_game(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewGame>) -> Result<Answer> {
+pub async fn add_game(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewGame>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     if body.home_team_id == body.away_team_id {
         return Err(Error::invalid("away_team_id", "A team cannot play itself."));
     }
@@ -285,8 +289,9 @@ pub struct Score {
 /// Record how a game ended.
 #[utoipa::path(put, path = "/v1/games/{id}/score", operation_id = "setScore", tag = "Programs", params(("id" = Uuid, Path)), request_body = Score,
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<Score>) -> Result<Answer> {
+pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Score>) -> Result<Answer> {
     caller.need_any(&["bookings.write"])?;
+    let Json(body) = body?;
     within("home", body.home, 0, 10_000)?;
     within("away", body.away, 0, 10_000)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/games/{id}/score"));
@@ -294,7 +299,7 @@ pub async fn set_score(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     caller.need_of("bookings.write", sessions::one(tx, id).await?.club_id, "session")?;
     let s = sessions::held(tx, &actor, id).await?;
     if s.home_team_id.is_none() || s.state == "cancelled" {
-        return Err(Error::conflict("This is not a game that was played."));
+        return Err(Error::conflict("This game has not been played."));
     }
     if s.starts_at > chrono::Utc::now() {
         return Err(Error::conflict("This game has not started yet."));

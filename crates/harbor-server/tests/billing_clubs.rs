@@ -45,6 +45,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     let wire = json!({ "club_id": there.club, "kind": "wire", "amount_minor": 900, "received_on": month().0, "payment_ids": [] });
     let deposit = id(&there.done("POST", "/v1/billing/deposits", wire.clone()).await);
     let line = PayoutLine {
+        what: None,
         line_ref: "1".into(),
         kind: "payment".into(),
         provider_ref: Some("demo_nobody".into()),
@@ -102,9 +103,12 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
         ("/v1/invoices/{}/installments", json!({ "parts": [] }), s(invoice)),
         ("/v1/payments/{}/ask", nothing(), s(payment.0)),
         ("/v1/payments/{}/looked", nothing(), s(payment.0)),
+        ("/v1/payments/{}/keep-credit", why(), s(payment.0)),
         ("/v1/payments/{}/refunds", why(), s(payment.0)),
         ("/v1/bookings/{}/bill-fee", json!({ "not_charged_elsewhere": true }), s(booking)),
         ("/v1/bookings/{}/waive-fee", why(), s(booking)),
+        ("/v1/billing/unbilled/{}/2030-01-01/bill", json!({ "amount_minor": 1 }), s(member)),
+        ("/v1/billing/unbilled/{}/2030-01-01/let-go", json!({ "amount_minor": 1, "reason": "x" }), s(member)),
     ] {
         asks.push(("POST", path.into(), Some(body), id));
     }
@@ -135,12 +139,32 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
             (desk.post(path, named("person_id", body.clone(), &s(stranger))).await, desk.post(path, named("person_id", body, NOBODY)).await);
         assert_eq!((theirs.status.as_u16(), &theirs.body["field"], &theirs.body), (422, &json!("person_id"), &missing.body), "{path}");
     }
+    // A payout that this club shares with others says nothing about them, and nothing about the whole.
+    let whole: Uuid = sqlx::query_scalar(
+        "WITH s AS (INSERT INTO billing.shared_payout (id, provider, key_name, provider_ref, accounts, arrived_on, net_minor, currency)
+           SELECT gen_random_uuid(), 'stripe', 'shared', 'po_shared', array_agg(id), '2030-01-07', 700, 'USD' FROM billing.provider_account WHERE club_id = ANY($1) RETURNING id)
+         INSERT INTO billing.shared_line (id, shared_payout_id, line_ref, kind, gross_minor, fee_minor) SELECT gen_random_uuid(), id, '1', 'other', 700, 0 FROM s RETURNING id",
+    )
+    .bind(vec![here.club, there.club])
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(desk.get("/v1/billing/shared-payouts").await.body, json!({ "payouts": [], "fees": [] }));
+    let give = json!({ "club_id": here.club, "note": "x" });
+    let (theirs, missing) = (
+        desk.post(&format!("/v1/billing/shared-lines/{whole}/club"), give.clone()).await,
+        desk.post(&format!("/v1/billing/shared-lines/{NOBODY}/club"), give).await,
+    );
+    assert_eq!((theirs.status.as_u16(), &theirs.body), (404, &missing.body));
     // A club that is named is refused.
-    for path in ["billing", "billing/ledger", "billing/matching", "billing/journal", "billing/journal.csv"] {
+    for path in ["billing", "billing/unbilled", "billing/ledger", "billing/matching", "billing/journal", "billing/journal.csv"] {
         assert_eq!(desk.get(&format!("/v1/{path}?club_id={}&from={}&to={}", there.club, month().0, month().1)).await.status, 403, "{path}");
     }
     assert_eq!(desk.get(&format!("/v1/clubs/{}/billing", there.club)).await.status, 403);
+    let works_again = format!("/v1/clubs/{}/billing/works-again", there.club);
+    assert_eq!(desk.get(&works_again).await.status, 403);
     for (path, body) in [
+        (works_again.as_str(), json!({ "runs": [] })),
         ("/v1/billing/runs", json!({ "club_id": there.club, "month": month().0 })),
         ("/v1/billing/deposits", wire),
         ("/v1/billing/accounts", json!({ "club_id": there.club, "company_id": company })),
@@ -186,5 +210,9 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     here.done("POST", "/v1/payments", cash).await;
     sqlx::query("UPDATE billing.club_settings SET address = NULL WHERE club_id = $1").bind(here.club).execute(&app.pool).await.unwrap();
     let line = desk.get("/v1/billing/clubs").await.body[0].clone();
-    assert_eq!((line["to_deposit"].as_i64(), line["to_deposit_minor"].as_i64(), &line["missing"]), (Some(1), Some(700), &json!(["address"])), "{line}");
+    assert_eq!(
+        (line["to_deposit"].as_i64(), line["to_deposit_minor"].as_i64(), &line["missing"]),
+        (Some(1), Some(700), &json!(["address", "by_itself"])),
+        "{line}"
+    );
 }

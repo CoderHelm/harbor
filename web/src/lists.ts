@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
-import { read } from "./api";
+import { Failure, read, unknown } from "./api";
 
 export type Money = { currency: string; amount_minor: number };
 export type Total = { count: number; exact: boolean };
 /** One page of any list, as the server gives it. */
-export type Answer<T> = { rows: T[]; next: string | null; prev?: string | null; total: Total | null; sums?: Record<string, Money[]> | null };
+export type Answer<T> = { rows: T[]; next: string | null; prev?: string | null; total: Total | null; sums?: Record<string, Money[]> | null; /** They take longer than the rows, and are asked for by themselves. */ sums_later?: boolean };
 type Mark = { position: number; value: string; after: string | null };
 type Marks = { exact: boolean; marks: Mark[] };
 /** What is asked of a list. All of it stands in the address of the page as well. */
@@ -13,7 +13,12 @@ export type Question = { scope?: string; search?: string; where?: string[]; sort
 
 export const PAGE = 100;
 type Block<T> = { at: number; rows: T[]; next: string | null; prev: string | null };
-type Kept<T> = { blocks: Block<T>[]; total: Total; sums?: Record<string, Money[]> | null; marks?: Mark[] };
+type Kept<T> = { blocks: Block<T>[]; total: Total; sums?: Record<string, Money[]> | null; /** Why there are no sums. */ adding?: "wait" | "many" | "failed"; marks?: Mark[] };
+
+/** Asks a list for a part. Every list has both, so a server that does not know them, or takes the word for an id, is still the one of before an update. It is asked again until the new one answers. */
+const askList = <T>(name: string, what: "page" | "marks", ask: Parameters<typeof read>[1]) => read<T>(`/v1/${name}/${what}`, ask).catch((e: unknown) => {
+  throw unknown(e) || (e instanceof Failure && (e.status === 404 || (e.status === 400 && !e.kind))) ? new Failure("Harbor is being updated. Try again in a minute.", 404, null, "older", 3) : e;
+});
 
 /** Blocks that touch become one, so a row is always at one place. */
 function join<T>(blocks: Block<T>[], more: Block<T>): Block<T>[] {
@@ -39,7 +44,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
   const kept = useRef(new Map<string, Kept<T>>()).current;
   const asked = useRef(new Set<string>()).current;
   const failed = useRef<{ key: string; error: unknown } | undefined>(undefined);
-  const shown = useRef(key), now = useRef(key);
+  const shown = useRef(key), now = useRef(key), adds = useRef({});
   const [, draw] = useReducer((n: number) => n + 1, 0);
   now.current = key;
 
@@ -48,7 +53,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     if (asked.has(ask)) return;
     asked.add(ask);
     try {
-      const a = await client.fetchQuery({ queryKey: ["list", name, params, id], queryFn: () => read<Answer<T>>(`/v1/${name}/page`, { ...params, ...extra, limit: PAGE }), staleTime: 15_000 });
+      const a = await client.fetchQuery({ queryKey: ["list", name, params, id], queryFn: () => askList<Answer<T>>(name, "page", { ...params, ...extra, limit: PAGE }), staleTime: 15_000 });
       const next = put(a, kept.get(key));
       if (next) kept.set(key, next);
       if (failed.current?.key === key) failed.current = undefined;
@@ -60,14 +65,28 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     }
   }, [asked, client, key, kept, name, params]);
 
-  const marks = useCallback(() => client.fetchQuery({ queryKey: ["list", name, params, "marks"], queryFn: () => read<Marks>(`/v1/${name}/marks`, params), staleTime: 60_000 }).then((m) => m.marks), [client, name, params]);
-  const top = (a: Answer<T>): Kept<T> => ({ blocks: [{ at: 0, rows: a.rows, next: a.next, prev: null }], total: a.total ?? { count: a.rows.length, exact: a.next === null }, sums: a.sums });
+  const marks = useCallback(() => client.fetchQuery({ queryKey: ["list", name, params, "marks"], queryFn: () => askList<Marks>(name, "marks", params), staleTime: 60_000 }).then((m) => m.marks), [client, name, params]);
+  const top = (a: Answer<T>): Kept<T> => ({ blocks: [{ at: 0, rows: a.rows, next: a.next, prev: null }], total: a.total ?? { count: a.rows.length, exact: a.next === null }, sums: a.sums, adding: a.sums_later && !a.sums ? "wait" : undefined });
+  const add = useCallback(() => {
+    // Of two at once only the later one counts. The earlier one may be from before a payment.
+    const mine = adds.current = {}, queryKey = ["list", name, params, "sums"];
+    const put = (more: Partial<Kept<T>>) => {
+      const was = kept.get(key);
+      if (adds.current !== mine || !was) return;
+      kept.set(key, { ...was, ...more });
+      if (now.current === key) draw();
+    };
+    void client.cancelQueries({ queryKey })
+      .then(() => client.fetchQuery({ queryKey, queryFn: () => askList<Answer<T>>(name, "page", { ...params, only: "sums" }), staleTime: 15_000 }))
+      .then((a) => put({ sums: a.sums, adding: a.sums ? undefined : "many", ...(a.total && { total: a.total }) }), () => put({ sums: undefined, adding: "failed" }));
+  }, [client, key, kept, name, params]);
   const start = useCallback(() => get("first", {}, (a, was) => {
     const fresh = top(a);
+    if (a.sums_later) add();
     // Rows further down stay only while the first page is the one they were read with.
-    const same = was && was.total.count === fresh.total.count && was.blocks[0]?.rows[0]?.id === a.rows[0]?.id;
-    return same ? { ...was, blocks: was.blocks.map((b, i) => (i ? b : { ...b, rows: [...a.rows, ...b.rows.slice(a.rows.length)] })), sums: a.sums } : fresh;
-  }), [get]);
+    const same = was && (was.total.count === fresh.total.count || !was.total.exact || !fresh.total.exact) && was.blocks[0]?.rows[0]?.id === a.rows[0]?.id;
+    return same ? { ...was, blocks: was.blocks.map((b, i) => (i ? b : { ...b, rows: [...a.rows, ...b.rows.slice(a.rows.length)] })), total: was.total.exact && !fresh.total.exact ? was.total : fresh.total, sums: fresh.sums, adding: fresh.adding } : fresh;
+  }), [add, get]);
 
   const before = client.getQueryData<Answer<T>>(["list", name, params, "first"]);
   if (before && !kept.has(key)) kept.set(key, top(before));
@@ -76,15 +95,15 @@ export function useList<T extends { id: string }>(name: string, question: Questi
   useEffect(() => client.getQueryCache().subscribe((e) => {
     if (!on || e.type !== "updated" || e.action.type !== "invalidate" || JSON.stringify(e.query.queryKey) !== JSON.stringify(["list", name, params, "first"])) return;
     for (const k of kept.keys()) if (k !== key) kept.delete(k);
-    void get("first", {}, top);
-  }), [client, get, kept, key, name, on, params]);
+    void get("first", {}, (a) => { if (a.sums_later) add(); return top(a); });
+  }), [add, client, get, kept, key, name, on, params]);
 
   if (kept.has(key)) shown.current = key;
   const list = kept.get(shown.current);
 
   /** Marks the part between two marks once more, so that a jump lands within a page of its row. */
   const within = useCallback(async (mark: Mark, next?: Mark) => {
-    const m = await read<Marks>(`/v1/${name}/marks`, { ...params, after: mark.after ?? undefined, until: next?.after ?? undefined });
+    const m = await askList<Marks>(name, "marks", { ...params, after: mark.after ?? undefined, until: next?.after ?? undefined });
     const fine = m.marks.map((x, i) => ({ ...x, after: i ? x.after : mark.after, position: mark.position + x.position })), was = kept.get(key);
     if (was?.marks) kept.set(key, { ...was, marks: [...was.marks.filter((x) => x.after !== mark.after), ...fine].sort((x, y) => x.position - y.position) });
     return fine;
@@ -119,7 +138,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
 
   return {
     row: (n: number): T | undefined => { const b = list?.blocks.find((x) => n >= x.at && n < x.at + x.rows.length); return b?.rows[n - b.at]; },
-    need, total: list?.total, sums: list?.sums,
+    need, total: list?.total, sums: list?.sums, adding: list?.adding, add,
     /** The marks of the list, for the scroll bar: a jump lands on one of them. */
     markAt: (n: number) => list?.marks?.findLast((m) => m.position <= n)?.position,
     /** The place where a letter, a day or an amount begins. */
@@ -129,7 +148,7 @@ export function useList<T extends { id: string }>(name: string, question: Questi
       const before = (in_: Mark[]) => { const past = in_.findIndex((m, i) => i > 0 && m.value.localeCompare(value, undefined, { sensitivity: "base", numeric: true }) * down >= 0); return past < 0 ? in_.length - 1 : past - 1; };
       const n = before(all), next = all[n + 1], fine = (next?.position ?? was?.total.count ?? 0) - (all[n]?.position ?? 0) > PAGE ? await within(all[n]!, next).catch(() => [all[n]!]) : [all[n]!];
       const mark = fine[before(fine)] ?? all[n]!;
-      const ask = (extra: Record<string, string | undefined>, limit: number) => read<Answer<T>>(`/v1/${name}/page`, { ...params, ...extra, limit });
+      const ask = (extra: Record<string, string | undefined>, limit: number) => askList<Answer<T>>(name, "page", { ...params, ...extra, limit });
       const [first, page] = await Promise.all([ask({ starts: value }, 1), ask({ after: mark.after ?? undefined }, 200)]);
       return mark.position + Math.max(0, page.rows.findIndex((r) => r.id === first.rows[0]?.id));
     },
@@ -140,7 +159,9 @@ export function useList<T extends { id: string }>(name: string, question: Questi
     loaded: () => list?.blocks.flatMap((b) => b.rows) ?? [],
   };
 }
-export type List<T extends { id: string }> = ReturnType<typeof useList<T>>;
+type Whole<T extends { id: string }> = ReturnType<typeof useList<T>>;
+/** What a table shows. Rows the page has already come with their sums or have none, so nothing is added up later. */
+export type List<T extends { id: string }> = Omit<Whole<T>, "adding" | "add"> & Partial<Pick<Whole<T>, "adding" | "add">>;
 
 /** One found by a picker. `number` and `detail` tell two with one name apart. */
 export type Found = { id: string; name: string; number?: string | null; detail?: string | null; /** Such as "Free". */ state?: string | null; /** Why it is no good choice. */ problem?: string | null; group?: string | null; /** It can be chosen, and the server wants to know why. */ asks_reason?: boolean; /** False when the server would refuse it. */ can?: boolean };
