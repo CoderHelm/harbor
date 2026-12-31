@@ -1,5 +1,5 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { atOneClub, lasts, shown } from "./ended";
+import { atOneClub, follows, lasts, shown } from "./ended";
 import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
@@ -592,14 +592,17 @@ test("a club manager marks a coach as away, and every class of that day is settl
 
 for (const last of lasts) {
   test(`a copy is gone, and whoever ${last.name} comes to the start page`, async () => {
+    const answered = follows(page);
     await page.goto("/");
     await expect(bar()).toContainText(/Deleted at \d/);
     await atOneClub(page);
     await page.goto(last.open);
     await last.ready(page);
+    await answered();
     // Without its cookie a visitor is somebody whose copy is gone.
     const cookies = await context.cookies();
     await context.clearCookies();
+    expect(new URL(page.url()).pathname).toBe(last.open);
     await shown(page, () => last.act(page), "The demo was updated");
     expect(await page.evaluate(() => sessionStorage.getItem("harbor-after"))).toBe(last.back);
     await context.addCookies(cookies);

@@ -4,8 +4,9 @@ import type { Schemas } from "../../api";
 import { length } from "../../format";
 import { useKept } from "../../kept";
 import { Button, Dialog, Failed, toast } from "../../ui";
-import { call, type Club, dayAt, dayWord, hour, next, renew, said, useChildren, useMe, useNames, useVisit, weekday } from "./data";
+import { call, type Club, dayAt, dayWord, hour, next, renew, said, useNames, useVisit, weekday } from "./data";
 import { Fact, Nothing, Part, Row, Waits } from "./parts";
+import { usePeople, Who } from "./who";
 import "./spaces.css";
 
 type Free = Schemas["FreeDay"];
@@ -23,10 +24,9 @@ const plus = (local: string, minutes: number) => new Date(Date.parse(`${local}:0
 /** The courts and fields a club lets its members book, and when they are free. */
 export function Spaces({ club: its }: { /** Leave out for the club of the member. */ club?: Club }) {
   const visit = useVisit().data, club = its ?? visit?.club, zone = club?.time_zone ?? "UTC", today = dayAt(new Date(), zone);
-  const me = useMe().data, children = useChildren().data ?? [], bookings = useSpaceBookings().data ?? [], names = useNames();
-  const people = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name }] : []), ...children.filter((c) => c.rights.includes("book_for")).map((c) => ({ id: c.id, name: c.first_name }))];
+  const people = usePeople("book_for"), bookings = useSpaceBookings().data ?? [], names = useNames();
   const [chosen, setDay] = useState<string>(), [picked, setWho] = useState<string>(), [open, setOpen] = useState<{ space: Space; time: Time }>(), [own, setOwn] = useState<SpaceBooking>();
-  const day = chosen && chosen > today ? chosen : today, who = people.find((p) => p.id === picked) ?? people[0];
+  const day = chosen && chosen > today ? chosen : today, who = people.find((p) => p.id === picked && !p.why) ?? people.find((p) => !p.why);
   const q = useQuery({
     queryKey: ["my", "spaces", club?.id, day, who?.id], enabled: Boolean(club && who), refetchInterval: 60_000,
     queryFn: () => call<Free>(`/spaces?club_id=${club!.id}&day=${day}&person_id=${who!.id}`), placeholderData: (before) => (before?.club_id === club?.id && before?.day === day ? before : undefined),
@@ -42,7 +42,7 @@ export function Spaces({ club: its }: { /** Leave out for the club of the member
       <div className="m-week" role="group" aria-label="Day">
         {days.map((d) => <button key={d} type="button" aria-pressed={d === day} onClick={() => setDay(d)} className={mine.has(d) ? "has" : undefined}><span>{weekday(d)}</span><b>{Number(d.slice(8))}</b>{mine.has(d) && <span className="hidden">, you have a booking</span>}</button>)}
       </div>
-      {people.length > 1 && <div className="m-groups" role="group" aria-label="Who it is for">{people.map((p) => <button key={p.id} type="button" aria-pressed={p.id === who?.id} onClick={() => setWho(p.id)}>{p.name}</button>)}</div>}
+      {people.length > 1 && <Who legend="Who it is for" people={people} value={who?.id} onChange={setWho} />}
       <h2 className="m-date">{dayWord(day, zone)}</h2>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Waits rows={4} tall />
         : !q.data.spaces.length ? <Nothing>There is nothing to book here.</Nothing>

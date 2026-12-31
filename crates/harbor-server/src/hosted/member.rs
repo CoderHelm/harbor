@@ -51,6 +51,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/sign-links", post(me::sign_link))
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
+        .route("/v1/demo/me/receipts/{id}", get(bills::bill))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
@@ -122,7 +123,7 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
 const PICTURES: &[(&str, &str)] = &[
     ("", "hall"),
     ("Row 45", "rowers"),
-    ("Ride 45", "rowers"),
+    ("Ride 45", "bikes"),
     ("Strength Hour", "weights"),
     ("Boxing Basics", "gym"),
     ("Morning Flow", "studio"),

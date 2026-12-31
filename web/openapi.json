@@ -68067,11 +68067,11 @@
           "fee": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Money"
+                "$ref": "#/components/schemas/Money",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               },
               {
-                "type": "null",
-                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
+                "type": "null"
               }
             ]
           },
@@ -82603,7 +82603,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "`run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took."
+            "description": "`run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took."
           },
           "club_id": {
             "type": "string",

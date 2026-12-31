@@ -46,7 +46,7 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 ## What visitors can and cannot do
 
-A visitor starts with **Run the club** or **Be a member**, and can go from one side to the other at any time in the bar at the top.
+A visitor starts with **Run the club** or **Be a member**, and can go from one side to the other at any time in the bar at the top. In a window at least 1280 pixels wide, **Side by side** in the same bar shows both: the back office on the left and the member's phone on the right. What is done on one is on the other within a few seconds.
 
 ### Run the club
 
@@ -74,7 +74,7 @@ This shows the same clubs to one invented member, who has a family membership at
 | Door code | Show the member's code for the door |
 | Family | See the children and what they have booked |
 | Membership | See the plan, freeze it or end it, with what that costs before it is saved |
-| Bills | See the bills, pay with an invented card and change the card on file |
+| Bills | See the bills, open one, pay it with an invented card and change the card on file |
 | Papers | Read and sign what is open, and download what was signed |
 | Messages | Read what the club wrote |
 
