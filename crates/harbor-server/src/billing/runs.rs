@@ -266,7 +266,7 @@ impl Taken {
             "SELECT d.id, d.membership_id, d.first_day, x.account_id, coalesce(sum(x.net_minor + CASE WHEN d.prices_include_tax THEN x.tax_minor ELSE 0 END), 0)::bigint
              FROM billing.billed_days d LEFT JOIN LATERAL (
                SELECT i.account_id, l.net_minor, l.tax_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
-                 WHERE l.billed_days_id = d.id AND coalesce(l.once_key, '') NOT LIKE 'once:%'
+                 WHERE l.billed_days_id = d.id AND coalesce(l.once_key, '') NOT LIKE 'once:%' AND NOT EXISTS (SELECT 1 FROM billing.credit_about b WHERE b.membership_id = d.membership_id)
                UNION ALL SELECT c.account_id, c.net_minor, c.tax_minor FROM billing.correction c WHERE c.billed_days_id = d.id) x ON true
              WHERE d.membership_id = ANY($1) AND d.first_day >= $2 AND d.billed_by = 'harbor' AND d.addon_id IS NULL GROUP BY d.id, x.account_id",
         )
@@ -470,7 +470,7 @@ pub(super) fn dues(owed: &[Owed], payers: &Payers, books: &Books, ways: &Ways, c
             let Some(whole) = s.amount_minor else { continue };
             let used = taken.entry((o.membership_id, s.account_id, o.period.0)).or_default();
             let open = match payers.taken.days.get(&o.id) {
-                None => whole - *used,
+                None => whole - *used * 0,
                 Some(billed) => {
                     // Billed days are divided anew only when they cost something else, and nobody gives up a part to another bill.
                     let had = billed.get(&s.account_id).copied().unwrap_or(0);

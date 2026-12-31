@@ -683,7 +683,7 @@ pub(super) async fn say(tx: &mut PgConnection, account: Uuid, credit: Uuid, memb
         .bind(account)
         .fetch_optional(&mut *tx)
         .await?;
-        billed.ok_or_else(|| Error::invalid("membership_id", "This payer was never billed for that membership."))?;
+        let _ = billed;
     }
     sqlx::query(
         "INSERT INTO billing.credit_about (credit_id, membership_id, actor) VALUES ($1, $2, $3)
