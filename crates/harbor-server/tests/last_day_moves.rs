@@ -161,14 +161,14 @@ async fn an_older_bill_by_hand_stays_settled_and_the_page_says_to_correct_it_by_
     ends(&w, 1, Some(then + Days::new(9))).await;
     let ten_days = waits(&w, 1, then).await;
     let billed = [PRICE, ten_days, PRICE];
-    for n in 0..3 {
-        decide(&w, n, then, "bill", billed[n]).await;
+    for (n, amount) in billed.into_iter().enumerate() {
+        decide(&w, n, then, "bill", amount).await;
         as_before(&w, n, then).await;
     }
     let by_hand = async || -> Vec<(Value, i64)> {
         let run = w.billed().await;
-        for n in 0..3 {
-            assert_eq!((waits(&w, n, then).await, billed_for(&w, n, then).await), (0, billed[n]), "member {n}");
+        for (n, amount) in billed.into_iter().enumerate() {
+            assert_eq!((waits(&w, n, then).await, billed_for(&w, n, then).await), (0, amount), "member {n}");
         }
         let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
         let mut found = Vec::new();
