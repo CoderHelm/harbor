@@ -199,7 +199,8 @@ async fn whoever_gets_a_place_gets_one_bill_at_the_price_that_was_shown(pool: Pg
 async fn tax_can_be_in_the_price_and_free_makes_no_bill(pool: PgPool) {
     let c = Club::new(pool, &["good"]).await;
     let kids = c.kids(2).await;
-    let part = json!({ "category": "none", "name": "State", "rate_ppm": 100_000, "starts_on": "2020-01-01" });
+    c.w.set(json!({ "tax_category": { "code": "sport", "name": "Sport" } })).await;
+    let part = json!({ "category": "sport", "name": "State", "rate_ppm": 100_000, "starts_on": "2020-01-01" });
     c.w.set(json!({ "tax_rate": part })).await;
     sqlx::query(
         "INSERT INTO billing.club_settings (club_id, prices_include_tax) VALUES ($1, true) ON CONFLICT (club_id) DO UPDATE SET prices_include_tax = true",
@@ -208,7 +209,8 @@ async fn tax_can_be_in_the_price_and_free_makes_no_bill(pool: PgPool) {
     .execute(&c.w.pool)
     .await
     .unwrap();
-    c.price(11_000).await;
+    let r = c.price_as(&c.staff, json!({ "money": "here", "amount_minor": 11_000, "tax_category": "sport" })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
     let q = c.quote(kids[0]).await;
     assert_eq!((&q["tax_included"], &q["tax_minor"], &q["total_minor"]), (&json!(true), &json!(1_000), &json!(11_000)), "{q}");
     c.sold(kids[0]).await;
@@ -266,7 +268,10 @@ async fn a_key_never_sells_a_place_and_rights_are_asked_at_the_club(pool: PgPool
     // Without a price a key enrolls as before.
     assert_eq!(send(&key, "POST", &c.path(), json!({ "person_id": kids[0] }), None).await.status, 201);
     // Also for an account that is billed by invoice, and also when it is free.
-    c.ok("PATCH", &format!("/v1/billing/accounts/{}", c.w.accounts[0]), json!({ "collect": "invoice" })).await;
+    let account = format!("/v1/billing/accounts/{}", c.w.accounts[0]);
+    let version = c.get(&account).await["version"].as_i64();
+    let r = send(&c.staff, "PATCH", &account, json!({ "collect": "invoice" }), version).await;
+    assert_eq!(r.status, 200, "{}", r.body);
     for minor in [40_000, 0] {
         c.price(minor).await;
         let q = c.quote(kids[1]).await;

@@ -341,6 +341,7 @@ const FREE: &[&str] = &[
 
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
+    ("ProgramPrice", "ledger_code"),
     // Where a club sends things, which staff who may change it can read again, and where a button leads.
     ("Adapter", "url"),
     ("Endpoint", "url"),

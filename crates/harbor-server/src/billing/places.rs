@@ -238,7 +238,7 @@ async fn worked_out(db: &mut PgConnection, club: &Club, o: &Offering, person: Uu
     let s: Standing = sqlx::query_as(
         "SELECT a.id AS account_id, a.collect, a.terms_days, platform.may_charge($1, $2) AND NOT platform.credit_waits($1, $2, NULL) AS may_charge, platform.import_open($1) AS import_open,
            coalesce(m.kind, '') AS brand, m.last_four FROM (SELECT 1) x LEFT JOIN billing.account a ON a.person_id = $2 AND a.club_id = $1 AND a.currency = $3
-         LEFT JOIN LATERAL (SELECT CASE WHEN m.kind = 'bank' THEN 'the bank account' WHEN m.label ~* '^(visa|mastercard|american express|amex|discover|diners club|jcb|maestro|unionpay)' THEN substring(m.label FROM '^[A-Za-z]+( Express| Club)?') ELSE 'the card' END AS kind,
+         LEFT JOIN LATERAL (SELECT CASE WHEN m.kind = 'bank' THEN 'the bank account' WHEN m.label ~* '^(visa|mastercard|american express|amex|discover|diners club|jcb|maestro|unionpay)' THEN substring(m.label FROM '^[A-Za-z]+(?: Express| Club)?') ELSE 'the card' END AS kind,
              coalesce(m.last_four, substring(m.label FROM '([0-9]{4})$')) AS last_four FROM billing.payment_method m
            WHERE m.account_id = a.id AND m.is_default AND m.ended_at IS NULL AND (m.expires_on IS NULL OR m.expires_on >= $4)) m ON true",
     )
