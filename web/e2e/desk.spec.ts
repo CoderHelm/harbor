@@ -685,7 +685,7 @@ test("one line says what does not work, and nothing is said while all is well", 
 test("the one main button is what puts it right, and there is none when nothing here does", async () => {
   const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
   const past = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
-  const hold = "There is news about an earlier payment that somebody has to look at first. Take nothing for what they owe until then. Billing is looking at it.";
+  const hold = "An earlier payment has to be reviewed first. Until then, do not take any payment for what they owe. Billing is looking at it.";
   const cases = [
     ["desk-owes", "owes", `Overdue: 129.00 USD since ${past}.`, "Not checked in yet", [/^Take \$129\.00/]],
     ["desk-news", "owes", `Overdue: 129.00 USD since ${past}.`, "Not checked in yet", []],

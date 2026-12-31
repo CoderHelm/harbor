@@ -255,6 +255,7 @@ test("the database and the files outlive the stack", () => {
   // Kept when an install is deleted, and not when it never finished.
   assert.equal(t.Resources.Files.DeletionPolicy, "RetainExceptOnCreate");
   assert.equal(t.Resources.Files.UpdateReplacePolicy, "Retain");
+  assert.equal(t.Resources.People.UpdateReplacePolicy, "Retain", "the list of staff is kept as well");
 });
 
 test("a bucket left by an earlier install is never in the way of a new one", () => {

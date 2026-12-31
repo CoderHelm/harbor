@@ -76,7 +76,7 @@ export function Frame({ session, above, alone, still, children }: { session: Ses
             {settings ? <SettingsMenu area={settings} here={here} back={areas[0]?.pages[0]?.to ?? "/"} folded={folded} /> : <AreaMenu areas={areas} here={here} folded={folded} />}
             <footer>
               {!settings && areas.some((a) => a.name === "Settings") && <Link className="area" to="/settings" title="Settings"><Icon name="settings" /><span>Settings</span></Link>}
-              <button type="button" className="area fold" aria-pressed={folded} aria-label={folded ? "Unfold the menu" : "Fold the menu"} title={folded ? "Unfold the menu" : undefined} onClick={fold}><Icon name="fold" /><span>Fold the menu</span></button>
+              <button type="button" className="area fold" aria-pressed={folded} aria-label={folded ? "Expand the menu" : "Collapse the menu"} title={folded ? "Expand the menu" : undefined} onClick={fold}><Icon name="fold" /><span>Collapse the menu</span></button>
             </footer>
           </nav>
           {children}
@@ -133,7 +133,7 @@ function SettingsMenu({ area, here, back, folded }: { area: Area; here?: Place; 
       <ul className="areas settings">
         {parts.map((part) => { const its = shown.filter((p) => p.part === part); return its.length > 0 && <li key={part}><span className="part">{part}</span><ul>{its.map((p) => item(p, here))}</ul></li>; })}
       </ul>
-      {!shown.length && <p className="none" role="status">No setting is called "{text}".</p>}
+      {!shown.length && <p className="none" role="status">No settings match "{text}".</p>}
     </>
   );
 }
@@ -183,7 +183,7 @@ function RunningWork({ session }: { session: Session }) {
 function WorkButton() {
   const { work } = useWork(), on = work.filter(going).length, n = work.filter(wants).length;
   if (!on && !n) return null;
-  const words = [on && `${on} going on`, n && `${n} to look at`].filter(Boolean).join(", ");
+  const words = [on && `${on} running`, n && `${n} to review`].filter(Boolean).join(", ");
   return <Link className="icon-button" to="/running" title={`Running work, ${words}`} aria-label={`Running work, ${words}`}><Icon name="jobs" />{n > 0 ? <span className="mark-count" aria-hidden="true">{n}</span> : <span className="mark-dot" aria-hidden="true" />}</Link>;
 }
 
@@ -199,7 +199,7 @@ function Approvals({ session }: { session: Session }) {
 function Account({ session }: { session: Session }) {
   const client = useQueryClient();
   const [now, setNow] = useState<Theme>(theme);
-  const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
+  const colors: [Theme, string][] = [["system", "Same as this device"], ["light", "Light"], ["dark", "Dark"]];
   const items: Action[] = [
     { name: "Your account", to: "/account", note: session.email || session.name },
     ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })),

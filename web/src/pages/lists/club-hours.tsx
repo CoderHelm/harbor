@@ -22,7 +22,7 @@ const columns: Col<Club>[] = [
   { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => r.changed_at && dayOrTime(r.changed_at) },
   { key: "changed_by", name: "Changed by", width: 160, off: true, cell: (r) => r.changed_by },
 ];
-const views: View[] = [{ id: "all", name: "All" }, { id: "different", name: "Different days ahead", where: ["next_on:empty:no"], sort: "next_on" }, { id: "missing", name: "Not set", where: ["set:is:no"] }];
+const views: View[] = [{ id: "all", name: "All" }, { id: "different", name: "Different days ahead", empty: "No different days ahead", where: ["next_on:empty:no"], sort: "next_on" }, { id: "missing", name: "Not set", empty: "No club is missing its hours", where: ["set:is:no"] }];
 const fields: FilterField[] = [{ key: "next_on", name: "Next different day", kind: "day" }, { key: "set", name: "Hours set", kind: "yes" }];
 
 /** When every club is open. */

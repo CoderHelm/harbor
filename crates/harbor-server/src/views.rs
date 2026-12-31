@@ -133,7 +133,7 @@ fn named(name: &str) -> Result<String> {
 }
 
 fn may_share(caller: &Caller) -> Result<()> {
-    caller.need("settings.manage").map_err(|_| Error::forbidden("A shared view is for everybody, so your role has to include the settings of every club."))
+    caller.need("settings.manage").map_err(|_| Error::forbidden("Everyone sees a shared view, so your role has to include settings at every club."))
 }
 
 impl Row {
