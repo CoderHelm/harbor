@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import api, { ask, Failure, type Schemas } from "../api";
-import { money } from "../format";
+import { billedDays, money } from "../format";
 import { Button, Failed, Loading, Logo } from "../ui";
 import "./moving-payments.css";
 
@@ -36,7 +36,8 @@ function words(l: Link): { title: string; says: string; more?: string; go?: stri
   if (l.state === "settled") return { title: "This has been settled", says: `You owe ${l.club} nothing right now. You can close this page.`, more: `If you did pay on the payment page as well, ${l.club} sees that.` };
   if (l.state === "on_its_way") return { title: "Your payment is on its way", says: `${l.club} waits for the bank to confirm ${amount}. Please do not pay again.` };
   if (l.state === "closing") return { title: "The payment page is closed", says: `It was open for too long, or ${l.club} closed it. Nothing is asked of you now. If you did pay on it, you need do nothing more.`, more: "If you did not, open this link again in about an hour. Until then it is made sure that nothing was paid, so that you never pay twice." };
-  return { title: `Pay ${amount}`, says: `This is what you owe ${l.club} today.`, more: `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`, go: l.state === "ready" ? "Go on to pay" : "Pay" };
+  const days = l.days.map((d) => billedDays(d.from, d.to)).join(", and ");
+  return { title: `Pay ${amount}`, says: `This is what you owe ${l.club} today.${days && ` It includes your bill for ${days}.`}`, more: `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`, go: l.state === "ready" ? "Go on to pay" : "Pay" };
 }
 
 /** Where a member lands who was sent a link to add a card or to pay. It says which club, and nothing about the member. */

@@ -418,7 +418,7 @@ Several payers can use one bank account. When a permission is taken back or an a
 
 ## A link to pay
 
-Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Whoever opens it pays what is due on that day, less their credit, on the provider's own page. The link works for 30 days, is shown once, and names the club and nobody.
+Staff make a link for one payer (`POST /v1/billing/accounts/{id}/pay-link`). Whoever opens it pays what is due on that day, less their credit, on the provider's own page. The link works for 30 days, is shown once, and names the club and nobody. The page says which days the bills that are due are for. So does every message about a charge, behind **For**, in the words of the bill.
 
 - Opening it makes the payment and the page. The page can be paid on for an hour, and then Harbor closes it. Until it is known how the page ended, no run, no step of a debt, no second tab and no member of staff can charge the payer.
 - No answer is never read as "not paid". Harbor asks the provider for the page by its id every few minutes. It does not need the payer's browser for that, and does not believe it.

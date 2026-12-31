@@ -13175,6 +13175,13 @@ export interface components {
              */
             staff: number;
         };
+        /** @description Days that a bill is for. */
+        DaysBilled: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+        };
         Debt: {
             /** Format: uuid */
             account_id: string;
@@ -15877,6 +15884,8 @@ export interface components {
             amount_minor?: number | null;
             club: string;
             currency?: string | null;
+            /** @description The days that what is due is for, as far as it is billed by days. */
+            days: components["schemas"]["DaysBilled"][];
             kind: string;
             /**
              * @description `new`, `asked`, `ready` once there is a page to go to, `failed` or `done`. For paying also

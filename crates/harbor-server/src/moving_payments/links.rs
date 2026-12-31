@@ -19,7 +19,7 @@ use crate::billing::accounts::{begin_store, origin};
 use crate::billing::agreements::{self, Wording};
 use crate::billing::invoices::{self, hold};
 use crate::billing::ledger::PAYER;
-use crate::billing::pay_links;
+use crate::billing::pay_links::{self, DaysBilled};
 use crate::billing::payments::send;
 use crate::change::{Answer, Secret, audit, event};
 use crate::db::{fixed, not_long};
@@ -161,6 +161,8 @@ pub struct LinkPage {
     /// What is due now, or what the page that is open asks for.
     pub amount_minor: Option<i64>,
     pub currency: Option<String>,
+    /// The days that what is due is for, as far as it is billed by days.
+    pub days: Vec<DaysBilled>,
 }
 
 #[derive(FromRow)]
@@ -200,11 +202,12 @@ async fn page(db: &mut PgConnection, secret: &str) -> Result<LinkPage> {
             words: None,
             amount_minor: Some(now.amount_minor),
             currency: Some(now.currency),
+            days: pay_links::days_due(db, &payer).await?,
         });
     }
     let words = Some(agreements::wording(&b.kind, &b.club));
     let state = b.state.unwrap_or_else(|| "new".into());
-    Ok(LinkPage { club: b.club, what: b.what, kind: b.kind, state, url: b.url, words, amount_minor: None, currency: None })
+    Ok(LinkPage { club: b.club, what: b.what, kind: b.kind, state, url: b.url, words, amount_minor: None, currency: None, days: Vec::new() })
 }
 
 /// Read a link. Whoever has it needs no sign in.

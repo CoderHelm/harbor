@@ -16,11 +16,15 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use billing_help::{EVERYTHING, THE_PAYMENT, World, club, paid, payer_first, world};
+use billing_help::{EVERYTHING, THE_PAYMENT, World, club, month, paid, payer_first, world};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use common::{Client, with_key, with_person};
 use harbor::app::App;
 use harbor::billing::provider::{About, Outcome};
 use harbor::billing::{debts, ledger, pay_links, runs, stops};
+use harbor::documents::long;
+use harbor::messages::facts::{Happened, gather};
+use harbor::messages::kinds;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -133,6 +137,50 @@ async fn nobody_charges(w: &World) {
     assert_eq!((tries(w).await, w.provider_took().await), (before, 0), "nothing else is charged");
 }
 
+/// What a payer reads behind `For` when this happens.
+async fn read_for(w: &World, kind: &str, (what, id): (&str, Uuid)) -> String {
+    let e = Happened { id: Uuid::now_v7(), kind: kind.into(), occurred_at: chrono::Utc::now(), subject_type: what.into(), subject_id: id, data: json!({}) };
+    let said = gather(&mut w.pool.acquire().await.unwrap(), kinds::About::Payment, &e).await.unwrap();
+    said.unwrap_or_else(|| panic!("nothing is said about {kind}")).values.remove("items").unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whatever_a_payer_reads_about_a_charge_names_the_days_it_is_for(pool: PgPool) {
+    let w = world(app(pool), &["good", "declined"]).await;
+    let of = |(from, to): (NaiveDate, NaiveDate)| {
+        let from = if from.year() == to.year() { from.format("%B %-d").to_string() } else { long(from) };
+        format!("One Club, {from} to {}", long(to))
+    };
+    let (first, end) = month();
+    let this = of((first, end));
+    let run = w.looked(false).await;
+    let coming: Uuid = sqlx::query_scalar("SELECT id FROM billing.run_item WHERE run_id = $1 AND account_id = $2")
+        .bind(run)
+        .bind(w.accounts[0])
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(read_for(&w, "payment.coming", ("run_item", coming)).await, this);
+    w.say_start(run).await;
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
+    let (paid, refused) = (w.last(0).await.0, w.last(1).await.0);
+    for (kind, payment) in [("payment.paid", paid), ("payment.refunded", paid), ("dispute.lost", paid), ("payment.declined", refused)] {
+        assert_eq!(read_for(&w, kind, ("payment", payment)).await, this, "{kind}");
+    }
+    assert_eq!(read_for(&w, "debt.message_due", ("account", w.accounts[1])).await, this);
+
+    // The month after is billed as well, and one payment settles both bills.
+    let next = first + Months::new(1);
+    let run = w.looked_at(next, false).await;
+    w.say_start(run).await;
+    runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap();
+    assert_eq!(w.owes(1).await, 2 * PRICE);
+    let both = format!("{this}; {}", of((next, next + Months::new(1) - Days::new(1))));
+    let cash = w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[1], "amount_minor": 2 * PRICE, "how": "cash" })).await;
+    let cash = cash["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(read_for(&w, "payment.paid", ("payment", cash)).await, both);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_link_pays_what_is_due_once(pool: PgPool) {
     let w = in_debt(pool).await;
@@ -140,6 +188,8 @@ async fn a_link_pays_what_is_due_once(pool: PgPool) {
     let seen = on_page(&w, "read", &secret).await;
     assert_eq!((seen["state"].as_str(), seen["amount_minor"].as_i64(), seen["words"].is_null()), (Some("new"), Some(PRICE), true), "{seen}");
     assert!(!seen.to_string().contains("Ada"), "it names nobody");
+    let (first, end) = month();
+    assert_eq!(seen["days"], json!([{ "from": first, "to": end }]));
 
     // Two tabs, and then the card on file is due to be tried again.
     let before = tries(&w).await;
@@ -161,7 +211,8 @@ async fn a_link_pays_what_is_due_once(pool: PgPool) {
     assert_eq!((state(&w, &secret).await.as_str(), w.owes(0).await, w.credit(0).await), ("done", 0, 0));
 
     // Opened once more, it starts nothing.
-    assert_eq!(on_page(&w, "open", &secret).await["state"], "done");
+    let done = on_page(&w, "open", &secret).await;
+    assert_eq!((&done["state"], &done["days"]), (&json!("done"), &json!([])));
     pass(&w, 4).await;
     assert_eq!(tries(&w).await, before + 1);
     let nothing = w.ask("POST", &format!("/v1/billing/accounts/{}/pay-link", w.accounts[0]), json!({ "kind": "card" })).await;

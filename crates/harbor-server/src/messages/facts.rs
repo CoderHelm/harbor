@@ -5,13 +5,16 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use harbor_core::paying::{Cause, Next};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
 use super::kinds::{self, About};
 use super::text::Values;
 use crate::access::Club;
+use crate::db::fixed;
 use crate::documents::{home_club, long, price_in_words};
 use crate::error::Result;
 use crate::memberships::prices_of;
@@ -382,6 +385,57 @@ fn paid_by(how: &str, last_four: Option<&str>) -> String {
     last_four.map_or_else(|| what.into(), |digits| format!("{what} ending in {digits}"))
 }
 
+/// What is on a bill, and the days it is for when it is billed by days.
+#[derive(Deserialize)]
+struct Billed {
+    name: String,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+}
+
+/// So many names are said for the same days. The days themselves are always all there.
+const NAMES: usize = 4;
+
+/// Lines of bills as SQL gives them to `Billed`, each name once for the same days. `lines` selects a name, two days and a place.
+fn billed(lines: &str) -> String {
+    format!(
+        "(SELECT coalesce(jsonb_agg(jsonb_build_object('name', name, 'from', first_day, 'to', last_day) ORDER BY n), '[]')
+          FROM (SELECT *, row_number() OVER (PARTITION BY first_day, last_day ORDER BY n) AS place
+            FROM (SELECT name, first_day, last_day, min(n) AS n FROM ({lines}) l (name, first_day, last_day, n) GROUP BY 1, 2, 3) one) some WHERE place <= {})",
+        NAMES + 1
+    )
+}
+
+/// `December 1 to December 31, 2026`.
+fn days(from: NaiveDate, to: NaiveDate) -> String {
+    match (from == to, from.year() == to.year()) {
+        (true, _) => long(from),
+        (_, true) => format!("{} to {}", from.format("%B %-d"), long(to)),
+        _ => format!("{} to {}", long(from), long(to)),
+    }
+}
+
+/// `Family plan, Pool pass, December 1 to December 31, 2026; No show fee`. The days are said once for all that share them.
+fn what_for(all: &[Billed]) -> Option<String> {
+    let mut parts: Vec<(Option<(NaiveDate, NaiveDate)>, Vec<String>)> = Vec::new();
+    for b in all {
+        let when = b.from.zip(b.to);
+        match parts.iter_mut().find(|p| p.0 == when) {
+            Some(p) => p.1.push(tame(&b.name)),
+            None => parts.push((when, vec![tame(&b.name)])),
+        }
+    }
+    let one = |(when, mut names): (Option<(NaiveDate, NaiveDate)>, Vec<String>)| {
+        if names.len() > NAMES {
+            names.truncate(NAMES);
+            names[NAMES - 1] += " and more";
+        }
+        names.extend(when.map(|(from, to)| days(from, to)));
+        names.join(", ")
+    };
+    (!parts.is_empty()).then(|| parts.into_iter().map(one).collect::<Vec<_>>().join("; "))
+}
+
 /// A payment that arrived, is on its way, did not work or went back, for whoever pays.
 async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     #[derive(FromRow)]
@@ -393,7 +447,7 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         currency: String,
         amount: i64,
         paid_on: Option<NaiveDate>,
-        items: Vec<String>,
+        items: Json<Vec<Billed>>,
         numbers: Vec<String>,
         next_try: Option<NaiveDate>,
         at_desk: bool,
@@ -402,26 +456,25 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         who_paid: Option<String>,
     }
     let Some(id) = e.subject("payment", "payment_id") else { return Ok(None) };
-    let row: Option<Row> = sqlx::query_as(
+    let items = billed(
+        "SELECT l.description, l.period_start, l.period_end, row_number() OVER (ORDER BY b.number, l.position) FROM billing.invoice_line l JOIN bills b ON b.id = l.invoice_id",
+    );
+    let sql = format!(
         "WITH d AS (SELECT p.id, p.club_id, p.account_id, p.method_id, p.invoice_id, p.run_item_id, p.terminal_id, p.how, p.currency, p.amount_minor, p.taken_minor, p.received_on,
              platform.today(c.id) AS today, platform.local(p.settled_at, c.zone_moments, c.zone_offsets)::date AS settled_on FROM billing.payment p JOIN platform.club c ON c.id = p.club_id WHERE p.id = $1),
            bills AS (SELECT i.id, i.number, i.prefix FROM billing.invoice i, d WHERE i.kind = 'invoice' AND (i.id = d.invoice_id OR i.id IN (SELECT invoice_id FROM billing.settlement WHERE source_id = d.id)
              OR i.id = (SELECT invoice_id FROM billing.run_item WHERE id = d.run_item_id)))
          SELECT d.club_id, a.person_id AS payer, d.how, (SELECT last_four FROM billing.payment_method WHERE id = d.method_id) AS last_four, d.currency::text AS currency, coalesce(r.amount_minor, (SELECT amount_minor FROM billing.dispute WHERE $3 AND payment_id = d.id ORDER BY updated_at DESC, id DESC LIMIT 1), d.taken_minor, d.amount_minor) AS amount,
            coalesce(d.received_on, d.settled_on) AS paid_on,
-           ARRAY(SELECT l.description FROM billing.invoice_line l JOIN bills b ON b.id = l.invoice_id ORDER BY b.number, l.position LIMIT 4) AS items,
+           {items} AS items,
            ARRAY(SELECT prefix || lpad(number::text, 5, '0') FROM bills ORDER BY number) AS numbers,
            CASE WHEN f.next IN ('again', 'nobodys_fault') AND billing.cannot_charge(d.account_id, NULL, 'retry') IS NULL THEN (SELECT min(k.opened_on + s.after_days) FROM billing.debt_case k JOIN billing.debt_step s ON s.club_id = k.club_id AND s.action = 'retry' AND s.ended_at IS NULL
              WHERE k.account_id = d.account_id AND k.state = 'open' AND k.promised_on IS NULL AND k.opened_on + s.after_days > d.today) END AS next_try,
            EXISTS (SELECT 1 FROM desk.balance_payment WHERE payment_id = d.id) AS at_desk, d.terminal_id IS NOT NULL AS at_reader, f.cause,
            (SELECT concat_ws(' ', coalesce(preferred_name, first_name), last_name) FROM people.person WHERE id = a.person_id) AS who_paid
-         FROM d JOIN billing.account a ON a.id = d.account_id LEFT JOIN billing.refund r ON r.payment_id = d.id AND r.id = $2 LEFT JOIN billing.payment_failure f ON f.payment_id = d.id",
-    )
-    .bind(id)
-    .bind(e.id_in("refund_id"))
-    .bind(e.kind.starts_with("dispute."))
-    .fetch_optional(db)
-    .await?;
+         FROM d JOIN billing.account a ON a.id = d.account_id LEFT JOIN billing.refund r ON r.payment_id = d.id AND r.id = $2 LEFT JOIN billing.payment_failure f ON f.payment_id = d.id"
+    );
+    let row: Option<Row> = sqlx::query_as(fixed(sql)).bind(id).bind(e.id_in("refund_id")).bind(e.kind.starts_with("dispute.")).fetch_optional(db).await?;
     let Some(r) = row else { return Ok(None) };
     // A dispute that opens is for staff. Everything else is for whoever pays.
     let (to, about) = match r.payer {
@@ -438,7 +491,7 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("amount", money(r.amount, &r.currency));
     f.say("method", paid_by(&r.how, r.last_four.as_deref()));
     f.say("paid_on", r.paid_on.map(long));
-    f.say("items", (!r.items.is_empty()).then(|| r.items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
+    f.say("items", what_for(&r.items));
     f.say("number", (!r.numbers.is_empty()).then(|| r.numbers.join(", ")));
     f.say("next_try", r.next_try.map(long));
     f.say("who_paid", r.who_paid.map(|n| tame(&n)));
@@ -452,17 +505,18 @@ async fn payment(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 
 /// A payment that will be taken on the day a run begins.
 async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
-    type Row = (Uuid, Option<Uuid>, String, Option<String>, String, i64, Option<i64>, NaiveDate, Vec<String>);
-    let row: Option<Row> = sqlx::query_as(
+    type Row = (Uuid, Option<Uuid>, String, Option<String>, String, i64, Option<i64>, NaiveDate, Json<Vec<Billed>>);
+    let items = billed(
+        "SELECT l ->> 'description', (l ->> 'from')::date, (l ->> 'to')::date, n FROM jsonb_array_elements(i.lines) WITH ORDINALITY x (l, n) WHERE l ->> 'description' IS NOT NULL",
+    );
+    let sql = format!(
         "SELECT r.club_id, a.person_id, i.how, (SELECT last_four FROM billing.payment_method WHERE id = i.method_id), i.currency::text,
            (i.total_minor - coalesce(i.credit_used_minor, greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0))))::bigint,
            (SELECT amount_minor FROM billing.payment WHERE account_id = a.id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1), coalesce(platform.local(r.due_at, c.zone_moments, c.zone_offsets)::date, r.period_start),
-           ARRAY(SELECT l ->> 'description' FROM jsonb_array_elements(i.lines) l WHERE l ->> 'description' IS NOT NULL LIMIT 4)
-         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON a.id = i.account_id WHERE i.id = $1 AND r.state = 'ready' AND i.state = 'new'",
-    )
-    .bind(e.subject_id)
-    .fetch_optional(db)
-    .await?;
+           {items}
+         FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON a.id = i.account_id WHERE i.id = $1 AND r.state = 'ready' AND i.state = 'new'"
+    );
+    let row: Option<Row> = sqlx::query_as(fixed(sql)).bind(e.subject_id).fetch_optional(db).await?;
     let Some((club, Some(payer), how, last_four, currency, amount, usual, on, items)) = row else { return Ok(None) };
     if amount <= 0 {
         return Ok(None);
@@ -472,7 +526,7 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     f.say("usual_amount", usual.map(|u| money(u, &currency)));
     f.say("pays_on", long(on));
     f.say("method", paid_by(&how, last_four.as_deref()));
-    f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
+    f.say("items", what_for(&items));
     f.holds = Some(json!({ "run_item": e.subject_id }));
     Ok(Some(f))
 }
@@ -480,16 +534,17 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
 /// What somebody is late with. A bill that is not due yet is not in it.
 async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     let Some(account) = e.subject("account", "account_id") else { return Ok(None) };
-    let row: Option<(Uuid, Option<Uuid>, String, i64, Vec<String>, Option<String>)> = sqlx::query_as(
+    let items = billed(
+        "SELECT l.description, l.period_start, l.period_end, row_number() OVER (ORDER BY i.due_on, i.number, l.position) FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id
+         WHERE i.account_id = d.id AND i.kind = 'invoice' AND billing.late(i.id, d.before) > 0",
+    );
+    let sql = format!(
         "WITH d AS (SELECT a.id, a.club_id, a.person_id, a.currency, platform.today(a.club_id) + 1 AS before FROM billing.account a WHERE a.id = $1)
          SELECT d.club_id, d.person_id, d.currency::text, billing.overdue(d.id, d.before),
-           ARRAY(SELECT l.description FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id WHERE i.account_id = d.id AND i.kind = 'invoice' AND billing.late(i.id, d.before) > 0
-             ORDER BY i.due_on, i.number, l.position LIMIT 4),
-           (SELECT m.kind FROM billing.payment_method m JOIN billing.payment_failure f ON f.method_id = m.id WHERE f.account_id = d.id ORDER BY f.updated_at DESC, f.id DESC LIMIT 1) FROM d",
-    )
-    .bind(account)
-    .fetch_optional(db)
-    .await?;
+           {items},
+           (SELECT m.kind FROM billing.payment_method m JOIN billing.payment_failure f ON f.method_id = m.id WHERE f.account_id = d.id ORDER BY f.updated_at DESC, f.id DESC LIMIT 1) FROM d"
+    );
+    let row: Option<(Uuid, Option<Uuid>, String, i64, Json<Vec<Billed>>, Option<String>)> = sqlx::query_as(fixed(sql)).bind(account).fetch_optional(db).await?;
     let Some((club, Some(payer), currency, late, items, how)) = row else { return Ok(None) };
     if late <= 0 {
         return Ok(None);
@@ -500,7 +555,7 @@ async fn debt(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     if let Some(c) = e.data["cause"].as_str().and_then(Cause::named).filter(|c| !matches!(c.next(), Next::Again | Next::NobodysFault)) {
         f.say("what_happened", Some(kinds::happened(c, how.as_deref() == Some("bank"))));
     }
-    f.say("items", (!items.is_empty()).then(|| items.iter().map(|i| tame(i)).collect::<Vec<_>>().join(", ")));
+    f.say("items", what_for(&items));
     f.holds = Some(json!({ "owing": account, "minor": late }));
     Ok(Some(f))
 }
@@ -565,6 +620,28 @@ mod tests {
         assert_eq!(tame("Ada www.example.com/x"), "Ada www. example. com x");
         assert_eq!(tame("J. St.John\n# Moss"), "J. St. John # Moss");
         assert_eq!(tame("me@example.com **free**"), "me example. com free");
+    }
+
+    #[test]
+    fn a_bill_says_its_days_once_for_all_that_share_them() {
+        let day = |text: &str| Some(text.parse().unwrap());
+        let line = |name: &str, from: &str, to: &str| Billed { name: name.into(), from: day(from), to: day(to) };
+        let fee = || Billed { name: "No show fee".into(), from: None, to: None };
+        let december = |name: &str| line(name, "2026-12-01", "2026-12-31");
+        assert_eq!(what_for(&[]), None);
+        assert_eq!(what_for(&[fee()]).as_deref(), Some("No show fee"));
+        assert_eq!(
+            what_for(&[december("Family plan"), fee(), december("Pool pass")]).as_deref(),
+            Some("Family plan, Pool pass, December 1 to December 31, 2026; No show fee")
+        );
+        assert_eq!(
+            what_for(&[december("Family plan"), line("Family plan", "2027-01-01", "2027-01-31")]).as_deref(),
+            Some("Family plan, December 1 to December 31, 2026; Family plan, January 1 to January 31, 2027")
+        );
+        assert_eq!(what_for(&[line("Yearly", "2026-12-15", "2027-12-14")]).as_deref(), Some("Yearly, December 15, 2026 to December 14, 2027"));
+        assert_eq!(what_for(&[line("Day pass", "2026-12-15", "2026-12-15")]).as_deref(), Some("Day pass, December 15, 2026"));
+        let many: Vec<Billed> = ["A", "B", "C", "D", "E"].map(december).into();
+        assert_eq!(what_for(&many).as_deref(), Some("A, B, C, D and more, December 1 to December 31, 2026"));
     }
 
     #[test]

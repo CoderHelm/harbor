@@ -56,6 +56,10 @@ export function age(born: string) {
 }
 
 const yearOf = (text: string) => text.slice(0, 4);
+const dayLong = (year: boolean) => new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", year: year ? "numeric" : undefined, timeZone: "UTC" });
+/** Days of a bill in a sentence, as December 1 to December 31, 2026. */
+export const billedDays = (from: string, to: string) => `${dayLong(yearOf(from) !== yearOf(to)).format(day(from))} to ${dayLong(true).format(day(to))}`;
+
 const dayAndMonth = (year: boolean) => new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: year ? "numeric" : undefined, timeZone: "UTC" });
 /** Two days as Dec 29 to 31. The year is there when the first of them is not in `year`. */
 export function span(from: string, to: string, year: string) {

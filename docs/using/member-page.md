@@ -41,4 +41,4 @@ A parent who only pays, or somebody who was a member once, has a page as well.
 
 ## Send a link to pay
 
-When somebody owes money and has no way to pay that works, open **More** beside their balance and choose **Make a link to pay**. Harbor shows the link once, so copy it and send it yourself. It opens a page of the payment provider and asks for what is owed on the day it is opened. While somebody is paying there, Harbor charges them nothing else.
+When somebody owes money and has no way to pay that works, open **More** beside their balance and choose **Make a link to pay**. Harbor shows the link once, so copy it and send it yourself. It opens a page of the payment provider and asks for what is owed on the day it is opened. The member sees which days their bill is for before they pay. While somebody is paying there, Harbor charges them nothing else.

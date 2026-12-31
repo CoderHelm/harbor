@@ -64338,6 +64338,24 @@
           }
         }
       },
+      "DaysBilled": {
+        "type": "object",
+        "description": "Days that a bill is for.",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "Debt": {
         "type": "object",
         "required": [
@@ -71812,7 +71830,8 @@
           "club",
           "what",
           "kind",
-          "state"
+          "state",
+          "days"
         ],
         "properties": {
           "amount_minor": {
@@ -71831,6 +71850,13 @@
               "string",
               "null"
             ]
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DaysBilled"
+            },
+            "description": "The days that what is due is for, as far as it is billed by days."
           },
           "kind": {
             "type": "string"

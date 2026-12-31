@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -154,6 +154,25 @@ pub(crate) struct Shown {
     pub url: Option<Secret>,
     pub amount_minor: i64,
     pub currency: String,
+}
+
+/// Days that a bill is for.
+#[derive(Serialize, ToSchema, FromRow)]
+pub struct DaysBilled {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+}
+
+/// The days for which bills are due. Months that follow each other are one.
+pub(crate) async fn days_due(db: &mut PgConnection, payer: &Payer) -> Result<Vec<DaysBilled>> {
+    Ok(sqlx::query_as(
+        r#"SELECT lower(x) AS "from", upper(x) - 1 AS "to" FROM (
+             SELECT unnest(range_agg(daterange(l.period_start, l.period_end, '[]'))) AS x FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id
+             WHERE i.account_id = $1 AND i.kind = 'invoice' AND l.period_start IS NOT NULL AND l.period_end IS NOT NULL AND billing.late(i.id, billing.today(i.club_id) + 1) > 0) d ORDER BY 1"#,
+    )
+    .bind(payer.id)
+    .fetch_all(db)
+    .await?)
 }
 
 /// How a link to pay stands now.

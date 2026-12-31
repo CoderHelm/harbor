@@ -362,7 +362,7 @@ const PAYMENT: &[Word] = &[
     w("pays_on", "Day it is taken", "April 1, 2027"),
     w("paid_on", "Day it was paid", "March 1, 2027"),
     w("method", "Card or bank account", "card ending in 4242"),
-    w("items", "What it is for", "Family plan, March 2027"),
+    w("items", "What it is for", "Family plan, March 1 to March 31, 2027"),
     w("number", "Invoice number", "INV-2041"),
     w("what_happened", "What happened, and what they can do", "Your bank did not accept your payment."),
     w("next_try", "Next attempt", "March 6, 2027"),
