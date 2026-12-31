@@ -256,6 +256,49 @@ async fn a_month_that_was_decided_is_left_alone_by_the_next_run(pool: PgPool) {
     assert!(again.is_err());
 }
 
+/// Files call a month paid that was passed over. Nobody bills it by hand before somebody has said who is right, and then once at most.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_that_files_call_paid_is_billed_by_hand_only_after_an_answer(pool: PgPool) {
+    let app = app(pool);
+    for (name, harbor_is_right) in [("a", true), ("b", false)] {
+        let w = club(app.clone(), name, &["good", "good"]).await;
+        let then = passed_over(&w, 0).await;
+        let (id, took) = (membership(&w, 0).await, w.provider_took().await);
+        sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) VALUES (gen_random_uuid(), $1, 'files', $2)")
+            .bind(id)
+            .bind(end_of(then))
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let (bill, month) = (address(&w, 0, then, "bill").await, json!({ "amount_minor": PRICE }));
+        let made =
+            "SELECT count(*) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE i.club_id = $1 AND l.once_key LIKE 'missed:%'";
+        let days = "SELECT count(*) FROM billing.missed_days WHERE club_id = $1 AND settled_at IS NOT NULL";
+        let no = w.ask("POST", &bill, month.clone()).await;
+        assert!(no.status == StatusCode::CONFLICT && no.body.to_string().contains("files of the other system"), "{}", no.body);
+        assert_eq!((w.number(made).await, w.number(days).await), (0, 0), "nothing is left of the try");
+        assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)], "it still waits");
+        let no =
+            sqlx::query("UPDATE billing.missed_days SET settled_at = now(), settled_by = '{}', how = 'billed' WHERE membership_id = $1 AND settled_at IS NULL")
+                .bind(id)
+                .execute(&w.pool)
+                .await
+                .unwrap_err();
+        assert!(no.to_string().contains("somebody has to say first"), "the database refuses it as well: {no}");
+
+        let asked = w.get(&format!("/v1/billing/said-paid?club_id={}", w.club)).await["days"][0]["id"].clone();
+        let says = json!({ "ids": [asked], "harbor_is_right": harbor_is_right, "reason": "Asked the other system" });
+        w.done("POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), says).await;
+        let r = w.ask("POST", &bill, month.clone()).await;
+        assert_eq!(r.status, if harbor_is_right { StatusCode::CREATED } else { StatusCode::CONFLICT }, "{}", r.body);
+        assert_eq!(w.ask("POST", &bill, month).await.status, StatusCode::CONFLICT, "not a second time");
+        let once = i64::from(harbor_is_right);
+        assert_eq!((w.number(made).await, w.owes(0).await), (once, once * PRICE));
+        assert_eq!((listed(&w).await, another_run(&w).await, w.provider_took().await), (vec![], 0, took));
+        w.sound().await;
+    }
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_another_system_billed_never_wait(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good", "good"]).await;

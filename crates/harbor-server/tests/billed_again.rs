@@ -1460,6 +1460,45 @@ async fn a_file_after_the_charge_shows_what_may_be_paid_twice(pool: PgPool) {
     assert_eq!((in_question(&w).await.len(), w.provider_took().await), (0, 2 * MONTH));
 }
 
+/// Harbor passed over last month and billed this one. A file that calls last month paid is asked about, although Harbor's last billed day is later.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_that_was_passed_over_is_asked_about_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    assert_eq!(took(&w).await, MONTH);
+    let there = files(&[row("Ma0", before())], &[]);
+    load(&w, &there, false).await;
+    assert_eq!(in_question(&w).await.len(), 0, "Harbor has only billed since");
+    let last_month = month().0 - Months::new(1);
+    sqlx::query("INSERT INTO billing.missed_days (id, membership_id, club_id, first_day, last_day) SELECT gen_random_uuid(), id, club_id, $2, $3 FROM memberships.membership WHERE account_id = $1")
+        .bind(w.accounts[0])
+        .bind(last_month)
+        .bind(before())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    load(&w, &there, false).await;
+    let days = in_question(&w).await;
+    assert_eq!(
+        (days.len(), &days[0]["paid_to"], &days[0]["not_billed"], &days[0]["settled_to"], &days[0]["billed_too"]),
+        (1, &json!(before()), &json!(true), &json!(last_month - Days::new(1)), &json!(null)),
+        "{days:?}"
+    );
+    let who = with_person(&w.app, ALL).await;
+    let r = answer(&w, &who, &days, false).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(in_question(&w).await.len(), 0);
+    let closed: Vec<(NaiveDate, NaiveDate)> =
+        sqlx::query_as("SELECT first_day, last_day FROM billing.billed_days WHERE club_id IS NULL AND billed_by <> 'harbor' ORDER BY 1")
+            .fetch_all(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!(closed, [(last_month, before())], "only the days that were open");
+    let left = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    assert_eq!(left["count"], 0, "{left}");
+    load(&w, &there, false).await;
+    assert_eq!((in_question(&w).await.len(), took(&w).await), (0, MONTH));
+}
+
 /// Another day in a later file takes the question back, and asks its own when it is ahead too.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_newest_file_is_the_one_that_asks(pool: PgPool) {

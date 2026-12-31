@@ -23,13 +23,21 @@ CREATE UNIQUE INDEX said_paid_open ON billing.said_paid (membership_id, source) 
 CREATE INDEX said_paid_batch ON billing.said_paid (batch_id);
 CREATE TRIGGER said_paid_kept BEFORE UPDATE OR DELETE ON billing.said_paid FOR EACH ROW WHEN (OLD.answered_at IS NOT NULL) EXECUTE FUNCTION platform.only_added_to();
 
--- The last day of the plan that is settled in Harbor: billed by any system, or decided by a person.
+-- Days of the plan with a record: billed by any system, or decided by a person.
+CREATE FUNCTION billing.settled_days(membership uuid) RETURNS datemultirange LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (SELECT coalesce(range_agg(daterange(d.first_day, d.last_day, '[]')), '{}') FROM (
+    SELECT b.first_day, b.last_day FROM billing.billed_days b WHERE b.membership_id = membership AND b.addon_id IS NULL
+    UNION ALL SELECT m.first_day, m.last_day FROM billing.missed_days m WHERE m.membership_id = membership AND m.addon_id IS NULL AND m.change_id IS NULL AND m.settled_at IS NOT NULL) d);
+END $$;
+
+-- The last day of the plan up to which everything is settled in Harbor. A month that was passed over is not, also when later ones are billed.
 CREATE FUNCTION billing.settled_to(membership uuid) RETURNS date LANGUAGE plpgsql STABLE AS $$
 BEGIN
-  RETURN (SELECT coalesce(greatest(m.billed_through,
-      (SELECT max(d.last_day) FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL),
-      (SELECT max(d.last_day) FROM billing.missed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.change_id IS NULL AND d.settled_at IS NOT NULL)), '-infinity')
-    FROM memberships.membership m WHERE m.id = membership);
+  RETURN (SELECT least(coalesce(greatest(m.billed_through, upper(s.days) - 1), '-infinity'),
+      (SELECT lower(range_agg(daterange(d.first_day, d.last_day, '[]')) - s.days) - 1 FROM billing.missed_days d
+        WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.change_id IS NULL AND d.settled_at IS NULL))
+    FROM memberships.membership m CROSS JOIN LATERAL (SELECT billing.settled_days(m.id) AS days) s WHERE m.id = membership);
 END $$;
 
 -- Whether Harbor billed days of the plan that files say another system was paid for, and whether such a bill is still open.

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
@@ -121,7 +121,7 @@ pub struct DaysSaidPaid {
     pub source: String,
     /// The last billed day in the files.
     pub paid_to: NaiveDate,
-    /// The last day that is billed or decided in Harbor. Empty when none is.
+    /// The last day up to which everything is billed or decided in Harbor. Empty when nothing is.
     pub settled_to: Option<NaiveDate>,
     /// Harbor has not billed these days, and bills nobody for them until somebody answers.
     pub not_billed: bool,
@@ -275,14 +275,17 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
             .bind(why)
             .execute(&mut **tx)
             .await?;
-        // Two systems may both have said it, and the days are closed once.
+        // Only what is still open is closed: later months may be billed already, and two systems may both have said it.
         if !body.harbor_is_right && a.ahead && a.first_day <= a.paid_to {
-            let closed: Option<NaiveDate> =
-                sqlx::query_scalar("SELECT nullif(billing.settled_to($1), '-infinity')").bind(a.membership_id).fetch_one(&mut **tx).await?;
-            let from = closed.and_then(|c| c.checked_add_days(Days::new(1))).map_or(a.first_day, |d| d.max(a.first_day));
-            if from <= a.paid_to {
-                billed_before(tx, Before { membership_id: a.membership_id, from, to: a.paid_to, billed_by: &a.source, reference: None, amount_minor: None })
+            let open: Vec<(NaiveDate, NaiveDate)> =
+                sqlx::query_as("SELECT lower(d), upper(d) - 1 FROM unnest(datemultirange(daterange($2, $3, '[]')) - billing.settled_days($1)) d ORDER BY 1")
+                    .bind(a.membership_id)
+                    .bind(a.first_day)
+                    .bind(a.paid_to)
+                    .fetch_all(&mut **tx)
                     .await?;
+            for (from, to) in open {
+                billed_before(tx, Before { membership_id: a.membership_id, from, to, billed_by: &a.source, reference: None, amount_minor: None }).await?;
             }
         }
         let done = if body.harbor_is_right { "membership.days_not_paid" } else { "membership.days_paid_elsewhere" };
