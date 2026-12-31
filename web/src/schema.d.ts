@@ -8339,14 +8339,176 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/rental-agreements/preview": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["previewRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["addRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements/{id}": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get: operations["readRentalAgreement"]; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements/{id}/confirm": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["confirmRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements/{id}/hold": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["holdRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements/{id}/cancel": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["cancelRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements/{id}/dates/{date}/move": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["moveRentalDate"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
-    "/v1/rental-agreements/{id}/dates/{date}/cancel": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["cancelRentalDate"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hold or confirm many dates at once for one renter. Every date has to be free, or nothing is kept. Harbor sends no bill for it. Only a person can do this. */
+        post: operations["addRentalAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the list of rentals, for moving through it quickly. Only a person can read them. */
+        get: operations["markRentalAgreements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the rentals. Only a person can read it, since it names the renters. */
+        get: operations["pageRentalAgreements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Look at many dates before a rental is made: which are free, and what is in the way of the others. Nothing is kept. Only a person can do this. */
+        post: operations["previewRentalAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One rental with all of its dates. Only a person can read it, since it names the renter. */
+        get: operations["readRentalAgreement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a rental with every date that has not begun. Needs `If-Match`. Their spaces are free at once. Only a person can do this. */
+        post: operations["cancelRentalAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm a rental that is held. Needs `If-Match`. It works as long as the spaces are still kept. Only a person can do this. */
+        post: operations["confirmRentalAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/{id}/dates/{date}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel one date of a rental. Needs `If-Match` with the version of the rental. Its space is free at once. With the last date the rental is cancelled. Only a person can do this. */
+        post: operations["cancelRentalDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/{id}/dates/{date}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move one date of a rental to another time or space of the club. Needs `If-Match` with the version of the rental. Only a person can do this. */
+        post: operations["moveRentalDate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rental-agreements/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hold a rental until another day. Needs `If-Match`. Only a person can do this. */
+        post: operations["holdRentalAgreement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rentals": {
         parameters: {
             query?: never;
@@ -14386,7 +14548,7 @@ export interface components {
             to?: string | null;
         };
         Hold: {
-            rental_id?: string | null; renter?: string | null; held_until_local?: string | null;
+            held_until_local?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
@@ -14394,11 +14556,25 @@ export interface components {
             kind_name: string;
             /** Format: int32 */
             minutes: number;
+            /**
+             * Format: uuid
+             * @description The rental it is kept for, who rents, and until when it is held if nobody confirmed it yet. Only for a person who signed in.
+             */
+            rental_id?: string | null;
+            renter?: string | null;
             space: string;
             /** Format: uuid */
             space_id: string;
             starts_local: string;
+            /** @description `Reserved` where it is kept for a rental, unless a person who signed in asks. */
             title: string;
+        };
+        HoldLonger: {
+            /**
+             * Format: date
+             * @description Holds the spaces until the end of this day, and at most until the first date begins.
+             */
+            held_until: string;
         };
         Holds: {
             /**
@@ -15420,16 +15596,6 @@ export interface components {
             /** @description What the first field in `sort` holds there. */
             value: string;
         };
-        HoldLonger: { held_until: string; };
-        LookedDate: { space_id: string; starts_local: string; minutes: number; taken?: string | null; };
-        NewRentalDate: { space_id: string; starts_local: string; minutes: number; };
-        NewRentalAgreement: { club_id: string; person_id?: string | null; company_id?: string | null; title: string; people?: number | null; dates: components["schemas"]["NewRentalDate"][]; held_until?: string | null; adult?: boolean; request_id?: string | null; };
-        RentalLook: { club_id: string; person_id?: string | null; dates: components["schemas"]["NewRentalDate"][]; };
-        RentalPreview: { dates: components["schemas"]["LookedDate"][]; adult?: boolean | null; };
-        RentalCancel: { reason: string; by_club?: boolean; };
-        RentalDate: { id: string; space_id: string; space: string; starts_local: string; minutes: number; state: string; by_hand: boolean; reason?: string | null; begun: boolean; };
-        RentalAgreementRow: { id: string; version: number; number: number; club_id: string; club: string; person_id?: string | null; company_id?: string | null; renter: string; title: string; people?: number | null; state: string; held_until?: string | null; held_until_local?: string | null; bills: string; next_local?: string | null; next_space?: string | null; left: number; dates_kept: number; };
-        RentalAgreement: components["schemas"]["RentalAgreementRow"] & { reason?: string | null; created_at: string; dates: components["schemas"]["RentalDate"][]; };
         ListMarks: {
             /** @description Whether the positions were counted. */
             exact: boolean;
@@ -15746,6 +15912,15 @@ export interface components {
             id: string;
             name: string;
             why: string;
+        };
+        LookedDate: {
+            /** Format: int32 */
+            minutes: number;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+            /** @description What is in the way. Null when the space is free. */
+            taken?: string | null;
         };
         Machine: {
             club: string;
@@ -17557,6 +17732,42 @@ export interface components {
             purpose: string;
             /** Format: uuid */
             space_id: string;
+            starts_local: string;
+        };
+        NewRentalAgreement: {
+            /** @description Say that the person is an adult, where Harbor does not know. */
+            adult?: boolean;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            company_id?: string | null;
+            dates: components["schemas"]["NewRentalDate"][];
+            /**
+             * Format: date
+             * @description Holds the spaces until the end of this day, and at most until the first date begins. Confirmed at once when it is left out.
+             */
+            held_until?: string | null;
+            /** Format: int32 */
+            people?: number | null;
+            /**
+             * Format: uuid
+             * @description Who rents: a person or a company, exactly one.
+             */
+            person_id?: string | null;
+            /**
+             * Format: uuid
+             * @description The request this answers, which becomes approved.
+             */
+            request_id?: string | null;
+            /** @example Winter training */
+            title: string;
+        };
+        NewRentalDate: {
+            /** Format: int32 */
+            minutes: number;
+            /** Format: uuid */
+            space_id: string;
+            /** @description When it starts on the club's clock, such as `2030-01-31T18:00`. */
             starts_local: string;
         };
         NewRequirement: {
@@ -20335,11 +20546,109 @@ export interface components {
             /** @description Whether something already fills the space then. */
             taken: boolean;
         };
+        RentalAgreement: components["schemas"]["RentalAgreementRow"] & {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Every date, the first one first. */
+            dates: components["schemas"]["RentalDate"][];
+            /** @description Why it was cancelled. */
+            reason?: string | null;
+        };
+        RentalAgreementPage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["RentalAgreementRow"][];
+        };
+        RentalAgreementRow: {
+            /** @description How it is paid. `outside` is outside Harbor, which sends no bill for it. */
+            bills: string;
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: uuid */
+            company_id?: string | null;
+            /** Format: int64 */
+            dates_kept: number;
+            /**
+             * Format: date-time
+             * @description When a hold ends.
+             */
+            held_until?: string | null;
+            /** @description The same on the club's clock. */
+            held_until_local?: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int64
+             * @description Dates still to come, and all that were not cancelled.
+             */
+            left: number;
+            /** @description The next date, on the club's clock. */
+            next_local?: string | null;
+            /** @description Where the next date is. */
+            next_space?: string | null;
+            /**
+             * Format: int32
+             * @description Counted for each club, from 1.
+             */
+            number: number;
+            /** Format: int32 */
+            people?: number | null;
+            /**
+             * Format: uuid
+             * @description Who rents: a person or a company.
+             */
+            person_id?: string | null;
+            renter: string;
+            /** @description `held` until a day, `confirmed`, `cancelled`, or `ended` when nobody confirmed it in time. */
+            state: string;
+            title: string;
+            /** Format: int32 */
+            version: number;
+        };
         RentalAnswer: {
             /** @description Told to the person asking. Needed to decline. */
             answer?: string | null;
             /** @description `approved`, `declined` or `withdrawn`. */
             state: string;
+        };
+        RentalCancel: {
+            /** @description Whether the club calls it off, and not the renter. */
+            by_club?: boolean;
+            /** @description Why. It stays in the history. */
+            reason: string;
+        };
+        RentalDate: {
+            /** @description Whether it has begun, so that it can no longer be changed. */
+            begun: boolean;
+            /** @description Whether it was changed by itself after it was agreed. */
+            by_hand: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            minutes: number;
+            /** @description Why it was cancelled. */
+            reason?: string | null;
+            space: string;
+            /** Format: uuid */
+            space_id: string;
+            starts_local: string;
+            /** @description `kept`, `cancelled`, or `called_off` by the club. */
+            state: string;
+        };
+        RentalLook: {
+            /** Format: uuid */
+            club_id: string;
+            dates: components["schemas"]["NewRentalDate"][];
+            /**
+             * Format: uuid
+             * @description Who rents. Says whether they are known to be an adult.
+             */
+            person_id?: string | null;
+        };
+        RentalPreview: {
+            /** @description Whether the person who rents is an adult. Null when Harbor does not know, and then `adult` has to be sent with the rental. */
+            adult?: boolean | null;
+            /** @description In the order they were sent. */
+            dates: components["schemas"]["LookedDate"][];
         };
         ReportAttendance: {
             /** Format: date-time */
@@ -24094,14 +24403,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    previewRentalAgreement: { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["RentalLook"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalPreview"]; }; }; }; };
-    addRentalAgreement: { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["NewRentalAgreement"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
-    readRentalAgreement: { parameters: { query?: never; header?: never; path: { id: string; }; cookie?: never; }; requestBody?: never; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
-    confirmRentalAgreement: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; }; cookie?: never; }; requestBody?: never; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
-    holdRentalAgreement: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["HoldLonger"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
-    cancelRentalAgreement: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["RentalCancel"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
-    moveRentalDate: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; date: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["NewRentalDate"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
-    cancelRentalDate: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; date: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["RentalCancel"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
     listMachines: {
         parameters: {
             query?: {
@@ -53642,6 +53943,709 @@ export interface operations {
             };
         };
     };
+    addRentalAgreement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRentalAgreement"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A space is taken, or it is not known whether the renter is an adult */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markRentalAgreements: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageRentalAgreements: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreementPage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewRentalAgreement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RentalLook"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalPreview"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readRentalAgreement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelRentalAgreement: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RentalCancel"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirmRentalAgreement: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelRentalDate: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RentalCancel"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    moveRentalDate: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRentalDate"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    holdRentalAgreement: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldLonger"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RentalAgreement"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listRentals: {
         parameters: {
             query?: {
@@ -54700,6 +55704,15 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is kept for a rental */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
