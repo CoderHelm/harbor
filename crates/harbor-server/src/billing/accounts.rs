@@ -124,6 +124,8 @@ pub struct BillingAccount {
     /// `chosen` when one is charged by itself, `none_chosen` when some are stored and none of them is the usual one, or `none_stored`.
     pub way_to_pay: String,
     pub splits: Vec<SplitRow>,
+    /// Parts of other people's memberships that this account was billed for and that have ended, the latest first.
+    pub ended_splits: Vec<SplitRow>,
     /// Fees for late cancels and no shows that come with the next bill, and billed ones that are to be given back.
     pub booking_fees: Vec<BookingFee>,
     pub debt: Option<Debt>,
@@ -149,13 +151,21 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let splits = format!(
+    let parts = format!(
         "SELECT s.id, s.membership_id, p.name AS plan, (SELECT pe.first_name || ' ' || pe.last_name FROM memberships.membership_person mp JOIN people.person pe ON pe.id = mp.person_id
              WHERE mp.membership_id = m.id ORDER BY mp.role DESC, mp.starts_on, mp.id LIMIT 1) AS member, s.account_id, {PAYER} AS payer, s.share_ppm, s.amount_minor, s.starts_on, s.ends_on, s.note
-         FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = s.account_id
-         WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= platform.today(a.club_id)) ORDER BY s.created_at, s.id LIMIT 200"
+         FROM billing.split s JOIN memberships.membership m ON m.id = s.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN billing.account a ON a.id = s.account_id"
     );
-    let splits = sqlx::query_as(fixed(splits)).bind(id).fetch_all(&mut *db).await?;
+    let sql = format!(
+        "{parts} WHERE (s.account_id = $1 OR m.account_id = $1) AND (s.ends_on IS NULL OR s.ends_on >= platform.today(a.club_id)) ORDER BY s.created_at, s.id LIMIT 200"
+    );
+    let splits = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
+    let sql = format!(
+        "{parts} WHERE s.account_id = $1 AND m.account_id <> $1 AND s.ends_on < platform.today(a.club_id)
+           AND EXISTS (SELECT 1 FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.membership_id = s.membership_id AND i.account_id = $1)
+         ORDER BY s.ends_on DESC, s.id LIMIT 200"
+    );
+    let ended_splits = sqlx::query_as(fixed(sql)).bind(id).fetch_all(&mut *db).await?;
     let entries = sqlx::query_as(
         "SELECT x.kind, x.source_id, x.on, x.memo, x.amount_minor, x.credit_minor, x.owes_after_minor,
            CASE WHEN x.kind IN ('invoice', 'credit_note', 'correction') THEN (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = x.source_id)
@@ -196,6 +206,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
         way_to_pay: way_to_pay.into(),
         methods,
         splits,
+        ended_splits,
         booking_fees: fees::to_do(db, b.club_id, Which { account: Some(id), ..Which::default() }).await?,
         debt,
         entries,

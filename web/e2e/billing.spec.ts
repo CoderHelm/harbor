@@ -563,7 +563,7 @@ for (const width of [1440, 390]) {
     await dialog.getByRole("option", { name: other }).first().click();
 
     // Parts that come to more than the price are refused in words, and nothing can be pressed.
-    await dialog.getByLabel("Amount", { exact: true }).fill("99999");
+    await dialog.getByLabel("Amount a month").fill("99999");
     await expect(dialog.getByText(/the parts would come to .* Make a part smaller/)).toBeVisible();
     await expect(save).toBeDisabled();
     await page.screenshot({ path: `shots/billing-share-refused-${width}.png` });
