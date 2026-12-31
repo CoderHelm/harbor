@@ -22,7 +22,7 @@ import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
 import { waitFor } from "./order.mjs";
-import { access, ifMany, isKeeper, makesPools, PEOPLE } from "./access.mjs";
+import { access, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -81,7 +81,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   add("Files", "AWS::S3::Bucket", {
     BucketName: sub(bucketName("files")), ...locked,
     LifecycleConfiguration: { Rules: [
-      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
+      expire("uploads", "imports/", when("IsDemo", 1, 9)), expire("exports", "exports/", when("IsDemo", 1, 2)), expire("jobs", "jobs/", 15), expire("requests", "updates/requests/", 15), expire("demo", "hosted/", 2), expire("payments", "payments/", 15), expire("notices", "notices/", 30), expire("outgoing", "outgoing/", 15), expire("sent", "sent/", 30),
       expire("directory-requests", "directory/requests/", 1), expire("directory-answers", "directory/answers/", 1),
       // Deliveries nobody took hold people's data, and the other system still has it.
       expire("reading-requests", "reading/requests/", 1), expire("reading-answers", "reading/answers/", 1), expire("incoming", "incoming/", 15),
@@ -472,7 +472,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("payments", { HARBOR_PAYMENT_SECRET: ref("PaymentKeys") }), ...clubOnly, Timeout: 240, MemorySize: 256, DependsOn: "Release",
     statements: [
       inQueue("Payments"), canTellMissing, allow("secretsmanager:GetSecretValue", ref("PaymentKeys")), pretends,
-      allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/asks/*")),
+      allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/payments/asks/*"), s3("files", "/notices/*")]),
       // What it wrote down before it asked, so that a question that comes twice is known as one.
       allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/begun/*")), allow("s3:GetObject", s3("files", "/payments/stopped/*")),
       allow(["s3:PutObject", "s3:DeleteObject"], s3("files", "/payments/asking/*")), allow("s3:PutObject", [s3("files", "/payments/answers/*"), s3("files", "/jobs/*")]),
@@ -480,7 +480,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
   fn("Updater", "updater", {
     ...python(updater, {
-      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", att("DeployRole"), ""),
+      NAME: sub(NAME), STACK: ref("AWS::StackId"), VERSION: version, FILES: sub(bucketName("files")), RELEASE: sub(bucketName("release")), DEPLOY_ROLE: when("UpdatesItself", updateRole, ""),
       AUTO: ref("AutoUpdate"), DAY: ref("UpdateDay"), HOUR: ref("UpdateHour"), TIMEZONE: ref("UpdateTimezone"), HOST: withAddress("${Address}"), TARGET: when("PointsItself", att("Edge", "DomainName")), ALERTS: ref("Alerts"),
     }),
     Timeout: 900, MemorySize: 512,
@@ -493,9 +493,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("rds:DescribeDBClusters", arn("rds", `cluster:${NAME}`)),
     ],
     toUpdate: [
-      allow(["cloudformation:DescribeStacks", "cloudformation:CreateChangeSet", "cloudformation:DescribeChangeSet", "cloudformation:ExecuteChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
+      allow(["cloudformation:DescribeStacks", "cloudformation:DescribeChangeSet", "cloudformation:DeleteChangeSet", "cloudformation:DescribeStackEvents"], ref("AWS::StackId")),
       allow("cloudformation:GetTemplateSummary", "*"),
-      allow("iam:PassRole", att("DeployRole"), { Condition: { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } } }),
+      allow("sts:AssumeRole", updateRole),
     ],
   });
   const feed = (id, target, from, size, most, rest = {}, more = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...more, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);

@@ -14,19 +14,20 @@ use super::check::{first_day, look, pass};
 use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, said, who};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 
-/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. With `part_of`, the
-/// caller writes the line in the log that stands for all of them.
+/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the larger work they belong to,
+/// when that is no release.
 pub(super) async fn go(
     tx: &mut PgConnection,
     caller: &Caller,
     set: &[Stored],
     asked: Option<NaiveDate>,
     release: Option<Uuid>,
-    part_of: Option<Uuid>,
+    part: Option<Part>,
 ) -> Result<NaiveDate> {
     let kinds = by_code(tx).await?;
     let on = first_day(tx, &kinds, set, asked).await?;
@@ -64,7 +65,7 @@ pub(super) async fn go(
         .await?;
         sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(d.item_id).execute(&mut *tx).await?;
         let what = if d.retires { "content.taken_away" } else { "content.published" };
-        let more = json!({ "number": number, "starts_on": on, "part_of": part_of, "count": part_of.map(|_| set.len()) });
+        let more = json!({ "number": number, "starts_on": on, "part_of": part.map(|p| p.of).or(release), "count": part.map(|p| p.count).or(release.map(|_| set.len() as i64)) });
         audit(tx, &actor, what, ("content", d.item_id), None, None, Some(said(&d.kind, &d.title, &d.body, more))).await?;
         event(
             tx,

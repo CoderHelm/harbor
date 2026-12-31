@@ -255,22 +255,12 @@ async function uninstall(io, o) {
   io.say(`This deletes ${at.name} in ${at.region}, account ${at.account}. Nobody can use it any more.\nA last snapshot of the database is kept, and so are the files unless you set KeepFilesOnDelete to false.`);
   // Deleting is typed out by a person, also with --yes.
   if (await io.ask(`Type ${at.name} to delete it`) !== at.name) { io.say("Nothing was deleted."); return 1; }
-  const [role, boundary, database] = await Promise.all(["DeployRole", "Boundary", "Database"].map(async (id) => (await partOf(io, stack.StackId, id, at.region))?.PhysicalResourceId));
+  const database = (await partOf(io, stack.StackId, "Database", at.region))?.PhysicalResourceId;
   await io.aws(["cloudformation", "delete-stack", "--stack-name", stack.StackId], { region: at.region });
   io.say("Deleting. This usually takes 15 to 25 minutes.");
   // A deleted stack is found only by its full id.
   const after = await settle(io, stack.StackId, at.region);
   if (after.StackStatus !== "DELETE_COMPLETE") throw new Error(`Some of it could not be deleted. Run this again, or look at the stack in the AWS console.\n${await why(io, stack.StackId, at.region)}`);
-  // The stack was deleted through this role, so it could not go with it.
-  try {
-    if (role) {
-      await io.aws(["iam", "delete-role-policy", "--role-name", role, "--policy-name", "deploy"]);
-      await io.aws(["iam", "delete-role", "--role-name", role]);
-    }
-    if (boundary) await io.aws(["iam", "delete-policy", "--policy-arn", boundary]);
-  } catch (error) {
-    io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
-  }
   const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", database ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
   const last = (kept.DBClusterSnapshots ?? []).toSorted((a, b) => String(a.SnapshotCreateTime).localeCompare(String(b.SnapshotCreateTime))).at(-1)?.DBClusterSnapshotIdentifier;
   io.say(last ? `Deleted. Your database is kept as ${last}.\nTo start again from it: npx -y github:CoderHelm/harbor install --name ${at.stage} --region ${at.region} --restore ${last}`

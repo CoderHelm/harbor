@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { own, toLookAt } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
@@ -338,8 +339,16 @@ async function first(page: Page, has: (person: Row) => Promise<boolean>) {
   throw new Error("nobody has it");
 }
 
+/** An active member who pays for themselves, owes nothing and is billed for today, so that a freeze gives something back. */
 async function active(page: Page) {
-  return `/members/${(await read<{ people: Row[] }>(page, "/v1/people?standing=active&limit=1")).people[0]!.id}`;
+  return `/members/${await toLookAt(async () => {
+    const { people } = await read<{ people: (Row & { owes_minor: number })[] }>(page, "/v1/people?standing=active&limit=200");
+    const all = people.filter((p) => p.owes_minor === 0).map((p) => ({ ...p, person_id: p.id }));
+    return (await own(all, async (p) => {
+      const its = await read<{ state: string; payer_id: string; today: string; billed_through: string | null; freezes: unknown[] }[]>(page, `/v1/people/${p.id}/memberships`), one = its[0];
+      return its.length === 1 && one!.state === "active" && one!.payer_id === p.id && !one!.freezes.length && (one!.billed_through ?? "") >= one!.today;
+    })).id;
+  })}`;
 }
 
 /** What opens on top of a page. */

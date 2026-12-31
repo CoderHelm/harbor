@@ -69,9 +69,13 @@ async fn what_no_notice_said_is_found_in_the_report(pool: PgPool) {
     assert_eq!(m.texts(DISPUTES).await, ["DIS1 open", "DIS2 open", "DIS3 open"]);
     assert_eq!(m.texts(LEFT_OUT).await, ["CHARGEBACK:DIS4:true"]);
     assert_eq!(m.number("SELECT count(*) FROM billing.provider_notice WHERE notice_id = 'NOTIFICATION_OF_FRAUD:NOF1:true' AND outcome = 'taken'").await, 1);
+    assert_eq!(
+        m.texts("SELECT notice_id FROM billing.provider_notice WHERE outcome = 'answered' AND payment_id IS NOT NULL").await,
+        ["INFORMATION_SUPPLIED:DIS2:true"]
+    );
     let p = shown(&m).await;
     assert!(p["looked_at"].is_string());
-    assert_eq!((&p["found"], &p["left_out"]), (&json!(3), &json!(1)));
+    assert_eq!((&p["found"], &p["left_out"]), (&json!(4), &json!(1)));
     assert_eq!(m.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line").await, 0);
 
     assert_eq!(reported(&m, "2030_05_08", &[(&t[0].psp, "ChargebackReversed", "DIS1"), (&t[1].psp, "PreArbitrationLost", "DIS2")]).await, StatusCode::OK);
