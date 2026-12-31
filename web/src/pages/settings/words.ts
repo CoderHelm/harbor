@@ -17,6 +17,9 @@ export function done(e: Entry): string | undefined {
     case "staff.on": return `Turned access back on for ${name}`;
     case "staff.signed_out": return `Signed ${name} out everywhere`;
     case "staff.second_step_reset": return `Reset two step for ${name}`;
+    case "staff.passkey_added": return `Added a passkey on ${after.device}`;
+    case "staff.passkey_allowed": return `Allowed the passkey of ${name} on ${after.device}`;
+    case "staff.passkey_removed": return `Removed the passkey of ${name} on ${after.device}`;
     case "staff.way_added": return `Started signing in as ${after.email}`;
     case "staff.invited_to_directory": return `Invited ${name} to sign in with ${after.directory}`;
     case "emergency.signed_in": return "Signed in as the emergency administrator";
@@ -26,7 +29,7 @@ export function done(e: Entry): string | undefined {
     case "role.directory_changed": return after.needs_directory ? `Made the role ${name} need the company directory` : `Let the role ${name} count without the company directory`;
     case "staff.first_administrator": return "Became the first administrator";
     case "session.ended": return "Signed out";
-    case "session.proved_again": return "Signed in again to continue";
+    case "session.proved_again": return after.with === "passkey" ? "Used a passkey to continue" : "Signed in again to continue";
     case "session.ended_by_directory": return `Signed out ${name}: ${after.why ?? "the directory no longer knows this account"}`;
     case "sign_in.refused": return `Refused ${after.email || "a sign in"}: ${after.why}`;
     case "sign_in.settings_changed": return `Set screens to lock after ${after.idle_minutes} minutes and sign in to last ${after.session_hours} hours`;

@@ -227,7 +227,7 @@ pub(crate) async fn increases_in_words(db: &mut PgConnection, ids: &[Uuid]) -> R
             (_, Some(sum)) => format!("{sum} more"),
             _ => String::new(),
         };
-        Ok(json!({ "plan": a.plan, "club": a.club.as_deref().unwrap_or("Every club"), "how": how, "effective_on": a.effective_on, "status": r.status,
+        Ok(json!({ "plan": a.plan, "club": a.club.as_deref().unwrap_or("All clubs"), "how": how, "effective_on": a.effective_on, "status": r.status,
             "members": a.waiting + a.done, "more_minor": a.more_minor, "currency": a.currency, "cadence": a.cadence, "reason": a.reason, "by": a.by,
             "created": made.get(&a.id) }))
     });

@@ -35,8 +35,8 @@ use crate::{
 };
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
-    list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, people, people_find, plan_find, plans, providers, ready, regions, reports,
-    schedule, setup, staff, staff_find, updates, views, watch, web,
+    list_export, long_jobs, mapping, memberships, merge, moving_payments, overview, passkeys, people, people_find, plan_find, plans, providers, ready, regions,
+    reports, schedule, setup, staff, staff_find, staff_passkeys, updates, views, watch, web,
 };
 
 #[derive(Clone)]
@@ -504,6 +504,10 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(signin::lock))
         .routes(routes!(signin::profile))
         .routes(routes!(signin::end))
+        .routes(routes!(staff_passkeys::ask))
+        .routes(routes!(staff_passkeys::add).layer(DefaultBodyLimit::max(passkeys::MOST_BYTES)))
+        .routes(routes!(staff_passkeys::prove).layer(DefaultBodyLimit::max(passkeys::MOST_BYTES)))
+        .routes(routes!(staff_passkeys::remove_own))
         .routes(routes!(signin::settings, signin::save_settings))
         .routes(routes!(sign_in_rule::rule, sign_in_rule::save_rule))
         .routes(routes!(sign_in_rule::read))
@@ -547,6 +551,10 @@ fn staff_routes() -> OpenApiRouter<App> {
         .routes(routes!(staff::read, staff::update))
         .routes(routes!(staff::sign_out))
         .routes(routes!(staff::second_step))
+        .routes(routes!(staff_passkeys::list))
+        .routes(routes!(staff_passkeys::list_waiting))
+        .routes(routes!(staff_passkeys::allow))
+        .routes(routes!(staff_passkeys::remove))
         .routes(routes!(staff::roles, staff::add_role))
         .routes(routes!(staff::change_role, staff::remove_role))
         .routes(routes!(staff::role_directory))
@@ -610,6 +618,9 @@ fn membership_routes() -> OpenApiRouter<App> {
         .routes(routes!(memberships::reading::choices))
         .routes(routes!(memberships::reading::endless))
         .routes(routes!(memberships::reading::one))
+        .routes(routes!(memberships::freezing::ways))
+        .routes(routes!(memberships::exceptions::list))
+        .routes(routes!(memberships::exceptions::answer))
         .routes(routes!(memberships::terms::for_sale))
         .routes(routes!(memberships::join::join))
         .routes(routes!(memberships::join::preview))
@@ -728,6 +739,8 @@ fn content_routes() -> OpenApiRouter<App> {
         .routes(routes!(content::page_prices))
         .routes(routes!(content::mark_prices))
         .routes(routes!(content::product_prices))
+        .routes(routes!(content::page_rules))
+        .routes(routes!(content::mark_rules))
         .routes(routes!(content::page_hours))
         .routes(routes!(content::mark_hours))
         .routes(routes!(content::read_item))
@@ -741,6 +754,8 @@ fn content_routes() -> OpenApiRouter<App> {
         .routes(routes!(content::restore))
         .routes(routes!(content::history))
         .routes(routes!(content::reviews))
+        .routes(routes!(content::differences))
+        .routes(routes!(content::see_difference))
         .routes(routes!(content::calendar))
         .routes(routes!(content::releases, content::add_release))
         .routes(routes!(content::read_release, content::change_release))
