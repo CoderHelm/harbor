@@ -231,6 +231,15 @@ pub async fn owe_since(db: &PgPool, account: Uuid, amount: i64, days: i32) {
     tx.commit().await.unwrap();
 }
 
+/// Moves every visit in time, as a later hour would find them. Visits are only ever added, so this steps around that.
+pub async fn entries_at(db: &PgPool, time: &str) {
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    let moved = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("UPDATE access.entry SET happened_at = {time}"))).execute(&mut *tx).await.unwrap();
+    assert!(moved.rows_affected() > 0);
+    tx.commit().await.unwrap();
+}
+
 /// Asks as somebody in a browser, with a key of its own for each time, and with the version they saw.
 pub async fn keyed(who: &Client, path: &str, version: Option<i64>, body: Value) -> super::Reply {
     let mut c = Client::new(&who.app);
