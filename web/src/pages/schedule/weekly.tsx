@@ -5,7 +5,8 @@ import { useToday } from "../../club";
 import { date, many } from "../../format";
 import { Button, DateField, Dialog, Effect, Empty, Facts, Failed, Field, LinkButton, List, Loading, Page, Problem, SidePanel } from "../../ui";
 import { ClassForm, Gaps } from "./class-form";
-import { ask, loose, useChange, useLists, useOneClub, weekdays, wrong } from "./data";
+import { ask, loose, useChange, useInstructors, useLists, useOneClub, weekdays, wrong } from "./data";
+import { heardOf, TellCoaches } from "./tell";
 import { clock, minutesOf, sayTime, shift } from "./plan";
 import "../schedule.css";
 
@@ -57,9 +58,11 @@ function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
 
 function EndForm({ p, onClose, onDone }: { p: Pattern; onClose: () => void; onDone: () => void }) {
   const [last, setLast] = useState<string | null>(shift(useToday(p.club_id), 7));
-  const [reason, setReason] = useState("");
-  const send = (dry: boolean, key?: Key) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers: key, body: { last_day: last!, reason: reason || "Ended", dry_run: dry } }));
+  const [reason, setReason] = useState(""), [tell, setTell] = useState(true);
+  const coaches = useInstructors().data ?? [];
+  const send = (dry: boolean, key?: Key) => ask(api.POST("/v1/schedule/patterns/{id}/end", { params: { path: { id: p.id } }, headers: key, body: { last_day: last!, reason: reason || "Ended", dry_run: dry, ...(!dry && heard.told.length ? { tell_coaches: tell } : {}) } }));
   const look = useQuery({ queryKey: ["schedule", "pattern-end", p.id, p.version, last], enabled: Boolean(last), queryFn: () => send(true), retry: false });
+  const heard = heardOf(look.data?.cancelled ? p.staff : [], coaches);
   const save = useChange((_: void, key) => send(false, key), (r) => { onClose(); onDone(); return `${p.name} ends. ${many(r.cancelled, "class is", "classes are")} cancelled.`; });
   return (
     <Dialog title={`End ${p.name}`} onClose={onClose}>
@@ -68,6 +71,7 @@ function EndForm({ p, onClose, onDone }: { p: Pattern; onClose: () => void; onDo
         <DateField label="Last day" value={last} onChange={setLast} error={wrong(save.error ?? look.error, "last_day")} />
         <Field label="Reason" hint="People who are booked can read it." value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
         {look.data && <Effect><p>{look.data.cancelled ? `${many(look.data.cancelled, "class", "classes")} after that day ${look.data.cancelled === 1 ? "is" : "are"} cancelled${look.data.booked ? `, with ${many(look.data.booked, "booking")} in them` : ""}.` : "No class is cancelled."}</p></Effect>}
+        <TellCoaches heard={heard} checked={tell} onChange={setTell} />
         <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!last || !reason.trim()}>End it</Button></footer>
       </form>
     </Dialog>

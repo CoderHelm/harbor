@@ -277,6 +277,12 @@ pub static KINDS: &[Kind] = &[
     kind("cover_off", STAFF, "Taken off a class", "When a coach is taken off a class and no other coach is put on it", "session.covered", About::Cover)
         .needs(&["classes"])
         .urgent(),
+    kind("taught_moved", STAFF, "Class at a new time or room", "When a class they teach gets a new time or room", "session.changed", About::Cover)
+        .needs(&["classes"])
+        .urgent(),
+    kind("taught_cancelled", STAFF, "Class they teach is cancelled", "When a class they teach is cancelled", "session.cancelled", About::Cover)
+        .needs(&["classes"])
+        .urgent(),
     kind(
         "cover_taken",
         STAFF,

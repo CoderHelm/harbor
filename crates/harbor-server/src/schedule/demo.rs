@@ -905,7 +905,7 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
     }
     if let Some(id) = coming(tx, town, "Harbour", "Aqua Fit", 1).await? {
         let s = sessions::held(tx, actor, id).await?;
-        sessions::call_off(tx, actor, &s, "The small pool is closed for repairs.").await?;
+        sessions::call_off(tx, actor, &s, "The small pool is closed for repairs.", None).await?;
     }
     let today = time::today(site.zone);
     for (room, kind, title, day, at, minutes) in [

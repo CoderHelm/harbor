@@ -11110,6 +11110,9 @@ export interface components {
         Cancelling: {
             /** @description Told to everyone booked. */
             reason: string;
+            set?: components["schemas"]["SettleSet"] | null;
+            /** @description Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
         };
         Candidate: {
             /** Format: uuid */
@@ -17853,6 +17856,8 @@ export interface components {
             name: string;
             /** @description Needed to cancel. Told to everyone enrolled. */
             reason?: string | null;
+            /** @description When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
             /** Format: uuid */
             season_id: string;
             /** @description `planned`, `published` or `cancelled`. */
@@ -18493,6 +18498,8 @@ export interface components {
             last_day: string;
             /** @description Told to everyone booked after it. */
             reason: string;
+            /** @description Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
         };
         /** @description What a change to a pattern did, or would do. */
         PatternResult: {

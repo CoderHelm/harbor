@@ -823,6 +823,29 @@
     ],
     "sms": "{{club}}: you are no longer teaching {{what}}. You do not need to do anything."
   },
+  "taught_moved": {
+    "subject": "New time or room: {{what}}",
+    "preview": "A change to what you teach.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you teach has a new time or room. This is how it is now:",
+      "{{classes}}",
+      "[See your day](cover)",
+      "If you cannot, tell the person who runs the schedule at your club."
+    ],
+    "sms": "{{club}}: new time or room: {{what}}."
+  },
+  "taught_cancelled": {
+    "subject": "Cancelled: {{what}}",
+    "preview": "You do not need to come for this.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you were going to teach is cancelled. You do not need to do anything.",
+      "{{classes}}",
+      "[See your day](cover)"
+    ],
+    "sms": "{{club}}: cancelled: {{what}}. You do not need to do anything."
+  },
   "cover_taken": {
     "subject": "{{coach}} teaches {{what}} now",
     "preview": "Cover is not needed any more.",

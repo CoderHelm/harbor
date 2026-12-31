@@ -239,7 +239,7 @@ for (const tell of [true, false]) test(`a new coach on one class ${tell ? "is to
   await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
   await page.getByRole("button", { name: "Change", exact: true }).click();
   const look = page.getByRole("dialog", { name: /^Change / }), tick = look.getByLabel(/^Tell the coach/);
-  // Another place or time tells no coach, so nothing is promised.
+  // How many places there are is nothing to tell a coach.
   await look.getByLabel("Places").fill("12");
   await expect(tick).toHaveCount(0);
   await look.getByLabel("Coach", { exact: true }).click();
@@ -249,6 +249,64 @@ for (const tell of [true, false]) test(`a new coach on one class ${tell ? "is to
   await look.getByRole("button", { name: "Save changes" }).click();
   await expect(look).toBeHidden();
   expect(sent.map((x) => x.body.tell_coaches)).toEqual([tell]);
+});
+
+test("whoever teaches a class hears of its new time or room, wherever it is changed", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const tick = page.getByRole("dialog").getByLabel(/^Tell the coach/);
+  await pull(page, block(page, /^Ride 45, 5:00/), 0, -48);
+  await page.mouse.up();
+  await expect(tick).toBeChecked();
+  await page.getByRole("button", { name: "Change class" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => sent.map((x) => x.body.tell_coaches)).toEqual([true, true]);
+  await pull(page, block(page, /^Ride 45, 5:00/), 0, -48);
+  await page.mouse.up();
+  await tick.uncheck();
+  await page.getByRole("button", { name: "Change class" }).click();
+  await expect.poll(() => sent.map((x) => x.body.tell_coaches)).toEqual([true, true, false]);
+
+  await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(tick).toHaveCount(0);
+  await page.getByRole("dialog").getByLabel("Minutes").fill("20");
+  await expect(tick).toBeChecked();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(() => sent.map((x) => x.body.tell_coaches)).toEqual([true, true, false, true]);
+});
+
+test("whoever teaches a class hears that it is cancelled", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  await page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last().click();
+  await page.getByRole("button", { name: "Cancel class" }).click();
+  const look = page.getByRole("dialog", { name: /^Cancel / });
+  await expect(look.getByLabel(/^Tell the coach/)).toBeChecked();
+  await look.getByLabel("Reason").fill("A pipe broke");
+  await look.getByRole("button", { name: "Cancel class" }).click();
+  await expect(look).toBeHidden();
+  expect(sent.map((x) => x.body)).toEqual([{ reason: "A pipe broke", tell_coaches: true }]);
+});
+
+for (const what of ["Move", "Cancel"]) test(`many classes at once are one message to each coach: ${what}`, async ({ page }) => {
+  const sent = await start(page, "/schedule");
+  for (const n of [1, 3, 5]) await page.locator(".cal-entry.published:not(.past)").nth(n).click({ modifiers: ["ControlOrMeta"] });
+  await page.getByRole("region", { name: "Chosen classes" }).getByRole("button", { name: what }).click();
+  const look = page.getByRole("dialog", { name: `${what} 3 classes` });
+  if (what === "Move") await look.getByLabel("Time", { exact: true }).selectOption("15"); else await look.getByLabel("Reason").fill("Repairs");
+  await expect(look.getByLabel(/^Tell the coach/)).toBeChecked();
+  await look.getByRole("button", { name: new RegExp(`^${what} \\d class`) }).click();
+  await expect(look).toBeHidden();
+  const sets = sent.map((x) => x.body.set as { id: string; more: boolean });
+  expect(sent.every((x) => x.body.tell_coaches === true)).toBe(true);
+  expect(new Set(sets.map((x) => x.id)).size).toBe(1);
+  expect(sets.map((x) => x.more)).toEqual(sets.map((_, n) => n < sets.length - 1));
+  if (what === "Cancel") return;
+  // Putting them back is a set of its own.
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => sent.length).toBe(sets.length * 2);
+  const back = sent.slice(sets.length).map((x) => x.body.set as { id: string; more: boolean });
+  expect(new Set([...sets, ...back].map((x) => x.id)).size).toBe(2);
+  expect(back.at(-1)!.more).toBe(false);
 });
 
 test("a coach who covers is replaced by the new one, and not kept beside them", async ({ page }) => {
@@ -504,7 +562,7 @@ test("a coach is marked as away, and each class is settled in the same step", as
   await panel.getByRole("button", { name: "Mark as away and settle 2" }).click();
   await expect(page.getByText("Mira Birch is marked as away. 2 classes are settled.")).toBeVisible();
   expect(sent.map((s) => s.path.replace(/instructors\/[^/]+/, "instructors/x"))).toEqual(["/v1/instructors/x/away", "/v1/schedule/uncovered"]);
-  expect(sent[1]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_coaches: true }), expect.objectContaining({ action: "cancel", tell_coaches: false, reason: "The coach is ill" })]);
+  expect(sent[1]!.body.classes).toEqual([expect.objectContaining({ action: "assign", tell_coaches: true }), expect.objectContaining({ action: "cancel", tell_coaches: true, reason: "The coach is ill" })]);
   // The one that was left stands in the calendar as open.
   await expect(page.locator(".cal-coach").filter({ hasText: "Mira Birch" })).toContainText("Needs cover");
 });
