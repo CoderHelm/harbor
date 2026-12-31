@@ -55,7 +55,7 @@ export function ScanFace({ says, screens, logo }: { says: Says; screens: Screens
       </>
     );
   }
-  if (says.look === "again") return <><Sign of="again" /><Word of={say(words, "scan_again")}>{say(words, "scan_again")}</Word><p>Hold your card or phone to the scanner once more</p></>;
+  if (says.look === "again") return <><Sign of="again" /><Word of={say(words, "scan_again")}>{say(words, "scan_again")}</Word><p>Hold your card or phone up to the scanner again</p></>;
   if (says.look === "counter") return <><AtDesk /><Word long of={say(words, "see_desk")}>{say(words, "see_desk")}</Word>{say(words, "see_desk_more") && <p>{say(words, "see_desk_more")}</p>}</>;
   return <>{logo && <img className="scan-logo" src={logo} alt="" />}<Word long={false} of={say(words, "waiting")}>{say(words, "waiting")}</Word></>;
 }
