@@ -147,15 +147,50 @@ impl Means {
                     .push_bind(text.clone())
                     .push("))");
             }
-            Means::Name(text) => {
-                sql.push("r.account_id = ANY(ARRAY(SELECT a.id FROM people.listed n JOIN billing.account a ON a.person_id = n.id WHERE n.words LIKE ")
-                    .push_bind(like(text));
-                sql.push(" UNION SELECT a.id FROM people.company n JOIN billing.account a ON a.company_id = n.id WHERE lower(n.name) LIKE ")
-                    .push_bind(like(text))
-                    .push("))");
-            }
+            Means::Name(text) => names(sql, &[text]),
         }
     }
+}
+
+/// The payments of whoever has all these words.
+fn names(sql: &mut QueryBuilder<Postgres>, words: &[&String]) {
+    let all = |sql: &mut QueryBuilder<Postgres>, what: &str| {
+        for (n, word) in words.iter().enumerate() {
+            sql.push(if n > 0 { " AND " } else { "" }).push(what).push(" LIKE ").push_bind(like(word));
+        }
+    };
+    sql.push("r.account_id = ANY(ARRAY(SELECT a.id FROM people.listed n JOIN billing.account a ON a.person_id = n.id WHERE ");
+    all(sql, "n.words");
+    sql.push(" UNION SELECT a.id FROM people.company n JOIN billing.account a ON a.company_id = n.id WHERE ");
+    all(sql, "lower(n.name)");
+    sql.push("))");
+}
+
+/// Several words that can be names are looked for in one payer, because each by itself can fit many thousands. One of them can
+/// also be a reference, and then the others have to fit that payment.
+fn named(words: Vec<Vec<Means>>, clubs: Option<Vec<Uuid>>) -> Own {
+    Arc::new(move |sql| {
+        let name = |means: &[Means]| means.iter().find_map(|m| if let Means::Name(text) = m { Some(text.clone()) } else { None }).unwrap_or_default();
+        let all: Vec<String> = words.iter().map(|w| name(w)).collect();
+        names(sql, &all.iter().collect::<Vec<_>>());
+        for (n, one) in words.iter().enumerate() {
+            for means in one.iter().filter(|m| !matches!(m, Means::Name(_))) {
+                sql.push(" OR (");
+                means.push(sql, &clubs);
+                for (_, other) in words.iter().enumerate().filter(|(i, _)| *i != n) {
+                    sql.push(" AND (EXISTS (SELECT 1 FROM billing.account a LEFT JOIN people.listed n ON n.id = a.person_id LEFT JOIN people.company c ON c.id = a.company_id WHERE a.id = r.account_id AND (n.words LIKE ")
+                        .push_bind(like(&name(other)));
+                    sql.push(" OR lower(c.name) LIKE ").push_bind(like(&name(other))).push("))");
+                    for means in other.iter().filter(|m| !matches!(m, Means::Name(_))) {
+                        sql.push(" OR ");
+                        means.push(sql, &clubs);
+                    }
+                    sql.push(")");
+                }
+                sql.push(")");
+            }
+        }
+    })
 }
 
 /// A payment fits a word when it fits one of the things the word can be.
@@ -275,7 +310,15 @@ pub(crate) fn own<'a>(db: &'a mut PgConnection, text: &'a str, mine: &'a Option<
     Box::pin(async move {
         let today = sqlx::query_scalar("SELECT coalesce(max(platform.today(id)), platform.today(NULL)) FROM platform.club").fetch_one(db).await?;
         let text: Vec<&str> = text.split_whitespace().take(9).collect();
-        Ok(understand(&text.join(" "), today).into_iter().map(|(_, means)| word(means, mine.clone())).collect())
+        let words = understand(&text.join(" "), today).into_iter().map(|(_, means)| means);
+        let (mut names, others): (Vec<_>, Vec<_>) = words.partition(|means| means.iter().any(|m| matches!(m, Means::Name(_))));
+        let mut own: Vec<Own> = others.into_iter().map(|means| word(means, mine.clone())).collect();
+        match names.len() {
+            0 => {}
+            1 => own.extend(names.pop().map(|means| word(means, mine.clone()))),
+            _ => own.push(named(names, mine.clone())),
+        }
+        Ok(own)
     })
 }
 

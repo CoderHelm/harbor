@@ -31,7 +31,7 @@ Look there first. **If something is wrong, it is there in red**, above the membe
 - **Bookings** has what is coming and what was, and whether the person came.
 - **Payments** has the bills, the payments and how the person pays. You see it if your role includes billing.
 - **Documents** has what was signed, what is still to sign, and files staff added.
-- **Visits** has when the person came in, their cards and their photo.
+- **Visits** has when the person came in, their cards and their photo. When they do not want a photo, it says so there.
 - **Messages** has what they agreed to get and what was sent.
 - **History** has every change to the membership, when it was made and by whom, and what is planned.
 

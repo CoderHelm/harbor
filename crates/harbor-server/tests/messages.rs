@@ -782,6 +782,54 @@ async fn a_class_is_reminded_of_once_and_only_while_it_is_still_so(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_changed_class_is_told_to_each_member_as_it_is_for_them(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let db = &t.app.pool;
+    let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
+    let people = t.members(2).await;
+    for (n, person) in people.iter().enumerate() {
+        email(db, *person, &format!("member{n}@example.com")).await;
+    }
+    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "version": 0 });
+    assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
+    let lead = |n: usize| json!({ "instructor_id": t.coaches[n], "role": "lead" });
+    let helps = |n: usize| json!({ "instructor_id": t.coaches[n], "role": "assistant" });
+    let s = t.add(&at(5, "18:00"), json!({ "capacity": 1, "waitlist_size": 5, "space_id": t.room, "staff": [lead(0)] })).await;
+    for who in &people {
+        t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": who, "or_wait": true })).await;
+    }
+    let path = format!("/v1/schedule/sessions/{}", id(&s));
+    // Kind, state and text of what the first (booked) and the second (waiting) are told by one change.
+    let told = async |change: Value| -> Vec<(String, String, String)> {
+        t.app.run(Job::Route, None).await.unwrap();
+        sqlx::query("UPDATE messages.message SET test = true").execute(db).await.unwrap();
+        let v = t.read(&s).await["version"].clone();
+        let r = t.change("PATCH", &path, &v, change).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        t.app.run(Job::Route, None).await.unwrap();
+        sqlx::query_as("SELECT kind, state, body FROM messages.message WHERE NOT test ORDER BY address").fetch_all(db).await.unwrap()
+    };
+    let kinds = |all: &[(String, String, String)]| all.iter().map(|m| (m.0.clone(), m.1.clone())).collect::<Vec<_>>();
+    let sent = |a: &str, b: &str| vec![(a.to_string(), "sent".to_string()), (b.to_string(), "sent".to_string())];
+
+    let all = told(json!({ "starts_local": at(5, "19:00"), "space_id": t.second_room })).await;
+    assert_eq!(kinds(&all), sent("booking_changed", "waiting_changed"));
+    for m in &all {
+        assert!(m.2.contains("at 7:00 PM") && m.2.contains("at 6:00 PM") && m.2.contains("Room before"), "{}", m.2);
+    }
+    assert!(all[0].2.contains("You still have your spot"), "{}", all[0].2);
+    assert!(all[1].2.contains("still on the waitlist") && !all[1].2.contains("have your spot"), "{}", all[1].2);
+
+    assert!(told(json!({ "staff": [lead(0), helps(1)] })).await.is_empty(), "an assistant is no news");
+    let all = told(json!({ "staff": [helps(1)] })).await;
+    assert_eq!(kinds(&all), sent("coach_off", "waiting_changed"));
+    assert!(all[0].2.contains("a new coach has not been chosen yet"), "{}", all[0].2);
+    let all = told(json!({ "staff": [lead(2)] })).await;
+    assert_eq!(kinds(&all), sent("coach_changed", "waiting_changed"));
+    assert!(!all[0].2.contains("Room before"), "{}", all[0].2);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_paper_is_reminded_of_once_and_the_copy_comes_by_mail(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;

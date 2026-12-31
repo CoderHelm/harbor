@@ -88,8 +88,10 @@ pub struct Checked {
     pub unbilled: Vec<Unbilled>,
     /// Refused rows of balances.csv, unless they say that nothing is owed.
     pub owing: Vec<Owing>,
-    /// Memberships that others pay a part of, about which the files say nothing this time. Their parts stay.
+    /// Memberships that others pay a part of by earlier files, about which these say nothing. Their parts stay.
     pub as_is: HashSet<String>,
+    /// The same where no file ever said it, because somebody shared the bill in Harbor.
+    pub shared_here: HashSet<String>,
     /// What the files say about shared bills.
     pub shares: Told,
     /// Refused rows whose columns could be read, by file, with the ids they point at as written.
@@ -198,12 +200,12 @@ pub fn check(folder: &Folder, known: &Known) -> Result<Checked, Unreadable> {
         shares::alike(&f.rows, &mut problems);
     }
     let (mut unsettled, never_billed) = shares::billed::settle(&mut files, &mut seen, known, own, &mut problems);
-    let (unclear, unbilled, as_is) = shares::settle(&mut files, &mut seen, known, own, &mut problems);
+    let (unclear, unbilled, [as_is, shared_here]) = shares::settle(&mut files, &mut seen, known, own, &mut problems);
     unsettled.extend(unclear);
     shares::hints(&files, &seen, known, own, &mut problems);
     refused_rows.append(&mut seen.dropped);
     let shares = shares::told(&files, known, own, &mut problems);
-    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, owing: seen.owing, as_is, shares, refused_rows })
+    Ok(Checked { source, files, problems, unsettled, never_billed, unbilled, owing: seen.owing, as_is, shared_here, shares, refused_rows })
 }
 
 struct FileCheck<'a> {

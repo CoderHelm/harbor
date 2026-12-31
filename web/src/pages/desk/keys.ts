@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 /** A scanner is a keyboard that leaves less time than this between two letters. A hand does not. */
 const FAST = 35;
@@ -8,6 +8,8 @@ const ALONE = 80;
 const PAUSE = 500;
 /** A code of Harbor says where it begins, and of some cards the length is known, so the rest of those can take much longer. */
 const REST = 5_000;
+/** Where nothing can be typed by hand, a scan that has begun goes on after a longer pause too, so that no number loses its beginning. */
+const ONLY_SCANS = 2_000;
 /** The shortest thing worth scanning. Fewer letters were typed by hand. */
 const SCANNED = 4;
 /** Nobody types a code of Harbor this long, so its letters may come at any speed. */
@@ -36,16 +38,16 @@ export function wholeScan(all: string, sure: string): string {
 }
 
 export type DeskKeys = {
-  /** The field to search in, where a name is typed. */
+  /** The field to search in, where a name is typed. On a page without one every letter comes from a scanner. */
   search: () => HTMLInputElement | null;
   /** Somebody is open, so a letter is one of the buttons that name it. */
   live: boolean;
   /** How many letters and digits a card of this club has, when the club said so. */
   lengths?: number[];
   onScan: (text: string) => void;
-  onType: (text: string) => void;
+  onType?: (text: string) => void;
   /** Enter ended what stands in the search, while the focus was elsewhere. */
-  onEnter: (text: string) => void;
+  onEnter?: (text: string) => void;
   onEscape: () => void;
 };
 
@@ -57,7 +59,8 @@ export type DeskKeys = {
 export function useDeskKeys(its: DeskKeys) {
   const now = useRef(its);
   now.current = its;
-  useEffect(() => {
+  // From the first moment the page is seen, a scan counts.
+  useLayoutEffect(() => {
     let held = "", waits = 0;
     let run = "", last = -Infinity, before = "", at: EventTarget | null = null;
     // How many letters came as fast as from a scanner, and how many did not.
@@ -91,7 +94,7 @@ export function useDeskKeys(its: DeskKeys) {
       // A digit, or what follows letters in the search, is no button.
       const button = now.current.live && !to?.value && !/\d/.test(text);
       if (text.length === 1 && button && press(text.toUpperCase())) return;
-      if (!button || text.length > 1) now.current.onType(text);
+      if (!button || text.length > 1) now.current.onType?.(text);
     };
     const begin = (to: HTMLInputElement) => { if (answered && /\d/.test(to.value)) putBack(to, ""); answered = false; };
     const key = (e: KeyboardEvent) => {
@@ -117,11 +120,12 @@ export function useDeskKeys(its: DeskKeys) {
         // The focus left a field in the middle of a scan, as when somebody's card opens. The letters go with it.
         if (!held && run && isField(at) && scanning() && gap < longest(run)) { held = run; putBack(at, at === now.current.search() ? "" : before); }
         run = "";
+        if (!now.current.search() && gap >= Math.max(longest(held), ONLY_SCANS)) held = "";
         count(gap, held !== "");
         last = e.timeStamp;
         held += e.key;
         clearTimeout(waits);
-        waits = window.setTimeout(settle, (ours(held) || held.length >= SCANNED) && scanning() ? longest(held) : ALONE);
+        if (now.current.search()) waits = window.setTimeout(settle, (ours(held) || held.length >= SCANNED) && scanning() ? longest(held) : ALONE);
         return;
       }
       if (e.key === "Enter") {
@@ -133,7 +137,7 @@ export function useDeskKeys(its: DeskKeys) {
         run = lately = "";
         const to = now.current.search(), stood = to && !(answered && /\d/.test(to.value)) ? to.value : "";
         answered = true;
-        if (scanned.length >= SCANNED) {
+        if (scanned.length >= SCANNED || (!to && /\d/.test(held))) {
           const typed = !held && from;
           clearTimeout(waits);
           held = "";
@@ -152,7 +156,7 @@ export function useDeskKeys(its: DeskKeys) {
           clearTimeout(waits);
           if (held) putBack(to, stood + held);
           held = "";
-          now.current.onEnter(to.value);
+          now.current.onEnter?.(to.value);
           return;
         }
         if (held) { e.preventDefault(); clearTimeout(waits); settle(); run = ""; return; }

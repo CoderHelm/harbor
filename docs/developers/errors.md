@@ -38,7 +38,7 @@ When a request is refused, nothing was changed.
 | `directory_needed` | The person's role counts only after a sign in with the company directory | Only for programs that act for a person in a browser. |
 | `emergency` | The emergency administrator can only repair how staff sign in | Only for programs that act for a person in a browser. |
 
-A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One address may send 3,000 requests in five minutes. Wait, and ask less often.
+A `403` that is not JSON comes from the firewall on AWS, because the request looked like an attack. This can happen when the address or the query contains SQL, HTML or a file path. Send such text in the body.
 
 ## 404
 
@@ -50,7 +50,8 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 `no_price`: the plan has no published price for that club on that day, so it cannot be sold there. `GET /v1/plans-for-sale` lists the ones that can.
 
-`price_changed`: a newer price was published since you looked at a sale, a change of plan or a move to another club. Ask for the preview again, show the new price, and send its `plan_price` back as `shown`.
+`price_changed`: a newer price was published since you looked at a sale, a change of plan or a move to another club. Ask for the preview again, show the new price, and send its `plan_price` back as `shown`. For a joining fee, send the `amount_minor` of `joining_fee` back as `shown_joining_fee`.
+
 `full`: no place is left in the class, or on its waitlist. Offer the waitlist or another class.
 
 `in_use`: another request held the same record for ten seconds, as in a rush for one class. Nothing was changed. Wait for as many seconds as the header `Retry-After` says and send the same request again, with the same `Idempotency-Key`.
@@ -75,7 +76,7 @@ A `403` that is not JSON comes from the firewall in front of Harbor on AWS. One 
 
 ## 429
 
-`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says.
+`too_many`: too many requests or codes in a short time. Wait as many seconds as the header `Retry-After` says. One address can send 60,000 requests in five minutes, and 6,000 for signing in, codes and links.
 
 ## 500
 

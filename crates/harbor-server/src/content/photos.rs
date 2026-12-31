@@ -22,6 +22,11 @@ pub fn read(id: Uuid) -> Option<&'static [u8]> {
     all().find(|p| p.0 == id).map(|p| p.1.bytes)
 }
 
+/// One of them by its word, for the pages the demo shows a member.
+pub(crate) fn named(word: &str) -> Option<&'static [u8]> {
+    PHOTOS.iter().find(|p| p.word == word).map(|p| p.bytes)
+}
+
 /// Who took each one, and where it comes from, stands above it. The three of one gym are cut out of a picture of the
 /// whole room. The names on the flags and on one banner of the empty pool were painted over.
 const PHOTOS: &[Photo] = &[

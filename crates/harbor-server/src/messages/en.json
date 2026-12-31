@@ -524,12 +524,46 @@
       "| For | {{for_whom}}",
       "| Class | {{class}}",
       "| When | {{starts}}",
+      "| Before | {{old_starts}}",
       "| Where | {{room}}",
+      "| Room before | {{old_room}}",
       "| Coach | {{coach}}",
       "The spot is still booked. If this no longer works for you, cancel the booking, or let us know at the front desk.",
       "[See your bookings](book)"
     ],
     "sms": "{{club}}: {{class}} is now {{starts}}, {{room}}. The spot is still booked."
+  },
+  "waiting_changed": {
+    "subject": "Waitlist update: {{class}}, {{starts}}",
+    "preview": "You are still on the waitlist.",
+    "body": [
+      "Hello {{first_name}},",
+      "A class you are on the waitlist for has changed. Here are the new details:",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Before | {{old_starts}}",
+      "| Where | {{room}}",
+      "| Room before | {{old_room}}",
+      "| Coach | {{coach}}",
+      "You are still on the waitlist and do not have a spot yet. We will write to you if one opens up. If this no longer works for you, please leave the waitlist.",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{class}} has changed: {{starts}}. You are still on the waitlist."
+  },
+  "coach_off": {
+    "subject": "Change of coach: {{class}} on {{starts}}",
+    "preview": "The time and place are the same.",
+    "body": [
+      "Hello {{first_name}},",
+      "The coach of a class you booked can no longer teach it, and a new coach has not been chosen yet. The time and place are the same, and you still have your spot.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Where | {{room}}",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{class}} on {{starts}} has no coach yet. The time and place are the same."
   },
   "coach_changed": {
     "subject": "{{coach}} is teaching {{class}} on {{starts}}",
@@ -825,6 +859,41 @@
       "[See your day](cover)"
     ],
     "sms": "{{club}}: {{what}} was given to {{coach}}. You don't need to do anything."
+  },
+  "cover_off": {
+    "subject": "You are no longer teaching {{what}}",
+    "preview": "You were taken off the schedule.",
+    "body": [
+      "Hello {{first_name}},",
+      "You were taken off the schedule for:",
+      "{{classes}}",
+      "You do not need to do anything.",
+      "[See your day](cover)"
+    ],
+    "sms": "{{club}}: you are no longer teaching {{what}}. You do not need to do anything."
+  },
+  "taught_moved": {
+    "subject": "New time or room: {{what}}",
+    "preview": "A change to what you teach.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you teach has a new time or room. This is how it is now:",
+      "{{classes}}",
+      "[See your day](cover)",
+      "If you cannot, tell the person who runs the schedule at your club."
+    ],
+    "sms": "{{club}}: new time or room: {{what}}."
+  },
+  "taught_cancelled": {
+    "subject": "Cancelled: {{what}}",
+    "preview": "You do not need to come for this.",
+    "body": [
+      "Hello {{first_name}},",
+      "What you were going to teach is cancelled. You do not need to do anything.",
+      "{{classes}}",
+      "[See your day](cover)"
+    ],
+    "sms": "{{club}}: cancelled: {{what}}. You do not need to do anything."
   },
   "cover_taken": {
     "subject": "{{coach}} teaches {{what}} now",

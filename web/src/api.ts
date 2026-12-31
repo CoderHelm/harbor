@@ -46,23 +46,27 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   if (problem.type === "locked" || problem.type === "signed_out" || problem.type === "checking") window.dispatchEvent(new CustomEvent("harbor-door", { detail: problem.type }));
   if (problem.type === "key_reused") problem.detail = "An earlier try went through, with other details than these. Look at what was saved before you do this too.";
   const { status, headers } = reply.response;
-  throw new Failure(problem.detail ?? (crowded(status) ? "Harbor is busy right now. Try again in a moment." : "Something went wrong. Try again."), status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
+  // The firewall in front of Harbor answers with a page and not with words of ours.
+  const why = crowded(status) ? "Harbor is busy right now. Try again in a moment." : status === 403 ? "The firewall blocked this request. If it happens again, ask your administrator to check the firewall." : "Something went wrong. Try again.";
+  throw new Failure(problem.detail ?? why, status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
 }
 
 let prove: (() => Promise<boolean>) | undefined;
 /** The part of the page that asks someone to show who they are. */
 export const provesWith = (way: typeof prove) => { prove = way; };
 
-/** The same for the most serious actions. Harbor may want a fresh sign in first, and then does it. */
-export async function sure<T>(request: () => Promise<Reply<T>>): Promise<T> {
+/** For the most serious actions. Harbor may want a fresh sign in first, and then the same is sent once more. */
+export async function proved<T>(send: () => Promise<T>): Promise<T> {
   try {
-    return await ask(request());
+    return await send();
   } catch (e) {
     if (!(e instanceof Failure && e.kind === "prove_again" && prove)) throw e;
     if (!(await prove())) throw new Failure("Nothing was changed. This needs a fresh sign in.", 403);
-    return ask(request());
+    return send();
   }
 }
+/** The same for a request to an address of the schema. */
+export const sure = <T>(request: () => Promise<Reply<T>>): Promise<T> => proved(() => ask(request()));
 
 /** One key for one intention, so pressing twice or a retry never does it twice. */
 export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });

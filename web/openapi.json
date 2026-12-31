@@ -13127,6 +13127,121 @@
         ]
       }
     },
+    "/v1/content/differences": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "What was published about unpaid balances, bookings and accounting and is not what Harbor does, until somebody has seen it.",
+        "operationId": "listContentDifferences",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContentDifference"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/content/differences/{version_id}/seen": {
+      "post": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "Say that you have seen a difference. Nothing else changes, and nobody is told about it again.",
+        "operationId": "seeContentDifference",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/content/images": {
       "get": {
         "tags": [
@@ -18288,6 +18403,280 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "What a screen has to know before the first scan.",
+        "operationId": "readScreen",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen/entries/{id}": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Whether someone who was not checked in has been checked in at the desk since, so that the screen can welcome them while they still stand there.",
+        "operationId": "readScreenEntry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LetInSince"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen/photos/{id}": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "The photo that belongs to an answer. It can be read for two minutes.",
+        "operationId": "readScreenPhoto",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen/scan": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is\nnot checked in is on the list there, with the reason. The barcode of an item is not a card here. Only a person can do this.",
+        "operationId": "scanAtScreen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenScan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29674,6 +30063,184 @@
         ]
       }
     },
+    "/v1/membership-exceptions": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "What was done against the rules, latest first, and what waits for a second person.",
+        "operationId": "listMembershipExceptions",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "`waiting`, `made` or `refused`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipExceptions"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/membership-exceptions/{id}/answer": {
+      "post": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "Say yes or no to an exception that waits. It takes `memberships.except`, a person, and somebody else than who asked. With a yes the change is made as it was asked for, or not at all when it would now go further against the rules.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "answerMembershipException",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExceptionAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipException"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/memberships": {
       "post": {
         "tags": [
@@ -29951,6 +30518,16 @@
               }
             }
           },
+          "202": {
+            "description": "It waits for a second person",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Made"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Nobody is signed in, or the key or token is not known",
             "content": {
@@ -30083,6 +30660,89 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/memberships/{id}/freezes": {
+      "get": {
+        "tags": [
+          "Memberships"
+        ],
+        "summary": "The kinds of freeze there are for a membership, with the days that are allowed, what is left in the year and the cost.",
+        "operationId": "listFreezeWays",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "The first day of the freeze that is thought of. Leave out for the first one that is allowed.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FreezeWay"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -41392,6 +42052,164 @@
         ]
       }
     },
+    "/v1/people/{id}/photo/choice": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Whether there is a photo of someone, and whether they want one.",
+        "operationId": "readPhotoChoice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Write down that someone does not want a photo, or take that back. Only a person can do this.",
+        "operationId": "savePhotoChoice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPhotoChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/people/{id}/sign-ins": {
       "get": {
         "tags": [
@@ -46628,6 +47446,316 @@
         ]
       }
     },
+    "/v1/rules/marks": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "Places spread over the list of rules, for moving through it quickly.",
+        "operationId": "markRules",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/rules/page": {
+      "get": {
+        "tags": [
+          "Content"
+        ],
+        "summary": "A page of the rules for freezes, for leaving, for changing plan and for exceptions, and of the kinds of freeze and the reasons they name.",
+        "operationId": "pageRules",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/run-by": {
       "get": {
         "tags": [
@@ -48806,6 +49934,279 @@
         "security": []
       }
     },
+    "/v1/session/passkeys": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Add a passkey. It counts at once after a real sign in from the last ten minutes, and otherwise a day later.",
+        "operationId": "addPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPasskey"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/session/passkeys/ask": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Ask the browser for a passkey: to add one, or to show who you are.",
+        "operationId": "askForPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyQuestion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/session/passkeys/prove": {
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Show who you are with a passkey. The most serious actions are open for ten minutes after it.",
+        "operationId": "proveWithPasskey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UsedPasskey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/session/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Remove one of your passkeys.",
+        "operationId": "removeOwnPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done, with nothing to say"
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/session/profile": {
       "get": {
         "tags": [
@@ -50860,6 +52261,58 @@
         ]
       }
     },
+    "/v1/staff-passkeys": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The passkeys of staff that do not count yet, your own first and then the newest. At most 200.",
+        "operationId": "listWaitingPasskeys",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyNotice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/staff/marks": {
       "get": {
         "tags": [
@@ -51317,6 +52770,253 @@
           },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/{id}/passkeys": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The passkeys of a member of staff.",
+        "operationId": "listStaffPasskeys",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffPasskey"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/{id}/passkeys/{passkey}": {
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove a passkey of a member of staff.",
+        "operationId": "removeStaffPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "passkey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffPasskey"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/staff/{id}/passkeys/{passkey}/allow": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Let a passkey that waits count at once, after making sure whose it is.",
+        "operationId": "allowStaffPasskey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "passkey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StaffPasskey"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -55592,6 +57292,22 @@
           }
         }
       },
+      "AskPasskey": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/PasskeyFor"
+          }
+        }
+      },
       "AskToForget": {
         "type": "object",
         "required": [
@@ -55749,6 +57465,14 @@
             "description": "Why, as in `decision`."
           }
         }
+      },
+      "AtScreen": {
+        "type": "string",
+        "enum": [
+          "yes",
+          "no",
+          "again"
+        ]
       },
       "Attachment": {
         "type": "object",
@@ -56284,7 +58008,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
+            "description": "`started`, `ended`, `frozen`, `back`, `free_days`, `price`, `part_month`, `yearly`, `once`, `caught_up`, `billed`, `shared`, `extra`,\n`joining` for the fee on joining, `leaving` for the price of leaving early, `booking_fee` for late cancels and no shows, `corrected` for days billed before that cost something else now, or `left_out` when it changed after the preview and was not billed."
           },
           "membership_id": {
             "type": [
@@ -56327,6 +58051,10 @@
             "type": "integer",
             "format": "int64",
             "description": "What `listUnbilledMonths` said it comes to. Another amount is refused, so nobody is billed something else than was seen."
+          },
+          "joining_fee": {
+            "type": "boolean",
+            "description": "Bill the fee on joining and not the days, as `listUnbilledMonths` said."
           }
         }
       },
@@ -57622,6 +59350,7 @@
         "description": "Somebody who came in today, once however often they came.",
         "required": [
           "entry_id",
+          "photo_needed",
           "happened_at",
           "times",
           "how",
@@ -57685,6 +59414,10 @@
             ],
             "format": "int32"
           },
+          "photo_needed": {
+            "type": "boolean",
+            "description": "The front desk asks them for a photo: there is none, and they did not say that they do not want one."
+          },
           "times": {
             "type": "integer",
             "format": "int64",
@@ -57742,6 +59475,24 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you cancel several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out."
           }
         }
       },
@@ -58216,6 +59967,31 @@
           }
         }
       },
+      "ChangeReason": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "for_leaving",
+          "for_freezing"
+        ],
+        "properties": {
+          "for_freezing": {
+            "type": "boolean"
+          },
+          "for_leaving": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Send this as `reason_id`."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "Child": {
         "type": "object",
         "description": "A child the member may act for.",
@@ -58336,8 +60112,8 @@
         "type": "object",
         "description": "What staff choose from when they change a membership.",
         "required": [
-          "freeze_kinds",
           "price_reasons",
+          "reasons",
           "approvers",
           "addons"
         ],
@@ -58354,17 +60130,18 @@
               "$ref": "#/components/schemas/Approver"
             }
           },
-          "freeze_kinds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FreezeKind"
-            }
-          },
           "price_reasons": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PriceReason"
             }
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeReason"
+            },
+            "description": "Why somebody leaves or freezes."
           }
         }
       },
@@ -59695,7 +61472,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+            "description": "`cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`."
           },
           "said_at": {
             "type": "string",
@@ -60303,6 +62080,17 @@
               "$ref": "#/components/schemas/ContentMissing"
             }
           },
+          "not_applied": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ContentVersion",
+                "description": "The newest version, when it was published while nothing followed it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "related": {
             "type": "array",
             "items": {
@@ -60487,9 +62275,17 @@
           "ready",
           "found",
           "memberships",
+          "counted",
           "starts_on"
         ],
         "properties": {
+          "counted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who a rule for freezes or leaving is for, and what stays as it was, in numbers."
+          },
           "found": {
             "type": "array",
             "items": {
@@ -60563,6 +62359,39 @@
           "what": {
             "type": "string",
             "description": "`starts` or `goes` for a published version, `ends` for the last day of a price or\nan offer, and `planned` for a release that is not published yet."
+          }
+        }
+      },
+      "ContentDifference": {
+        "type": "object",
+        "required": [
+          "version_id",
+          "id",
+          "kind",
+          "title",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The record it is from."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentUnlike"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -60846,7 +62675,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "`needs_approval`, `not_finished`, `no_price`, `no_account`, `not_published`, `not_allowed`, `twice`, `changed`, `in_use` or `later`."
+            "description": "`needs_approval`, `not_finished`, `no_price`, `not_published`, `not_allowed`, `twice`, `changed`, `in_use` or `later`."
           },
           "field": {
             "type": [
@@ -61150,7 +62979,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`price` or `account_map`."
+            "description": "`price`."
           }
         }
       },
@@ -61378,6 +63207,13 @@
           "on": {
             "type": "string",
             "format": "date"
+          },
+          "says": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The whole rule in a few sentences. Given for a rule about freezes, leaving, changing plan or exceptions."
           },
           "sold": {
             "oneOf": [
@@ -61752,8 +63588,10 @@
           "kind",
           "title",
           "summary",
+          "says",
           "clubs",
           "live",
+          "not_applied",
           "prices",
           "updated_at"
         ],
@@ -61810,12 +63648,26 @@
             "format": "date",
             "description": "The day the next published version starts."
           },
+          "not_applied": {
+            "type": "boolean",
+            "description": "Whether it was published while nothing followed it, and nobody has published it again."
+          },
           "prices": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ContentAmountAt"
             },
             "description": "The standing prices of something that is sold."
+          },
+          "says": {
+            "type": "object",
+            "description": "What a rule says in each of its fields, in words, by the name of the field. Empty for anything that is no rule.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "summary": {
             "type": "array",
@@ -61976,6 +63828,31 @@
           "approved"
         ]
       },
+      "ContentUnlike": {
+        "type": "object",
+        "description": "The same two answers for one or more places.",
+        "required": [
+          "places",
+          "published",
+          "applied"
+        ],
+        "properties": {
+          "applied": {
+            "type": "string",
+            "description": "What Harbor does."
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Clubs, or a plan at a club."
+          },
+          "published": {
+            "type": "string"
+          }
+        }
+      },
       "ContentVersion": {
         "type": "object",
         "required": [
@@ -62112,7 +63989,8 @@
           "in_effect",
           "later",
           "before",
-          "called_off"
+          "called_off",
+          "not_applied"
         ]
       },
       "ContentWrong": {
@@ -63114,6 +64992,8 @@
           "person_id",
           "first_name",
           "last_name",
+          "photo_declined",
+          "child",
           "decision",
           "member_of",
           "todos",
@@ -63132,6 +65012,18 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "born": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk."
+          },
+          "child": {
+            "type": "boolean",
+            "description": "Under 18, or known to be a child when there is no birth date."
           },
           "classes": {
             "type": "array",
@@ -63223,6 +65115,10 @@
             ],
             "format": "int32",
             "description": "Changes when the photo does. Empty when there is none."
+          },
+          "photo_declined": {
+            "type": "boolean",
+            "description": "They said no to a photo, or a parent did for a child. Staff check who they are instead."
           },
           "photo_from": {
             "type": [
@@ -64027,6 +65923,13 @@
               }
             ]
           },
+          "second_person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that asks for a second person before this is done, when it is set aside this far."
+          },
           "set_aside": {
             "type": "array",
             "items": {
@@ -64592,7 +66495,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`."
+            "description": "`ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo."
           },
           "until": {
             "type": [
@@ -64791,6 +66694,24 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "ExceptionAnswer": {
+        "type": "object",
+        "required": [
+          "approved"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Needed for a no."
           }
         }
       },
@@ -65706,6 +67627,7 @@
         "type": "object",
         "required": [
           "waiting",
+          "sent",
           "came_in",
           "in_today",
           "card_lengths",
@@ -65744,6 +67666,13 @@
               "$ref": "#/components/schemas/NotWorking"
             },
             "description": "What of them does not work now, machines that are quiet first."
+          },
+          "sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentHere"
+            },
+            "description": "Guests who scanned at a screen, for two hours or until they are checked in, and cards that were not recognized there, for ten minutes."
           },
           "waiting": {
             "type": "array",
@@ -65967,51 +67896,28 @@
           }
         }
       },
-      "FreezeKind": {
-        "type": "object",
-        "required": [
-          "code",
-          "name",
-          "has_fee",
-          "counts",
-          "backdate_days"
-        ],
-        "properties": {
-          "backdate_days": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "code": {
-            "type": "string"
-          },
-          "counts": {
-            "type": "boolean"
-          },
-          "has_fee": {
-            "type": "boolean"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "FreezeOption": {
         "type": "object",
         "required": [
           "first_day",
           "least_days",
-          "most_days"
+          "most_days",
+          "fee_once"
         ],
         "properties": {
           "fee": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Money"
+                "$ref": "#/components/schemas/Money",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "fee_once": {
+            "type": "boolean"
           },
           "first_day": {
             "type": "string",
@@ -66026,6 +67932,196 @@
             "format": "int32"
           }
         }
+      },
+      "FreezeTerms": {
+        "type": "object",
+        "description": "A kind of freeze, and what the rules say about it for this membership.",
+        "required": [
+          "code",
+          "name",
+          "fee_minor",
+          "fee_once",
+          "counts",
+          "own_year",
+          "notice_days",
+          "begins_with_month",
+          "not_first_days",
+          "not_while_owing",
+          "not_after_notice",
+          "back_days",
+          "extends_commitment",
+          "rule_id",
+          "rule",
+          "why"
+        ],
+        "properties": {
+          "back_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many days in the past it may begin."
+          },
+          "begins_with_month": {
+            "type": "boolean",
+            "description": "It begins only on the first day of a month."
+          },
+          "code": {
+            "type": "string",
+            "description": "Send this as `freeze_kind`."
+          },
+          "counts": {
+            "type": "boolean",
+            "description": "Whether it counts toward the most in a year."
+          },
+          "days_a_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most days in a year. Missing when there is no limit."
+          },
+          "extends_commitment": {
+            "type": "boolean",
+            "description": "Whether the shortest stay gets longer by the same time."
+          },
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For each month of the freeze, or for all of it with `fee_once`."
+          },
+          "fee_once": {
+            "type": "boolean"
+          },
+          "max_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "min_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_after_notice": {
+            "type": "boolean",
+            "description": "Not once somebody said they leave."
+          },
+          "not_first_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Not in this many days from when the membership began."
+          },
+          "not_while_owing": {
+            "type": "boolean"
+          },
+          "notice_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many days ahead it is asked for."
+          },
+          "own_year": {
+            "type": "boolean",
+            "description": "A year is counted from the day the membership began, and is any twelve months otherwise."
+          },
+          "paper": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The paper that somebody has to have seen, such as a letter from a doctor."
+          },
+          "rule": {
+            "type": "string"
+          },
+          "rule_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The rule this is from."
+          },
+          "times_a_year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The most freezes in a year."
+          },
+          "why": {
+            "type": "string",
+            "description": "Why it is this rule and not another."
+          }
+        }
+      },
+      "FreezeWay": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FreezeTerms"
+          },
+          {
+            "type": "object",
+            "required": [
+              "first_day",
+              "on",
+              "shortest"
+            ],
+            "properties": {
+              "days_left": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How many days of the year's most are left on that day. Missing without a most."
+              },
+              "first_day": {
+                "type": "string",
+                "format": "date",
+                "description": "The first day it may begin."
+              },
+              "longest": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date",
+                "description": "The last day of the longest one. Missing when nothing limits it."
+              },
+              "no": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why there can be none of this kind now. Missing when there can."
+              },
+              "on": {
+                "type": "string",
+                "format": "date",
+                "description": "The day it begins in the days below: the one that was asked for, or `first_day`."
+              },
+              "shortest": {
+                "type": "string",
+                "format": "date",
+                "description": "The last day of the shortest one that begins on that day."
+              },
+              "times_left": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How many freezes of the year's most are left."
+              }
+            }
+          }
+        ],
+        "description": "One kind of freeze, and what is possible with it for this membership."
       },
       "Gap": {
         "type": "object",
@@ -66656,6 +68752,8 @@
           "covers",
           "notice_days",
           "earliest_end",
+          "freeze_kinds",
+          "leaving",
           "outlook",
           "people",
           "prices",
@@ -66716,6 +68814,13 @@
             "format": "date",
             "description": "The first last day the terms allow, for someone who asks today."
           },
+          "freeze_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreezeTerms"
+            },
+            "description": "The kinds of freeze the rules offer today."
+          },
           "freezes": {
             "type": "array",
             "items": {
@@ -66732,6 +68837,9 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "leaving": {
+            "$ref": "#/components/schemas/LeavingTerms"
           },
           "notice_days": {
             "type": "integer",
@@ -68710,6 +70818,32 @@
           }
         }
       },
+      "JoiningFee": {
+        "type": "object",
+        "required": [
+          "amount_minor",
+          "currency",
+          "paid_by",
+          "left_out"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "left_out": {
+            "type": "boolean",
+            "description": "Set when somebody chose to sell it without the fee."
+          },
+          "paid_by": {
+            "type": "string",
+            "description": "The name of the payer. They pay all of it, also when a company pays a part of the price."
+          }
+        }
+      },
       "JournalRow": {
         "type": "object",
         "required": [
@@ -68820,6 +70954,7 @@
           "plan",
           "extra",
           "fee",
+          "joining",
           "corrected"
         ]
       },
@@ -69152,6 +71287,75 @@
           }
         }
       },
+      "LeavingTerms": {
+        "type": "object",
+        "description": "What it takes to leave early and to take a purchase back, for this membership.",
+        "required": [
+          "early",
+          "ends_with_month",
+          "free_for",
+          "offer",
+          "cooling_days"
+        ],
+        "properties": {
+          "cooling_days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "early": {
+            "type": "string",
+            "description": "What it costs to leave before the shortest stay is over, in words."
+          },
+          "early_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The part of what is left, where the cost is one."
+          },
+          "ends_with_month": {
+            "type": "boolean",
+            "description": "The last day is the end of the month in which the notice is over."
+          },
+          "free_for": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The reasons for which leaving early costs nothing."
+          },
+          "offer": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What staff offer first: `freeze` and `plan`."
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The rule this is from. Missing at a club that has none."
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is this rule and not another."
+          }
+        }
+      },
       "LedgerAccount": {
         "type": "object",
         "required": [
@@ -69425,6 +71629,25 @@
           }
         }
       },
+      "LetInSince": {
+        "type": "object",
+        "required": [
+          "let_in"
+        ],
+        "properties": {
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whom the screen may greet now."
+          },
+          "let_in": {
+            "type": "boolean",
+            "description": "They have been checked in since, and it was not undone."
+          }
+        }
+      },
       "LetMonthGo": {
         "type": "object",
         "required": [
@@ -69436,6 +71659,10 @@
             "type": "integer",
             "format": "int64",
             "description": "What `listUnbilledMonths` said it comes to. Another amount is refused."
+          },
+          "joining_fee": {
+            "type": "boolean",
+            "description": "Decide about the fee on joining and not the days, as `listUnbilledMonths` said."
           },
           "reason": {
             "type": "string",
@@ -71017,7 +73244,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`done` when it is in effect already, else `scheduled`."
+            "description": "`done` when it is in effect already, else `scheduled`. `waiting` when a second person has to agree first: nothing\nis changed then, and `id` is the one of the exception."
           },
           "text": {
             "type": "string"
@@ -71732,6 +73959,13 @@
               "null"
             ]
           },
+          "reason_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason that was chosen from the list. Missing when none was recorded."
+          },
           "state": {
             "type": "string",
             "description": "`scheduled`, `done`, `undone`, or `passed_over` when it never got to happen."
@@ -71765,6 +73999,149 @@
               "null"
             ],
             "description": "Why it will not happen, for one that is set aside."
+          }
+        }
+      },
+      "MembershipException": {
+        "type": "object",
+        "required": [
+          "id",
+          "membership_id",
+          "club_id",
+          "club",
+          "title",
+          "text",
+          "broken",
+          "gives_up_minor",
+          "over_days",
+          "currency",
+          "reason",
+          "state",
+          "asked_by",
+          "asked_at",
+          "yours_to_answer"
+        ],
+        "properties": {
+          "answered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "answered_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The second person, where one was needed."
+          },
+          "asked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "asked_by": {
+            "type": "string"
+          },
+          "broken": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the rules say about it, one line for each that was set aside."
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "gives_up_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the member does not pay because of it."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "over_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days more, or sooner, than the rules allow."
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, in the words of whoever asked."
+          },
+          "state": {
+            "type": "string",
+            "description": "`waiting`, `made` or `refused`."
+          },
+          "text": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "yours_to_answer": {
+            "type": "boolean",
+            "description": "Whether you may answer it. Nobody answers their own."
+          }
+        }
+      },
+      "MembershipExceptions": {
+        "type": "object",
+        "required": [
+          "exceptions",
+          "waiting"
+        ],
+        "properties": {
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipException"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send this back as `after` for more."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many wait for a second person, for the same club."
           }
         }
       },
@@ -74105,7 +76482,15 @@
               },
               "reason": {
                 "type": "string",
-                "description": "Why. Needed to save, and kept for good."
+                "description": "Why, in your own words. Kept for good, and needed to save when no `reason_id` is given."
+              },
+              "reason_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "Why somebody leaves or freezes, from the reasons in the membership choices. It is counted as \"Not recorded\" without one."
               },
               "waive": {
                 "type": "boolean",
@@ -74397,6 +76782,17 @@
             ],
             "format": "uuid",
             "description": "The person, or the guest pass."
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WithoutPhoto",
+                "description": "Needed when all that is missing is a photo."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "point_id": {
             "type": [
@@ -75393,6 +77789,13 @@
                 "format": "uuid",
                 "description": "Who holds it."
               },
+              "leave_out_joining_fee": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Sells it without the fee on joining, and why. Only a person with `memberships.except` may."
+              },
               "payer_id": {
                 "type": "string",
                 "format": "uuid",
@@ -75416,6 +77819,14 @@
                     "type": "null"
                   }
                 ]
+              },
+              "shown_joining_fee": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The amount of the `joining_fee` its preview gave, in the smallest unit. Needed to save when there is one to pay."
               },
               "starts_on": {
                 "type": [
@@ -75541,6 +77952,27 @@
           "why": {
             "type": "string",
             "description": "Such as \"Claim about a fall in the pool\"."
+          }
+        }
+      },
+      "NewPasskey": {
+        "type": "object",
+        "required": [
+          "answer",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "answer": {
+            "type": "object",
+            "description": "What the browser gave back for the new passkey, with its bytes in base64url.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },
@@ -75778,6 +78210,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "NewPhotoChoice": {
+        "type": "object",
+        "required": [
+          "declined"
+        ],
+        "properties": {
+          "declined": {
+            "type": "boolean",
+            "description": "True when they do not want a photo. False asks them again at the next visit."
           }
         }
       },
@@ -77292,6 +79736,13 @@
               "null"
             ],
             "format": "int32"
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out."
           },
           "timing": {
             "type": [
@@ -78951,6 +81402,65 @@
           }
         }
       },
+      "PasskeyFor": {
+        "type": "string",
+        "enum": [
+          "add",
+          "prove"
+        ]
+      },
+      "PasskeyNotice": {
+        "type": "object",
+        "description": "A passkey that does not count yet, for whoever can do something about it.",
+        "required": [
+          "id",
+          "staff_id",
+          "name",
+          "device",
+          "added_at",
+          "counts_from",
+          "own"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "counts_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "own": {
+            "type": "boolean",
+            "description": "Whether it is your own."
+          },
+          "staff_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PasskeyQuestion": {
+        "type": "object",
+        "required": [
+          "options"
+        ],
+        "properties": {
+          "options": {
+            "description": "What to hand to the browser, as `publicKey`. Its bytes are written in base64url."
+          }
+        }
+      },
       "Pattern": {
         "type": "object",
         "required": [
@@ -79148,6 +81658,13 @@
               "$ref": "#/components/schemas/Assign"
             }
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
+          },
           "weekdays": {
             "type": [
               "array",
@@ -79185,6 +81702,13 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked after it."
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out."
           }
         }
       },
@@ -80798,6 +83322,46 @@
           }
         }
       },
+      "PhotoChoice": {
+        "type": "object",
+        "description": "What Harbor has of somebody's face, and what they said about it.",
+        "required": [
+          "declined",
+          "by_parent"
+        ],
+        "properties": {
+          "by_parent": {
+            "type": "boolean",
+            "description": "A parent said so for a child. It ends when the child is 18."
+          },
+          "declined": {
+            "type": "boolean",
+            "description": "They do not want a photo."
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Changes when the photo does. Empty when there is none."
+          },
+          "said_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "said_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote it down."
+          }
+        }
+      },
       "Place": {
         "type": "object",
         "description": "Someone's place in a session, or on its waitlist.",
@@ -80922,12 +83486,20 @@
           "id",
           "name",
           "billing_cadence",
+          "at_clubs",
           "people_covered",
           "live",
           "frozen",
           "ended"
         ],
         "properties": {
+          "at_clubs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanTermsAt"
+            },
+            "description": "Other terms at some clubs. What is missing in one is as above."
+          },
           "billing_cadence": {
             "type": "string"
           },
@@ -81161,6 +83733,35 @@
               "format": "uuid"
             },
             "description": "The published versions it was taken from, the plan's own price first."
+          }
+        }
+      },
+      "PlanTermsAt": {
+        "type": "object",
+        "required": [
+          "clubs"
+        ],
+        "properties": {
+          "clubs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "notice_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
           }
         }
       },
@@ -82891,6 +85492,17 @@
             ],
             "format": "date"
           },
+          "joining_fee": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JoiningFee",
+                "description": "What the plan asks for once, on the first bill. It is a part of `outlook.next_payment` too, unless it is left out."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notice_days": {
             "type": "integer",
             "format": "int32",
@@ -83631,7 +86243,7 @@
           },
           "state": {
             "type": "string",
-            "description": "`live`, `later` when its day has not come, `draft` when it was never published, or `gone`."
+            "description": "`live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was\npublished before Harbor followed it, or `gone`."
           },
           "summary": {
             "type": "array",
@@ -86047,6 +88659,102 @@
           }
         }
       },
+      "RulePage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RuleRow"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "RuleRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "says",
+          "where",
+          "state",
+          "changed_at"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when it waits for a second person. Null when it does not."
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How far its draft is: `writing`, `asked`, `sent_back` or `approved`. Null without one."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`freeze_policy`, `cancel_policy`, `plan_change`, `exception_rule`, `freeze_kind` or `reason`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "plans": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The plan it is for, or how many there are. Null for a kind that is not about plans."
+          },
+          "says": {
+            "type": "object",
+            "description": "What it says in each of its fields, in words, by the name of the field. `early` is what leaving early costs.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "type": "string",
+            "description": "`live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was\npublished before rules like it were followed, or `gone`."
+          },
+          "where": {
+            "type": "string",
+            "description": "The club it is for, or how many there are."
+          }
+        }
+      },
       "RunAction": {
         "type": "object",
         "required": [
@@ -87366,6 +90074,90 @@
           }
         }
       },
+      "ScreenAnswer": {
+        "type": "object",
+        "required": [
+          "answer",
+          "photo_missing"
+        ],
+        "properties": {
+          "answer": {
+            "$ref": "#/components/schemas/AtScreen"
+          },
+          "entry_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What was written in the entry log."
+          },
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empty when they are not checked in."
+          },
+          "photo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What the photo is read with for two minutes. Empty when it is not shown there, as with anybody who may be under 18."
+          },
+          "photo_missing": {
+            "type": "boolean",
+            "description": "They are checked in, and the front desk asks them for a photo. Never said of whoever does not want one."
+          }
+        }
+      },
+      "ScreenRule": {
+        "type": "object",
+        "required": [
+          "card_lengths"
+        ],
+        "properties": {
+          "card_lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for."
+          }
+        }
+      },
+      "ScreenScan": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "text"
+        ],
+        "properties": {
+          "again": {
+            "type": "boolean",
+            "description": "The same was read here a moment ago and nobody was found, so it is the whole number."
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "point_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The desk that helps when someone is not checked in here."
+          },
+          "text": {
+            "type": "string",
+            "description": "What the scanner typed, or the camera read."
+          }
+        }
+      },
       "Season": {
         "type": "object",
         "required": [
@@ -87624,6 +90416,39 @@
           }
         }
       },
+      "SentHere": {
+        "type": "object",
+        "description": "Somebody a screen sent to the desk who is no member that Harbor knows.",
+        "required": [
+          "entry_id",
+          "happened_at",
+          "reason"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "guest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Guest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "happened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`guest`, or why the card is nobody's here, as in `EntryDecision`."
+          }
+        }
+      },
       "SentRow": {
         "type": "object",
         "description": "A row of a file as it was sent.",
@@ -87650,6 +90475,9 @@
           "email",
           "kind",
           "permissions",
+          "proves_by",
+          "passkeys_waiting",
+          "passkeys_waiting_count",
           "emergency",
           "waiting_roles",
           "notices",
@@ -87716,6 +90544,26 @@
             },
             "description": "What happened with the emergency account since this administrator last read it."
           },
+          "passkey_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a passkey of theirs that waits begins to count."
+          },
+          "passkeys_waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PasskeyNotice"
+            },
+            "description": "Passkeys that do not count yet, your own first: only yours, or everybody's for whoever looks after all staff. At most 25."
+          },
+          "passkeys_waiting_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them there are."
+          },
           "permissions": {
             "type": "object",
             "description": "Each permission held, with the clubs it is held at. Null is every club.",
@@ -87740,6 +90588,13 @@
             ],
             "format": "date-time",
             "description": "Until when the most serious actions need no new sign in."
+          },
+          "proves_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How they can show who they are once more: `sign_in`, `passkey`, both or neither."
           },
           "setup": {
             "oneOf": [
@@ -87803,6 +90658,17 @@
               "null"
             ]
           },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you change several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "space_id": {
             "type": [
               "string",
@@ -87830,7 +90696,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out."
           },
           "tell_members": {
             "type": [
@@ -90794,6 +93660,53 @@
           }
         ]
       },
+      "StaffPasskey": {
+        "type": "object",
+        "required": [
+          "id",
+          "device",
+          "added_at",
+          "counts_from",
+          "counts"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "allowed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The administrator who let it count sooner."
+          },
+          "counts": {
+            "type": "boolean",
+            "description": "Whether it counts now."
+          },
+          "counts_from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it begins to count."
+          },
+          "device": {
+            "type": "string",
+            "description": "The browser and the kind of machine it was added on."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "StaffProfile": {
         "type": "object",
         "required": [
@@ -90801,6 +93714,7 @@
           "email",
           "roles",
           "ways",
+          "passkeys",
           "sessions"
         ],
         "properties": {
@@ -90816,6 +93730,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffPasskey"
+            },
+            "description": "Passkeys of Harbor's own, which show that it is still you."
           },
           "roles": {
             "type": "array",
@@ -92705,6 +95626,7 @@
         "required": [
           "membership_id",
           "month",
+          "joining_fee",
           "club_id",
           "account_id",
           "plan",
@@ -92743,6 +95665,10 @@
             "type": "string",
             "format": "date",
             "description": "The days nobody was billed for. A year is owed whole from its first day."
+          },
+          "joining_fee": {
+            "type": "boolean",
+            "description": "Whether this is the fee on joining, which is decided apart from the days of its month."
           },
           "large": {
             "type": "boolean",
@@ -93487,6 +96413,27 @@
           }
         }
       },
+      "UsedPasskey": {
+        "type": "object",
+        "required": [
+          "answer",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address Harbor is open at."
+          },
+          "answer": {
+            "type": "object",
+            "description": "What the browser gave back when the passkey was used, with its bytes in base64url.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Verdict": {
         "type": "object",
         "required": [
@@ -93868,7 +96815,7 @@
                   "null"
                 ],
                 "format": "int64",
-                "description": "Leave out for what the terms say. Zero for no fee."
+                "description": "Leave out for what the rule says. Zero for no fee."
               },
               "freeze_kind": {
                 "type": "string",
@@ -93879,6 +96826,10 @@
                 "enum": [
                   "freeze"
                 ]
+              },
+              "paper_seen": {
+                "type": "boolean",
+                "description": "Say true when you have seen the paper that the rule asks for."
               },
               "until": {
                 "type": [
@@ -94699,6 +97650,14 @@
             ]
           }
         }
+      },
+      "WithoutPhoto": {
+        "type": "string",
+        "description": "How somebody is checked in at the desk though Harbor has no photo of them.",
+        "enum": [
+          "skipped",
+          "declined"
+        ]
       },
       "WordChoice": {
         "type": "object",

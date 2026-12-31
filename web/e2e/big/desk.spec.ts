@@ -42,7 +42,7 @@ test("check-ins have a column for each fact, and are found by day, answer and re
   await expect(rows(page).first()).toBeVisible();
   await shot(page, "check-ins-refused");
   await page.goto(`/entries?own=1&where=${encodeURIComponent("reason:any:owes")}&where=${encodeURIComponent(`happened_at:from:${NOW}`)}`);
-  await expect(rows(page).first()).toContainText("Overdue");
+  await expect(rows(page).first()).toContainText("Payment overdue");
   await rows(page).first().click();
   await expect(page.getByRole("complementary").getByText("Overdue: $89.00", { exact: true })).toBeVisible();
   await shot(page, "check-ins-open");
@@ -166,7 +166,7 @@ test("between two people the desk names those who came in once, and who did not 
   await expect(page.locator(".line-group")).toHaveCount(0);
   await shot(page, "desk-empty");
   await desk(page, 12, ["ended", "owes"]);
-  await expect(page.locator(".line-group h3")).toHaveText(["Membership ended6", "Overdue6"]);
+  await expect(page.locator(".line-group h3")).toHaveText(["Membership ended6", "Payment overdue6"]);
 });
 
 test("one person fits above the buttons of the desk", async ({ page }) => {
