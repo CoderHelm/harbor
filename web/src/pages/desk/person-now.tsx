@@ -104,7 +104,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
   const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency, alone, screens);
   const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
   const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
-  const faceless = refused && reason === "photo", declines = `${card.child ? "Their parent doesn’t" : "Doesn’t"} want a photo`, skip = () => write.go({ let_in: true, photo: "skipped" });
+  const faceless = refused && reason === "photo", declines = card.child ? "No photo, parent’s choice" : "No photo, their choice", skip = () => write.go({ let_in: true, photo: "skipped" });
   const pays = debt && !debt.hold && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>Take {sum}</Key>;
   const joins = <Key k="R" kind={refused && isOver(reason) ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
   const failed = write.error && !asking ? write.error : takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;

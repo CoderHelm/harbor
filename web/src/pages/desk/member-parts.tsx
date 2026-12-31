@@ -100,7 +100,7 @@ export function MemberVisits({ person: p }: { person: Person }) {
   const [code, setCode] = useState(false);
   const picture = useRef<HTMLInputElement>(null);
   const choice = useQuery({ queryKey: ["photo", p.id], queryFn: () => ask(api.GET("/v1/people/{id}/photo/choice", { params: { path: { id: p.id } } })) }), says = choice.data;
-  const askAgain = useChange((_: null, key) => ask(api.PUT("/v1/people/{id}/photo/choice", { params: { path: { id: p.id } }, headers: key, body: { declined: false } })), { fresh: ["photo", "entries"], done: () => toast("The front desk asks for a photo at the next visit.") });
+  const askAgain = useChange((_: null, key) => ask(api.PUT("/v1/people/{id}/photo/choice", { params: { path: { id: p.id } }, headers: key, body: { declined: false } })), { fresh: ["photo", "entries"], done: () => toast("The front desk will ask for a photo at the next visit.") });
   const add = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/cards", { params: { path: { id: p.id } }, headers: key, body: { value: String(form.get("value") ?? "").trim(), kind: String(form.get("kind")) } })), { fresh: ["cards"], done: () => setAdding(false) });
   const end = useChange((form: FormData, key) => ask(api.POST("/v1/people/{id}/cards/end", { params: { path: { id: p.id } }, headers: key, body: { value: ending!, reason: String(form.get("reason") ?? "").trim() } })), { fresh: ["cards"], done: () => { setEnding(undefined); toast("The card no longer works."); } });
   const put = useChange((f: File, key) => ask(api.PUT("/v1/people/{id}/photo", { params: { path: { id: p.id } }, headers: { ...key, "content-type": f.type }, body: f as never, bodySerializer: (b: unknown) => b as BodyInit })), { fresh: ["photo", "entries"], done: () => toast("Photo saved.") });
@@ -118,7 +118,7 @@ export function MemberVisits({ person: p }: { person: Person }) {
         <div className="photo-row">
           <Face id={p.id} name={`${p.first_name} ${p.last_name}`} photo={says?.photo} large />
           {says?.declined
-            ? <div><strong>No photo, by choice</strong><p className="quiet">{says.by_parent ? "A parent said so" : "They said so"}{says.said_at && ` on ${date(dayOf(says.said_at))}`}{says.said_to && `, written down by ${says.said_to}`}. The front desk doesn’t ask.</p><Button small busy={askAgain.busy} onClick={() => askAgain.go(null)}>Ask again at the next visit</Button></div>
+            ? <div><strong>{says.by_parent ? "No photo, parent’s choice" : "Chose not to have a photo"}</strong><p className="quiet">{says.by_parent ? "A parent" : "They"} decided this{says.said_at && ` on ${date(dayOf(says.said_at))}`}.{says.said_to && ` Recorded by ${says.said_to}.`} The front desk won’t ask again.</p><Button small busy={askAgain.busy} onClick={() => askAgain.go(null)}>Ask again at the next visit</Button></div>
             : <p className="quiet">The front desk sees it next to the name. JPEG, PNG or WebP, up to 2 MB.</p>}
         </div>
       </Section>

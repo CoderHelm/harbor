@@ -18,7 +18,7 @@ export const isOldPhoto = ({ age, photo, photo_from: from }: Of, zone: string, s
 export function Portrait({ of, name, onTake }: { of: Of; name: string; /** Not given when the answer itself asks for the photo. */ onTake?: () => void }) {
   const [later, setLater] = useState(false);
   if (of.photo) return <Face id={of.person_id} name={name} photo={of.photo} large />;
-  if (of.photo_declined) return <div className="face large no-photo by-choice"><span>No photo, by choice</span><strong>{!of.child ? "Check their ID" : of.born ? "Ask their birth date" : "Ask a parent"}</strong>{of.child && of.born && <span>{date(of.born)}</span>}</div>;
+  if (of.photo_declined) return <div className="face large no-photo by-choice"><span>{of.child ? "No photo, parent’s choice" : "Chose not to have a photo"}</span><strong>{!of.child ? "Check their ID" : of.born ? "Ask for their birth date" : "Ask a parent"}</strong>{of.child && of.born && <span>{date(of.born)}</span>}</div>;
   return (
     <div className="face large no-photo" role="group" aria-label="No photo yet">
       <span>No photo yet</span>
