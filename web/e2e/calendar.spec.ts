@@ -68,8 +68,8 @@ test("a class with people in it is looked at before it moves, and can be put bac
   await page.mouse.up();
   const look = page.getByRole("dialog", { name: "Change Ride 45?" });
   await expect(look).toContainText("5:00 PM to 5:45 PM");
-  await expect(look).toContainText("7 booked. They keep their places and are told.");
-  await look.getByRole("button", { name: "Leave it" }).click();
+  await expect(look).toContainText("7 booked. They keep their spots and will be told.");
+  await look.getByRole("button", { name: "Keep it as is" }).click();
   expect(sent).toHaveLength(0);
 });
 
@@ -91,7 +91,7 @@ test("a taken room says so while the class is in the hand, and nothing is saved"
   await pull(page, block(page, /^Ride 45, 5:00/), 132 * 2, 0);
   await expect(page.locator(".cal-ghost.wrong")).toContainText("Ride Studio 3 is taken by Endurance Ride");
   await page.mouse.up();
-  await expect(page.getByText(/Ride 45 stays where it was/)).toBeVisible();
+  await expect(page.getByText(/Ride 45 was not moved/)).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(sent).toHaveLength(0);
 });
@@ -167,7 +167,7 @@ test("a copy whose answer is lost goes again as the same one, and each class has
   await page.getByRole("region", { name: "Chosen classes" }).getByRole("button", { name: "Copy" }).click();
   const look = page.getByRole("dialog", { name: "Copy 3 classes" });
   await look.getByRole("button", { name: "Copy 3 classes" }).click();
-  await expect(look).toContainText("2 classes were not changed. Each says why.");
+  await expect(look).toContainText("2 classes were not changed. See the reason next to each one.");
   await expect(look).toContainText("Not sent.");
   await look.getByRole("button", { name: "Copy 2 classes" }).click();
   await expect(look).toHaveCount(0);

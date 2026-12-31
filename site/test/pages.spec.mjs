@@ -135,7 +135,7 @@ test("search finds a page from the keyboard", async ({ page }) => {
   await expect(page.locator("dialog.search")).toBeHidden();
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByRole("combobox").fill("zeppelin");
-  await expect(page.getByRole("status")).toContainText("Nothing about");
+  await expect(page.getByRole("status")).toContainText("No results for");
 });
 
 test("search knows the words people use for the same thing", async ({ page }) => {

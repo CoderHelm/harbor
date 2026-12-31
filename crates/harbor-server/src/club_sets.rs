@@ -62,7 +62,7 @@ fn clean(body: &ClubSetTerms) -> Result<&str> {
 fn refused(e: sqlx::Error) -> Error {
     match e.as_database_error() {
         Some(d) if d.is_unique_violation() => Error::invalid("name", "There is already a set of clubs with that name."),
-        Some(d) if d.is_foreign_key_violation() => Error::invalid("clubs", "One of these clubs is not there any more. Load the page again."),
+        Some(d) if d.is_foreign_key_violation() => Error::invalid("clubs", "One of these clubs no longer exists. Reload the page."),
         _ => e.into(),
     }
 }

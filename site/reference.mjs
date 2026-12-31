@@ -414,6 +414,8 @@ export const REFERENCE = [
       ["readEntryCode", "Get an entry code", "Returns the code a member shows at the door. It changes often, so ask again before it ends. Only a person can do this."],
       ["readPhoto", "Get a person's photo", "Returns the photo of a person."],
       ["setPhoto", "Set a person's photo", "Sets the photo of a person: a JPEG, PNG or WebP of up to 2 MB."],
+      ["readPhotoChoice", "Get a photo choice", "Returns whether there is a photo of a person, and whether they want one."],
+      ["savePhotoChoice", "Set a photo choice", "Writes down that a person does not want a photo, or takes that back. Only a person can do this."],
     ] },
     { slug: "desks-and-doors", name: "Desks and doors", object: "Point", about: "The places where people come in.", routes: [
       ["listPoints", "List desks and doors", "Lists the desks and doors people come in by."],
@@ -1086,7 +1088,7 @@ export const SAMPLES = {
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
-  "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.guests_left": 2,
+  "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.photo_declined": false, "DeskCard.child": false, "DeskCard.born": null, "PhotoChoice.photo": null, "PhotoChoice.declined": true, "PhotoChoice.by_parent": false, "PhotoChoice.said_at": "2030-01-08T17:05:00Z", "PhotoChoice.said_to": "Ola Fenn", "NewPhotoChoice.declined": true, "NewDeskEntry.photo": "skipped", "DeskCard.guests_left": 2,
   "FoundPerson.allowed": true, "FoundPerson.reason": "ok", "FoundPerson.words": "Come in", "FoundPerson.matched": "name", "FoundPerson.here_today": false, "DeskFound.total": 3, "DeskPlan.name": "One Club", "DeskPlan.cadence": "monthly", "DeskPlan.price_minor": 12900, "DeskPlan.sold_lately": 214, "DeskPlans.total": 40, "Loan.item": "Lock 14", "Loan.lent_at": "2030-01-15T17:52:00Z", "NewLoan.item": "Lock 14",
   "TodayClass.name": "Slow Yoga", "TodayClass.space": "Studio 1", "TodayClass.starts_local": "2030-01-15T18:30", "TodayClass.state": "booked",
   "InLine.name": "June Harrow", "InLine.reason": "owes", "InLine.words": "Overdue: 45.00 USD since 2030-01-01.", "InLine.since": "2030-01-15T17:48:00Z", "InLine.taken_by": "Jo Ek", "InLine.mine": true,

@@ -200,7 +200,7 @@ async fn hold_all(tx: &mut PgConnection, booking: Uuid) -> Result<()> {
         }
         held.rollback().await?;
     }
-    Err(Error::conflict("Somebody else is changing this right now. Try again."))
+    Err(Error::conflict("Someone else is changing this right now. Try again."))
 }
 
 /// A fee for a late cancel or a no show that something is still to be done about.
@@ -287,7 +287,7 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     caller.need_any(&["billing.write"])?;
     let Json(body) = body?;
     if !body.not_charged_elsewhere {
-        return Err(Error::invalid("not_charged_elsewhere", "Make sure first that the other system has not charged it."));
+        return Err(Error::invalid("not_charged_elsewhere", "First make sure the other system did not charge it."));
     }
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/bookings/{id}/bill-fee"));
     let tx = &mut change.tx;
@@ -300,9 +300,9 @@ pub async fn bill(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     let (club, person) = row.ok_or_else(|| Error::not_found("booking"))?;
     caller.need_of("billing.write", club, "booking")?;
     let fee = open(tx, None::<Uuid>, Which { bookings: Some(&[id]), refused: true, ..Which::default() }).await?.pop();
-    let fee = fee.ok_or_else(|| Error::conflict("There is no fee on this booking, or it is on a bill already."))?;
+    let fee = fee.ok_or_else(|| Error::conflict("There is no fee on this booking, or it is already on a bill."))?;
     if fee.reason == "not_billed" {
-        return Err(Error::conflict("This fee comes with the next bill by itself."));
+        return Err(Error::conflict("This fee is added to the next bill automatically."));
     }
     // The membership that pays for this person may still be on its way.
     if half_written(tx, fee.club_id).await? {
@@ -366,7 +366,7 @@ pub async fn waive(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let actor = caller.actor();
     let mut waits = None;
     let credit_note_id = match billed {
-        Some((.., true)) => return Err(Error::conflict("This fee was given back already.")),
+        Some((.., true)) => return Err(Error::conflict("This fee was already credited back.")),
         Some((invoice, account, amount, false)) => {
             let payer = hold(tx, account).await?;
             caller.need_at("billing.write", payer.club_id)?;

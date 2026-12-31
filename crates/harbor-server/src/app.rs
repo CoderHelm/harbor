@@ -897,6 +897,7 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(floor::take_loan_back))
         .routes(routes!(sales::charge))
         .routes(routes!(desk::photo, desk::set_photo))
+        .routes(routes!(desk::read_photo_choice, desk::save_photo_choice))
 }
 
 fn access_routes() -> OpenApiRouter<App> {

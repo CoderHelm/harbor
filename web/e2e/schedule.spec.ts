@@ -87,7 +87,7 @@ test("a class moves with the pointer, a clash is named, and undo puts it back", 
   await pull(page, its(page, first.id), 0, other.y - at.y);
   await expect(ghost).toContainText(second.name);
   await page.mouse.up();
-  await expect(page.getByText(new RegExp(`${first.name} stays where it was`))).toBeVisible();
+  await expect(page.getByText(new RegExp(`${first.name} was not moved`))).toBeVisible();
   expect(await startOf(page, from, first.id)).toBe(first.starts_local);
 
   // Two classes of one room stand as far apart as they start, which gives the height of an hour.
@@ -244,8 +244,8 @@ test("a season is copied after a look at what is made", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Copy to a new season" }).click();
   const name = `Copied term ${Date.now()}`;
   await page.getByLabel("Name of the new season").fill(name);
-  await expect(page.getByRole("dialog")).toContainText("What is made");
-  await page.getByRole("button", { name: "Make the season" }).click();
+  await expect(page.getByRole("dialog")).toContainText("What will be created");
+  await page.getByRole("button", { name: "Create season" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
 });
 

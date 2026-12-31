@@ -117,7 +117,7 @@ async fn told(pool: &PgPool) -> Vec<String> {
 #[ignore = "makes the demo twice, which takes minutes. The part of CI for the demo's past runs it"]
 async fn a_copy_looks_like_half_a_year_of_work(pool: PgPool) {
     let main = app(pool);
-    let day = demo::day_at(Utc::now());
+    let (day, days) = (demo::day_at(Utc::now()), demo::days_at(Utc::now()));
     let copy = a_copy(&main, 1_200).await;
     if demo::day_at(Utc::now()) != day {
         // A new day began meanwhile, and what follows is about one day.
@@ -288,11 +288,11 @@ async fn a_copy_looks_like_half_a_year_of_work(pool: PgPool) {
     }
     assert_eq!(named, Vec::<String>::new());
 
-    // Another one from the same day tells the same.
+    // Another one from the same day tells the same. At midnight one club after the other begins its next day.
     let first = told(&copy).await;
     copy.close().await;
     let copy = a_copy(&main, 1_200).await;
-    if demo::day_at(Utc::now()) == day {
+    if demo::days_at(Utc::now()) == days {
         let second = told(&copy).await;
         let only = |a: &[String], b: &[String]| a.iter().filter(|l| !b.contains(l)).take(10).cloned().collect::<Vec<_>>();
         assert_eq!((only(&first, &second), only(&second, &first), first.len()), (vec![], vec![], second.len()));

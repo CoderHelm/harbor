@@ -25,7 +25,7 @@ export function Closures() {
   const asks = view === "requests";
   const writes = useMay("schedule.write"), books = useMay("bookings.write");
   return (
-    <Page title={asks ? "Requests to rent" : "Closures"} about={asks ? undefined : club && `When rooms at ${club.name} are closed or kept for something else, in the next six weeks.`} actions={(asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
+    <Page title={asks ? "Requests to rent" : "Closures"} about={asks ? undefined : club && `Rooms at ${club.name} that are closed or reserved in the next six weeks.`} actions={(asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
       <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/requests", name: "Requests to rent", waits: { count: waiting ?? 0, words: "to answer" } }]} />
       {asks ? (rentals.error ? <Failed error={rentals.error} again={() => rentals.refetch()} /> : !rentals.data ? <Loading rows={5} /> : <Rentals rows={rentals.data} />) : <Closed club={id} from={today} onAdd={writes ? () => setAdding(true) : undefined} />}
       {adding && (asks ? <AskForm club={id} day={shift(today, 7)} onClose={() => setAdding(false)} /> : <NewHold club={id} local={`${today}T09:00`} onClose={() => setAdding(false)} />)}
@@ -51,7 +51,7 @@ function Closed({ club, from, onAdd }: { club: string; from: string; onAdd?: () 
 
 function Rentals({ rows }: { rows: Rental[] }) {
   const [open, setOpen] = useState<Rental>();
-  if (!rows.length) return <Empty title="Nobody has asked to rent a room" />;
+  if (!rows.length) return <Empty title="No rental requests" />;
   return (
     <>
       <List label="Requests to rent" first="Who" rows={rows} id={(r) => r.id} name={(r) => r.person} sub={(r) => <>{r.purpose}<span className="on-phone">{longDay(dayOf(r.starts_local))}, {span(r)}</span><span className="on-phone">{r.space}</span></>} open={setOpen} columns={[
@@ -67,7 +67,7 @@ function Rentals({ rows }: { rows: Rental[] }) {
 function Answer({ r, onClose }: { r: Rental; onClose: () => void }) {
   const [words, setWords] = useState("");
   const [no, setNo] = useState(false);
-  const send = useChange((state: string, key) => ask(api.POST("/v1/rentals/{id}/answer", { params: { path: { id: r.id } }, headers: key, body: { state, answer: words || null } })), (_, state) => { onClose(); return state === "approved" ? `${r.space} is kept for ${r.person}.` : "Request declined."; });
+  const send = useChange((state: string, key) => ask(api.POST("/v1/rentals/{id}/answer", { params: { path: { id: r.id } }, headers: key, body: { state, answer: words || null } })), (_, state) => { onClose(); return state === "approved" ? `${r.space} is reserved for ${r.person}.` : "Request declined."; });
   const writes = useMay("schedule.write");
   const waiting = r.state === "asked" && writes;
   return (
@@ -77,8 +77,8 @@ function Answer({ r, onClose }: { r: Rental; onClose: () => void }) {
         <p>{r.purpose}. {longDay(dayOf(r.starts_local))}, {span(r)}{r.people ? `, for ${many(r.people, "person", "people")}` : ""}.</p>
         <p><Link className="link" to={`/members/${r.person_id}`}>See {r.person}</Link></p>
         {!waiting && <p className="quiet">{answers[r.state] ?? "Not answered yet"}{r.answer && `. ${r.answer}`}</p>}
-        {waiting && r.taken && <p><Problem>Something else fills {r.space} then.</Problem> Decline with another time, or move what is there first.</p>}
-        {waiting && (no || r.taken) && <Field label="Why not" hint="The person asking can read it." value={words} error={wrong(send.error, "answer")} onChange={(e) => { setWords(e.target.value); setNo(true); }} />}
+        {waiting && r.taken && <p><Problem>{r.space} is already taken then.</Problem> Decline and suggest another time, or move what is there first.</p>}
+        {waiting && (no || r.taken) && <Field label="Reason for declining" hint="The person who asked can read this." value={words} error={wrong(send.error, "answer")} onChange={(e) => { setWords(e.target.value); setNo(true); }} />}
         <footer>{!waiting ? <Button onClick={onClose}>Close</Button> : no || r.taken ? <><Button onClick={() => (r.taken ? onClose() : setNo(false))}>Back</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!words.trim()}>Decline</Button></> : <><Button onClick={() => setNo(true)}>Decline</Button><Button type="submit" kind="main" busy={send.isPending}>Approve</Button></>}</footer>
       </form>
     </Dialog>
@@ -94,14 +94,14 @@ function AskForm({ club, day: first, onClose }: { club: string; day: string; onC
   const [minutes, setMinutes] = useState("60");
   const [purpose, setPurpose] = useState("");
   const [people, setPeople] = useState("");
-  const save = useChange((_: void, key) => ask(api.POST("/v1/rentals", { headers: key, body: { person_id: who!.id, space_id: space, starts_local: `${day}T${time}`, minutes: Number(minutes), purpose, people: Number(people) || null } })), () => { onClose(); return "Request added. The room is kept once you approve it."; });
+  const save = useChange((_: void, key) => ask(api.POST("/v1/rentals", { headers: key, body: { person_id: who!.id, space_id: space, starts_local: `${day}T${time}`, minutes: Number(minutes), purpose, people: Number(people) || null } })), () => { onClose(); return "Request added. The room is reserved once you approve it."; });
   const own = ["person_id", "space_id", "starts_local", "minutes", "purpose", "people"];
   return (
     <Dialog title="Add a request" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error, ...own) && <Failed error={save.error} />}
-        <PersonField label="Who asks" value={who} onChange={setWho} error={wrong(save.error, "person_id")} />
-        <Field label="What for" value={purpose} error={wrong(save.error, "purpose")} onChange={(e) => setPurpose(e.target.value)} />
+        <PersonField label="Requested by" value={who} onChange={setWho} error={wrong(save.error, "person_id")} />
+        <Field label="Purpose" value={purpose} error={wrong(save.error, "purpose")} onChange={(e) => setPurpose(e.target.value)} />
         <div className="two">
           <Choose label="Room" value={space} error={wrong(save.error, "space_id")} onChange={(e) => setSpace(e.target.value)}><option value="">Choose a room</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
           <Field label="People" optional inputMode="numeric" value={people} error={wrong(save.error, "people")} onChange={(e) => setPeople(e.target.value.replace(/\D/g, ""))} />
