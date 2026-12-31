@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 const SCOPE: &[(&str, &str)] = &[("enter", "coming in"), ("book", "booking"), ("buy", "buying"), ("sign_in", "signing in")];
@@ -61,7 +61,9 @@ pub struct NewBlock {
 /// Stop a person from coming in, booking, buying or signing in.
 #[utoipa::path(post, path = "/v1/people/{id}/blocks", operation_id = "blockPerson", tag = "People", params(("id" = Uuid, Path)), request_body = NewBlock,
     responses((status = 201, body = Block), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewBlock>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewBlock>) -> Result<Answer> {
+    caller.need_any(&["people.write"])?;
+    let Json(body) = body?;
     match body.club_id {
         Some(club) => caller.need_at("people.write", club)?,
         None => caller.need("people.write")?,
@@ -105,7 +107,16 @@ pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let what: Vec<&str> = SCOPE.iter().filter(|s| scope.contains(&s.0)).map(|s| s.1).collect();
     let until = made.ends_on.map_or(String::new(), |d| format!(" until {d}"));
     let says = format!("No {}{until}, at {}.", what.join(", "), made.club.as_deref().unwrap_or("every club"));
-    audit(tx, &actor, "block.added", ("block", block), Some(person), None, Some(json!({ "title": "Blocked", "says": says, "reason": reason }))).await?;
+    audit(
+        tx,
+        &actor,
+        "block.added",
+        ("block", block),
+        Some(person),
+        None,
+        Some(json!({ "title": "Blocked", "says": says, "reason": reason, "club_id": body.club_id })),
+    )
+    .await?;
     event(
         tx,
         &actor,
@@ -155,8 +166,16 @@ pub async fn lift(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .execute(&mut **tx)
         .await?;
     let made: Block = sqlx::query_as(crate::db::fixed(format!("{ROWS} WHERE b.id = $1"))).bind(id).fetch_one(&mut **tx).await?;
-    audit(tx, &actor, "block.lifted", ("block", id), Some(person), None, Some(json!({ "title": "Block lifted", "says": format!("It was: {}", made.reason) })))
-        .await?;
+    audit(
+        tx,
+        &actor,
+        "block.lifted",
+        ("block", id),
+        Some(person),
+        None,
+        Some(json!({ "title": "Block lifted", "says": format!("It was: {}", made.reason), "club_id": club })),
+    )
+    .await?;
     event(tx, &actor, "person.unblocked", ("person", person), made.version, json!({ "block_id": id })).await?;
     let answer = Answer::new(StatusCode::OK, made.version, &made)?;
     change.finish(&app, answer).await

@@ -14,7 +14,9 @@ What Harbor does by itself, what waits for you, and what to say to the member. F
 
 Open the member and press **Payments**. The balance says why the last payment did not work, when the next try is, and what to tell the member. All payments that wait for you are under **Billing**, **Unpaid**, **To decide**, the ones with the soonest deadline first.
 
-**Billing**, **Unpaid** lists everybody who owes, the largest amount first, with the days, the reason, the way to pay and the last reminder. Press a row to take a payment, note a promise or ask for a write off beside the list. Above it are those to call, those who promised to pay, those who are blocked, and the write offs that wait for a second person.
+**Billing**, **Unpaid** lists every person and company that owes, the largest amount first, with the days, the reason, the way to pay and the last reminder. Press a row to take a payment, note a promise or ask for a write off beside the list. Above it are those to call, those who promised to pay, those who are blocked, and the write offs that wait for a second person.
+
+![The list of who owes: how much, why, how often it was tried, and when they were last reminded](../images/unpaid-wide-light.webp)
 
 ## What to do
 
@@ -28,7 +30,10 @@ Open the member and press **Payments**. The balance says why the last payment di
 | The member did not agree, or stopped the payment | Never charges it again, for everybody who pays with that account | Call the member first. See below |
 | The bank asks about a payment | Stops charging, and shows the day by which to answer | Answer at your payment provider before that day |
 | Disputed | Stops charging. What was taken back is owed again | See below |
+| The provider said something Harbor could not act on | Stops charging by itself until somebody has looked | Look the payment up at your payment provider, put right here what is not the same, and press **Allow charging again**. If it was about a dispute, see below. It happens when news arrives at a club with other keys, so check the address for notices there too |
 | On its way for more than 10 days | Waits. Nothing else is charged | Look at your payment provider what became of it |
+| The provider did not try it | Leaves the bill open and sends nothing to the member. Whoever waits for more than a week is counted beside **To decide** and under **Billing runs** | Look at **To decide**. Usually the stored card is gone: press **Ask for another card**, and the bill is a debt from that day. Or press **Try again** |
+| Your account at the provider does not take this kind of card or bank account | The same. When several in a row are turned down like this, the billing run pauses | Ask for another one. Or switch this kind on at your provider, and press **Try again** |
 | No answer from the provider | Asks what became of it, and does not charge again | Nothing. If it stays open, look at the provider |
 
 Do not take cash for a bill while a card payment for it has no answer yet. Harbor stops you, unless you say that you mean it.
@@ -41,7 +46,9 @@ Do not take cash for a bill while a card payment for it has no answer yet. Harbo
 4. If you win, Harbor goes on as before by itself.
 5. If you lose, the amount is owed again and Harbor charges nothing. Agree with the member how it is paid, or give the debt up.
 
-**The last day to answer** stands beside the dispute under **Unpaid**, **To decide**. The provider can still change it, and Harbor shows what the provider said last. Disputes with less than three days left are counted under **Billing**, **Billing runs**, **Needs attention**, until somebody presses **Allow charging again** or the dispute is over. Harbor does not know whether you have answered already. When it says **Last day not reported by the provider**, look the dispute up there the same day.
+**The last day to answer** stands beside the dispute under **Unpaid**, **To decide**. The provider can still change it, and Harbor shows what the provider said last. Disputes with less than three days left are counted under **Billing**, **Billing runs**, **Needs attention**, until somebody presses **Allow charging again** or the dispute is over. It stays there after you have answered. When it says **Last day not reported by the provider**, look the dispute up there the same day.
+
+**When nobody says how it ended.** Three days after the last day to answer, or 120 days after you answered, the dispute says that the provider has not told how it ended. Look it up there. Then open the payment, press **The club won** or **The club lost**, and write down where you saw it. A lost one is owed again. If the provider says something else later, that counts: the amount is put right once, and the payment says who recorded what, and what the provider says.
 
 **A dispute is not a refund.** Do not refund a payment that is disputed. The member would have the money twice. If a refund was already on its way when the payment was taken back, it can still go out. The payment says so. Do not give the money back a second time, and wait for what the provider says.
 
@@ -74,6 +81,13 @@ When payment after payment meets the same trouble, Harbor stops the run and says
 1. Look whether your payment provider reports a problem.
 2. Try the connection in **Settings**, **Billing setup**.
 3. When it works, press **Go on billing**. Nobody who was charged is charged again.
+
+When the provider does not accept the club at all, such as for a key that ran out, Harbor stops at the first answer. The run says **The payment provider does not accept this club's key**, and so does **Billing setup**, **Payment provider**. Your members notice nothing: nobody owes more, gets a message or is stopped at the door for it, and the days it takes do not count against them.
+
+1. Put the key right, or have the provider switch on what is missing. The words of the provider are in **Billing setup**.
+2. Press **Go on billing** in the run, or **The provider accepts it again** in **Billing setup**. Harbor lists every billing run that waited only for this, with the payers and the sums. Leave out the ones that should wait, and confirm once.
+
+Clubs that share the key stop together. Whoever bills for all of them lets them go on in one step. A run that was paused for another reason stays paused.
 
 ## When Harbor itself could not write something down
 

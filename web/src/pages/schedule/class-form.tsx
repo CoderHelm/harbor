@@ -4,8 +4,9 @@ import api, { type Key, type Schemas } from "../../api";
 import { date, many } from "../../format";
 import { among, find } from "../../lists";
 import { Button, DateField, Dialog, Effect, Failed, Field, FormWait, Group, Line, PickerField, Problem, Segments, Tick } from "../../ui";
-import { ask, changeSession, dayName, inWords, loose, match, useChange, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
+import { ask, changeSession, dayName, inWords, loose, match, useChange, useInstructors, useLists, useSpan, weekdayName, weekdays, wrong } from "./data";
 import { clash, dayOf, minutesOf, type Session, timeOf, weekday } from "./plan";
+import { type Heard, TellCoaches } from "./tell";
 
 export type Start = { local: string; space?: string | null; coach?: string; minutes?: number };
 type Lists = ReturnType<typeof useLists>;
@@ -77,7 +78,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const ready = Boolean(activity && day && /^\d{2}:\d{2}$/.test(time));
 
   const span = useSpan(club, day ?? "", day ?? "");
-  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
+  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
   const asked = useDeferredValue(JSON.stringify(pattern));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", asked], enabled: weekly && ready && on.length > 0, queryFn: () => ask(api.POST("/v1/schedule/patterns", { body: JSON.parse(asked) as Schemas["NewPattern"] })), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (weekly
@@ -86,8 +87,8 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const error = save.error ?? (weekly ? look.error : null);
   return (
     <Dialog title={offering ? `Add to ${offering.name}` : "Add a class"} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form above" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(save.error, ...fields) && <Failed error={save.error} />}
           <Group>
             {!offering && <PickerField label="Class" empty="Choose a class" find={what_} value={activity ? [activity] : []} error={wrong(error, "activity_id")} onChange={([id = ""]) => setActivity(id)} />}
@@ -135,13 +136,20 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const [coach, setCoach] = useState(lead?.instructor_id ?? "");
   const [reason, setReason] = useState(""), [asks, setAsks] = useState(false);
   const [note, setNote] = useState(s.note ?? "");
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(false), [tell, setTell] = useState(true);
   const patterns = useQuery({ queryKey: ["schedule", "patterns", s.club_id], enabled: Boolean(s.pattern_id), queryFn: () => ask(api.GET("/v1/schedule/patterns", { params: { query: { club_id: s.club_id } } })) });
   const pattern = patterns.data?.find((p) => p.id === s.pattern_id);
   const later = all && pattern;
   const span = useSpan(s.club_id, day ?? "", day ?? "");
   const staff = coach === (lead?.instructor_id ?? "") && !reason ? undefined : staffOf(coach, reason, s.staff);
-  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
+  const everyone = useInstructors().data ?? [], added = (staff ?? []).filter((x) => !s.staff.some((w) => w.instructor_id === x.instructor_id)).map((x) => x.instructor_id), off = staff ? s.staff.filter((w) => !staff.some((x) => x.instructor_id === w.instructor_id)) : [];
+  // Harbor writes to coaches when one class gets a new coach, and not for a whole series or a class that has begun.
+  const writes = !later && added.length > 0, heard: Heard = { told: [], not: [] };
+  if (new Date(s.starts_at) > new Date()) for (const id of [...added, ...off.map((w) => w.instructor_id)]) {
+    const x = everyone.find((c) => c.id === id);
+    (writes && x?.staff_user_id ? heard.told : heard.not).push(x?.name ?? off.find((w) => w.instructor_id === id)!.name);
+  }
+  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
   const change = useMemo((): Omit<Schemas["PatternChange"], "dry_run"> => ({
     from: s.on_date,
     ...(time !== timeOf(s.starts_local) ? { at_time: time } : {}), ...(Number(length) !== s.minutes ? { minutes: Number(length) } : {}), ...(!s.offering_id && Number(places) !== s.capacity ? { capacity: Number(places) } : {}),
@@ -152,14 +160,14 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const send = (body: Schemas["PatternChange"], key?: Key) => ask(api.PATCH("/v1/schedule/patterns/{id}", { params: { path: { id: s.pattern_id! }, header: match(pattern!.version) }, headers: key, body }));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", s.pattern_id, pattern?.version, asked], enabled: Boolean(later), queryFn: () => send({ ...(JSON.parse(asked) as typeof change), dry_run: true }), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (later ? send({ ...change, dry_run: false }, key) : changeSession(s, {
-    ...(`${day}T${time}` !== s.starts_local ? { starts_local: `${day}T${time}` } : {}), minutes: Number(length) || s.minutes, space_id: space, ...(s.offering_id ? {} : { capacity: Number(places) || s.capacity }), note, ...(staff ? { staff } : {}),
+    ...(`${day}T${time}` !== s.starts_local ? { starts_local: `${day}T${time}` } : {}), minutes: Number(length) || s.minutes, space_id: space, ...(s.offering_id ? {} : { capacity: Number(places) || s.capacity }), note, ...(staff ? { staff } : {}), ...(heard.told.length ? { tell_coaches: tell } : {}),
   }, key)), () => { onClose(); return later ? `${s.name} is changed from ${date(s.on_date)} on.` : `${s.name} is changed.`; });
   const error = save.error ?? (later ? look.error : null);
   const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (`${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "") || staff);
   return (
     <Dialog title={`Change ${s.name}`} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form above" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(error, ...fields) && <Failed error={error} />}
           <Group>
             <DateField label="Day" value={day} onChange={setDay} />
@@ -174,6 +182,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
           {s.pattern_id && <Which all={all} onChange={setAll} ready={Boolean(pattern)} />}
           {later && look.data && !look.error && <Effect><p>{many(look.data.changed, "class changes", "classes change")}{look.data.booked > 0 && `, with ${many(look.data.booked, "booking", "bookings")} in them`}. Weeks that were changed on their own stay as they are.</p><Gaps gaps={look.data.gaps} /></Effect>}
           {told && <Effect><p>{many(s.taken + s.waiting, "person is", "people are")} booked or waiting. They keep their places.</p></Effect>}
+          <TellCoaches heard={heard} checked={tell} onChange={setTell} />
           <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!day || hit !== null}>Save changes</Button></footer>
         </form>
       )}

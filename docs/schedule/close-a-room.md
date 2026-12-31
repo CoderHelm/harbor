@@ -17,7 +17,7 @@ While a room is closed, no class can be put in it.
 3. Give the day and from when until when.
 4. Press **Close room**.
 
-![Closed rooms in the next weeks, with what for, the room and the time](../images/closures-light.webp)
+![Closed rooms in the next weeks, with what for, the room and the time](../images/closures-wide-light.webp)
 
 To take it back, open it and press **Open the room again**.
 

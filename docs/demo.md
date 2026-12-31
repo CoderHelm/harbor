@@ -6,6 +6,8 @@ also: demo sandbox trial public visitors
 
 A demo is a complete Harbor that anyone can open without an account. Each visitor gets a copy of Tidewater, an invented club with members, companies and a week of classes, in a database of their own. It is deleted after three hours with everything they typed.
 
+On AWS the clubs come with about six months of billing behind them, counted back from the day the copy was made: monthly invoices, for some of the members at first and for all of them in the last two months, declined cards that were tried again, reminders, late invoices, a dispute, a refund, a returned check and payouts. Tidewater North Shore is still run by another system, and its move to Harbor is planned: Harbor shows its members and classes, and refuses changes to them until the switch. New copies are made each day, once the day has begun at every club.
+
 **Never use it for a club.** Harbor refuses to run as a demo when its database holds a club or a person that is not invented, and turning the demo on for a real install fails and is taken back.
 
 ## Run a demo locally
@@ -15,6 +17,8 @@ harbor serve --demo
 ```
 
 It needs a database user that may make databases. With `./dev` running, the one in `compose.yaml` can.
+
+The clubs then have one month of billing. For the six months of the demo on AWS, start it with `harbor serve --demo --past`. Making the clubs takes some minutes longer.
 
 The browser tests of the demo look for it on another port, beside the Harbor the other tests use: `harbor serve --demo --listen 127.0.0.1:4617`, then `npm --prefix web test -- demo`.
 
@@ -53,12 +57,16 @@ A visitor chooses a role on the first page and can change it at any time in the 
 | Coach | `?as=coach` | Priya Santoro | Harbour |
 | Billing | `?as=billing` | Ines Duarte | All |
 
+Whoever chooses **Front desk** starts on that page. At any hour some members came in within the last half hour and one waits whose plan is frozen. Nobody has a card in hand there, so **Scan a sample card** reads the code of an invented member, the way a scanner would. Most may come in, some may not, and one press in five brings something from the shelf. **Try this** in the bar at the top lists what else there is to do, and says **Done** beside what was tried.
+
 They can do what that person can, except these:
 
 - Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
-- Send anything out. No event, message or call leaves a copy.
+- Send anything out. No event, email, text message or webhook leaves a copy, and Harbor says so where a visitor tries. What a visitor does still writes its messages: book a class, and the confirmation is under Messages as "Would be sent", with its text and who it is for. Reminders and letters are not made in a copy. A link to sign opens only in the browser that has the copy.
 - Move real money. The next section says what billing does.
+- Change how messages are sent or how long papers are kept, or delete a person's papers.
+- Add photos of members or files of their own. A paper signed in a copy is kept with it and deleted with it.
 - Use much. Up to 40 copies are open at once and 4 from one address. One import takes 10 files and 5 MB, one image up to 5 MB, and a copy takes 10 imports, 10 exports, 10 images and 10 files to compare a billing run with.
 
 An address is kept only as a hash, until its copy ends. The firewall limits how often one address may call. Visitors are told on every page that it is a demo, and at the upload box never to send real members.
@@ -75,7 +83,7 @@ All of it can be tried, with the pretend provider. No real card is ever asked fo
 | Links to pay, card readers and the test of a connection | Work with the pretend provider where it has them. It has no card readers. For any other provider the answer is that the demo takes no real money |
 | Provider keys | There are none. A demo on AWS has neither the secret for them nor the function that calls providers |
 | Notices from providers | Only a visitor's own browser reaches their copy, so a provider's notice is turned away |
-| Billing runs | A visitor can look at, start, pause and finish one. The worker does it inside the copy |
+| Billing runs | A visitor can look at the next one, start it early, pause it and finish it. The worker does it inside the copy |
 | Debts, installments and payouts | The nightly work does not run, because a copy lasts three hours. The invented clubs come with some of each |
 | Invoices, statements and the journal | Shown and downloaded. Harbor sends none of them by itself, in a demo or anywhere else |
 
@@ -88,7 +96,7 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 | [Firewall](https://aws.amazon.com/waf/pricing/): $5 and four rules at $1. AWS changes this price in February 2027 | $9.00 |
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
-| [27 alarms](https://aws.amazon.com/cloudwatch/pricing/), which look at 33 numbers for $0.10 each. The first ten in an account are free | $3.30 |
+| [33 alarms](https://aws.amazon.com/cloudwatch/pricing/), which look at 39 numbers for $0.10 each. The first ten in an account are free | $3.90 |
 
 On top come the database, at [$0.12 for each unit and hour](https://aws.amazon.com/rds/aurora/pricing/) it is awake and $0.10 for each GB it stores, and what visitors use of [Lambda](https://aws.amazon.com/lambda/pricing/) and [CloudFront](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Set a budget with an alert.
 

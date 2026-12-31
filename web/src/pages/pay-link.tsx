@@ -33,7 +33,7 @@ function words(l: Link): { title: string; says: string; more?: string; go?: stri
       : { title: `Add your ${what}`, says: `${l.club} asks you to add a ${what} for your membership. Nothing is charged now.`, more: "You type it on the page of the club's payment provider. The club never sees the full number.", go: "Agree and continue" };
   }
   if (l.state === "done") return { title: "Thank you, this is paid", says: `Nothing else is due at ${l.club}. You can close this page.` };
-  if (l.state === "settled") return { title: "Nothing is due", says: `You owe ${l.club} nothing right now. You can close this page.` };
+  if (l.state === "settled") return { title: "This has been settled", says: `You owe ${l.club} nothing right now. You can close this page.`, more: `If you did pay on the payment page as well, ${l.club} sees that.` };
   if (l.state === "on_its_way") return { title: "Your payment is on its way", says: `${l.club} waits for the bank to confirm ${amount}. Please do not pay again.` };
   if (l.state === "closing") return { title: "The payment page is closed", says: `It was open for too long, or ${l.club} closed it. Nothing is asked of you now. If you did pay on it, you need do nothing more.`, more: "If you did not, open this link again in about an hour. Until then it is made sure that nothing was paid, so that you never pay twice." };
   return { title: `Pay ${amount}`, says: `This is what you owe ${l.club} today.`, more: `You pay by ${what} on the page of the club's payment provider. The club never sees the full number.`, go: l.state === "ready" ? "Go on to pay" : "Pay" };

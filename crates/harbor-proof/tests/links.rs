@@ -28,7 +28,10 @@ fn empty_card(times: usize) -> Vec<Next> {
 /// A member's card was empty on the day of the run. It would work again now, so Harbor could take
 /// the money a second time. They have a link.
 async fn somebody_owes(kind: &str, habits: Habits) -> Result<(World, String)> {
-    let mut w = World::open(vec![Member::card()]).await?;
+    somebody_owes_in(World::open(vec![Member::card()]).await?, kind, habits).await
+}
+
+async fn somebody_owes_in(mut w: World, kind: &str, habits: Habits) -> Result<(World, String)> {
     w.next(0, empty_card(1)).await?;
     w.bill().await?;
     let link = w.link_to_pay(0, kind, habits).await?;
@@ -95,6 +98,38 @@ async fn staff_wait_for_a_payment_begun_on_a_page() -> Result<()> {
         w.proven().await?;
     }
     Ok(())
+}
+
+/// They have begun to pay on the page and still confirm it with their bank, and come to the desk with cash. The provider
+/// closes the page and says nothing of what was begun, so its answer does not mean that nobody pays there any more.
+async fn they_confirm_with_their_bank(at_stripe: bool) -> Result<()> {
+    for habits in [OPEN, SILENT] {
+        let one = vec![Member::card()];
+        let w = if at_stripe { World::open_with_stripe(one).await? } else { World::open(one).await? };
+        let (mut w, link) = somebody_owes_in(w, "card", habits).await?;
+        let page = w.page_behind(&link).await?;
+        ensure!(w.on_page(&page, OnPage::Begins).await?, "nothing could be begun on the page");
+        for minutes in [0, 5, 10] {
+            w.minutes(minutes)?;
+            ensure!(!w.cash(0, PRICE).await?, "cash was taken while they were confirming the same with their bank ({habits:?})");
+        }
+        ensure!(w.on_page(&page, OnPage::Confirms).await?, "what was begun could not be confirmed");
+        w.deliver().await?;
+        w.days(9).await?;
+        ensure!(w.times_taken().await? == 1 && w.owes(0).await? == 0, "it was not paid once");
+        w.proven().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_cash_is_taken_while_they_confirm_with_their_bank() -> Result<()> {
+    they_confirm_with_their_bank(false).await
+}
+
+#[tokio::test]
+async fn no_cash_is_taken_while_they_confirm_with_their_bank_at_stripe() -> Result<()> {
+    they_confirm_with_their_bank(true).await
 }
 
 /// Nobody pays on the page. Staff get the money another way once it is certain that nobody will.
@@ -219,7 +254,6 @@ async fn a_debit_on_a_page_is_waited_for() -> Result<()> {
 /// Somebody new has no way to pay on file, and pays the first month from a bank account on the page. Five days
 /// after the bank said yes it takes the money back. The membership went on in between, so the month is owed again,
 /// staff are told, and nothing takes it by itself. The next month is billed as always.
-/// Harbor sells nothing online with a real provider yet, so this begins with the bill of a run.
 #[tokio::test]
 async fn a_first_month_paid_from_a_bank_comes_back_after_days() -> Result<()> {
     let mut w = World::open(vec![Member::with_nothing(), Member::card()]).await?;

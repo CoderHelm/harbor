@@ -1,0 +1,79 @@
+name: A file that is being written
+
+on:
+  push:
+    branches: [try-first-days]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  itself:
+    name: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt -p harbor-proof --check
+      - run: cargo clippy --locked -p harbor-proof --all-features --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked -p harbor-proof --lib
+        if: ${{ !cancelled() }}
+
+  stories:
+    name: ${{ matrix.path }}_${{ matrix.name }}
+    needs: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {path: server, name: days_1, parts: "settled_days", share: "1/2", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: "", product: ""}
+          - {path: server, name: days_2, parts: "settled_days", share: "2/2", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: "", product: ""}
+          - {path: server, name: open_again, parts: "open_again", share: "", filter: "", skip: "", worlds: "", product: ""}
+          - {path: server, name: seeds, parts: "settled_days", share: "", filter: "every_day_is_settled_once_whatever_happens_on_the_way", skip: "", worlds: "12", product: ""}
+          - {path: aws, name: days, parts: "settled_days", share: "", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: "", product: ""}
+          - {path: aws, name: open_again, parts: "open_again", share: "", filter: "", skip: "", worlds: "", product: ""}
+          - {path: aws, name: seeds, parts: "settled_days", share: "", filter: "every_day_is_settled_once_whatever_happens_on_the_way", skip: "", worlds: "6", product: ""}
+          - {path: server, name: unbilled, parts: "unbilled left_out", share: "", filter: "", skip: "", worlds: "", product: ""}
+          - {path: aws, name: unbilled, parts: "unbilled left_out", share: "", filter: "", skip: "", worlds: "", product: ""}
+          - {path: server, name: days_on_main, parts: "settled_days open_again", share: "", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: "", product: "a242b9b69023e29a3aaa5a8c0b17464c535d4859"}
+          - {path: server, name: seeds_on_main, parts: "settled_days", share: "", filter: "every_day_is_settled_once_whatever_happens_on_the_way", skip: "", worlds: "12", product: "a242b9b69023e29a3aaa5a8c0b17464c535d4859"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-${{ matrix.path }}
+          save-if: false
+      # Main as it is before the change, which the new stories have to find wrong.
+      - if: matrix.product != ''
+        env:
+          PRODUCT: ${{ matrix.product }}
+        run: |
+          git fetch -q --depth 1 origin "$PRODUCT"
+          git rm -rq crates/harbor-server crates/harbor-core infra web
+          git checkout "$PRODUCT" -- crates/harbor-server crates/harbor-core infra web
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server ${{ matrix.path == 'aws' && '--features aws' || '' }} --bin harbor
+      - run: crates/harbor-proof/run.sh "$FILTER"
+        env:
+          FILTER: ${{ matrix.filter }}
+          PROOF_SKIP: ${{ matrix.skip }}
+          PROOF_WORLDS: ${{ matrix.worlds }}
+          PROOF_PATH: ${{ matrix.path }}
+          PROOF_PLACES: "12"
+          PROOF_PARTS: ${{ matrix.parts }}
+          PROOF_SHARE: ${{ matrix.share }}
+          PROOF_LIMIT: "4200"

@@ -12,7 +12,7 @@ Short answers for the people who plan the move, and for members who ask.
 
 Three things keep a member from paying twice:
 
-- Harbor charges nobody until a person confirms that the old system has stopped.
+- Harbor charges nobody until a person confirms that the old system has stopped, and an export made after that agrees.
 - Harbor keeps the last day each membership was billed for. Once Harbor charges a club, no file can move that day back.
 - A membership whose last billed day nobody knows is listed by name, and a person says who billed it before Harbor charges.
 
@@ -36,7 +36,14 @@ Members usually do not have to enter their card again. If you keep your payment 
 
 ## Doors
 
-Harbor does not open your doors. What opens them today has to go on doing it. Before you choose a date, find out whether your doors go on working when nobody keeps your current system up to date. If they do not, wait.
+Members go on using the cards they have. Staff scan them at the [front desk](../desk/let-somebody-in.md) in Harbor.
+
+For a door that opens by itself, find out before you choose a date what it asks:
+
+- **It has a list of its own.** Ask who keeps that list up to date once your current system no longer does.
+- **It asks your current system.** It has to ask Harbor from the switch on. The [desk service](../running/scanners-and-doors.md) does that, and needs an adapter for your kind of door.
+
+Try the door with a card that may come in and one that may not. If neither way is ready, wait with the switch.
 
 ## Bookings
 

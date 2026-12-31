@@ -27,7 +27,7 @@ const MOST_COUNTED: usize = 14_000;
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportAttendanceAsked {
-    /// `club:<id>` for one club. Left out is every club you may see.
+    /// `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.
     pub scope: Option<String>,
     /// The first day. Left out it follows from `days`.
     pub from: Option<NaiveDate>,
@@ -324,10 +324,11 @@ pub async fn report_attendance(State(app): State<App>, caller: Caller, Query(q):
     let mut tx = moment(&app).await?;
     let sees = |club: Uuid| reaches(&read, club) && reaches(&write, club);
     let only = scope(&mut tx, q.scope.as_deref(), sees).await?;
-    let clubs: Vec<(Uuid, NaiveDate)> = sqlx::query_as("SELECT id, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid IS NULL OR id = $1")
-        .bind(only)
-        .fetch_all(&mut *tx)
-        .await?;
+    let clubs: Vec<(Uuid, NaiveDate)> =
+        sqlx::query_as("SELECT id, (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)")
+            .bind(&only)
+            .fetch_all(&mut *tx)
+            .await?;
     let there = clubs.len();
     let clubs: Vec<(Uuid, NaiveDate)> = clubs.into_iter().filter(|(id, _)| sees(*id)).collect();
     let Span { from, to, back } = Span::new(clubs.iter().map(|c| c.1).min(), q.from, q.days, q.to, q.against.as_deref())?;

@@ -15,7 +15,15 @@ import { Contact, type Person } from "../lists/shared";
 type Row = { id: string; its: Schemas["Debt"] };
 
 /** What waits for somebody at the club. The list of who owes has no conditions for these. */
-export const besides = [["decide", "To decide"], ["person", "To call"], ["promised", "Promised"], ["blocked", "Blocked"], ["write_off", "Write offs"], ["all", "With companies"]].map(([filter, name]) => ({ to: `/owed?filter=${filter}`, name: name!, later: filter !== "decide" }));
+const besides = [["decide", "To decide"], ["person", "To call"], ["promised", "Promised"], ["blocked", "Asked at the door"], ["write_off", "Write offs"]].map(([filter, name]) => ({ to: `/owed?filter=${filter}`, name: name!, later: filter !== "decide" }));
+
+/** The same, with how many payers have waited for more than a week until somebody decides. */
+export function useBesides(club: string) {
+  const sees = useMay("billing.read");
+  const q = useQuery({ queryKey: ["billing", "failures", "long", club], enabled: sees, queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { club_id: club || undefined, waits_long: true } } })) });
+  const waits = new Set(q.data?.map((f) => f.account_id)).size;
+  return besides.map((b) => ({ ...b, waits: b.later ? undefined : waits }));
+}
 
 const columns: Col<Row>[] = [
   { key: "club", name: "Club", width: 215, cell: ({ its: d }) => d.club, phone: "below" },
@@ -46,7 +54,7 @@ function useDebts(filter: string, club: string, search: string, on: boolean): Li
   const row = (n: number): Row | undefined => { const d = all[pages.indexOf(Math.floor(n / PAGE))]?.data?.debts[n % PAGE]; return d && { id: d.account_id, its: d }; };
   return {
     row, answers, ready: first.data !== undefined, busy: first.isPlaceholderData, error: first.error ?? undefined,
-    total: first.data && { count: total, exact: true }, sums: first.data && { owes: first.data.total }, said: first.data && who(first.data), first: first.data,
+    total: first.data && { count: total, exact: true }, sums: first.data && { owes: first.data.total }, adding: undefined, add: () => undefined, said: first.data && who(first.data), first: first.data,
     need: (from, to) => { const has = asked.current.pages, was = has.size; for (let n = Math.floor(from / PAGE); n * PAGE <= Math.min(to, total - 1); n++) has.add(n); if (has.size > was) draw(); },
     markAt: () => undefined, placeOf: async () => 0, again: () => void first.refetch(), loaded: () => all.flatMap((q) => q.data?.debts ?? []).map((d) => ({ id: d.account_id, its: d })),
   };
@@ -56,8 +64,9 @@ const who = (q: Schemas["DebtPage"]) => [(q.people || !q.companies) && many(q.pe
 /** Who has to be called, who promised to pay, and what somebody has to decide. */
 export function Collecting({ filter, views }: { filter: string; views: View[] }) {
   const { id: club, clubs } = useClub(), [params, setParams] = useSearchParams(), search = params.get("search") ?? "";
+  const also = useBesides(club);
   const line = (
-    <ViewLine views={[...views.map((v, n) => ({ ...v, to: n ? `/owed?view=${v.id}` : "/owed" })), ...besides].map((v) => ({ key: v.to, name: v.name, to: v.to, later: v.later, on: v.to.endsWith(`filter=${filter}`) }))} />
+    <ViewLine views={[...views.map((v, n) => ({ ...v, to: n ? `/owed?view=${v.id}` : "/owed" })), ...also].map((v) => ({ key: v.to, name: v.name, to: v.to, later: v.later, waits: "waits" in v ? v.waits : undefined, on: v.to.endsWith(`filter=${filter}`) }))} />
   );
   // Whoever has to be called has no day on which Harbor goes on.
   const its = columns.filter((c) => (c.key !== "club" || (!club && clubs.length !== 1)) && (c.key !== "on" || filter !== "person")), layout = useLayout("debts", its);

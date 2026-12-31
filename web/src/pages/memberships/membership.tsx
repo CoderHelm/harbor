@@ -5,7 +5,8 @@ import { date, local, many, money } from "../../format";
 import { useMay } from "../../session";
 import { type Action, Button, Facts, Failed, List, Loading, Menu, Problem, Section, TextButton } from "../../ui";
 import { AddExtra, AddPerson, ChangePayer, ChangePlan, ChangePrice, CompanyPays, CompanyStops, End, EndExtra, extras, FreeDays, Freeze, GiveTo, LastDay, MoveClub, RemovePerson, Unfreeze } from "./changes";
-import { covered, type Entry, type Held, holds, price, rightToUndo, useHeld, useTakeBack } from "./data";
+import { covered, type Entry, type Held, holds, price, nameOf, rightToUndo, useHeld } from "./data";
+import { useTakeBack } from "./take-back";
 import { NextPayment } from "./effect";
 import { useCan } from "../billing/shared";
 import "./memberships.css";
@@ -101,11 +102,12 @@ function rows(m: Held, person: string, bills: boolean): [string, ReactNode][] {
 
 /** One thing that is still to come, and the way to stop it. */
 function Planned({ entry: e }: { entry: Entry }) {
-  const takeBack = useTakeBack(), undoes = useMay(rightToUndo(e.kind));
+  const [takeBack, sure] = useTakeBack(), undoes = useMay(rightToUndo(e.kind));
   return (
     <li>
-      <div>{date(e.on)}: {e.title}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</div>
-      {undoes && e.can_undo && <TextButton aria-label={`Undo ${e.title} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}
+      <div>{date(e.on)}: {nameOf(e)}<small>{local(e.text)}</small>{e.why_not && <small>Will not happen. {local(e.why_not)}</small>}</div>
+      {undoes && e.can_undo && <TextButton aria-label={`Undo ${nameOf(e)} on ${date(e.on)}`} onClick={() => takeBack(e)}>Undo</TextButton>}
+      {sure}
     </li>
   );
 }

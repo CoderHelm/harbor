@@ -33,7 +33,8 @@ async fn paid_in_the_end(mut w: World, asked: &[i64]) -> Result<()> {
 
 #[tokio::test]
 async fn steps_that_are_saved_again_every_day_are_taken_once() -> Result<()> {
-    let w = never_works().await?;
+    let mut w = never_works().await?;
+    w.nobody_sends_word();
     let steps = w.steps().await?;
     w.save_steps(&steps).await?;
     w.nights_while_steps_are_saved(ALL_STEPS, &steps).await?;
@@ -63,6 +64,7 @@ async fn a_step_that_was_done_and_is_put_back_is_not_taken_again() -> Result<()>
 #[tokio::test]
 async fn a_step_that_is_added_is_taken_once_and_no_other_again() -> Result<()> {
     let mut w = never_works().await?;
+    w.nobody_sends_word();
     w.days(4).await?;
     let mut steps = w.steps().await?;
     steps.push(try_again(10));
@@ -82,6 +84,7 @@ fn moved(steps: &[Value], from: i64, to: i64) -> Vec<Value> {
 #[tokio::test]
 async fn a_step_that_was_done_is_not_taken_again_on_another_day() -> Result<()> {
     let mut w = never_works().await?;
+    w.nobody_sends_word();
     w.days(4).await?;
     let steps = w.steps().await?;
     let changed = moved(&moved(&steps, 3, 5), 7, 9);
@@ -97,6 +100,7 @@ async fn a_step_that_was_done_is_not_taken_again_on_another_day() -> Result<()> 
 #[tokio::test]
 async fn a_step_for_a_day_that_has_gone_by_is_never_taken_late() -> Result<()> {
     let mut w = never_works().await?;
+    w.nobody_sends_word();
     w.days(5).await?;
     let mut steps = w.steps().await?;
     steps.extend([try_again(2), try_again(5)]);
@@ -109,6 +113,7 @@ async fn a_step_for_a_day_that_has_gone_by_is_never_taken_late() -> Result<()> {
 #[tokio::test]
 async fn a_debt_that_begins_later_goes_by_the_new_steps() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
+    w.nobody_sends_word();
     w.next(0, vec![Next::Refuse("12".into()); 20]).await?;
     let steps = moved(&moved(&w.steps().await?, 3, 2), 7, 5);
     w.save_steps(&steps).await?;

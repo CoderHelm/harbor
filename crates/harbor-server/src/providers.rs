@@ -11,11 +11,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::app::App;
-use crate::auth::Caller;
+use crate::auth::{self, Caller};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::directory::{self, Question};
-use crate::error::{Error, Problem, Result};
-use crate::signin;
+use crate::error::{Error, Problem, Result, Sent};
+use crate::{regions, signin};
 
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct GroupRule {
@@ -28,6 +28,8 @@ pub struct GroupRule {
     pub role: String,
     /// Null is every club.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region it is over. `clubs` is empty then.
+    pub region_id: Option<Uuid>,
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -71,20 +73,22 @@ const ROW: &str = "SELECT p.id, p.kind, p.name, p.issuer, p.client_id, p.address
     p.problem, p.tried_at, p.trial, p.on_at, (SELECT count(DISTINCT staff_user_id) FROM platform.staff_identity WHERE provider_id = p.id) AS people, p.version
     FROM platform.sign_in_provider p WHERE p.removed_at IS NULL";
 
-async fn whole(db: &mut PgConnection, row: ProviderRow) -> Result<Provider> {
+async fn whole(app: &App, db: &mut PgConnection, row: ProviderRow) -> Result<Provider> {
     let groups = sqlx::query_as(
-        "SELECT g.id, g.group_value, g.label, g.role_id, r.name AS role, g.clubs FROM platform.group_rule g JOIN platform.role r ON r.id = g.role_id
-         WHERE g.provider_id = $1 ORDER BY lower(COALESCE(NULLIF(g.label, ''), g.group_value)), r.name",
+        "SELECT g.id, g.group_value, g.label, g.role_id, r.name AS role, g.clubs, g.region_id FROM (
+           SELECT id, provider_id, group_value, label, role_id, clubs, NULL::uuid AS region_id FROM platform.group_rule
+           UNION ALL SELECT id, provider_id, group_value, label, role_id, '{}', region_id FROM platform.group_over) g JOIN platform.role r ON r.id = g.role_id
+         WHERE g.provider_id = $1 ORDER BY lower(COALESCE(NULLIF(g.label, ''), g.group_value)), r.name, g.region_id NULLS FIRST",
     )
     .bind(row.id)
     .fetch_all(db)
     .await?;
-    Ok(Provider { return_address: format!("{}/sign-in", row.address), groups, row })
+    Ok(Provider { return_address: format!("{}/sign-in", signin::back_at(app, &row.address)), groups, row })
 }
 
-async fn one(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
+async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<Provider> {
     let row = sqlx::query_as(crate::db::fixed(format!("{ROW} AND p.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
-    whole(db, row.ok_or_else(|| Error::not_found("provider"))?).await
+    whole(app, db, row.ok_or_else(|| Error::not_found("provider"))?).await
 }
 
 /// Reads the answers that have come in since.
@@ -133,7 +137,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pro
     let rows: Vec<ProviderRow> = sqlx::query_as(crate::db::fixed(format!("{ROW} ORDER BY p.created_at, p.id"))).fetch_all(&mut *db).await?;
     let mut all = Vec::with_capacity(rows.len());
     for row in rows {
-        all.push(whole(&mut db, row).await?);
+        all.push(whole(&app, &mut db, row).await?);
     }
     Ok(Json(all))
 }
@@ -235,12 +239,21 @@ fn unique(e: sqlx::Error) -> Error {
 /// Seals a secret, making the install's key first when this is the first one ever.
 async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
+    when_ready(|| directory::seal(&app.files, app.team_id(), provider, &secret), || app.ask(Uuid::now_v7(), Question::Ready)).await
+}
+
+/// Seals something, and wakes whoever makes the key for it when there is none yet.
+pub(crate) async fn when_ready<S, W>(seal: impl Fn() -> S, wake: impl Fn() -> W) -> Result<String>
+where
+    S: Future<Output = anyhow::Result<Option<String>>>,
+    W: Future<Output = Result<()>>,
+{
     for tries in 0..25 {
-        if let Some(sealed) = directory::seal(&app.files, app.team_id(), provider, &secret).await? {
+        if let Some(sealed) = seal().await? {
             return Ok(sealed);
         }
         if tries == 0 {
-            app.ask(Uuid::now_v7(), Question::Ready).await?;
+            wake().await?;
         } else {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
@@ -251,8 +264,9 @@ async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
 /// Set a provider up. It is checked at once, and nobody else sees it yet.
 #[utoipa::path(post, path = "/v1/sign-in/providers", operation_id = "addProvider", tag = "Administration", request_body = NewProvider,
     responses((status = 201, body = Provider), (status = 403, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewProvider>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewProvider>) -> Result<Answer> {
     admin(&caller)?;
+    let Json(body) = body?;
     if !["microsoft", "okta", "google", "openid"].contains(&body.kind.as_str()) {
         return Err(Error::invalid("kind", "Choose microsoft, okta, google or openid."));
     }
@@ -291,7 +305,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
     let after = json!({ "name": name, "kind": body.kind, "issuer": issuer, "client_id": client_id, "domains": domains });
     audit(&mut c.tx, &caller.actor(), "provider.added", ("sign_in_provider", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.provider_added", ("sign_in_provider", id), 1, json!({})).await?;
-    let made = one(&mut c.tx, id).await?;
+    let made = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;
     let answer = c.finish(&app, answer).await?;
     app.ask(asked, Question::Check { provider: id, kind: body.kind, issuer, client_id, secret: Some(sealed) }).await?;
@@ -301,8 +315,14 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, Jso
 /// Change how a provider is set up. What decides who gets in has to be tried again before it is on.
 #[utoipa::path(patch, path = "/v1/sign-in/providers/{id}", operation_id = "changeProvider", tag = "Administration", request_body = ProviderChange,
     params(("id" = Uuid, Path), ("If-Match" = String, Header)), responses((status = 200, body = Provider), (status = 412, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<ProviderChange>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<ProviderChange>) -> Result<Answer> {
     admin(&caller)?;
+    let Json(body) = body?;
+    // Anything else could point the directory at people of someone else's choosing.
+    let more = [&body.name, &body.issuer, &body.client_id, &body.address, &body.groups_claim].iter().any(|f| f.is_some());
+    if caller.in_an_emergency() && (more || body.domains.is_some() || body.proof.is_some()) {
+        return Err(Error::because(403, "emergency", "The emergency sign in can only paste a new client secret here."));
+    }
     settle(&app).await?;
     let expected = change::expected_version(&headers)?;
     let sealed = match body.client_secret.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -313,8 +333,9 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
+    auth::knows_regions(&mut c.tx).await?;
     sqlx::query("SELECT 1 FROM platform.sign_in_provider WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *c.tx).await?;
-    let was = one(&mut c.tx, id).await?.row;
+    let was = one(&app, &mut c.tx, id).await?.row;
     if was.version != expected {
         return Err(Error::stale());
     }
@@ -374,7 +395,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let after = json!({ "name": name, "client_id": client_id, "address": address, "domains": new_domains, "groups_claim": groups_claim, "proof": proof_values, "new_secret": sealed.is_some() });
     audit(&mut c.tx, &caller.actor(), "provider.changed", ("sign_in_provider", id), None, Some(before), Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.provider_changed", ("sign_in_provider", id), expected + 1, json!({})).await?;
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::OK, expected + 1, &now)?;
     let answer = c.finish(&app, answer).await?;
     if let Some(asked) = asked {
@@ -389,7 +410,7 @@ async fn way_left(app: &App, db: &mut PgConnection, without: Uuid) -> Result<()>
         return Ok(());
     }
     // Two providers switched off at once must not each count on the other.
-    crate::auth::hold_administrators(db).await?;
+    auth::hold_administrators(db).await?;
     let (left,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM platform.administrator a JOIN platform.staff_identity i ON i.staff_user_id = a.id
            LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id WHERE (i.provider_id IS NULL AND $2) OR (p.on_at IS NOT NULL AND p.id <> $1))",
@@ -419,7 +440,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
         Begin::Repeat(a) => return Ok(a),
     };
     sqlx::query("SELECT 1 FROM platform.sign_in_provider WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *c.tx).await?;
-    let was = one(&mut c.tx, id).await?;
+    let was = one(&app, &mut c.tx, id).await?;
     let sql = match action {
         "provider.on" => {
             if was.row.on_at.is_some() {
@@ -451,7 +472,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
         app.ask(Uuid::now_v7(), Question::Forget { provider: id }).await?;
         return Ok(answer);
     }
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::OK, now.row.version, &now)?;
     c.finish(&app, answer).await
 }
@@ -484,43 +505,63 @@ pub struct NewGroupRule {
     #[serde(default)]
     pub label: String,
     pub role_id: Uuid,
-    /// Left out for every club.
+    /// Left out for every club. An empty list with a region.
     pub clubs: Option<Vec<Uuid>>,
+    /// The region the role is over, in place of clubs.
+    #[serde(default)]
+    pub region_id: Option<Uuid>,
 }
 
 /// Give everyone in a directory group a role.
 #[utoipa::path(post, path = "/v1/sign-in/providers/{id}/groups", operation_id = "addGroupRule", tag = "Administration", request_body = NewGroupRule,
     params(("id" = Uuid, Path)), responses((status = 201, body = Provider), (status = 403, body = Problem)))]
-pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewGroupRule>) -> Result<Answer> {
+pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewGroupRule>) -> Result<Answer> {
     admin(&caller)?;
     caller.need("staff.manage")?;
+    let Json(body) = body?;
     let group = clean("group_value", &body.group_value, "Give the group as the directory sends it.")?;
     let mut c = match change::begin(&app, &caller, &headers, &(id, &body), "addGroupRule").await? {
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    let was = one(&mut c.tx, id).await?;
+    let was = one(&app, &mut c.tx, id).await?;
     if was.row.kind == "google" {
         return Err(Error::conflict("Google does not send groups. Give roles to people one by one under Staff."));
     }
-    let role = crate::staff::may_hand_out(&mut c.tx, &caller, body.role_id, body.clubs.as_deref()).await?;
-    sqlx::query("INSERT INTO platform.group_rule (provider_id, group_value, label, role_id, clubs) VALUES ($1, $2, $3, $4, $5)")
-        .bind(id)
-        .bind(&group)
-        .bind(body.label.trim())
-        .bind(body.role_id)
-        .bind(&body.clubs)
-        .execute(&mut *c.tx)
-        .await
-        .map_err(|e| match e.as_database_error() {
-            Some(d) if d.is_unique_violation() => Error::conflict("That group already gives this role."),
-            Some(d) if d.is_check_violation() => Error::invalid("clubs", "Choose at least one club, or every club."),
-            _ => e.into(),
-        })?;
-    let after = json!({ "group": group, "label": body.label.trim(), "role": role, "clubs": body.clubs });
+    auth::hold_regions(&mut c.tx, false).await?;
+    auth::knows_regions(&mut c.tx).await?;
+    let over = match body.region_id {
+        Some(_) if body.clubs.as_ref().is_none_or(|c| !c.is_empty()) => {
+            return Err(Error::invalid("clubs", "A role over a region takes an empty list of clubs."));
+        }
+        Some(region) => Some(regions::clubs(&mut c.tx, region, "region_id").await?),
+        None => None,
+    };
+    let role = crate::staff::may_hand_out(&mut c.tx, &caller, body.role_id, over.as_deref().or(body.clubs.as_deref())).await?;
+    let insert = match body.region_id {
+        Some(region) => sqlx::query("INSERT INTO platform.group_over (provider_id, group_value, label, role_id, region_id) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&group)
+            .bind(body.label.trim())
+            .bind(body.role_id)
+            .bind(region),
+        None => sqlx::query("INSERT INTO platform.group_rule (provider_id, group_value, label, role_id, clubs) VALUES ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&group)
+            .bind(body.label.trim())
+            .bind(body.role_id)
+            .bind(&body.clubs),
+    };
+    insert.execute(&mut *c.tx).await.map_err(|e| match e.as_database_error() {
+        Some(d) if d.is_unique_violation() => Error::conflict("That group already gives this role."),
+        Some(d) if d.is_check_violation() => Error::invalid("clubs", "Choose at least one club, or every club."),
+        _ => e.into(),
+    })?;
+    let after =
+        json!({ "group": group, "label": body.label.trim(), "role": role, "clubs": body.clubs, "region": regions::name(&mut c.tx, body.region_id).await? });
     audit(&mut c.tx, &caller.actor(), "group_rule.added", ("sign_in_provider", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_added", ("sign_in_provider", id), was.row.version, json!({ "role_id": body.role_id })).await?;
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, now.row.version, &now)?;
     c.finish(&app, answer).await
 }
@@ -535,25 +576,32 @@ pub async fn remove_group(State(app): State<App>, caller: Caller, Path((id, rule
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    let was: Option<(String, Uuid, Option<Vec<Uuid>>)> =
-        sqlx::query_as("DELETE FROM platform.group_rule WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, clubs")
-            .bind(rule)
-            .bind(id)
-            .fetch_optional(&mut *c.tx)
-            .await?;
-    let (group, role_id, clubs) = was.ok_or_else(|| Error::not_found("group rule"))?;
+    auth::hold_regions(&mut c.tx, false).await?;
+    auth::knows_regions(&mut c.tx).await?;
+    let was: Option<(String, Uuid, Option<Vec<Uuid>>, Option<Uuid>)> = sqlx::query_as(
+        "WITH named AS (DELETE FROM platform.group_rule WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, clubs),
+           over AS (DELETE FROM platform.group_over WHERE id = $1 AND provider_id = $2 RETURNING group_value, role_id, region_id)
+         SELECT group_value, role_id, clubs, NULL::uuid FROM named UNION ALL SELECT group_value, role_id, platform.region_clubs(region_id), region_id FROM over",
+    )
+    .bind(rule)
+    .bind(id)
+    .fetch_optional(&mut *c.tx)
+    .await?;
+    let (group, role_id, clubs, region) = was.ok_or_else(|| Error::not_found("group rule"))?;
     let role = crate::staff::may_hand_out(&mut c.tx, &caller, role_id, clubs.as_deref()).await?;
+    let clubs = if region.is_some() { Some(vec![]) } else { clubs };
+    let region = regions::name(&mut c.tx, region).await?;
     audit(
         &mut c.tx,
         &caller.actor(),
         "group_rule.removed",
         ("sign_in_provider", id),
         None,
-        Some(json!({ "group": group, "role": role, "clubs": clubs })),
+        Some(json!({ "group": group, "role": role, "clubs": clubs, "region": region })),
         None,
     )
     .await?;
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_removed", ("sign_in_provider", id), now.row.version, json!({ "role_id": role_id })).await?;
     let answer = Answer::new(StatusCode::OK, now.row.version, &now)?;
     c.finish(&app, answer).await

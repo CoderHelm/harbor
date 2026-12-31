@@ -84,7 +84,19 @@ name = "steps"
 required-features = ["stories"]
 
 [[test]]
+name = "unheard"
+required-features = ["stories"]
+
+[[test]]
 name = "written_off"
+required-features = ["stories"]
+
+[[test]]
+name = "refused"
+required-features = ["stories"]
+
+[[test]]
+name = "while_asked"
 required-features = ["stories"]
 
 [[test]]
@@ -97,6 +109,10 @@ required-features = ["stories"]
 
 [[test]]
 name = "billed_again"
+required-features = ["stories"]
+
+[[test]]
+name = "parts"
 required-features = ["stories"]
 
 [[test]]
@@ -146,3 +162,47 @@ required-features = ["teams"]
 [[test]]
 name = "updated"
 required-features = ["updated"]
+
+[[test]]
+name = "rights"
+required-features = ["updated"]
+
+[[test]]
+name = "unbilled"
+required-features = ["stories"]
+
+[[test]]
+name = "open_again"
+required-features = ["stories"]
+
+[[test]]
+name = "settled_days"
+required-features = ["stories"]
+
+[[test]]
+name = "by_itself"
+required-features = ["stories"]
+
+[[test]]
+name = "by_itself_stopped"
+required-features = ["stories"]
+
+[[test]]
+name = "by_itself_waits"
+required-features = ["stories"]
+
+[[test]]
+name = "by_itself_mended"
+required-features = ["stories"]
+
+[[test]]
+name = "disk"
+required-features = ["stories"]
+
+[[test]]
+name = "carried"
+required-features = ["stories", "people"]
+
+[[test]]
+name = "dispute_ends"
+required-features = ["stories", "people"]

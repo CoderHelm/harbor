@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "NodeNext", "moduleResolution": "NodeNext", "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node"],
+    "strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": false, "skipLibCheck": true,
+    "rewriteRelativeImportExtensions": true, "erasableSyntaxOnly": true, "noEmit": true
+  },
+  "include": ["src", "test"]
+}

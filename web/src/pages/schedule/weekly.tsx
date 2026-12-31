@@ -41,15 +41,15 @@ export function Weekly() {
 function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
   const [ending, setEnding] = useState(false), today = useToday(p.club_id);
   return (
-    <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End it</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > today ? p.starts_on : today}&view=week`}>See the week</LinkButton></>}>
+    <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End it</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > today ? p.starts_on : today}&view=week`}>Open in the calendar</LinkButton></>}>
       <Facts rows={[
         ["Coach", p.staff.length ? p.staff.map((s) => s.name).join(", ") : p.needs_coach && <Problem>No coach</Problem>], ["Room", p.space ?? "No room"], ["Places", p.capacity],
         ["Runs", `From ${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ", no end"}`],
-        ["Made through", p.made_through && date(p.made_through)],
-        ["New weeks", !p.makes ? "Come from the other system" : p.publishes ? "People see them at once" : "Wait until you publish them"],
+        ["Planned until", p.made_through && date(p.made_through)],
+        p.makes ? ["New weeks are published", p.publishes ? "At once" : "When you publish them"] : ["New weeks", "Come from the other system"],
       ]} />
       <div className="after-facts"><Gaps gaps={p.gaps} /></div>
-      {p.makes && <p className="hint">To change the time, the room or the coach, open one of its classes in the timetable and choose all that follow.</p>}
+      {p.makes && <p className="hint">To change the time, the room or the coach, open one of its classes in the calendar and choose all that follow.</p>}
       {ending && <EndForm p={p} onClose={() => setEnding(false)} onDone={onClose} />}
     </SidePanel>
   );

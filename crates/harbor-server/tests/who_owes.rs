@@ -193,15 +193,23 @@ async fn the_list_is_what_the_ledger_and_the_rules_say_for_every_payer(pool: PgP
     assert_eq!(*heard.0.lock().unwrap(), ["who_owes"]);
 }
 
+/// Lets the last declined card of up to eight payers rest who owe something and need nobody today. Returns the payers.
+const REST: &str = "WITH able AS (SELECT DISTINCT ON (d.account_id) d.account_id, f.id FROM billing.debt_case d JOIN billing.owing o ON o.account_id = d.account_id AND o.open_minor > 0
+      JOIN billing.account a ON a.id = d.account_id AND a.collect = 'charge' JOIN billing.payment_method m ON m.account_id = d.account_id AND m.kind = 'card' AND m.is_default AND m.ended_at IS NULL
+      JOIN billing.payment_failure f ON f.method_id = m.id AND f.account_id = d.account_id
+    WHERE d.state = 'open' AND d.promised_on IS NULL AND NOT billing.needs_person(d)
+      AND NOT EXISTS (SELECT 1 FROM billing.payment p WHERE p.account_id = d.account_id AND p.state IN ('sent', 'unknown', 'pending')) ORDER BY d.account_id, f.id DESC),
+    picked AS (SELECT id, row_number() OVER (ORDER BY id) AS nr FROM able ORDER BY id LIMIT 8)
+  UPDATE billing.payment_failure f SET next = 'rest', lifted_at = NULL, lifted_by = NULL, created_at = now() - s.nr * interval '3 days' FROM picked s WHERE s.id = f.id RETURNING f.account_id";
+
 /// Everything that has a time is put one day back and nothing else happens, as when a day passes without a change.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_that_pass_without_a_change_change_the_list_as_the_rules_do(pool: PgPool) {
     let (app, client) = filled(&pool).await;
-    // Cards that rest for 30 days, from different days on, and one that can be used until today.
-    let rest = "WITH picked AS (SELECT f.id, row_number() OVER (ORDER BY f.id) AS nr FROM billing.payment_failure f JOIN billing.debt_case d ON d.account_id = f.account_id AND d.state = 'open'
-        JOIN billing.payment_method m ON m.id = f.method_id AND m.is_default AND m.ended_at IS NULL LIMIT 8)
-      UPDATE billing.payment_failure f SET next = 'rest', lifted_at = NULL, lifted_by = NULL, created_at = now() - s.nr * interval '3 days' FROM picked s WHERE s.id = f.id";
-    assert!(sqlx::query(rest).execute(&pool).await.unwrap().rows_affected() > 2);
+    // Cards that rest for 30 days, from different days on, and one that can be used until today. The payers need nobody but for the rest, so
+    // each of them leaves the list on another day.
+    let picked: Vec<Uuid> = sqlx::query_scalar(REST).fetch_all(&pool).await.unwrap();
+    assert!(picked.len() > 2, "{} cards rest", picked.len());
     let card = "UPDATE billing.payment_method SET expires_on = platform.today(NULL) WHERE id = (SELECT m.id FROM billing.payment_method m JOIN billing.owing o ON o.account_id = m.account_id AND o.open_minor > 0 WHERE m.is_default AND m.ended_at IS NULL ORDER BY m.id LIMIT 1)";
     assert_eq!(sqlx::query(card).execute(&pool).await.unwrap().rows_affected(), 1);
 
@@ -213,7 +221,9 @@ async fn days_that_pass_without_a_change_change_the_list_as_the_rules_do(pool: P
     .await
     .unwrap();
     assert_eq!(columns.len(), 8);
-    let mut seen = BTreeSet::from([same(&pool, &client, &ORDERS[..1]).await]);
+    let mut needs = same(&pool, &client, &ORDERS[..1]).await;
+    assert!(picked.iter().all(|p| needs.contains(p)), "a card that rests needs somebody");
+    let mut seen = BTreeSet::from([needs.clone()]);
     for _ in 0..32 {
         let mut tx = pool.begin().await.unwrap();
         sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
@@ -222,9 +232,11 @@ async fn days_that_pass_without_a_change_change_the_list_as_the_rules_do(pool: P
         }
         tx.commit().await.unwrap();
         debts::refresh(&app).await.unwrap();
-        seen.insert(same(&pool, &client, &ORDERS[..1]).await);
+        needs = same(&pool, &client, &ORDERS[..1]).await;
+        seen.insert(needs.clone());
         assert_eq!(off(&pool).await, 0);
     }
+    assert!(!picked.iter().any(|p| needs.contains(p)), "a rest that is over needs nobody");
     assert!(seen.len() > 2, "nothing changed with the days, so this shows nothing");
 }
 
@@ -289,18 +301,52 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     .fetch_all(&pool)
     .await
     .unwrap();
-    // The number of the rules itself, and what is read only about a payment another system took. Such a payer is worked out again each time the regular work goes round.
+    // The number of the rules itself, what is read only about a payment another system took, and the failures nobody has read. Such a payer is worked
+    // out again each time the regular work goes round, and that list is filled by the payment or the dispute before the row is renewed.
     let known = [
         "billing.billed_days",
+        "billing.opening_balance",
         "billing.owing_rules",
         "billing.refund",
+        "billing.run",
+        "billing.unread",
         "memberships.membership",
+        "memberships.membership_price_line",
+        "platform.balance_out",
         "platform.import_batch",
         "platform.import_record",
         "platform.person_here",
         "platform.run_by",
     ];
     assert_eq!(without, known);
+}
+
+/// Until somebody has read why a payment was taken back, its card is not charged, and the row says so at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_failure_nobody_has_read_yet_shows_in_the_row(pool: PgPool) {
+    let (app, _) = filled(&pool).await;
+    // What was brought along is owed for longer than the days of grace.
+    let long_ago = "SET session_replication_role = replica;
+        UPDATE billing.ledger_entry SET entry_date = entry_date - 40 WHERE account_id IN (SELECT account_id FROM billing.owing WHERE open_minor > 0 AND billing.without_bill(account_id) > 0);
+        SET session_replication_role = origin;";
+    sqlx::raw_sql(long_ago).execute(&pool).await.unwrap();
+    for club in sqlx::query_scalar::<_, Uuid>("SELECT id FROM platform.club ORDER BY id").fetch_all(&pool).await.unwrap() {
+        debts::daily(&app, club).await.unwrap();
+    }
+    let taken_back = "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, state)
+        SELECT DISTINCT ON (o.account_id) gen_random_uuid(), p.id, 'dp_' || p.id, p.taken_minor, 'lost'
+        FROM billing.owing o JOIN billing.debt_case d ON d.account_id = o.account_id AND d.state = 'open' AND d.promised_on IS NULL
+          JOIN billing.payment_method m ON m.account_id = o.account_id AND m.is_default AND m.ended_at IS NULL
+          JOIN billing.payment p ON p.method_id = m.id AND p.state = 'paid' AND p.cause <> 'history'
+        WHERE NOT o.needs_person AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id) RETURNING payment_id";
+    let ids: Vec<Uuid> = sqlx::query_scalar(taken_back).fetch_all(&pool).await.unwrap();
+    assert!(!ids.is_empty(), "nobody owes who could be charged");
+    let unread: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.unread WHERE payment_id = ANY($1)").bind(&ids).fetch_one(&pool).await.unwrap();
+    assert_eq!(unread, ids.len() as i64);
+    let needs = "SELECT count(*) FROM billing.owing o JOIN billing.payment p ON p.account_id = o.account_id WHERE p.id = ANY($1) AND o.needs_person";
+    let needs: i64 = sqlx::query_scalar(needs).bind(&ids).fetch_one(&pool).await.unwrap();
+    assert!(needs > 0, "no row was renewed");
+    assert_eq!(off(&pool).await, 0);
 }
 
 /// What is posted is added to the kept sum and not summed up again, so several payers in one posting, and a payer
@@ -386,7 +432,8 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
         }
     }
     files.sort();
-    assert_eq!(files, ["debts.rs", "demo_large.sql", "ledger.rs", "overview.rs", "people.rs", "people_find.rs"]);
+    // past.rs only moves the days of a demo, in these rows as in all others.
+    assert_eq!(files, ["club_find.rs", "debts.rs", "demo_large.sql", "invoice_find.rs", "ledger.rs", "overview.rs", "past.rs", "people.rs", "people_find.rs"]);
     let debts = include_str!("../src/billing/debts.rs");
     let inside: Vec<&str> = debts
         .split("\nasync fn ")

@@ -31,6 +31,13 @@ const REGION = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
 export const namesOf = (template) => (template.includes('"AccountInNames"') ? { AccountInNames: "off" } : {});
 export const missing = (error) => /does not exist/.test(error.message);
 
+/** One part of a stack, by its name in the template. Asked for by name, because AWS lists only the first 100 parts of a stack. */
+export async function partOf(io, stack, id, region) {
+  const { StackResources: [part] } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", stack, "--logical-resource-id", id], { region })
+    .catch((e) => { if (missing(e)) return { StackResources: [] }; throw e; });
+  return part;
+}
+
 export function options(args) {
   const out = { command: "install", yes: false };
   const names = new Set(["name", "region", "version", "email", "restore", "by", "from"]);
@@ -146,13 +153,12 @@ async function install(io, o) {
   const email = o.email ?? await until(io, "Your email. You become the first admin and get alarms there", "", good, "That is not an email address.");
   const parameters = { AdminEmail: email, Stage: at.stage, ...(o.restore && { RestoreFromSnapshot: o.restore }) };
   if (!o.yes) {
-    parameters.DatabaseMin = await yes(io, o, "Only trying Harbor out? Then the database sleeps when nobody uses it. It costs less, and whoever comes first waits 15 seconds or more", "no") ? "0" : "0.5";
     parameters.AutoUpdate = await yes(io, o, "Update by itself, Sundays at 03:00 in your time zone", "no") ? "on" : "off";
     if (parameters.AutoUpdate === "on") parameters.UpdateTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   }
 
   const release = await io.fetchRelease(o.version ?? "latest");
-  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}\n  Database   ${parameters.DatabaseMin === "0" ? "sleeps when idle, not for a club that is open" : "always awake"}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
+  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}, signed on ${signingDay(release.signed)}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
   io.say("  AWS charges your account for what Harbor uses. Prices: https://aws.amazon.com/rds/aurora/pricing/");
   Object.assign(parameters, namesOf(release.template));
   if (!await yes(io, o, "Install")) { io.say("Nothing was made."); return 1; }
@@ -169,7 +175,7 @@ async function install(io, o) {
 /** Whom the alarms reach. AWS sends nothing to an address until the link in its first email is pressed. */
 async function hearing(io, at) {
   try {
-    const { StackResources: [topic] } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", at.name, "--logical-resource-id", "Alerts"], { region: at.region });
+    const topic = await partOf(io, at.name, "Alerts", at.region);
     const { Subscriptions: all } = await io.aws(["sns", "list-subscriptions-by-topic", "--topic-arn", topic.PhysicalResourceId], { region: at.region });
     const waiting = all.filter((s) => s.SubscriptionArn === "PendingConfirmation");
     const said = all.filter((s) => !waiting.includes(s)).map((s) => `  Emails   ${s.Endpoint} gets the alarms`);
@@ -194,7 +200,13 @@ async function status(io, o) {
 }
 
 /** Things that hold data. An update that would replace or remove one is never applied. */
-const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool"]);
+const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool", "AWS::SecretsManager::Secret"]);
+/** A change after which the servers of the database start again. */
+const restarts = (c) => /^AWS::RDS::DB(Cluster)?ParameterGroup$/.test(c.ResourceType)
+  || (/^AWS::RDS::DB(Cluster|Instance)$/.test(c.ResourceType) && (c.Details ?? []).some((d) => ["EngineVersion", "DBInstanceClass"].includes(d.Target?.Name)));
+
+/** In plain words, and the same everywhere: the day as it was in UTC. */
+const signingDay = (at) => at.toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
 
 async function update(io, o) {
   const at = await where(io, o);
@@ -235,7 +247,7 @@ export async function change(io, at, stack, release, { sure, role, given = {} })
     const changes = made.Changes.map((c) => c.ResourceChange);
     const lost = changes.filter((c) => HOLDS_DATA.has(c.ResourceType) && (c.Action === "Remove" || (c.Action === "Modify" && c.Replacement === "True")));
     if (lost.length) { await drop(); throw new Error(`This update would replace ${lost.map((c) => c.LogicalResourceId).join(", ")}, which holds your data, so it was not applied.`); }
-    io.say(`Harbor ${output(stack, "Version")} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
+    io.say(`Harbor ${output(stack, "Version")} to ${release.version}${release.signed ? `, signed on ${signingDay(release.signed)}` : ""}: ${changes.length} changes. ${changes.some(restarts) ? "The database restarts, so for a moment Harbor does not answer. Otherwise it keeps running" : "It keeps running"}, and is taken back if requests start to fail within ten minutes.`);
     if (!await sure()) { await drop(); return undefined; }
     await io.aws(["cloudformation", "execute-change-set", ...on], { region: at.region });
     await io.wait(5);
@@ -249,25 +261,13 @@ async function uninstall(io, o) {
   io.say(`This deletes ${at.name} in ${at.region}, account ${at.account}. Nobody can use it any more.\nA last snapshot of the database is kept, and so are the files unless you set KeepFilesOnDelete to false.`);
   // Deleting is typed out by a person, also with --yes.
   if (await io.ask(`Type ${at.name} to delete it`) !== at.name) { io.say("Nothing was deleted."); return 1; }
-  const { StackResources: parts } = await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", stack.StackId], { region: at.region });
-  const id = (name) => parts.find((p) => p.LogicalResourceId === name)?.PhysicalResourceId;
-  const [role, boundary] = [id("DeployRole"), id("Boundary")];
+  const database = (await partOf(io, stack.StackId, "Database", at.region))?.PhysicalResourceId;
   await io.aws(["cloudformation", "delete-stack", "--stack-name", stack.StackId], { region: at.region });
   io.say("Deleting. This usually takes 15 to 25 minutes.");
   // A deleted stack is found only by its full id.
   const after = await settle(io, stack.StackId, at.region);
   if (after.StackStatus !== "DELETE_COMPLETE") throw new Error(`Some of it could not be deleted. Run this again, or look at the stack in the AWS console.\n${await why(io, stack.StackId, at.region)}`);
-  // The stack was deleted through this role, so it could not go with it.
-  try {
-    if (role) {
-      await io.aws(["iam", "delete-role-policy", "--role-name", role, "--policy-name", "deploy"]);
-      await io.aws(["iam", "delete-role", "--role-name", role]);
-    }
-    if (boundary) await io.aws(["iam", "delete-policy", "--policy-arn", boundary]);
-  } catch (error) {
-    io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
-  }
-  const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", id("Database") ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
+  const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", database ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
   const last = (kept.DBClusterSnapshots ?? []).toSorted((a, b) => String(a.SnapshotCreateTime).localeCompare(String(b.SnapshotCreateTime))).at(-1)?.DBClusterSnapshotIdentifier;
   io.say(last ? `Deleted. Your database is kept as ${last}.\nTo start again from it: npx -y github:CoderHelm/harbor install --name ${at.stage} --region ${at.region} --restore ${last}`
     : "Deleted. The last snapshot of the database is listed in the RDS console, under Snapshots.");
