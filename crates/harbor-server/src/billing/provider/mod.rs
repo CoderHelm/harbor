@@ -116,6 +116,46 @@ pub enum What {
     },
 }
 
+impl Ask {
+    /// What it was about, for whoever looks it up at the provider: a word and a reference, and nothing about a person.
+    pub fn in_short(&self) -> Vec<(String, Option<String>)> {
+        let one = |word: &str, reference: Option<String>| vec![(word.to_owned(), reference)];
+        match &self.what {
+            What::Charge(c) | What::ChargeState(c) | What::FindCharge(c) | What::Cancel(c) => one("payment", Some(c.reference.to_string())),
+            What::DeskCharge(d) | What::DeskState(d) => one("payment", Some(d.charge.reference.to_string())),
+            What::PayPage(p) | What::PayPageState(p) | What::PayPageClose(p) => one("payment", Some(p.reference.to_string())),
+            What::Refund(r) | What::RefundState(r) | What::FindRefund(r) => one("refund", Some(r.payment_ref.clone())),
+            What::Payouts { .. } => one("payout", None),
+            What::StorePage(p) => one("stored card", Some(p.reference.to_string())),
+            What::Look(_) | What::Works | What::Missed(_) => one("answer", None),
+            What::Notice { body, .. } => {
+                use base64::Engine;
+                let body: Value = base64::prelude::BASE64_STANDARD.decode(body).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+                // It may be made up, so only what looks like a word of a provider is taken.
+                let word = |v: &Value, paths: &[&str]| {
+                    let found = paths.iter().find_map(|p| v.pointer(p).and_then(Value::as_str).filter(|t| !t.is_empty()))?;
+                    (found.len() <= 100 && found.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))).then(|| found.to_owned())
+                };
+                let of = |v: &Value, kind: &[&str], reference: &[&str]| (word(v, kind).unwrap_or_else(|| "notice".into()), word(v, reference));
+                match body.get("notificationItems").and_then(Value::as_array).filter(|items| !items.is_empty()) {
+                    Some(items) => items
+                        .iter()
+                        .take(100)
+                        .map(|i| {
+                            of(
+                                i,
+                                &["/NotificationRequestItem/eventCode"],
+                                &["/NotificationRequestItem/originalReference", "/NotificationRequestItem/pspReference"],
+                            )
+                        })
+                        .collect(),
+                    None => vec![of(&body, &["/type"], &["/data/object/payment_intent", "/data/object/id", "/data/pspReference"])],
+                }
+            }
+        }
+    }
+}
+
 /// What is looked for in a provider's own list of news.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Missed {
@@ -447,6 +487,12 @@ pub enum About {
         /// The same for everybody who pays with this bank account.
         #[serde(default)]
         same_account: Option<String>,
+        /// When the payer stored it, by the provider's clock.
+        #[serde(default)]
+        at: Option<DateTime<Utc>>,
+        /// The one the provider itself uses first for this payer, if it says so.
+        #[serde(default)]
+        current: Option<String>,
     },
     /// A stored way to pay that the provider no longer has.
     Gone {

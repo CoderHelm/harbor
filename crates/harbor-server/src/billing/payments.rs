@@ -2335,8 +2335,8 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             let (payer, pay) = held(tx, id).await?;
             warned(tx, &payer, &pay, kind, code.as_deref().unwrap_or("disputed"), *answer_by).await?;
         }
-        About::Stored { reference, token, payer, kind, label, expires_on, same_account } => {
-            let outcome = stored(tx, account, *reference, token, payer.as_deref(), kind, label, *expires_on).await?;
+        About::Stored { reference, token, payer, kind, label, expires_on, same_account, at, current } => {
+            let outcome = stored(tx, account, *reference, token, payer.as_deref(), kind, label, *expires_on, *at, current.as_deref()).await?;
             if let Some(same) = same_account {
                 sqlx::query("UPDATE billing.payment_method SET same_account = $2 WHERE id = (SELECT method_id FROM billing.method_setup WHERE id = $1)")
                     .bind(reference)
@@ -3020,6 +3020,39 @@ async fn both_ways(tx: &mut PgConnection, payment: Uuid) -> Result<Option<&'stat
     })
 }
 
+/// What a payer has when news of a stored card comes.
+#[derive(Default, sqlx::FromRow)]
+struct There {
+    /// The reference of the one that is charged first.
+    usual: Option<String>,
+    /// When the newest one was stored that the provider still has.
+    newest: Option<DateTime<Utc>>,
+    /// When a person last chose one.
+    chosen: Option<DateTime<Utc>>,
+    /// The one that the news is about, if Harbor knows it.
+    known: Option<Uuid>,
+    /// When that one was removed.
+    removed: Option<DateTime<Utc>>,
+}
+
+impl There {
+    /// Whether a card that was stored `at` is charged first from now on. None when nobody can say, and then what is there stays.
+    fn gives_way_to(&self, token: &str, at: Option<DateTime<Utc>>, current: Option<&str>) -> Option<bool> {
+        if self.usual.as_deref() == Some(token) {
+            return Some(true);
+        }
+        match (at, self.newest.max(self.chosen).max(self.removed)) {
+            // The same second. What a person did counts, and otherwise what the provider uses itself.
+            (Some(at), Some(last)) if at == last => Some(self.chosen.max(self.removed) < Some(at) && current == Some(token)),
+            (Some(at), Some(last)) => Some(at > last),
+            (Some(_), None) => Some(true),
+            (None, Some(_)) => Some(false),
+            (None, None) if self.usual.is_none() => Some(true),
+            (None, None) => (current.is_some() && current == self.usual.as_deref()).then_some(false),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stored(
     tx: &mut PgConnection,
@@ -3030,6 +3063,8 @@ async fn stored(
     kind: &str,
     label: &str,
     expires_on: Option<NaiveDate>,
+    at: Option<DateTime<Utc>>,
+    current: Option<&str>,
 ) -> Result<&'static str> {
     let row: Option<(Uuid, String, String)> = sqlx::query_as(
         "SELECT s.account_id, s.state, p.provider FROM billing.method_setup s JOIN billing.provider_account p ON p.id = s.provider_account_id WHERE s.id = $1 AND p.id = ANY($2) FOR UPDATE OF s",
@@ -3043,23 +3078,38 @@ async fn stored(
         return Ok("not_needed");
     }
     let account = hold(tx, account).await?;
-    let mut saving = Connection::begin(&mut *tx).await?;
-    sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
-        .bind(account.id)
-        .execute(&mut *saving)
-        .await?;
-    let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM billing.payment_method WHERE provider = $1 AND token_ref = $2 AND account_id = $3")
-        .bind(&provider)
-        .bind(token)
-        .bind(account.id)
-        .fetch_optional(&mut *saving)
-        .await?;
-    let id: sqlx::Result<Uuid> = sqlx::query_scalar(
-        "INSERT INTO billing.payment_method AS m (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, proof, proved_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, substring($7 from '([0-9]{4})$'), 'matched', now())
-         ON CONFLICT (id) DO UPDATE SET is_default = true, ended_at = NULL, ended_on = NULL, new_details = NULL, expires_on = excluded.expires_on, proof = 'matched', proved_at = now(), version = m.version + 1 RETURNING id",
+    let there: There = sqlx::query_as(
+        "SELECT max(token_ref) FILTER (WHERE is_default AND ended_at IS NULL) AS usual,
+           max(stored_at) FILTER (WHERE ended_at IS NULL OR proof IS DISTINCT FROM 'not_found') AS newest, max(chosen_at) FILTER (WHERE ended_at IS NULL) AS chosen,
+           (array_agg(id) FILTER (WHERE provider = $2 AND token_ref = $3))[1] AS known, max(ended_at) FILTER (WHERE provider = $2 AND token_ref = $3) AS removed
+         FROM billing.payment_method WHERE account_id = $1",
     )
-    .bind(known.unwrap_or_else(Uuid::now_v7))
+    .bind(account.id)
+    .bind(&provider)
+    .bind(token)
+    .fetch_one(&mut *tx)
+    .await?;
+    let usual = there.gives_way_to(token, at, current);
+    let actor = harbor();
+    if let (Some(id), Some(_), false) = (there.known, there.removed, usual == Some(true)) {
+        // It was removed after the payer had stored it, and stays removed.
+        was_stored(tx, setup, id).await?;
+        return Ok("not_needed");
+    }
+    let mut saving = Connection::begin(&mut *tx).await?;
+    if usual == Some(true) {
+        sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
+            .bind(account.id)
+            .execute(&mut *saving)
+            .await?;
+    }
+    let id: sqlx::Result<Uuid> = sqlx::query_scalar(
+        "INSERT INTO billing.payment_method AS m (id, account_id, provider, token_ref, payer_ref, kind, label, expires_on, is_default, last_four, proof, proved_at, stored_at, passed_over)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, substring($7 from '([0-9]{4})$'), 'matched', now(), $10, $11)
+         ON CONFLICT (id) DO UPDATE SET is_default = excluded.is_default, ended_at = NULL, ended_on = NULL, new_details = NULL, expires_on = excluded.expires_on, proof = 'matched', proved_at = now(),
+           stored_at = greatest(m.stored_at, excluded.stored_at), passed_over = excluded.passed_over, version = m.version + 1 RETURNING id",
+    )
+    .bind(there.known.unwrap_or_else(Uuid::now_v7))
     .bind(account.id)
     .bind(provider)
     .bind(token)
@@ -3067,6 +3117,9 @@ async fn stored(
     .bind(if kind == "bank" { "bank" } else { "card" })
     .bind(label)
     .bind(expires_on)
+    .bind(usual == Some(true))
+    .bind(at)
+    .bind(usual.is_none())
     .fetch_one(&mut *saving)
     .await;
     let id = match id {
@@ -3085,16 +3138,20 @@ async fn stored(
         .execute(&mut *tx)
         .await?;
     works_here(tx, id).await?;
-    sqlx::query("UPDATE billing.method_setup SET state = 'done', method_id = $2, updated_at = now() WHERE id = $1")
-        .bind(setup)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE billing.agreement SET method_id = $2 WHERE setup_id = $1").bind(setup).bind(id).execute(&mut *tx).await?;
-    let actor = harbor();
+    was_stored(tx, setup, id).await?;
     audit(tx, &actor, "payment_method.added", ("account", account.id), account.person_id, None, Some(json!({ "label": label, "with_id": id }))).await?;
     event(tx, &actor, "payment_method.added", ("account", account.id), 1, json!({ "payment_method_id": id })).await?;
     Ok("taken")
+}
+
+async fn was_stored(tx: &mut PgConnection, setup: Uuid, method: Uuid) -> Result<()> {
+    sqlx::query("UPDATE billing.method_setup SET state = 'done', method_id = $2, updated_at = now() WHERE id = $1")
+        .bind(setup)
+        .bind(method)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE billing.agreement SET method_id = $2 WHERE setup_id = $1").bind(setup).bind(method).execute(tx).await?;
+    Ok(())
 }
 
 /// Takes a notice from a provider. Anyone can call it, so nothing is believed before its
@@ -4505,4 +4562,44 @@ pub async fn tell(files: &crate::files::Files, keys: &std::collections::HashMap<
 /// How a question was turned down for good. None when it was asked once more instead.
 async fn closed(files: &crate::files::Files, ended: &str) -> anyhow::Result<Option<Said>> {
     Ok(serde_json::from_slice(&files.get(ended).await?.unwrap_or_else(|| b"null".to_vec()))?)
+}
+
+#[cfg(test)]
+mod which_card {
+    use super::*;
+
+    fn at(second: i64) -> Option<DateTime<Utc>> {
+        DateTime::from_timestamp(second, 0)
+    }
+
+    #[test]
+    fn the_newest_by_the_providers_clock_or_the_one_a_person_chose() {
+        let there = |newest, chosen| There { usual: Some("old".into()), newest, chosen, ..There::default() };
+        for (newest, chosen, new, current, expected) in [
+            (at(10), None, at(11), None, Some(true)),
+            (at(10), None, at(9), None, Some(false)),
+            // Nobody said when, on one side or on both.
+            (None, None, at(9), None, Some(true)),
+            (at(10), None, None, None, Some(false)),
+            (at(10), None, None, Some("new"), Some(false)),
+            (None, None, None, None, None),
+            (None, None, None, Some("new"), None),
+            (None, None, None, Some("old"), Some(false)),
+            // The same second.
+            (at(10), None, at(10), Some("new"), Some(true)),
+            (at(10), None, at(10), Some("old"), Some(false)),
+            (at(10), None, at(10), None, Some(false)),
+            // A person chose the old one after the new one was stored, or before.
+            (at(5), at(12), at(11), Some("new"), Some(false)),
+            (at(5), at(11), at(11), Some("new"), Some(false)),
+            (None, at(12), None, None, Some(false)),
+            (at(5), at(8), at(11), None, Some(true)),
+        ] {
+            assert_eq!(there(newest, chosen).gives_way_to("new", new, current), expected, "{newest:?} {chosen:?} {new:?} {current:?}");
+        }
+        assert_eq!(there(at(10), at(12)).gives_way_to("old", None, None), Some(true), "it is the usual one already");
+        assert_eq!(There::default().gives_way_to("new", None, None), Some(true), "the first one");
+        assert_eq!(There { newest: at(10), ..There::default() }.gives_way_to("new", at(9), None), Some(false), "a newer one was removed");
+        assert_eq!(There { removed: at(10), ..There::default() }.gives_way_to("new", at(9), None), Some(false), "it was removed itself since");
+    }
 }

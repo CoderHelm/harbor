@@ -54,6 +54,12 @@ Do not take cash for a bill while a card payment for it has no answer yet. Harbo
 
 **Before you charge again** after somebody said that they did not agree, let them agree again: add the way to pay once more, and let them read the words. Then open the payment, press **Allow charging again**, and write down what was agreed. That is kept with your name.
 
+## Which card is charged
+
+Harbor charges the card marked **Used first** on the member's **Payments**. A card that the member stores later becomes that card. If the provider's message about an older card comes late, nothing changes.
+
+When you press **Use first** on a card, it stays first until the member stores another one. If the provider didn't say when a card was stored, Harbor keeps the one it had and says so beside the other. Ask the member which one to use.
+
 ## A bank debit comes back late
 
 A debit can come back after months, and in some cases after two years, also when the member has left or the bill was settled long ago. Harbor puts the amount back on the same account, once, and does not charge it by itself. If the member had already got the money back, the payment says that they may have it twice.

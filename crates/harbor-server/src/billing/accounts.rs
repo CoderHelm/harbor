@@ -42,6 +42,8 @@ pub struct Method {
     pub provider: Option<String>,
     /// The bank says that the account has new details, so the payer has to store it again.
     pub new_details: bool,
+    /// It was stored, but nobody can say whether it is newer than the usual one, so that one stayed until a person chooses.
+    pub passed_over: bool,
     /// Nothing is charged to it any more, for this reason.
     pub finished: Option<String>,
     /// The payer has the same one at another club as well.
@@ -142,7 +144,7 @@ pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<BillingAccount> {
     );
     let b: Base = sqlx::query_as(fixed(sql)).bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::not_found("account"))?;
     let methods: Vec<Method> = sqlx::query_as(
-        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.finished_cause AS finished,
+        "SELECT m.id, m.kind, m.label, m.expires_on, coalesce(m.expires_on < platform.local(now(), c.zone_moments, c.zone_offsets)::date, false) AS expired, m.is_default, m.provider, m.new_details IS NOT NULL AS new_details, m.passed_over, m.finished_cause AS finished,
            EXISTS (SELECT 1 FROM billing.payment_method o WHERE o.provider = m.provider AND o.token_ref = m.token_ref AND o.id <> m.id AND o.ended_at IS NULL) AS also_elsewhere
          FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = a.club_id WHERE m.account_id = $1 AND m.ended_at IS NULL ORDER BY m.is_default DESC, m.created_at DESC",
     )
@@ -626,6 +628,8 @@ pub async fn pretend(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
             label: format!("Visa ending {digits:04}"),
             expires_on: NaiveDate::from_ymd_opt(chrono::Datelike::year(&Utc::now()) + 3, 12, 31),
             same_account: None,
+            at: Some(Utc::now()),
+            current: None,
         },
         seen: Default::default(),
     };
@@ -648,11 +652,11 @@ pub struct MethodAction {
 
 /// Makes one the usual way to pay. The payer must be held.
 async fn choose(tx: &mut PgConnection, payer: &Payer, id: Uuid, label: Option<&str>, actor: &serde_json::Value) -> Result<()> {
-    sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default)")
+    sqlx::query("UPDATE billing.payment_method SET is_default = false, said_default = false, passed_over = false, version = version + 1, updated_at = now() WHERE account_id = $1 AND (is_default OR said_default OR passed_over)")
         .bind(payer.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE billing.payment_method SET is_default = true, version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE billing.payment_method SET is_default = true, chosen_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

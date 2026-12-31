@@ -88,7 +88,7 @@ pub async fn store(tx: &mut PgConnection, payer: &Payer, card: Card, today: Naiv
         .await?;
     let token = format!("tok_demo_own_{}_{}", card.last_four(), payer.id.simple());
     let known: Option<Uuid> = sqlx::query_scalar(
-        "UPDATE billing.payment_method SET is_default = true, ended_at = NULL, ended_on = NULL, version = version + 1, updated_at = now() WHERE account_id = $1 AND token_ref = $2 RETURNING id",
+        "UPDATE billing.payment_method SET is_default = true, stored_at = now(), ended_at = NULL, ended_on = NULL, version = version + 1, updated_at = now() WHERE account_id = $1 AND token_ref = $2 RETURNING id",
     )
     .bind(payer.id)
     .bind(&token)
@@ -99,7 +99,7 @@ pub async fn store(tx: &mut PgConnection, payer: &Payer, card: Card, today: Naiv
         None => {
             let id = Uuid::now_v7();
             sqlx::query(
-                "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, label, expires_on, is_default, last_four) VALUES ($1, $2, 'demo', $3, 'card', $4, $5, true, $6)",
+                "INSERT INTO billing.payment_method (id, account_id, provider, token_ref, kind, label, expires_on, is_default, last_four, stored_at) VALUES ($1, $2, 'demo', $3, 'card', $4, $5, true, $6, now())",
             )
             .bind(id)
             .bind(payer.id)

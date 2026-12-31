@@ -1807,6 +1807,8 @@ impl OneKey {
                     label: "Visa ending 7777".into(),
                     expires_on: until,
                     same_account: None,
+                    at: Some(Utc::now()),
+                    current: None,
                 }
             }
             Tells::DebitPaid => {

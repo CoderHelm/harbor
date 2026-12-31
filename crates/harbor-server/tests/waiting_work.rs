@@ -15,7 +15,7 @@ use chrono::{TimeDelta, Utc};
 use common::{app, with_key, with_person};
 use harbor::app::{App, Job, Work};
 use harbor::billing::payments::{Heard, name_anew, tell_announced};
-use harbor::billing::provider::{Answer, Ask, Keys, Notice, PayPage, Payout, What};
+use harbor::billing::provider::{About, Answer, Ask, Keys, Notice, PayPage, Payout, What};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -269,7 +269,9 @@ async fn an_export_and_an_answer_that_were_put_aside_are_each_taken_up_by_one(po
 #[sqlx::test]
 async fn what_nobody_could_read_for_a_month_ends(pool: PgPool) {
     let w = queued(pool).await;
-    let old = question(&w, a_notice(), TimeDelta::days(31), TimeDelta::hours(7)).await;
+    let body = json!({ "type": "charge.dispute.created", "data": { "object": { "id": "du_1", "payment_intent": "pi_1", "name": "Ada Moss" } } }).to_string();
+    let what = What::Notice { headers: HashMap::new(), body: base64::Engine::encode(&base64::prelude::BASE64_STANDARD, body) };
+    let old = question(&w, what, TimeDelta::days(31), TimeDelta::hours(7)).await;
     let (job, file) = answer(&w, Answer::Notices(vec![]), TimeDelta::days(31)).await;
     let not_yet = question(&w, a_notice(), TimeDelta::days(29), TimeDelta::hours(7)).await;
     w.app.run(Job::Follow, None).await.unwrap();
@@ -279,6 +281,14 @@ async fn what_nobody_could_read_for_a_month_ends(pool: PgPool) {
     assert!(announced(&w.app.files, &not_yet).await);
     let said = lines(&w).await;
     assert_eq!((said.len(), &said[0]["pieces"]), (1, &json!(1)), "{said:?}");
+    // A person sees what it was about, and nobody's name.
+    w.app.run(Job::Follow, None).await.unwrap();
+    let news = w.get(&format!("/v1/billing/notices?club_id={}", w.club)).await;
+    let mut news: Vec<_> =
+        news.as_array().unwrap().iter().map(|n| (n["why"].as_str().unwrap(), n["kind"].as_str().unwrap(), n["provider_ref"].as_str())).collect();
+    news.sort();
+    assert_eq!(news, [("dropped", "charge.dispute.created", Some("pi_1")), ("dropped", "notice", None)]);
+    assert!(w.text("SELECT n::text FROM billing.provider_notice n").await.iter().all(|n| !n.contains("Ada")));
 }
 
 #[sqlx::test]
@@ -345,6 +355,12 @@ async fn notices_that_do_not_fit_the_key_are_one_line_until_one_fits(pool: PgPoo
     w.app.run(Job::Follow, None).await.unwrap();
     let said = lines(&w).await;
     assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"], &said[0]["next_at"]), (1, &json!("signature"), &json!(30), &Value::Null));
+    let told = async || harbor::watch::overdue(&w.app).await.unwrap().into_iter().find(|t| t.0 == "work_waits");
+    assert_eq!(told().await, None);
+    let key = format!("notices/unread/{account}/tidewater/0123456789abcdef-{}.json", id(TimeDelta::hours(25)));
+    w.app.files.put(&key, b"{}".to_vec()).await.unwrap();
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert_eq!(told().await, Some(("work_waits", 31)), "nothing fits for a day, so somebody gets an email");
     // One that fits says that the key is right, and what does not fit was made up.
     sqlx::query("INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome) VALUES ($1, 'good', 'x', 'done')")
         .bind(account)
@@ -352,11 +368,11 @@ async fn notices_that_do_not_fit_the_key_are_one_line_until_one_fits(pool: PgPoo
         .await
         .unwrap();
     w.app.run(Job::Follow, None).await.unwrap();
-    assert!(lines(&w).await.is_empty());
+    assert!(lines(&w).await.is_empty() && told().await.is_none());
     // So many that Harbor keeps no more is said even then, since a real one could be among those that came later.
     let Files::Folder(root) = &w.app.files else { unreachable!() };
     let folder = root.join(format!("notices/unread/{account}/tidewater"));
-    for _ in 0..19_970 {
+    for _ in 0..19_969 {
         std::fs::write(folder.join(format!("0123456789abcdef-{}.json", id(TimeDelta::days(2)))), b"{}").unwrap();
     }
     w.app.run(Job::Follow, None).await.unwrap();
@@ -640,4 +656,76 @@ async fn an_answer_with_the_name_the_release_before_gave_it_is_named_anew(pool: 
     w.app.run(Job::Follow, None).await.unwrap();
     let said = lines(&w).await;
     assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"]), (1, &json!("unwritten"), &json!(1)));
+}
+
+/// Notices about stored cards come in any order. The provider's clock says which card is the newest, and a person's choice counts.
+#[sqlx::test]
+async fn a_late_notice_about_a_card_never_replaces_a_newer_one_or_the_one_a_person_chose(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let provider = account(&w).await;
+    let now = Utc::now();
+    let ago = |minutes| Some(now - TimeDelta::minutes(minutes));
+    let stored = async |four: &str, at, current: Option<&str>| {
+        let setup = Uuid::now_v7();
+        sqlx::query("INSERT INTO billing.method_setup (id, account_id, provider_account_id, state) VALUES ($1, $2, $3, 'ready')")
+            .bind(setup)
+            .bind(w.accounts[0])
+            .bind(provider)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let about = About::Stored {
+            reference: setup,
+            token: format!("tok_{four}"),
+            payer: None,
+            kind: "card".into(),
+            label: format!("Visa ending {four}"),
+            expires_on: None,
+            same_account: None,
+            at,
+            current: current.map(|c| format!("tok_{c}")),
+        };
+        assert_eq!(w.notice(about, &format!("stored_{setup}")).await, StatusCode::OK);
+        assert_eq!(w.text("SELECT DISTINCT state FROM billing.method_setup").await, ["done"], "nobody waits for it any more");
+    };
+    let methods = async || w.get(&format!("/v1/billing/accounts/{}", w.accounts[0])).await["methods"].as_array().unwrap().clone();
+    // The one that is charged first, and those that nobody is sure about.
+    let is = async || {
+        let all = methods().await;
+        let four = |m: &Value| m["label"].as_str().unwrap()[12..].to_owned();
+        let usual: Vec<_> = all.iter().filter(|m| m["is_default"] == true).map(four).collect();
+        (usual.join(" "), all.iter().filter(|m| m["passed_over"] == true).map(four).collect::<Vec<_>>().join(" "))
+    };
+    let change = async |four: &str, action: &str| {
+        let id = methods().await.iter().find(|m| m["label"].as_str().unwrap().ends_with(four)).unwrap()["id"].as_str().unwrap().to_owned();
+        w.done("POST", &format!("/v1/billing/methods/{id}"), json!({ "action": action })).await;
+    };
+    let one = |usual: &str| (usual.to_owned(), String::new());
+    assert_eq!(is().await, one("4242"), "stored before Harbor knew when");
+    stored("1000", None, None).await;
+    assert_eq!(is().await, ("4242".to_owned(), "1000".to_owned()), "nobody knows which is newer, and the page says so");
+    stored("1001", None, Some("4242")).await;
+    assert_eq!(is().await.0, "4242");
+    stored("1002", ago(50), None).await;
+    assert_eq!(is().await.0, "1002", "a known time counts more than none");
+    stored("1003", None, None).await;
+    assert_eq!(is().await.0, "1002");
+    stored("1004", ago(60), None).await;
+    assert_eq!(is().await.0, "1002", "it is older, although its notice came later");
+    stored("1005", ago(50), None).await;
+    assert_eq!(is().await.0, "1002");
+    stored("1006", ago(50), Some("1006")).await;
+    assert_eq!(is().await.0, "1006", "stored in the same moment, and the provider uses this one");
+    change("4242", "use").await;
+    assert_eq!(is().await, one("4242"));
+    stored("1007", ago(1), Some("1007")).await;
+    stored("1008", None, None).await;
+    assert_eq!(is().await, one("4242"), "both were stored before somebody chose");
+    stored("1009", Some(Utc::now() + TimeDelta::seconds(5)), None).await;
+    assert_eq!(is().await, one("1009"), "the payer stored this one after that");
+    // A second page for a card that was removed since does not bring it back.
+    change("1009", "remove").await;
+    stored("1009", ago(0), None).await;
+    assert_eq!(is().await, one(""));
+    assert!(methods().await.iter().all(|m| m["label"] != "Visa ending 1009"));
 }

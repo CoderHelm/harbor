@@ -9,7 +9,7 @@ order: 2
 
 # Payment work that is waiting
 
-Sometimes Harbor can't finish its work with a payment provider: the key has changed, the provider doesn't answer, or an answer can't be saved. Harbor keeps the work and tries again by itself, about an hour later at first and then every six hours, until the work is done. If a notice still can't be read after 30 days, Harbor stops and writes it in the log.
+Sometimes Harbor can't finish its work with a payment provider: the key has changed, the provider doesn't answer, or an answer can't be saved. Harbor keeps the work and tries again by itself, about an hour later at first and then every six hours, until the work is done. If a notice still can't be read after 30 days, Harbor stops. You then find it in **Billing**, **Unpaid**, **To decide**, under **News from the provider that fits nobody**, with its reference at the provider.
 
 **Trying again never charges a member twice.** Harbor counts each notice once, however often it is read. A payment you let go stays let go.
 
@@ -22,7 +22,7 @@ A provider you switched off can still send news about old payments, such as a di
 | What is wrong | What to do |
 | --- | --- |
 | The provider no longer accepts the key | Fix the key, then press **Try now**. Harbor tests the key and shows the billing runs that can go on |
-| Some notices don't match the key for notices | Check the key for notices. If it's wrong, fix it, and Harbor reads these notices by itself with the new key. It keeps them for 30 days. If the key is right, someone else sent them and you can ignore them |
+| Some notices don't match the key for notices | Check the key for notices. If it's wrong, fix it, and Harbor reads these notices by itself with the new key. It keeps them for 30 days. If the key is right, someone else sent them and you can ignore them. If no notice has matched the key for a day, you also get an email |
 | Too many notices don't match the key for notices | Check the key for notices. If the key is wrong, fix it. If the key is right, the notices are fake and you can ignore them. Harbor keeps up to 20,000 for one account |
 | Harbor can't get the details of some notices | Nothing at first. If the line is still there after a day, check the key, and with Adyen also the key for reports. Harbor reads these notices soon after either key is fixed, or when you press **Try now** |
 | Harbor couldn't save some answers | Nothing at first. If the line is still there after a day, tell your administrator. The log of `harbor-<name>-worker` says why |

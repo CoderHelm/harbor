@@ -627,7 +627,8 @@ pub struct UnplacedNotice {
     pub kind: String,
     /// `not_ours` when nobody here is known to have made the payment, `several` when more than
     /// one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
-    /// Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+    /// Harbor does not know what it means, `waiting` for a payment that was never heard of, or `dropped`
+    /// for news that Harbor could not read or save for 30 days.
     /// Money that left is listed at once, anything else after a day.
     pub why: String,
     pub provider_ref: Option<String>,
@@ -655,7 +656,7 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
              FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
              WHERE NOT (n.outcome = 'several' AND EXISTS (SELECT 1 FROM billing.old_payment o WHERE o.provider = p.provider AND o.payment_ref = n.about #>> '{charge,provider_ref}'
                  AND (o.account_id IS NOT NULL OR billing.beside_harbor(o))))
-               AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
+               AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown', 'dropped') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
                AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
         )
         .bind(clubs)

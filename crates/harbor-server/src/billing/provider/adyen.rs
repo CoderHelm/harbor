@@ -303,6 +303,8 @@ fn about(item: &Value) -> About {
                             label: extra(item, "cardSummary").map_or_else(|| brand.clone(), |four| format!("{brand} ending {four}")),
                             expires_on: extra(item, "expiryDate").as_deref().and_then(expiry),
                             same_account: None,
+                            at: seen(item).at,
+                            current: None,
                         }
                     }
                     _ => About::Other,
@@ -653,10 +655,10 @@ impl Adyen {
             About::Other if !earlier && kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => {
                 self.just_stored(item).await.map_err(Answer::for_a_notice)?
             }
-            About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, .. } if kind == "bank" => {
+            About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, at, current, .. } if kind == "bank" => {
                 let list = self.held(&self.place.merchant_account, &payer).await.map_err(Answer::for_a_notice)?;
                 let same_account = list.into_iter().find(|l| l.token == token).and_then(|l| l.same_account);
-                About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, same_account }
+                About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, same_account, at, current }
             }
             other => other,
         };
@@ -682,6 +684,8 @@ impl Adyen {
             label: one.label.clone(),
             expires_on: one.expires_on,
             same_account: one.same_account.clone(),
+            at: seen(item).at,
+            current: None,
         })
     }
 

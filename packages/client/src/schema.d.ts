@@ -17038,6 +17038,8 @@ export interface components {
             label?: string | null;
             /** @description The bank says that the account has new details, so the payer has to store it again. */
             new_details: boolean;
+            /** @description It was stored, but nobody can say whether it is newer than the usual one, so that one stayed until a person chooses. */
+            passed_over: boolean;
             /** @description Only with `billing.read` at the club. */
             provider?: string | null;
         };
@@ -24352,7 +24354,8 @@ export interface components {
             /**
              * @description `not_ours` when nobody here is known to have made the payment, `several` when more than
              *     one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
-             *     Harbor does not know what it means, or `waiting` for a payment that was never heard of.
+             *     Harbor does not know what it means, `waiting` for a payment that was never heard of, or `dropped`
+             *     for news that Harbor could not read or save for 30 days.
              *     Money that left is listed at once, anything else after a day.
              */
             why: string;

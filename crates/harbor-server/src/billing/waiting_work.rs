@@ -16,8 +16,8 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::payments::same_place;
-use super::provider;
+use super::payments::{Heard, same_place};
+use super::provider::{self, Ask};
 use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
@@ -133,8 +133,29 @@ async fn send_back(app: &App, piece: &Piece) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Nobody could read it for a month, so nobody ever will.
+/// Nobody could read it for a month, so nobody ever will. What it was about goes on the list of news that fits nobody, where a person sees it.
 async fn drop_it(app: &App, piece: &Piece) -> anyhow::Result<()> {
+    let ask: Option<Ask> = match (&piece.with, app.files.get(piece.with.as_ref().unwrap_or(&piece.key)).await?) {
+        (_, None) => None,
+        (None, Some(bytes)) => serde_json::from_slice(&bytes).ok(),
+        (Some(_), Some(bytes)) => serde_json::from_slice::<Heard>(&bytes).ok().map(|h| h.ask),
+    };
+    let about = ask.map_or_else(|| vec![("notice".to_owned(), None)], |a| a.in_short());
+    let file = piece.key.rsplit('/').next().unwrap_or_default();
+    for (n, (kind, reference)) in about.into_iter().enumerate() {
+        // Not under the provider's own id, or the same notice would count as read if it came again.
+        sqlx::query(
+            "INSERT INTO billing.provider_notice (provider_account_id, notice_id, kind, outcome, found, seen, received_at)
+             SELECT id, $2, $3, 'dropped', true, jsonb_build_object('payment_ref', $4::text), $5 FROM billing.provider_account WHERE id = $1 ON CONFLICT DO NOTHING",
+        )
+        .bind(piece.account)
+        .bind(format!("dropped:{file}:{n}"))
+        .bind(kind)
+        .bind(reference)
+        .bind(piece.made)
+        .execute(&app.pool)
+        .await?;
+    }
     app.files.remove(&piece.key).await?;
     if let Some(with) = &piece.with {
         app.files.remove(with).await?;

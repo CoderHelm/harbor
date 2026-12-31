@@ -450,7 +450,7 @@ impl Stripe<'_> {
         let (Some(reference), Some(setup)) = (text(session, "/client_reference_id").and_then(|t| t.parse().ok()), text(session, "/setup_intent")) else {
             return Ok(About::Other);
         };
-        let reply = self.get(&format!("/setup_intents/{setup}"), &[("expand[]", "payment_method".into())]).await?;
+        let reply = self.get(&format!("/setup_intents/{setup}"), &[("expand[]", "payment_method".into()), ("expand[]", "customer".into())]).await?;
         if reply.status != 200 {
             return Err(trouble(&reply));
         }
@@ -466,6 +466,8 @@ impl Stripe<'_> {
             label,
             expires_on,
             same_account: text(method, "/us_bank_account/fingerprint"),
+            at: method.get("created").and_then(Value::as_i64).and_then(|t| DateTime::from_timestamp(t, 0)),
+            current: text(&reply.body, "/customer/invoice_settings/default_payment_method"),
         })
     }
 
