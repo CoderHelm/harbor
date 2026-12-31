@@ -8,14 +8,14 @@ mod common;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-use adyen_help::{ACCOUNT, Fake};
+use adyen_help::{ACCOUNT, Fake, NOTICE_KEY, item};
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, paid, send, world};
 use chrono::{TimeDelta, Utc};
 use common::{app, with_key, with_person};
 use harbor::app::{App, Job, Work};
 use harbor::billing::payments::{Heard, tell_announced};
-use harbor::billing::provider::{Answer, Ask, Notice, PayPage, Payout, What};
+use harbor::billing::provider::{Answer, Ask, Keys, Notice, PayPage, Payout, What};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -474,4 +474,131 @@ async fn a_key_that_is_refused_is_the_first_line(pool: PgPool) {
     assert_eq!(causes, [json!("refused"), json!("unread")]);
     let settings = w.get(&format!("/v1/clubs/{}/billing", w.club)).await;
     assert_eq!(settings["waiting_work"].as_array().unwrap().len(), 2);
+}
+
+/// The signature is right, so Harbor knows that the notice is real, whatever becomes of the question about it.
+#[sqlx::test]
+async fn a_notice_whose_details_were_refused_waits_until_either_key_is_mended_and_is_read_once(pool: PgPool) {
+    use base64::Engine;
+    let w = queued(pool).await;
+    let fake = Fake::start().await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
+    let account = fake.switch_on(&w.pool, w.club, ACCOUNT, &["card"]).await;
+    fake.holds(ACCOUNT, "SHOP1", "TOK1", "1001");
+    fake.books.lock().unwrap().report = format!(
+        "Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,Record Date,Dispute Currency,Dispute Amount,Record Type,Dispute PSP Reference,Dispute Reason,CB Reason Code,NoF Reason Code,Payment Currency\nTidewater,{ACCOUNT},PAY1,,visa,2030-05-06 04:00:00,USD,129.00,Chargeback,DIS1,Not known,10.4,,USD\n"
+    );
+    let settings = json!({ "merchant_account": ACCOUNT, "environment": "test", "per_second": 10_000, "test_host": fake.host });
+    let keys = |api: &str, report: &str, notice: &str| {
+        HashMap::from([("tidewater".to_owned(), Keys { api_key: api.into(), report_key: report.into(), notice_secret: notice.into(), ..Keys::default() })])
+    };
+    let report = "dispute_report_2030_05_06.csv";
+    let url = format!("{}/reports/download/MerchantAccount/{ACCOUNT}/{report}", fake.host);
+    let disputes = item("REPORT_AVAILABLE", report, "", "", 0, true, json!({ "reason": url }));
+    let card = item("AUTHORISATION", "CARD1", "", &Uuid::now_v7().to_string(), 0, true, json!({ "additionalData": { "shopperReference": "SHOP1" } }));
+    let files = &w.app.files;
+    let came = async |item: &Value| {
+        let body = json!({ "live": "false", "notificationItems": [{ "NotificationRequestItem": item }] }).to_string();
+        let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(body) };
+        let ask = Ask {
+            id: id(TimeDelta::days(3)),
+            provider_account: account,
+            provider: "adyen".into(),
+            key_name: "tidewater".into(),
+            settings: settings.clone(),
+            what,
+        };
+        let key = format!("payments/asks/notice-{account}-{}.json", ask.id);
+        files.put(&key, serde_json::to_vec(&ask).unwrap()).await.unwrap();
+        key
+    };
+    let tell = async |keys: &HashMap<String, Keys>, key: &str| tell_announced(files, keys, key, tokio::time::Instant::now() + Duration::from_secs(60)).await;
+    let read = async || {
+        let mut all = Vec::new();
+        for answer in files.list("payments/answers").await.unwrap() {
+            let h: Heard = serde_json::from_slice(&files.get(&answer).await.unwrap().unwrap()).unwrap();
+            let Answer::Notices(news) = h.said else { panic!("{:?}", h.said) };
+            all.extend(news.into_iter().map(|n| n.kind));
+            files.remove(&answer).await.unwrap();
+        }
+        all.sort();
+        all
+    };
+
+    let (first, second) = (came(&disputes).await, came(&card).await);
+    let wrong = keys("old-key", "", NOTICE_KEY);
+    for key in [&first, &second] {
+        assert!(tell(&wrong, key).await.is_err(), "nobody could read it, so it is not done");
+        stored(files, key, TimeDelta::hours(1));
+    }
+    assert!(files.list("notices/unread").await.unwrap().is_empty(), "its signature is right");
+    w.app.run(Job::Follow, None).await.unwrap();
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"]), (1, &json!("unread"), &json!(2)), "{said:?}");
+    assert!(harbor::watch::overdue(&w.app).await.unwrap().contains(&("work_waits", 2)));
+
+    // Any question that is answered with the right key finds out that it is another one.
+    let plain = item("CHARGEBACK", "DIS9", "PAY9", "", 12_900, true, json!({}));
+    assert!(tell(&wrong, &came(&plain).await).await.is_ok());
+    for key in [&first, &second] {
+        stored(files, key, TimeDelta::hours(1));
+    }
+    assert!(tell(&wrong, &came(&plain).await).await.is_ok());
+    assert!(!announced(files, &first).await, "the same wrong key is no reason to try again");
+    let right = keys("test-key", "", NOTICE_KEY);
+    assert!(tell(&right, &came(&plain).await).await.is_ok());
+    assert_eq!(read().await, ["CHARGEBACK", "CHARGEBACK", "CHARGEBACK"]);
+    for key in [&first, &second] {
+        assert!(announced(files, key).await, "it goes back as soon as the key is another one");
+        tell(&right, key).await.unwrap();
+        tell(&right, key).await.unwrap();
+    }
+    assert_eq!(read().await, ["AUTHORISATION", "DISPUTE_REPORT"], "each is read once");
+
+    // The key for reports alone can be the wrong one.
+    let reports = came(&disputes).await;
+    assert!(tell(&keys("test-key", "old-key", NOTICE_KEY), &reports).await.is_err());
+    stored(files, &reports, TimeDelta::hours(1));
+    assert!(tell(&right, &came(&plain).await).await.is_ok());
+    assert!(announced(files, &reports).await);
+    tell(&right, &reports).await.unwrap();
+    assert_eq!(read().await, ["CHARGEBACK", "DISPUTE_REPORT"]);
+
+    // One whose signature is wrong is kept apart, as before.
+    tell(&keys("test-key", "", &"0".repeat(64)), &came(&plain).await).await.unwrap();
+    assert_eq!(files.list("notices/unread").await.unwrap().len(), 1);
+}
+
+#[sqlx::test]
+async fn a_notice_with_the_name_the_release_before_gave_it_waits_like_a_new_one(pool: PgPool) {
+    let w = queued(pool).await;
+    let new = question(&w, a_notice(), TimeDelta::hours(30), TimeDelta::hours(2)).await;
+    let files = &w.app.files;
+    let bytes = files.get(&new).await.unwrap().unwrap();
+    let ask: Ask = serde_json::from_slice(&bytes).unwrap();
+    let old = format!("payments/asks/{}.json", ask.id);
+    files.put(&old, bytes).await.unwrap();
+    files.remove(&new).await.unwrap();
+    tell_announced(files, &HashMap::new(), &old, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
+    assert_eq!(files.list("payments/asks").await.unwrap(), [new.clone()], "the same notice under the name that says whose it is");
+    stored(files, &new, TimeDelta::hours(1));
+    w.app.run(Job::Follow, None).await.unwrap();
+    let said = lines(&w).await;
+    assert_eq!((said.len(), &said[0]["cause"], &said[0]["pieces"]), (1, &json!("unread"), &json!(1)));
+    assert!(harbor::watch::overdue(&w.app).await.unwrap().contains(&("work_waits", 1)));
+}
+
+/// Disputes and returned debits come for months after a club changed its provider.
+#[sqlx::test]
+async fn the_work_of_an_account_that_is_switched_off_is_said_and_sent_back_like_any(pool: PgPool) {
+    let w = queued(pool).await;
+    let notice = question(&w, a_notice(), TimeDelta::hours(30), TimeDelta::hours(7)).await;
+    let (job, _) = answer(&w, Answer::Notices(vec![]), TimeDelta::hours(30)).await;
+    sqlx::query("UPDATE billing.provider_account SET state = 'off'").execute(&w.pool).await.unwrap();
+    w.app.run(Job::Follow, None).await.unwrap();
+    assert!(announced(&w.app.files, &notice).await && announced(&w.app.files, &job).await);
+    let said = lines(&w).await;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said.iter().all(|l| l["text"].as_str().unwrap().contains("(switched off)")), "{said:?}");
+    assert!(harbor::watch::overdue(&w.app).await.unwrap().contains(&("work_waits", 2)));
 }
