@@ -29,8 +29,48 @@ pub fn on(n: u64) -> NaiveDate {
     month().0 + Days::new(n - 1)
 }
 
+/// The first day of the month so many months back.
+pub fn ago(months: u32) -> NaiveDate {
+    month().0 - Months::new(months)
+}
+
+pub fn end_of(month: NaiveDate) -> NaiveDate {
+    month + Months::new(1) - Days::new(1)
+}
+
 pub async fn membership(w: &World, n: usize) -> Uuid {
     sqlx::query_scalar("SELECT id FROM memberships.membership WHERE account_id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap()
+}
+
+/// A finished run for a month that left this payer out.
+pub async fn left_out(w: &World, n: usize, months: u32) -> Uuid {
+    let run = Uuid::now_v7();
+    let id = membership(w, n).await;
+    sqlx::query(
+        "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_at, finished_at, created_at, left_over, left_who)
+         VALUES ($1, $2, $3, $4, 'done', '{}', $3, $3, $3, 1, ARRAY[$5, $6]::uuid[])",
+    )
+    .bind(run)
+    .bind(w.club)
+    .bind(ago(months))
+    .bind(end_of(ago(months)))
+    .bind(id)
+    .bind(w.accounts[n])
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO billing.run_item (id, run_id, account_id, group_no, memberships, state, net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes, odd, tries)
+         VALUES (gen_random_uuid(), $1, $2, 1, ARRAY[$3::uuid], 'held', 12900, 0, 12900, 12900, 'USD', 'card', $4, '[]', '{}', 5)",
+    )
+    .bind(run)
+    .bind(w.accounts[n])
+    .bind(id)
+    .bind(json!([{ "description": "One Club", "detail": null, "amount_minor": 12900, "net_minor": 12900, "tax_minor": 0, "membership_id": id, "person_id": null, "from": ago(months), "to": end_of(ago(months)) }]))
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    run
 }
 
 /// Writes a change down for any day, also one that has passed.

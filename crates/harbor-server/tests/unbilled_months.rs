@@ -5,8 +5,8 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, change, club, membership, month, world};
-use chrono::{Days, Months, NaiveDate};
+use billing_help::{World, ago, change, club, end_of, left_out, membership, month, world};
+use chrono::{Days, NaiveDate};
 use common::{A_NEW_KEY, Browser, Client, app, list_file, with_key, with_person};
 use harbor::billing::owed::{Before, billed_before};
 use harbor::db::migrate;
@@ -17,50 +17,10 @@ use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
 
-/// The first day of a month that is over.
-fn ago(months: u32) -> NaiveDate {
-    month().0 - Months::new(months)
-}
-
-fn end_of(month: NaiveDate) -> NaiveDate {
-    month + Months::new(1) - Days::new(1)
-}
-
 /// Harbor has billed a payer up to a day, as far as is known.
 async fn through(w: &World, n: usize, day: Option<NaiveDate>) {
     w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1").bind(w.accounts[n]).bind(day).execute(&w.pool).await.unwrap();
-}
-
-/// A finished run for a month that left this payer out.
-async fn left_out(w: &World, n: usize, months: u32) -> Uuid {
-    let run = Uuid::now_v7();
-    let id = membership(w, n).await;
-    sqlx::query(
-        "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_at, finished_at, created_at, left_over, left_who)
-         VALUES ($1, $2, $3, $4, 'done', '{}', $3, $3, $3, 1, ARRAY[$5, $6]::uuid[])",
-    )
-    .bind(run)
-    .bind(w.club)
-    .bind(ago(months))
-    .bind(end_of(ago(months)))
-    .bind(id)
-    .bind(w.accounts[n])
-    .execute(&w.pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO billing.run_item (id, run_id, account_id, group_no, memberships, state, net_minor, tax_minor, total_minor, previous_minor, currency, how, lines, changes, odd, tries)
-         VALUES (gen_random_uuid(), $1, $2, 1, ARRAY[$3::uuid], 'held', 12900, 0, 12900, 12900, 'USD', 'card', $4, '[]', '{}', 5)",
-    )
-    .bind(run)
-    .bind(w.accounts[n])
-    .bind(id)
-    .bind(json!([{ "description": "One Club", "detail": null, "amount_minor": 12900, "net_minor": 12900, "tax_minor": 0, "membership_id": id, "person_id": null, "from": ago(months), "to": end_of(ago(months)) }]))
-    .execute(&w.pool)
-    .await
-    .unwrap();
-    run
 }
 
 /// Nobody billed a payer for the last two months. A run of this month bills the last one with it, and passes over the one before.

@@ -5,24 +5,16 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, change, club, membership, month, world};
-use chrono::{Datelike, Days, Months, NaiveDate};
-use common::app;
+use billing_help::{World, ago, change, club, end_of, left_out, membership, month, world};
+use chrono::{Datelike, Days, NaiveDate};
+use common::{actor, app};
+use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
-
-/// The first day of a month that is over.
-fn ago(months: u32) -> NaiveDate {
-    month().0 - Months::new(months)
-}
-
-fn end_of(month: NaiveDate) -> NaiveDate {
-    month + Months::new(1) - Days::new(1)
-}
 
 /// Nobody was billed for the month before the last one, and the bills after it passed over it.
 async fn passed_over(w: &World) -> NaiveDate {
@@ -37,13 +29,22 @@ async fn passed_over(w: &World) -> NaiveDate {
     ago(2)
 }
 
+/// Staff move the last day, or let the member stay. They did so three months ago, when the member had not left yet.
 async fn ends(w: &World, n: usize, day: Option<NaiveDate>) {
-    sqlx::query("UPDATE memberships.membership SET ends_on = $2, state = CASE WHEN $2 < now()::date THEN 'ended' ELSE 'active' END WHERE account_id = $1")
-        .bind(w.accounts[n])
-        .bind(day)
-        .execute(&w.pool)
-        .await
-        .unwrap();
+    let id = membership(w, n).await;
+    let last: Option<NaiveDate> = sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    let change = match (last, day) {
+        (last, day) if last == day => return,
+        (Some(last), Some(day)) if day > last => Wanted::Extend { ends_on: Some(day) },
+        (_, None) => Wanted::Extend { ends_on: None },
+        (_, last_day) => Wanted::Cancel { last_day },
+    };
+    let ask = NewChange { on: None, reason: "They asked for it".into(), waive: true, change };
+    let mut tx = w.pool.begin().await.unwrap();
+    make_at(&mut tx, &actor(), id, &ask, ago(3).and_hms_opt(17, 0, 0).unwrap().and_utc()).await.unwrap();
+    tx.commit().await.unwrap();
+    let now: Option<NaiveDate> = sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    assert_eq!(now, day);
 }
 
 /// What the page says a member still owes for a month that nobody billed.
@@ -114,6 +115,80 @@ async fn days_that_were_given_back_are_billed_again_once(pool: PgPool) {
     for _ in 0..2 {
         w.billed().await;
         assert_eq!((waits(&w, 0, then).await, billed_for(&w, 0, then).await), (0, PRICE));
+    }
+    w.sound().await;
+}
+
+/// The run of a month left two members out, and a person decided about their first ten days. Then the last day moves.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_that_open_after_a_decision_are_listed_at_once(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.let_days_go_back().await;
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(ago(1) - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let then = ago(1);
+    let mut rest = Vec::new();
+    for (n, act) in ["bill", "let-go"].into_iter().enumerate() {
+        left_out(&w, n, 1).await;
+        ends(&w, n, Some(then + Days::new(9))).await;
+        let ten_days = waits(&w, n, then).await;
+        decide(&w, n, then, act, ten_days).await;
+        assert_eq!(waits(&w, n, then).await, 0);
+        ends(&w, n, None).await;
+        assert_eq!(waits(&w, n, then).await, PRICE - ten_days, "{act}: the days nobody decided about");
+        rest.push(PRICE - ten_days);
+    }
+    // The next run looks one month back and bills them by itself.
+    w.billed().await;
+    assert_eq!((waits(&w, 0, then).await, billed_for(&w, 0, then).await), (0, PRICE));
+    assert_eq!((waits(&w, 1, then).await, billed_for(&w, 1, then).await), (0, rest[1]));
+    w.sound().await;
+}
+
+/// No run comes any more for a member who has left and whose month is long over.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_of_a_member_who_is_gone_wait_for_a_person(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.let_days_go_back().await;
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(ago(3) - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let then = ago(3);
+    left_out(&w, 0, 3).await;
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    let ten_days = waits(&w, 0, then).await;
+    decide(&w, 0, then, "bill", ten_days).await;
+    ends(&w, 0, Some(then + Days::new(19))).await;
+    let more = waits(&w, 0, then).await;
+    assert!(more > 0 && more < PRICE - ten_days, "{more}");
+    w.billed().await;
+    assert_eq!(waits(&w, 0, then).await, more, "a run does not bill what is this old");
+    decide(&w, 0, then, "bill", more).await;
+    assert_eq!((waits(&w, 0, then).await, billed_for(&w, 0, then).await), (0, ten_days + more));
+    w.sound().await;
+}
+
+/// The same after a run that billed the days there were.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_that_open_after_a_run_are_listed_at_once(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let this = month().0;
+    ends(&w, 0, Some(this + Days::new(9))).await;
+    w.billed().await;
+    let ten_days = billed_for(&w, 0, this).await;
+    assert_eq!(waits(&w, 0, this).await, 0);
+    ends(&w, 0, None).await;
+    assert_eq!(waits(&w, 0, this).await, PRICE - ten_days);
+    for _ in 0..2 {
+        w.billed().await;
+        assert_eq!((waits(&w, 0, this).await, billed_for(&w, 0, this).await), (0, PRICE));
     }
     w.sound().await;
 }
@@ -315,11 +390,15 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
         .execute(&w.pool)
         .await
         .unwrap();
-    w.billed().await;
+    for n in 0..w.accounts.len() {
+        for months in [3, 2, 1] {
+            left_out(w, n, months).await;
+        }
+    }
     let days = (month().1 - ago(3)).num_days() as u64 + 1;
     for round in 1..=rounds {
         let n = any.below(w.accounts.len() as u64) as usize;
-        match any.below(10) {
+        match any.below(11) {
             0 => {
                 println!("{round}: {n} stays");
                 ends(w, n, None).await;
@@ -351,6 +430,11 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
                     assert_eq!(said.status, StatusCode::CONFLICT, "{}", said.body);
                     assert!(said.body["detail"].as_str().is_some_and(|d| !d.is_empty()), "{}", said.body);
                 }
+            }
+            8 => {
+                let months = any.below(3) as u32 + 1;
+                println!("{round}: the run of {} left {n} out", ago(months));
+                left_out(w, n, months).await;
             }
             _ => {
                 let month = ago(any.below(4) as u32);
