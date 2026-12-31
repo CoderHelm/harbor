@@ -63,7 +63,7 @@ test("while sign up is closed the page says how to ask", async () => {
   await page.route("**/v1/hosting/start", (route) => route.fulfill({ json: { open: false, terms: null, base: "teams.localhost" } }));
   await page.goto(`${base}/start`);
   await expect(heading("By invitation")).toBeVisible();
-  await expect(page.getByText("ask whoever runs this server")).toBeVisible();
+  await expect(page.getByText("ask the person who runs this server")).toBeVisible();
   await expect(page.getByRole("link", { name: "Host it yourself" })).toBeVisible();
   await page.unrouteAll();
   await page.route("**/v1/hosting/start", (route) => route.fulfill({ json: { open: false, terms: null, base: "app.harborforclubs.com" } }));
@@ -105,7 +105,7 @@ test("the page that waits says how far it is", async () => {
   await page.route("**/v1/hosting/session", (route) => route.fulfill({ json: { email: "cleo@example.com", base: "teams.localhost", teams: [team], may_make: true, terms: null } }));
   await page.goto(base);
   await page.getByRole("button", { name: "Saltmarsh" }).click();
-  await expect(heading("Making Saltmarsh")).toBeVisible();
+  await expect(heading("Setting up Saltmarsh")).toBeVisible();
   await expect(page.getByRole("listitem").nth(1)).toHaveAttribute("aria-current", "step");
   await works("waiting");
   await page.unrouteAll();
@@ -181,7 +181,7 @@ test("a team is made, and whoever made it is in it", async () => {
   await expect(page.getByText("This address is free.")).toBeVisible();
   await expect(page.getByLabel("Country")).toHaveValue("GB");
   await page.getByLabel("Address").fill("admin");
-  await expect(page.getByLabel("Address")).toHaveAccessibleDescription(/Harbor keeps that one/);
+  await expect(page.getByLabel("Address")).toHaveAccessibleDescription(/That address is reserved/);
   await page.getByLabel("Address").fill("tidewater");
   await page.getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByLabel("Your name")).toHaveAccessibleDescription("Give your name.");
@@ -227,11 +227,11 @@ test("support is let in for a time, and out again", async () => {
   await page.goto(`${at("tidewater")}/settings/support`);
   await page.getByLabel("For how long").selectOption("24");
   await works("support");
-  await page.getByRole("button", { name: "Let support in" }).click();
-  await expect(page.getByText("Let in by")).toBeVisible();
+  await page.getByRole("button", { name: "Give support access" }).click();
+  await expect(page.getByText("Allowed by")).toBeVisible();
   await works("support-in");
   await page.getByRole("button", { name: "End it now" }).click();
-  await expect(page.getByRole("button", { name: "Let support in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Give support access" })).toBeVisible();
   // Whoever runs the server updates it, so there is no page for it.
   await expect(page.getByRole("link", { name: "Updates" })).toHaveCount(0);
 });
@@ -278,7 +278,7 @@ test("an address without a team says so", async () => {
   await works("nobody");
   await page.getByRole("button", { name: "Find your organization" }).click();
   await expect(heading("Sign in to Harbor")).toBeVisible();
-  for (const [mark, words] of [["closed", "This organization is closed"], ["updating", "Harbor is updating"], ["making", "This organization is being made"]] as const) {
+  for (const [mark, words] of [["closed", "This organization is closed"], ["updating", "Harbor is updating"], ["making", "This organization is being set up"]] as const) {
     await page.route("**/*", async (route) => {
       if (route.request().resourceType() !== "document") return route.continue();
       const answer = await route.fetch();

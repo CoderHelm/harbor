@@ -13,9 +13,9 @@ also: timetable calendar class session move cancel drag week
 
 | View | What it shows |
 | --- | --- |
-| **Day** | One day by room, by coach or by time. With more than one club also **By club**: how much is on in each hour and which club needs somebody |
+| **Day** | One day by room, by coach or by time. With more than one club also **By club**: how much is on in each hour and which club needs a coach |
 | **Week** | Seven days, with a line for each room or coach |
-| **Month** | How many classes each day has, how full they are and what needs somebody. Press a day to open it |
+| **Month** | How many classes each day has, how full they are and which need a coach. Press a day to open it |
 | **List** | The classes of a week as a table to sort and tick |
 
 On a phone the calendar is a list of one day. Swipe for the next one.
@@ -27,7 +27,7 @@ On a phone the calendar is a list of one day. Swipe for the next one.
 
 ## Open a class
 
-Press the class. The panel says who teaches, where, until when it is free to cancel, and who is booked and waiting.
+Press the class. The panel shows the coach, the room, the deadline to cancel for free, and who is booked or waiting.
 
 ![A class: coach, room, status, and the people who are booked with a button to check each one in](../images/class-wide-light.webp)
 
@@ -35,7 +35,7 @@ Press the class. The panel says who teaches, where, until when it is free to can
 
 1. Open it and press **Change**.
 2. Change the time, the room, the coach or the places.
-3. If it comes back every week, choose **Only this class** or **This one and all that follow**.
+3. If it repeats every week, choose **Only this class** or **This one and all that follow**.
 4. Press **Save changes**.
 
 You can also drag a class to another time, room or coach. Harbor shows what changes before it saves.
@@ -48,7 +48,7 @@ To change many at once, press **Choose several** in a day or week, or tick them 
 2. Write the reason. People who are booked can read it.
 3. Press **Cancel class**.
 
-Everybody loses their place, and sessions used from a pack come back. If [messages](../messages/begin.md) are on for the club, Harbor tells everyone who was booked. If they are off, call or write to them yourself.
+Everyone loses their spot, and sessions used from a pack are returned. If [messages](../messages/begin.md) are on for the club, Harbor tells everyone who was booked. If they are off, call or write to them yourself.
 
 ## Troubleshooting
 

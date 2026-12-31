@@ -461,8 +461,8 @@ async fn the_desk_reads_a_plain_reason_and_no_name_or_number_of_the_provider(poo
         let seen = desk.get(&format!("/v1/payments/{refused}")).await.body;
         assert_eq!(seen["decline_text"], json!("There was not enough money."), "{role}");
         let refunds = desk.get(&format!("/v1/payments/{taken}")).await.body["refunds"].clone();
-        assert_eq!(refunds[0]["failure"], json!("It did not reach the payer. Billing is looking at it."), "{role}");
-        assert!(refunds[1]["failure"].as_str().unwrap().contains("Do not give it back again."), "{role}");
+        assert_eq!(refunds[0]["failure"], json!("The refund did not reach the payer. Billing is looking at it."), "{role}");
+        assert!(refunds[1]["failure"].as_str().unwrap().contains("Do not refund it again."), "{role}");
         assert_eq!((&refunds[0]["amount_minor"], &refunds[0]["reason"]), (&json!(1), &json!("Too much")), "{role}");
         let account = desk.get(&format!("/v1/billing/accounts/{}", w.accounts[1])).await.body;
         assert_eq!((&account["provider"], &account["methods"][0]["provider"]), (&Value::Null, &Value::Null), "{role}");

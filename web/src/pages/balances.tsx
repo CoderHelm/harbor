@@ -60,7 +60,7 @@ export function Balances({ all, clubs, scope }: { all: Paid; /** Those of `scope
   return (
     <>
       <ListPart<Club> list="clubs" scope={scope} title="Clubs" noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 300, sort: "name", cell: (c) => c.name }} columns={its} always={open} sort="-overdue" to={(c) => `/?club=${c.id}&view=balances`} />
-      <p className="hint">{hint} No payment method counts the members who are at home at the club.</p>
+      <p className="hint">{hint} "No payment method" counts members whose home club this is.</p>
     </>
   );
 }

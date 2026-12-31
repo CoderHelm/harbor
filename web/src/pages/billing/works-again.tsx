@@ -22,15 +22,15 @@ function GoOn({ club, all, onClose }: { club: string; all: Schemas["PausedRuns"]
   const runs = all.runs.filter((r) => !left.includes(r.run_id)), payers = runs.reduce((n, r) => n + r.payers, 0);
   const sums = new Map<string, number>();
   for (const s of runs.flatMap((r) => r.sums)) sums.set(s.currency, (sums.get(s.currency) ?? 0) + s.amount_minor);
-  const does = useDo((_: void, key) => sure(() => api.POST("/v1/clubs/{id}/billing/works-again", { params: { path: { id: club } }, headers: key, body: { runs: runs.map((r) => r.run_id) } })), () => { toast(runs.length ? "Billing goes on." : "Harbor charges again."); onClose(); });
+  const does = useDo((_: void, key) => sure(() => api.POST("/v1/clubs/{id}/billing/works-again", { params: { path: { id: club } }, headers: key, body: { runs: runs.map((r) => r.run_id) } })), () => { toast(runs.length ? "Billing resumed." : "Harbor charges again."); onClose(); });
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>
       {all.runs.length ? <>
-        <p>{runs.length ? `${many(runs.length, "billing run")} at ${many(new Set(runs.map((r) => r.club_id)).size, "club")} will go on: ${many(payers, "payer")}, ${amounts([...sums].map(([currency, amount_minor]) => ({ currency, amount_minor })))}.` : "Harbor charges again, and no billing run goes on by itself."} Whoever was charged already is not charged again.</p>
+        <p>{runs.length ? `${many(runs.length, "billing run")} at ${many(new Set(runs.map((r) => r.club_id)).size, "club")} will resume: ${many(payers, "payer")}, ${amounts([...sums].map(([currency, amount_minor]) => ({ currency, amount_minor })))}.` : "Harbor can charge again, but no billing run resumes automatically."} Anyone already charged is not charged again.</p>
         {all.runs.map((r) => <Tick key={r.run_id} label={`${r.club}, ${month(r.month)}: ${many(r.payers, "payer")}, ${amounts(r.sums)}`} checked={!left.includes(r.run_id)} onChange={(e) => setLeft(e.target.checked ? left.filter((id) => id !== r.run_id) : [...left, r.run_id])} />)}
-      </> : <p>Harbor charges at this club again. No billing run waits for it.</p>}
+      </> : <p>Harbor can charge at this club again. No billing run is waiting.</p>}
       <Wrong error={does.error} />
-      <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending}>{runs.length ? "Go on billing" : "It works again"}</Button></footer>
+      <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={does.isPending}>{runs.length ? "Resume billing" : "It works again"}</Button></footer>
     </form>
   );
 }

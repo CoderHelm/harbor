@@ -120,7 +120,7 @@ async fn what_was_looked_at_is_done_once(pool: PgPool) {
     t.run(went.body["job_id"].as_str().unwrap().parse().unwrap()).await;
     assert_eq!(t.done().await, (3, 3));
     let again = t.look(&t.boss, &ask).await;
-    assert_eq!((reasons(&again), &again["mark"]), (vec![("Already so".into(), 3)], &Value::Null));
+    assert_eq!((reasons(&again), &again["mark"]), (vec![("No change needed".into(), 3)], &Value::Null));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

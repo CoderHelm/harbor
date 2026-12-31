@@ -33,9 +33,9 @@ export function AppointmentForm({ person, onClose }: { person: { id: string; fir
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error, "person_id") && <Failed error={save.error} />}
         {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => { setClub(e.target.value); setCoach(""); again(); }}>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
-        {lists.ready && !offered.length ? <p>Nothing is booked by appointment here. Add it in Settings, under Schedule and booking.</p> : (
+        {lists.ready && !offered.length ? <p>This club has nothing to book by appointment yet. Add it in Settings, under Schedule and booking.</p> : (
           <div className="two">
-            <Choose label="What for" value={what} onChange={(e) => { setPicked(e.target.value); setCoach(""); again(); }}>{offered.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Choose>
+            <Choose label="Appointment type" value={what} onChange={(e) => { setPicked(e.target.value); setCoach(""); again(); }}>{offered.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Choose>
             <Choose label="Coach" value={coach} onChange={(e) => { setCoach(e.target.value); again(); }}><option value="">Anyone</option>{coaches.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</Choose>
           </div>
         )}
@@ -44,8 +44,8 @@ export function AppointmentForm({ person, onClose }: { person: { id: string; fir
             <option value="">Choose a time</option>
             {days.map((d) => <optgroup key={d} label={longDay(d)}>{times.filter((o) => dayOf(o.starts_local) === d).map((o) => <option key={o.starts_at + o.instructor_id} value={`${o.starts_local} ${o.instructor_id}`}>{clockOf(o.starts_local)}, {o.instructor}</option>)}</optgroup>)}
           </Choose>
-        ) : <p>No free time in the next two weeks. Bookable hours are set on the page of a coach.</p>)}
-        {(refused || reason) && <><p className="problem">{refused}</p><Field label="Let them in anyway because" value={reason} onChange={(e) => setReason(e.target.value)} /></>}
+        ) : <p>No free time in the next two weeks. Set bookable hours on the coach's page.</p>)}
+        {(refused || reason) && <><p className="problem">{refused}</p><Field label="Reason to book anyway" value={reason} onChange={(e) => setReason(e.target.value)} /></>}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!at}>Book</Button></footer>
       </form>
     </Dialog>
