@@ -16,7 +16,7 @@ To see whether alarms reach anybody:
 npx -y github:CoderHelm/harbor status
 ```
 
-It lists every address, says which ones have not confirmed, and names each alarm that is ringing. To add an address, open the topic `harbor-<name>-alerts` in the Amazon SNS console and choose **Create subscription**. If you change `AdminEmail` on a running install, the new address has to confirm too.
+It lists every address, shows which ones haven't confirmed, and names each alarm that is on. To add an address, open the topic `harbor-<name>-alerts` in the Amazon SNS console and choose **Create subscription**. If you change `AdminEmail` on a running install, the new address has to confirm too. An earlier address that never confirmed can stay on the list for a while. It gets no alarms.
 
 Each email has one or two sentences on what to do and a link to a part of this page. When it is over, another email says so. No alarm comes from a single request that failed, and an install that nobody uses sends none.
 
@@ -106,10 +106,12 @@ Nothing is lost. The next run makes up for the days in between, in order.
 
 ### Billing work that fails
 
-Part of the hourly billing work still failed at a club after three tries. The parts are asking the provider about payments without an answer, installments, debts and payouts.
+Part of the hourly billing work still failed at a club after three tries. The parts are asking the provider about payments without an answer, reading the news that never arrived, installments, debts and payouts.
 
 1. Open the log group `/aws/lambda/harbor-<name>-worker` and search for `billing_work`. The line says which part and which club.
 2. Look at the lines before it for the reason, such as a key of the payment provider that was changed.
+3. For `news about a payment that could not be read`, open **Billing**, **Unpaid**, **To decide**. The alarm ends when somebody has looked at each payment listed there with **The provider said something Harbor could not act on**.
+4. For `news that never came`, open **Settings**, **Billing setup**, **Payment provider**. It says whether the provider sends nothing any more, or what Harbor could not read there.
 
 Harbor tries again every hour, and never charges twice for it.
 
@@ -119,10 +121,20 @@ Harbor looks for work that should be done once an hour and writes down what is n
 
 | Word | What it means | What to do |
 | --- | --- | --- |
-| `billing_stopped` | A billing run has not moved for two hours | Open the run under **Billing**. If it stands still, look at the log of `worker` |
+| `billing_stopped` | A monthly run did not start by itself, or paused, or another one stands in its way, or it has not moved for two hours, or a payout report was not read to its end in that time. For a run the line names the club and the month | Open the run under **Billing**. It says why. **Payouts** says when a report is still being read. Put right what it names or start it yourself. If it stands still without a reason, look at the log of `worker`. When it paused in the middle, whoever was charged before that stays charged, and going on charges only the others |
+| `billing_waits` | A monthly run waits for approval, asks whether a price far above the usual is right, left out some payers, or the day of a month passed without a run | Open **Billing**. Approve the run, answer the question, look at the payers under **Needs attention**, or let billing go on when it is paused |
+| `billing_below` | A monthly run came to far less than the month before | Open the run under **Billing**. It names the reasons. See whether anybody is missing |
+| `charging_refused` | The payment provider does not accept the key of so many clubs, and nobody there is charged | Put the key right, test it in **Billing setup**, **Payment provider**, and say there that it works again |
+| `stands_still` | A price increase or an export was begun three times and never came to its end. Harbor leaves it alone until somebody goes on with it | For a price increase, open **Products**, **Price changes** and press **Go on**. For an export, ask for it again. If it stops once more, search the log of `worker` for `did not come to its end` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
+| `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
+| `update_stuck` | AWS couldn't undo an update completely, or an update that Harbor needs didn't work three times | Open **Settings**, **Updates**. It says which one it is. See [The stack says UPDATE_ROLLBACK_FAILED](updating.md#the-stack-says-update_rollback_failed) or [Automatic updates](updating.md#automatic-updates) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
-| `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers, or which invoice, what was kept and what is open. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `not_held` | A payment had failed, and its card or bank account was not kept from being charged. That is put right | The line says which payment. Open it, look whether the same way to pay was charged since, and [open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `not_banked` | The list of payments that are not in the bank yet was not what the payouts say, and was put right. No money was moved by it | The line says which club and how many rows. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
+| `dispute_without_end` | The payment provider should have said by now how a dispute ended | Open **Billing**, **Unpaid**, **To decide**. Look the dispute up at the provider and say how it ended |
 | `team_update`, `team_copy`, `team_restore`, `team_end` | Only with many teams: a team could not be updated, copied, put back or thrown away | The line says which team and why |
+| `emergency_sign_in` | The emergency administrator signed in or let staff use a password again, or their two step sign-in was reset | Ask them. If they do not know of it, sign them out under **Settings, Staff** and reset their password |
 | `no_more_teams` | Only with many teams: AWS allows no more of something | The line says of what. Ask AWS for more under **Service Quotas** |
 | `wrong_database` | Only with many teams: a connection led to the wrong database and was closed | Nothing was shown to anybody. [Report it](../SECURITY.md) |

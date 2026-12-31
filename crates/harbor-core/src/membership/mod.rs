@@ -10,7 +10,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use change::{Built, Change, Refused, What, build};
+pub use change::{Built, Change, Published, Refused, What, build};
+pub(crate) use due::company_side;
 pub use due::{Billed, Item, Line, Owed, due, next_charge, once, owed, period, unbilled};
 
 pub type Day = NaiveDate;
@@ -73,6 +74,9 @@ pub struct Price {
     pub reason: String,
     pub note: Option<String>,
     pub approved_by: Option<Uuid>,
+    /// The published versions it was taken from. Empty when nobody published it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -228,6 +232,21 @@ impl Life {
     /// The whole price of one period, by what holds on this day.
     pub fn price_on(&self, day: Day) -> i64 {
         self.base_on(day).map_or(0, |p| p.amount_minor) + self.extra_on(day).map_or(0, |p| p.amount_minor)
+    }
+
+    /// The price on this day and each one after it, with the day it begins, for as long as the membership
+    /// lasts. One still to begin is read from its first day, and one that has ended on its last. Empty
+    /// when it has no price at all.
+    pub fn prices_from(&self, day: Day) -> Vec<(Day, i64)> {
+        let day = day.min(self.ends_on.unwrap_or(day)).max(self.starts_on);
+        let mut days = vec![day];
+        days.extend(self.turns().into_iter().filter(|d| *d > day && self.state_on(*d) != State::Ended));
+        if !days.iter().any(|d| self.base_on(*d).or(self.extra_on(*d)).is_some()) {
+            return vec![];
+        }
+        let mut out: Vec<(Day, i64)> = days.into_iter().map(|d| (d, self.price_on(d))).collect();
+        out.dedup_by_key(|p| p.1);
+        out
     }
 
     pub fn people_on(&self, day: Day) -> impl Iterator<Item = &Cover> {

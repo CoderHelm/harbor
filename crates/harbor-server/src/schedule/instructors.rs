@@ -13,12 +13,14 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{SESSION, Session};
-use super::{By, Said, begin, day, event, filled, lock_instructors, optional, site, time, within};
+use super::{By, begin, day, event, filled, lock_instructors, optional, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::documents::{PICTURES, download, kind_of};
+use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::coaches::CoachNews;
 
 const MAX_PHOTO: usize = 1_000_000;
 
@@ -74,12 +76,12 @@ const INSTRUCTOR: &str = "SELECT i.id, i.name, i.bio, i.photo_key IS NOT NULL AS
       WHERE u.instructor_id = i.id AND u.live AND u.during && tstzrange(now(), now() + interval '7 days')) AS next_week
    FROM bookings.instructor i";
 
-async fn one(db: &mut PgConnection, id: Uuid) -> Result<Instructor> {
+pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<Instructor> {
     sqlx::query_as(fixed(format!("{INSTRUCTOR} WHERE i.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("instructor"))
 }
 
 /// Someone who works at none of these clubs is not known here.
-fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
+pub fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
     if clubs.as_ref().is_none_or(|c| who.club_ids.iter().any(|x| c.contains(x))) { Ok(()) } else { Err(Error::not_found("instructor")) }
 }
 
@@ -93,6 +95,30 @@ fn may_change(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
     let mine = caller.clubs("schedule.write")?;
     seen(who, &mine).map_err(|_| Error::not_found(what))?;
     who.club_ids.iter().try_for_each(|c| caller.need_at("schedule.write", *c))
+}
+
+/// Whether this is the caller's own record, and they may say themselves that they are away.
+pub fn is_own(caller: &Caller, who: &Instructor) -> bool {
+    who.staff_user_id == Some(caller.id()) && who.state == "active" && caller.need_any(&["schedule.away"]).is_ok()
+}
+
+/// Being away is said by themselves, or by someone who looks after the schedule of one of their clubs. Nobody has to have every
+/// club for it, because it changes no class.
+pub fn may_be_away(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
+    if is_own(caller, who) {
+        return Ok(());
+    }
+    if who.club_ids.is_empty() {
+        return caller.need("schedule.write");
+    }
+    // Without the permission anywhere, a stranger's record is as good as not there.
+    let mine = caller.clubs("schedule.write").map_err(|refused| if caller.need_any(&["schedule.away"]).is_ok() { Error::not_found(what) } else { refused })?;
+    seen(who, &mine).map_err(|_| Error::not_found(what))
+}
+
+/// A key may write a reason down and never reads one, since what is about health takes a permission of its own.
+fn reads_why(caller: &Caller, who: &Instructor) -> bool {
+    !caller.is_key() && may_be_away(caller, who, "instructor").is_ok()
 }
 
 fn only_at(sessions: Vec<Session>, clubs: &Option<Vec<Uuid>>) -> Vec<Session> {
@@ -164,7 +190,20 @@ pub struct Away {
     pub id: Uuid,
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
+    /// Shown to the instructor and to those who may change the schedule. Empty for everybody else, and for a key.
     pub reason: Option<String>,
+}
+
+/// Times away that are not over yet. The reason is about somebody's health more often than not, so few read it.
+async fn away_of(db: &mut PgConnection, who: Uuid, reasons: bool) -> Result<Vec<Away>> {
+    Ok(sqlx::query_as(
+        "SELECT id, starts_at, ends_at, CASE WHEN $2 THEN reason END AS reason FROM bookings.instructor_away
+         WHERE instructor_id = $1 AND ended_at IS NULL AND ends_at > now() ORDER BY starts_at, id",
+    )
+    .bind(who)
+    .bind(reasons)
+    .fetch_all(db)
+    .await?)
 }
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -198,10 +237,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let mut db = app.pool.acquire().await?;
     let instructor = one(&mut db, id).await?;
     seen(&instructor, &clubs)?;
-    let away = sqlx::query_as("SELECT id, starts_at, ends_at, reason FROM bookings.instructor_away WHERE instructor_id = $1 AND ended_at IS NULL AND ends_at > now() ORDER BY starts_at")
-        .bind(id)
-        .fetch_all(&mut *db)
-        .await?;
+    let away = away_of(&mut db, id, reads_why(&caller, &instructor)).await?;
     let rates = if may_change(&caller, &instructor, "instructor").is_ok() {
         let sql = "SELECT r.id, r.activity_id, a.name AS activity, r.basis, r.amount_minor, r.currency::text AS currency, r.starts_on FROM bookings.pay_rate r
            LEFT JOIN bookings.activity a ON a.id = r.activity_id WHERE r.instructor_id = $1 ORDER BY r.starts_on DESC, a.name NULLS FIRST";
@@ -214,7 +250,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     Ok(([(header::ETAG, change::etag(version)?)], Json(InstructorDetail { instructor, away, rates, sessions })).into_response())
 }
 
-async fn sessions_of(db: &mut PgConnection, who: Uuid, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<Session>> {
+pub async fn sessions_of(db: &mut PgConnection, who: Uuid, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<Session>> {
     let sql = format!(
         "{SESSION} WHERE s.state <> 'cancelled' AND s.ends_at > $2 AND s.starts_at < $3
            AND EXISTS (SELECT 1 FROM bookings.session_staff WHERE session_id = s.id AND instructor_id = $1 AND removed_at IS NULL) ORDER BY s.starts_at, s.id"
@@ -236,19 +272,20 @@ pub struct InstructorForm {
 /// Add an instructor.
 #[utoipa::path(post, path = "/v1/instructors", operation_id = "addInstructor", tag = "Instructors", request_body = InstructorForm,
     responses((status = 201, body = Instructor), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<InstructorForm>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     save(app, caller, None, headers, body).await
 }
 
 /// Change an instructor's profile. Needs `If-Match`.
 #[utoipa::path(put, path = "/v1/instructors/{id}", operation_id = "changeInstructor", tag = "Instructors", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = InstructorForm,
     responses((status = 200, body = Instructor), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<InstructorForm>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     save(app, caller, Some(id), headers, body).await
 }
 
-async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: InstructorForm) -> Result<Answer> {
+async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, body: Sent<InstructorForm>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let name = filled("name", &body.name)?;
     if body.club_ids.is_empty() {
         return Err(Error::invalid("club_ids", "Choose at least one club."));
@@ -328,16 +365,6 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
     change.finish(&app, answer).await
 }
 
-/// What a picture is, by its first bytes. A file's name or label proves nothing.
-fn picture(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
-        _ => None,
-    }
-}
-
 /// An instructor's photo.
 #[utoipa::path(get, path = "/v1/instructors/{id}/photo", operation_id = "readInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "image/*", body = Vec<u8>), (status = 404, body = Problem)))]
@@ -347,8 +374,7 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT photo_key FROM bookings.instructor WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let key = row.and_then(|r| r.0).ok_or_else(|| Error::not_found("photo"))?;
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
-    let kind = picture(&bytes).ok_or_else(|| Error::not_found("photo"))?;
-    Ok(([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=300")], bytes).into_response())
+    Ok(([(header::CACHE_CONTROL, "private, max-age=300")], download("photo", PICTURES, bytes)?).into_response())
 }
 
 /// Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte.
@@ -356,7 +382,7 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     request_body(content = Vec<u8>, content_type = "image/*"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
     caller.need_any(&["schedule.write"])?;
-    if bytes.len() > MAX_PHOTO || picture(&bytes).is_none() {
+    if bytes.len() > MAX_PHOTO || kind_of(&bytes, PICTURES).is_none() {
         return Err(Error::invalid("photo", "Choose a JPEG, PNG or WebP picture of at most one megabyte."));
     }
     may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?, "instructor")?;
@@ -403,8 +429,9 @@ async fn note(tx: &mut PgConnection, actor: &By, id: Uuid, action: &str, about: 
 /// Record a qualification someone holds. A newer one of the same kind takes the place of the old one.
 #[utoipa::path(post, path = "/v1/instructors/{id}/qualifications", operation_id = "addInstructorQualification", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewHolds,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHolds>) -> Result<Answer> {
+pub async fn add_qualification(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewHolds>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let level = body.level.unwrap_or(1);
     within("level", level, 1, 9)?;
     if body.issued_on.zip(body.expires_on).is_some_and(|(a, b)| b < a) {
@@ -466,8 +493,9 @@ pub struct AllHours {
 /// Set the hours people may book an instructor's time. This replaces the hours they had.
 #[utoipa::path(put, path = "/v1/instructors/{id}/hours", operation_id = "setInstructorHours", tag = "Instructors", params(("id" = Uuid, Path)), request_body = AllHours,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<AllHours>) -> Result<Answer> {
+pub async fn set_hours(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AllHours>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/instructors/{id}/hours"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let who = one(tx, id).await?;
@@ -501,64 +529,112 @@ pub struct NewAway {
     /// Whole days, on the calendar of the instructor's first club.
     pub first_day: NaiveDate,
     pub last_day: NaiveDate,
+    /// When it begins on the first day, such as `12:00`. The whole day when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_time: Option<String>,
+    /// When it ends on the last day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_time: Option<String>,
     pub reason: Option<String>,
 }
 
-/// Mark an instructor as away. Sessions they teach then must be given to someone else first.
-#[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
-    responses((status = 200, body = Instructor), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAway>) -> Result<Answer> {
-    caller.need_any(&["schedule.write"])?;
-    if body.last_day < body.first_day {
+/// From when to when somebody is away, by the clock of their first club.
+pub async fn away_span(
+    db: &mut PgConnection,
+    who: &Instructor,
+    (first, last): (NaiveDate, NaiveDate),
+    (from_time, to_time): (Option<&str>, Option<&str>),
+) -> Result<(super::Site, DateTime<Utc>, DateTime<Utc>)> {
+    if last < first {
         return Err(Error::invalid("last_day", "This is before the first day."));
     }
+    let club = *who.club_ids.first().ok_or_else(|| Error::conflict("They work at no club."))?;
+    let home = site(db, club).await?;
+    let (mut from, mut to) = time::span(home.zone, first, last);
+    if let Some(clock) = from_time.filter(|t| !t.trim().is_empty()) {
+        from = time::moment(home.zone, first.and_time(time::read_clock("from_time", clock)?));
+    }
+    if let Some(clock) = to_time.filter(|t| !t.trim().is_empty()) {
+        to = time::moment(home.zone, last.and_time(time::read_clock("to_time", clock)?));
+    }
+    if to <= from {
+        return Err(Error::invalid("to_time", "The end is not after the start."));
+    }
+    Ok((home, from, to))
+}
+
+/// An instructor, the time away that was saved, and what it leaves to do.
+#[derive(Serialize, ToSchema)]
+pub struct MarkedAway {
+    #[serde(flatten)]
+    pub instructor: Instructor,
+    pub away: Away,
+    /// Sessions from now on within that time that have nobody to teach them.
+    pub uncovered: i64,
+}
+
+/// Mark an instructor as away. Their sessions stay as they are and count as uncovered until someone else takes them.
+#[utoipa::path(post, path = "/v1/instructors/{id}/away", operation_id = "addInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewAway,
+    responses((status = 200, body = MarkedAway), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn add_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewAway>) -> Result<Answer> {
+    caller.need_any(&["schedule.write", "schedule.away"])?;
+    let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/instructors/{id}/away"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     lock_instructors(tx, &[id]).await?;
     let who = one(tx, id).await?;
-    may_change(&caller, &who, "instructor")?;
-    let club = *who.club_ids.first().ok_or_else(|| Error::conflict("They work at no club."))?;
-    let (from, to) = time::span(site(tx, club).await?.zone, body.first_day, body.last_day);
-    let teaching = sessions_of(tx, id, from, to).await?;
-    if let Some(first) = teaching.first() {
-        let more = if teaching.len() > 1 { format!(" and {} more", teaching.len() - 1) } else { String::new() };
-        return Err(Error::conflict(format!(
-            "{} teaches {} on {}{more} then. Ask for cover or give them to someone else first.",
-            who.name,
-            first.name,
-            day(first.on_date)
-        )));
-    }
-    sqlx::query("INSERT INTO bookings.instructor_away (id, instructor_id, starts_at, ends_at, reason) VALUES ($1, $2, $3, $4, $5)")
-        .bind(Uuid::now_v7())
-        .bind(id)
-        .bind(from)
-        .bind(to)
-        .bind(optional(&body.reason))
-        .execute(&mut **tx)
-        .await
-        .said()?;
-    let answer = note(tx, &actor, id, "instructor.away_added", json!({ "name": who.name, "first_day": body.first_day, "last_day": body.last_day })).await?;
+    may_be_away(&caller, &who, "instructor")?;
+    let (_, from, to) = away_span(tx, &who, (body.first_day, body.last_day), (body.from_time.as_deref(), body.to_time.as_deref())).await?;
+    let away: Away = sqlx::query_as(
+        "INSERT INTO bookings.instructor_away (id, instructor_id, starts_at, ends_at, reason) VALUES ($1, $2, $3, $4, $5) RETURNING id, starts_at, ends_at, reason",
+    )
+    .bind(Uuid::now_v7())
+    .bind(id)
+    .bind(from)
+    .bind(to)
+    .bind(optional(&body.reason))
+    .fetch_one(&mut **tx)
+    .await?;
+    let now = Utc::now();
+    let uncovered = sessions_of(tx, id, from.max(now), to).await?.iter().filter(|s| s.uncovered && s.starts_at > now).count() as i64;
+    // Why somebody is away stays out of the activity log, which more people read.
+    let about = json!({
+        "name": who.name, "first_day": body.first_day, "last_day": body.last_day, "from_time": body.from_time, "to_time": body.to_time, "uncovered": uncovered,
+    });
+    note(tx, &actor, id, "instructor.away_added", about).await?;
+    let instructor = one(tx, id).await?;
+    let answer = Answer::new(StatusCode::OK, instructor.version, &MarkedAway { instructor, away, uncovered })?;
     change.finish(&app, answer).await
 }
 
-/// Take back a time away.
+/// Take back a time away. One that has begun ends now, and what they missed until then stays missed.
+/// One that is over is taken back whole, as a mistake, and only by someone who may change the schedule.
 #[utoipa::path(post, path = "/v1/instructor-away/{id}/end", operation_id = "endInstructorAway", tag = "Instructors", params(("id" = Uuid, Path)),
-    responses((status = 200, body = Instructor), (status = 404, body = Problem)))]
+    responses((status = 200, body = Instructor), (status = 404, body = Problem), (status = 409, body = Problem)))]
 pub async fn end_away(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
-    caller.need_any(&["schedule.write"])?;
+    caller.need_any(&["schedule.write", "schedule.away"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/instructor-away/{id}/end");
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let row: Option<(Uuid,)> =
-        sqlx::query_as("UPDATE bookings.instructor_away SET ended_at = now() WHERE id = $1 AND ended_at IS NULL RETURNING instructor_id")
+    let row: Option<(Uuid, DateTime<Utc>, DateTime<Utc>)> =
+        sqlx::query_as("SELECT instructor_id, starts_at, ends_at FROM bookings.instructor_away WHERE id = $1 AND ended_at IS NULL FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut **tx)
             .await?;
-    let (who,) = row.ok_or_else(|| Error::not_found("time away"))?;
+    let (who, starts, ends) = row.ok_or_else(|| Error::not_found("time away"))?;
     let was = one(tx, who).await?;
-    may_change(&caller, &was, "time away")?;
-    let name = was.name;
-    let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": name })).await?;
+    may_be_away(&caller, &was, "time away")?;
+    let now = Utc::now();
+    let over = ends <= now;
+    if over && caller.need_any(&["schedule.write"]).is_err() {
+        return Err(Error::conflict("This time away is over. Ask a manager if it was a mistake."));
+    }
+    let sql = if starts < now && !over {
+        "UPDATE bookings.instructor_away SET ends_at = $2 WHERE id = $1"
+    } else {
+        "UPDATE bookings.instructor_away SET ended_at = $2 WHERE id = $1"
+    };
+    sqlx::query(sql).bind(id).bind(now).execute(&mut **tx).await?;
+    let answer = note(tx, &actor, who, "instructor.away_ended", json!({ "name": was.name, "with_id": id })).await?;
     change.finish(&app, answer).await
 }
 
@@ -576,8 +652,9 @@ pub struct NewRate {
 /// Set what an instructor is paid from a day on. Sessions not taught yet take it over. Taught ones keep the rate they had.
 #[utoipa::path(post, path = "/v1/instructors/{id}/rates", operation_id = "addPayRate", tag = "Instructors", params(("id" = Uuid, Path)), request_body = NewRate,
     responses((status = 200, body = Instructor), (status = 422, body = Problem)))]
-pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewRate>) -> Result<Answer> {
+pub async fn add_rate(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewRate>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    let Json(body) = body?;
     if !["session", "hour"].contains(&body.basis.as_str()) {
         return Err(Error::invalid("basis", "Pay by session or by hour."));
     }
@@ -660,7 +737,7 @@ async fn taught(db: &mut PgConnection, q: &Period) -> Result<Vec<Taught>> {
          FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id JOIN bookings.instructor i ON i.id = st.instructor_id JOIN bookings.activity a ON a.id = s.activity_id
          JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          {MINUTES}
-         WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND s.state = 'published' AND s.ends_at <= now() AND st.removed_at IS NULL
+         WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND s.state = 'published' AND s.ends_at <= now() AND st.removed_at IS NULL AND NOT bookings.is_away(i.id, s.starts_at, s.ends_at)
          ORDER BY lower(i.name), i.id, s.starts_at, s.id"
     )))
     .bind(q.club_id)
@@ -678,11 +755,14 @@ pub async fn payroll(State(app): State<App>, caller: Caller, Query(q): Query<Per
 }
 
 /// The same as a file for payroll, one line for each session taught.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/payroll.csv", operation_id = "readPayrollFile", tag = "Instructors", params(Period),
-    responses((status = 200, content_type = "text/csv", body = String), (status = 422, body = Problem)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Query<Period>) -> Result<Response> {
     caller.need_at("schedule.write", q.club_id)?;
+    caller.proved_person()?;
     let rows = taught(&mut *app.pool.acquire().await?, &q).await?;
+    let count = rows.len();
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record([
@@ -725,6 +805,7 @@ pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Quer
         .map_err(broken)?;
     }
     let bytes = out.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
+    change::fetched(&app, &caller, "payroll.fetched", q.club_id, json!({ "from": q.from, "to": q.to, "count": count })).await?;
     let name = format!("attachment; filename=\"payroll-{}-to-{}.csv\"", q.from, q.to);
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, name)], bytes).into_response())
 }
@@ -748,6 +829,10 @@ pub struct MyDay {
     pub busy_days: Vec<NaiveDate>,
     /// Cover they could take, soonest first.
     pub covers: Vec<super::cover::Cover>,
+    /// When they are away, from now on.
+    pub away: Vec<Away>,
+    /// What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day.
+    pub news: Vec<CoachNews>,
 }
 
 /// An instructor's own day.
@@ -762,19 +847,22 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let who = q.instructor_id.or(own);
     // Somebody else's day is a part of the schedule of their clubs.
     let clubs = if who == own { None } else { caller.clubs("schedule.read")? };
-    let Some(who) = who else {
+    let instructor = match who {
+        Some(who) => Some(one(&mut db, who).await?),
+        None => None,
+    };
+    if let Some(i) = &instructor {
+        seen(i, &clubs)?;
+    }
+    // Without a club there is no clock to go by, and nothing to teach.
+    let (Some(who), Some(club)) = (who, instructor.as_ref().and_then(|i| i.club_ids.first().copied())) else {
         let date = match q.date {
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor: None, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new() }));
+        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new(), news: Vec::new() }));
     };
-    let instructor = one(&mut db, who).await?;
-    seen(&instructor, &clubs)?;
-    let zone = match instructor.club_ids.first() {
-        Some(club) => site(&mut db, *club).await?.zone,
-        None => chrono_tz::UTC,
-    };
+    let zone = site(&mut db, club).await?.zone;
     let date = q.date.unwrap_or_else(|| time::today(zone));
     let monday = date - chrono::Days::new(time::weekday(date) as u64 - 1);
     let (from, to) = time::span(zone, monday, monday + chrono::Days::new(6));
@@ -784,7 +872,12 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
     let sessions = week.into_iter().filter(|s| s.on_date == date).collect();
     let mut covers = super::cover::open_for(&mut db, who).await?;
     covers.retain(|c| clubs.as_ref().is_none_or(|at| at.contains(&c.club_id)));
-    Ok(Json(MyDay { instructor: Some(instructor), date, sessions, busy_days, covers }))
+    let away = match &instructor {
+        Some(i) => away_of(&mut db, who, reads_why(&caller, i)).await?,
+        None => Vec::new(),
+    };
+    let news = if Some(who) == own { crate::messages::coaches::news(&mut db, caller.id()).await? } else { Vec::new() };
+    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers, away, news }))
 }
 
 /// A session given to someone without a current qualification, and why.
@@ -815,14 +908,4 @@ pub async fn exceptions(State(app): State<App>, caller: Caller) -> Result<Json<V
     .fetch_all(&app.pool)
     .await?;
     Ok(Json(rows))
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_picture_is_known_by_what_it_holds() {
-        assert_eq!(super::picture(&[0xff, 0xd8, 0xff, 0xe0, 1]), Some("image/jpeg"));
-        assert_eq!(super::picture(b"<svg onload=alert(1)>"), None);
-        assert_eq!(super::picture(b""), None);
-    }
 }

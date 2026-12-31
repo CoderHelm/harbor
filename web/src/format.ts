@@ -1,4 +1,6 @@
 const plain = new Intl.NumberFormat();
+/** An estimate, to three digits. */
+export const rough = (n: number) => { const by = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 2); return Math.round(n / by) * by; };
 export const count = (n: number) => plain.format(n);
 export const many = (n: number, one: string, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
 
@@ -17,11 +19,14 @@ const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "num
 /** A day of the next months. The year is only said when it is another one. */
 export const soon = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? dayShort : dayFormat).format(day(text));
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
+const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" });
+/** A month inside a sentence. The year is only said when it is another one. */
+export const monthName = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? monthAlone : monthLong).format(day(text));
 
 /** The year is left out when it is this one, and no line breaks inside the time. */
-function sayMoment(text: string, timeZone?: string) {
+function sayMoment(text: string, timeZone?: string, soon = false) {
   const at = new Date(text), year = (d: Date) => d.toLocaleDateString("en", { year: "numeric", timeZone });
-  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
+  const parts = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, ...(!soon && year(at) !== year(new Date()) && { year: "numeric" }) }).formatToParts(at);
   const time = parts.findIndex((p) => p.type === "hour");
   return parts.map((p, n) => (n > time ? p.value.replace(/\s/g, "\u00a0") : p.value)).join("");
 }
@@ -29,6 +34,8 @@ function sayMoment(text: string, timeZone?: string) {
 export const moment = (text: string) => sayMoment(text);
 /** A moment by the clock of a club. */
 export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
+/** The same within the next days, which needs no year. */
+export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 export function ago(text: string) {
@@ -75,7 +82,7 @@ export const local = (text: string) =>
     .replace(/(-?\d+(?:\.\d+)?) ([A-Z]{3})\b/g, (_, amount: string, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount)));
 
 /** 12125550142 as +1 212 555 0142. Any other shape is shown as stored. */
-export const phone = (text: string) => text.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "+1 $1 $2 $3");
+export const phone = (text: string) => text.replace(/^(\+1)?(\d{3})(\d{3})(\d{4})$/, (_, country, ...parts) => [country, ...parts.slice(0, 3)].filter(Boolean).join(" "));
 
 export const every: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
 export const size = (bytes: number) => (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
@@ -119,3 +126,5 @@ export const dayOf = (moment: string) => {
   const d = new Date(moment);
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
 };
+/** The time for a moment of today and the day for an earlier one, so that a column of them can be compared. */
+export const dayOrTime = (text: string) => (dayOf(text) === today() ? clock(text) : date(dayOf(text)));

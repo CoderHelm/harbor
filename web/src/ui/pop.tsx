@@ -37,14 +37,15 @@ export function Pop({ at, end, onClose, children, className = "", ...rest }: HTM
 export type Action = { name: string; do?: () => void; to?: string; /** Starts a new group. */ line?: boolean; /** The same, with a name over it. */ group?: string; /** For a menu that chooses one of several. */ on?: boolean; /** A second line. */ note?: string };
 
 /** A button with a menu. Arrows move, typing jumps, Escape goes back to the button. `look` is the class of the button, and `label` its name when `words` are not enough. */
-export function Menu({ label, words, look = "button plain", items, end = true }: { label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
+export function Menu({ label, words, look = "button plain", items, end = true, foot, tab }: { /** A line under the choices. */ foot?: string; /** -1 where the arrows of a table lead to the same another way. */ tab?: number; label?: string; words: ReactNode; look?: string; items: Action[]; end?: boolean }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
   const typed = useRef({ text: "", at: 0 });
   const id = useId();
   const button = () => wrap.current?.querySelector("button");
   const all = () => [...(document.getElementById(id)?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? [])];
-  const close = () => { setOpen(false); button()?.focus(); };
+  // The button is in sight. In a column that stays in place the browser would still scroll to where it belongs.
+  const close = () => { setOpen(false); button()?.focus({ preventScroll: true }); };
   useEffect(() => { if (open) (all().find((i) => i.ariaChecked === "true") ?? all()[0])?.focus(); }, [open]);
   const press = (e: KeyboardEvent) => {
     const list = all(), n = list.indexOf(document.activeElement as HTMLElement);
@@ -62,13 +63,13 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
   return (
     <span className="menu-of" ref={wrap}>
       <button
-        type="button" className={look} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
+        type="button" className={look} tabIndex={tab} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)} onKeyDown={(e) => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
       >
         {label ? <><span aria-hidden="true">{words}</span><span className="hidden">{label}</span></> : words}
       </button>
       {open && (
-        <Pop at={wrap} end={end} id={id} role="menu" aria-label={label ?? (typeof words === "string" ? words : undefined)} className="menu" onClose={() => setOpen(false)} onKeyDown={press}>
+        <Pop at={wrap} end={end} id={id} role="menu" aria-label={label ?? (typeof words === "string" ? words : undefined)} aria-describedby={foot && `${id}-foot`} className="menu" onClose={() => setOpen(false)} onKeyDown={press}>
           {items.map((i) => {
             const said = { role: i.on === undefined ? "menuitem" : "menuitemradio", "aria-checked": i.on, tabIndex: -1 };
             const inside = <>{i.note ? <span>{i.name}<small>{i.note}</small></span> : i.name}{i.on && <Icon name="check" size={16} />}</>;
@@ -79,6 +80,7 @@ export function Menu({ label, words, look = "button plain", items, end = true }:
               </Fragment>
             );
           })}
+          {foot && <p role="presentation" id={`${id}-foot`} className="foot">{foot}</p>}
         </Pop>
       )}
     </span>

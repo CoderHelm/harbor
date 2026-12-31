@@ -1,22 +1,29 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, type RefObject, useContext, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { Failure } from "../api";
 import { clock, count } from "../format";
 import { Button } from "./button";
 import { Icon } from "./icon";
-import { Options } from "./pop";
+import { Menu, Options } from "./pop";
 import { parted } from "./words";
 
+/** What every page of an area says, such as who charges at a club. It stands under the title. */
+export const UnderTitle = createContext<ReactNode>(undefined);
+
 /** The head of a page: its name, one plain fact, and at most one black button. `initials` is for the page of a person. */
-export function Page({ title, beside, views, about, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
+export function Page({ title, beside, views, about, standing, actions, initials, fill, children }: { title: string; /** Beside the title, such as the arrows to another week. */ beside?: ReactNode; /** The views of a list, in one line with the title. */ views?: ReactNode; about?: ReactNode; /** What is true of a person, with a dot between. What is empty is left out. */ standing?: ReactNode[]; actions?: ReactNode; initials?: string; /** Takes the whole height under the bar, and what is in it scrolls by itself. */ fill?: boolean; children: ReactNode }) {
   useEffect(() => { document.title = `${title} · Harbor`; }, [title]);
+  const says = useContext(UnderTitle);
   const head = (
+    <>
       <header className={initials ? "top person" : "top"}>
         {initials && <span className="initials" aria-hidden="true">{lettersOf(initials)}</span>}
-        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && (typeof about === "string" ? <p>{parted(about)}</p> : <div className="standing">{about}</div>)}</div>
+        <div>{beside ? <div className="title-row"><h1 tabIndex={-1}>{title}</h1>{beside}</div> : <h1 tabIndex={-1}>{title}</h1>}{about && <p>{parted(about)}</p>}{standing && <div className="standing">{standing.filter(Boolean).map((s, n) => <span key={n}>{s}</span>)}</div>}</div>
         {views}
         {actions && <div className="actions">{actions}</div>}
       </header>
+      {says}
+    </>
   );
   return fill ? <div className="whole">{head}<div className="whole-in">{children}</div></div> : <>{head}{children}</>;
 }
@@ -53,24 +60,24 @@ export type ListView = { key: string; name: string; to: string; on: boolean; /**
 const MOST = 4;
 
 /** The views of a long list, in one line with the title. More than four are not read, so the others are behind a button, where one types part of the name. */
-export function ViewLine({ views, children }: { views: ListView[]; children?: ReactNode }) {
+export function ViewLine({ views, most = MOST }: { views: ListView[]; /** How many stand in the line. */ most?: number }) {
   const line = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null), go = useNavigate(), [open, setOpen] = useState(false);
   useLine(line);
-  const tabs = views.filter((v) => !v.later).slice(0, MOST), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
+  const tabs = views.filter((v) => !v.later).slice(0, most), others = views.filter((v) => !tabs.includes(v)), here = others.find((v) => v.on);
   return (
     <nav className="view-line" aria-label="Views" ref={line}>
       {tabs.map((v) => <Link key={v.key} to={v.to} aria-current={v.on ? "page" : undefined}>{v.name}{v.waits ? <span className="waits"><span aria-hidden="true">{count(v.waits)}</span><span className="hidden">, {count(v.waits)} waiting</span></span> : null}</Link>)}
       {others.length > 0 && <button type="button" ref={button} aria-haspopup="listbox" aria-expanded={open} aria-current={here ? "page" : undefined} onClick={() => setOpen(!open)}>{here ? <><span className="hidden">Views, now </span>{here.name}</> : "Views"}<Icon name="down" size={14} /></button>}
       {open && <Options at={button} label="Find a view" find options={others.map((v) => ({ value: v.key, name: v.name, note: v.note }))} value={here?.key} onChoose={(k) => { button.current?.focus(); void go(others.find((v) => v.key === k)!.to); }} onClose={() => setOpen(false)} />}
-      {children}
     </nav>
   );
 }
 
-/** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. */
+/** Views of a list and tabs of a page. Each has its own address, so back works and a link opens the same one. What is more than four stands behind one button. */
 export function Views({ label, items }: { label: string; items: { to: string; name: string; /** Only for work that waits for somebody, with the words for it: 3 to approve. */ waits?: { count: number; words: string }; on?: boolean; end?: boolean }[] }) {
-  const bar = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLElement>(null), { pathname } = useLocation();
   useLine(bar);
+  const more = items.slice(MOST).map((t) => ({ name: t.name, to: t.to, on: t.on ?? (pathname === t.to || (!t.end && pathname.startsWith(`${t.to}/`))) })), here = more.find((t) => t.on);
   return (
     <nav
       className="views" aria-label={label} ref={bar}
@@ -80,10 +87,11 @@ export function Views({ label, items }: { label: string; items: { to: string; na
         if (to !== undefined) { e.preventDefault(); all[(to + all.length) % all.length]?.focus(); }
       }}
     >
-      {items.map((t) => {
+      {items.slice(0, MOST).map((t) => {
         const inside = <>{t.name}{t.waits && t.waits.count > 0 && <span className="waits"><span aria-hidden="true">{t.waits.count}</span><span className="hidden">, {t.waits.count} {t.waits.words}</span></span>}</>;
         return t.on === undefined ? <NavLink key={t.to} to={t.to} end={t.end} replace>{inside}</NavLink> : <Link key={t.to} to={t.to} replace aria-current={t.on ? "page" : undefined}>{inside}</Link>;
       })}
+      {more.length > 0 && <Menu look={here ? "tab here" : "tab"} end={false} label={here ? `More, now ${here.name}` : "More"} words={<>{here?.name ?? "More"}<Icon name="down" size={14} /></>} items={more} />}
     </nav>
   );
 }

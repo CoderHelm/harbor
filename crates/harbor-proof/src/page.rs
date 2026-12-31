@@ -203,7 +203,7 @@ impl Bank {
             token: PAGE.into(),
             amount: request.pointer("/amount/value").and_then(Value::as_i64).unwrap_or(0),
             currency: text(&request, "/amount/currency"),
-            method: if state == State::Pending { "ach" } else { "visa" }.into(),
+            method: if state == State::Pending { "sepadirectdebit" } else { "visa" }.into(),
             state,
             asked_by,
             at: now,

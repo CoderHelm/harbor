@@ -1,21 +1,33 @@
 use std::sync::{PoisonError, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use chrono::NaiveDate;
-use sqlx::migrate::Migrator;
+use sqlx::migrate::{Migration, Migrator};
 use sqlx::pool::PoolConnectionMetadata;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool, SqlSafeStr};
 use uuid::Uuid;
+
+mod rights;
 
 pub static MIGRATIONS: Migrator = sqlx::migrate!();
 
 pub fn options(connections: u32) -> PgPoolOptions {
-    PgPoolOptions::new().max_connections(connections).acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref())).before_acquire(|_, about| {
-        let young = young_enough(&about);
-        Box::pin(async move { Ok(young) })
-    })
+    PgPoolOptions::new()
+        .max_connections(connections)
+        .acquire_timeout(patience(std::env::var("HARBOR_PATIENCE").ok().as_deref()))
+        .before_acquire(|_, about| {
+            let young = young_enough(&about);
+            Box::pin(async move { Ok(young) })
+        })
+        // A database may have newer time zones than this program, after an update was taken back.
+        .after_connect(|db, _| {
+            Box::pin(async move {
+                crate::zones::take_newer(db).await;
+                Ok(())
+            })
+        })
 }
 
 /// How long to wait for a connection. The default is long enough for a database that was asleep to wake.
@@ -71,8 +83,31 @@ pub async fn migrate(pool: &PgPool) -> anyhow::Result<()> {
 /// Each change is applied whole or not at all. One that is there and not known here was made by a
 /// newer program that has been taken back, and works with this one.
 pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
-    let mut changes = Migrator::with_migrations(changes.iter().cloned().collect());
-    changes.set_ignore_missing(true).run(pool).await.context("the database changes could not be applied")?;
+    step_by_step(changes, pool, &[]).await
+}
+
+async fn step_by_step(changes: &Migrator, pool: &PgPool, users: &[(&str, String)]) -> anyhow::Result<()> {
+    let rights = rights::so_far(users)?;
+    if !users.is_empty() {
+        // An update from before steps brought their rights may have ended halfway.
+        sqlx::raw_sql(fixed(rights.clone())).execute(pool).await.context("the program's user could not be let in")?;
+    }
+    let with_rights = |change: &Migration| {
+        // What was given out is known by the checksum of its file, which stays.
+        let sql = fixed(format!("{}{rights}", change.sql.as_str())).into_sql_str();
+        Migration { sql, ..change.clone() }
+    };
+    let mut changes = Migrator::with_migrations(changes.iter().map(with_rights).collect());
+    let mut db = pool.acquire().await?;
+    changes.set_ignore_missing(true);
+    // `run` does the same, and cannot be given a connection in a future that moves between threads.
+    if let Err(e) = changes.run_direct(None, &mut *db, false).await {
+        // Two updates never work at once, by a lock that belongs to the connection. It goes with it, or the next would wait.
+        db.close().await.ok();
+        return Err(e).context("the database changes could not be applied");
+    }
+    drop(db);
+    crate::zones::settle(pool).await.context("the time zones could not be brought into the database")?;
     // The database charges none of them until they are read, and the daily work reads them as well.
     if let Err(e) = crate::billing::failures::read_earlier(pool).await {
         tracing::error!(error = %e, "the earlier payments that failed could not be read");
@@ -80,12 +115,48 @@ pub(crate) async fn apply(changes: &Migrator, pool: &PgPool) -> anyhow::Result<(
     Ok(())
 }
 
-/// Lets the program's own user work in this database. On a developer's machine there is no such user.
+/// Changes a database that the program goes on working in, as a user of its own. Each change brings the rights to what it
+/// makes, so nothing the program does is refused in between, nor when a later change fails.
+pub async fn update(changes: &Migrator, pool: &PgPool) -> anyhow::Result<()> {
+    let users: Vec<_> = known(pool).await?.into_iter().map(|(user, grants)| (user, grants.to_string())).collect();
+    step_by_step(changes, pool, &users).await?;
+    grant(pool).await
+}
+
+/// The same for the database of one team, whose user has its name.
+pub(crate) async fn update_team(changes: &Migrator, pool: &PgPool, name: &str) -> anyhow::Result<()> {
+    step_by_step(changes, pool, &[(name, of_a_team(name))]).await?;
+    grant_to(pool, name).await
+}
+
+/// The program's own users, and what each may do when all changes are there.
+const USERS: [(&str, &str); 1] = [("harbor_app", include_str!("grants.sql"))];
+
+/// On a developer's machine there are none.
+async fn known(pool: &PgPool) -> anyhow::Result<Vec<(&'static str, &'static str)>> {
+    let known: Vec<String> = sqlx::query_scalar("SELECT rolname::text FROM pg_roles").fetch_all(pool).await?;
+    Ok(USERS.into_iter().filter(|(user, _)| known.iter().any(|k| k == user)).collect())
+}
+
+/// Lets the program's own users work in this database.
 pub async fn grant(pool: &PgPool) -> anyhow::Result<()> {
-    let known: Option<(i32,)> = sqlx::query_as("SELECT 1 FROM pg_roles WHERE rolname = 'harbor_app'").fetch_optional(pool).await?;
-    if known.is_some() {
-        grant_to(pool, "harbor_app").await?;
+    for (_, grants) in known(pool).await? {
+        let_in(pool, grants.into()).await?;
     }
+    Ok(())
+}
+
+/// The same for another user, such as the one that belongs to one team. The name comes from this program.
+pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
+    let_in(pool, of_a_team(user)).await
+}
+
+fn of_a_team(user: &str) -> String {
+    include_str!("grants.sql").replace("harbor_app", user)
+}
+
+async fn let_in(pool: &PgPool, grants: String) -> anyhow::Result<()> {
+    sqlx::raw_sql(fixed(grants)).execute(pool).await.context("the program's user could not be let in")?;
     Ok(())
 }
 
@@ -98,12 +169,6 @@ pub(crate) async fn not_long(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
 /// The same with another wait.
 pub(crate) async fn at_most(tx: &mut sqlx::PgConnection, wait: std::time::Duration) -> sqlx::Result<()> {
     sqlx::query("SELECT set_config('lock_timeout', $1, true)").bind(format!("{}ms", wait.as_millis())).execute(tx).await.map(drop)
-}
-
-/// The same for another user, such as the one that belongs to one team. The name comes from this program.
-pub(crate) async fn grant_to(pool: &PgPool, user: &str) -> anyhow::Result<()> {
-    sqlx::raw_sql(fixed(include_str!("grants.sql").replace("harbor_app", user))).execute(pool).await.context("the program's user could not be let in")?;
-    Ok(())
 }
 
 /// The day it is at a club, by its own clock. Without one it is the earliest day at any club.
@@ -130,6 +195,49 @@ pub fn lock_key(name: &str) -> i64 {
 pub(crate) async fn let_go(mut held_by: PgConnection, key: i64) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut held_by).await?;
     held_by.close().await
+}
+
+/// A lock that belongs to a connection of its own, for work that takes longer than one transaction.
+pub(crate) struct Held {
+    by: PgConnection,
+    key: i64,
+}
+
+impl Held {
+    /// None when somebody else still has it after `wait`. Without one it waits until it is free.
+    pub async fn take(pool: &PgPool, key: i64, wait: Option<Duration>) -> sqlx::Result<Option<Self>> {
+        let mut by = pool.acquire().await?.detach();
+        // This connection is quiet for longer than others may be. When this program is gone without a word, the database
+        // frees the lock within two minutes.
+        sqlx::raw_sql("SET idle_session_timeout = '20min'; SET tcp_keepalives_idle = 60; SET tcp_keepalives_interval = 15; SET tcp_keepalives_count = 4")
+            .execute(&mut by)
+            .await?;
+        let asked = Instant::now();
+        while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut by).await? {
+            if wait.is_some_and(|w| asked.elapsed() >= w) {
+                by.close().await?;
+                return Ok(None);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(Some(Self { by, key }))
+    }
+
+    /// Whether it is still held. Asking also keeps the connection from being closed as a quiet one.
+    pub async fn still(&mut self) -> bool {
+        let asked = sqlx::query("SELECT 1").execute(&mut self.by).await;
+        if let Err(e) = &asked {
+            tracing::warn!(error = %e, "a connection that held a lock was lost");
+        }
+        asked.is_ok()
+    }
+
+    /// Frees it. The work is done and saved by then, so a connection that is gone is no failure.
+    pub async fn let_go(self) {
+        if let Err(e) = let_go(self.by, self.key).await {
+            tracing::warn!(error = %e, "a connection that held a lock did not end well");
+        }
+    }
 }
 
 /// SQL put together from text written in this program, such as a table name from its own list.

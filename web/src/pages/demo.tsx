@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation, useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
-import { placeOf } from "../areas";
+import { fetch } from "../release";
+import { opens, placeOf } from "../areas";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
-import { keepSession, may } from "../session";
+import { keepSession } from "../session";
 import { Button, Facts, Failed, Icon, Logo, Menu, TextButton } from "../ui";
+import { TryThis } from "./try-this";
 import "./demo.css";
 
 /** Whether the demo served this page. The server marks the page, so an install never asks. */
@@ -22,7 +24,7 @@ const roles = [
   { as: "administrator", job: "Administrator", who: "Grace Lin", does: "Everything, with staff, rights and activity", first: "/" },
   { as: "regional-manager", job: "Regional manager", who: "Nora Whitfield", does: "Three of the four clubs", first: "/" },
   { as: "club-manager", job: "Club manager", who: "Maya Lund", does: "One club, its people, classes and money", first: "/" },
-  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Members and bookings at one club", first: "/members" },
+  { as: "front-desk", job: "Front desk", who: "Jo Ek", does: "Check in, sales and bookings at one club", first: "/desk" },
   { as: "coach", job: "Coach", who: "Priya Santoro", does: "Own classes, and who is booked", first: "/my-day" },
   { as: "billing", job: "Billing", who: "Ines Duarte", does: "Failed payments, invoices and refunds", first: "/owed" },
 ] as const;
@@ -37,13 +39,24 @@ const call = async (path: string, body?: object) => {
 };
 const read = async (path: string, body?: object) => ask(call(path, body).then(({ response, data }) => ({ response, data, error: data })));
 
+/** A change of role ends with the page loaded again, and what is pressed before that would be lost. So no page stands there meanwhile. */
+let turning = false;
+const told = new Set<() => void>();
+const turn = (to: boolean) => { turning = to; for (const tell of told) tell(); };
+const hear = (tell: () => void) => { told.add(tell); return () => { told.delete(tell); }; };
+/** Whether somebody else is about to be signed in than `name`, by the menu of roles or by the address. */
+export function useTurning(name: string) {
+  const { pathname, search } = useLocation(), now = useSyncExternalStore(hear, () => turning), asked = roleOf(pathname + search);
+  return DEMO && (now || (asked !== undefined && asked.who !== name));
+}
+
 /** Where somebody goes on in another role: the same page when they may see it, or the first of the role. */
 async function landing(address: string, role: Role, was?: Role) {
   const url = new URL(address, location.origin);
   url.searchParams.delete("as");
   const session = await ask(api.GET("/v1/session"));
   const place = placeOf(url.pathname);
-  return url.origin === location.origin && url.pathname !== (was?.first ?? "/") && place && may(session, place.needs) ? url.pathname + url.search : role.first;
+  return url.origin === location.origin && url.pathname !== (was?.first ?? "/") && place && opens(session, place) ? url.pathname + url.search : role.first;
 }
 
 /** Above every page: what this is, as whom it is seen, and when it goes. */
@@ -66,15 +79,29 @@ export function DemoBar({ name }: { name: string }) {
   }, [ends, client, go]);
   const become = useCallback(async (next: Role) => {
     setProblem(undefined);
+    turn(true);
     try {
       await read("/v1/demo/staff", { as: next.as });
       keepSession();
       // Loaded again, so that nothing the last role saw stays.
       window.location.replace(await landing(location.pathname + location.search, next, role));
     } catch (e) {
-      setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      turn(false);
+      if (!(e instanceof Failure && e.kind === "signed_out")) {
+        // Whoever is signed in goes on, at an address that asks for nobody else.
+        const stays = new URL(location.href);
+        stays.searchParams.delete("as");
+        go(stays.pathname + stays.search, { replace: true });
+        return setProblem(e instanceof Failure ? e.message : "That did not work. Try again.");
+      }
+      // The copy is gone. The first page says so, and offers whom they wanted to be.
+      const wanted = new URL(location.href);
+      wanted.searchParams.set("as", next.as);
+      keepSession();
+      sessionStorage.setItem(AFTER, wanted.pathname + wanted.search);
+      go("/sign-in", { replace: true });
     }
-  }, [role]);
+  }, [role, go]);
   // A link can name the role to look with.
   useEffect(() => {
     if (!asked) return;
@@ -87,7 +114,8 @@ export function DemoBar({ name }: { name: string }) {
   }, [asked, role, become, go, here.pathname, here.search]);
   return (
     <div className="demo-bar above" role="region" aria-label="About this demo">
-      <p><b>Demo.</b> Viewing as <Menu look="as" label={`Viewing as ${role?.job ?? name}. Change`} words={<>{role?.job ?? name}<Icon name="down" size={14} /></>} end={false} items={roles.map((r) => ({ name: r.job, note: r.does, on: r === role, do: () => { if (r !== role) void become(r); } }))} /></p>
+      <p><b>Demo.</b> Viewing as <Menu look="as" label={`Viewing as ${role?.job ?? name}. Change`} words={<>{role?.job ?? name}<Icon name="down" size={14} /></>} end={false} foot={ends && `This copy is deleted at ${clock(ends)}.`} items={roles.map((r) => ({ name: r.job, note: r.does, on: r === role, do: () => { if (r !== role) void become(r); } }))} /></p>
+      {role && <TryThis as={role.as} />}
       {problem ? <span role="alert">{problem}</span> : looking && <span className="if-room">View only on this page</span>}
       <span className="rest">{ends && <span>Deleted at {clock(ends)}</span>}<a href={INSTALL}>Install Harbor</a></span>
     </div>

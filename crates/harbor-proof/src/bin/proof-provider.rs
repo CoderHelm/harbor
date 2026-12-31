@@ -17,6 +17,7 @@ use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use chrono::Utc;
 use harbor_proof::bank::{self, Bank, Event, LIVE, Notice, letter, token_letter};
+use harbor_proof::payouts::List;
 use harbor_proof::{Deliver, Delivered, stripe};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -178,6 +179,7 @@ async fn stored(State(s): State<Shared>, headers: HeaderMap, Query(q): Query<std
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
     }
+    once_let_in(&s, bank::LISTS).await;
     let of = |name: &str| q.get(name).cloned().unwrap_or_default();
     answer(s.bank().list(&of("merchantAccount"), &of("shopperReference")))
 }
@@ -242,9 +244,41 @@ async fn stripe_stored(State(s): State<Shared>, headers: HeaderMap, Path(id): Pa
     if bearer(&headers).is_none() { signed_out() } else { answer(s.bank().stripe_stored(&id)) }
 }
 
-/// Nothing is ever paid out in the stories that go this way.
-async fn stripe_nothing() -> Response {
-    answer((200, json!({ "object": "list", "data": [], "has_more": false })))
+/// One of the lists of what was told. The last word of the address says which.
+async fn stripe_told(State(s): State<Shared>, headers: HeaderMap, uri: axum::http::Uri, Query(asked): Query<Vec<(String, String)>>) -> Response {
+    let what = uri.path().rsplit('/').next().unwrap_or_default();
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_told(what, &asked, Utc::now())).map_or_else(signed_out, answer)
+}
+
+async fn stripe_thing(State(s): State<Shared>, headers: HeaderMap, uri: axum::http::Uri, Path(id): Path<String>) -> Response {
+    let what = uri.path().rsplit('/').nth(1).unwrap_or_default();
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_thing(what, &id, Utc::now())).map_or_else(signed_out, answer)
+}
+
+async fn stripe_payouts(State(s): State<Shared>, headers: HeaderMap, Query(asked): Query<Vec<(String, String)>>) -> Response {
+    stripe_page_of(&s, &headers, List::Payouts, &asked).await
+}
+
+async fn stripe_lines(State(s): State<Shared>, headers: HeaderMap, Query(asked): Query<Vec<(String, String)>>) -> Response {
+    stripe_page_of(&s, &headers, List::Lines, &asked).await
+}
+
+/// The answer is made when it is asked for, also when it has to wait.
+async fn stripe_page_of(s: &Shared, headers: &HeaderMap, list: List, asked: &[(String, String)]) -> Response {
+    let Some(told) = s.bank_for(&bearer(headers).unwrap_or_default()).map(|mut b| b.stripe_page_of(list, asked)) else { return signed_out() };
+    while told.waits_after.is_some_and(|n| s.bank().lets_go() == n) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    or_lost(told.said)
+}
+
+async fn stripe_payout(State(s): State<Shared>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    s.bank_for(&bearer(&headers).unwrap_or_default()).map(|b| b.stripe_payout(&id)).map_or_else(signed_out, answer)
+}
+
+/// Each page of a list of payouts, or of what is in one, that was asked for.
+async fn pages_asked(State(s): State<Shared>) -> Response {
+    Json(s.bank().paying.asked.clone()).into_response()
 }
 
 async fn book(State(s): State<Shared>) -> Response {
@@ -264,6 +298,10 @@ async fn asked(State(s): State<Shared>) -> Response {
     Json(s.bank().asked.clone()).into_response()
 }
 
+async fn refuses(State(s): State<Shared>) -> Response {
+    Json(s.bank().refuses_keys().is_some()).into_response()
+}
+
 async fn questions(State(s): State<Shared>, Path(device): Path<String>) -> Response {
     Json(s.bank().questions(&device)).into_response()
 }
@@ -272,8 +310,9 @@ async fn report(State(s): State<Shared>, headers: HeaderMap, Path((merchant, fil
     if head(&headers, "x-api-key").is_empty() {
         return signed_out();
     }
-    let batch = file.strip_prefix("settlement_detail_report_batch_").and_then(|f| f.strip_suffix(".csv")).and_then(|n| n.parse().ok());
-    match batch.and_then(|b| s.bank().report(&merchant, b)) {
+    let batch = bank::number_in(&file);
+    let disputes = s.bank().dispute_report(&merchant, &file);
+    match disputes.or_else(|| batch.and_then(|b| s.bank().report(&merchant, b))) {
         Some(text) => ([("content-type", "text/csv")], text).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -437,11 +476,20 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/checkout/sessions/{id}", get(stripe_page_now))
         .route("/v1/checkout/sessions/{id}/expire", post(stripe_close_page))
         .route("/v1/setup_intents/{id}", get(stripe_stored))
-        .route("/v1/payouts", get(stripe_nothing))
-        .route("/v1/balance_transactions", get(stripe_nothing))
+        .route("/v1/events", get(stripe_told))
+        .route("/v1/disputes", get(stripe_told))
+        .route("/v1/radar/early_fraud_warnings", get(stripe_told))
+        .route("/v1/disputes/{id}", get(stripe_thing))
+        .route("/v1/radar/early_fraud_warnings/{id}", get(stripe_thing))
+        .route("/v1/refunds/{id}", get(stripe_thing))
+        .route("/v1/payouts", get(stripe_payouts))
+        .route("/v1/payouts/{id}", get(stripe_payout))
+        .route("/v1/balance_transactions", get(stripe_lines))
+        .route("/bank/pages", get(pages_asked))
         .route("/bank/proxy", get(move || async move { Json(proxy) }))
         .route("/bank/book", get(book))
         .route("/bank/asked", get(asked))
+        .route("/bank/refuses", get(refuses))
         .route("/bank/door", get(at_the_door))
         .route("/bank/questions/{device}", get(questions))
         .route("/bank/answers", get(answers_ready))

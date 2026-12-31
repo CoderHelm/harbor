@@ -1,10 +1,13 @@
 //! Stories of a club and its members. Each ends with the three books held against each other.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::{Event, Next};
 use harbor_proof::relay::{Cut, places};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World, causes_between};
+use harbor_proof::while_asked::Instead;
+use harbor_proof::world::{FINANCE, MANAGER, Member, PRICE, World, causes};
 use serde_json::json;
 
 fn members(n: usize) -> Vec<Member> {
@@ -40,15 +43,14 @@ async fn a_month_is_billed_and_paid_once() -> Result<()> {
 /// Harbor stays up, and only the connection of whoever works on the run is gone.
 #[tokio::test]
 async fn a_run_that_loses_its_connection_is_taken_up_again() -> Result<()> {
-    // Who of those that save at the same time had the lost connection is not always the same.
-    causes_between("terminating connection due to administrator command", 7, 9)?;
     for saving in [Saving::Bill, Saving::Charge, Saving::Paid] {
         let mut w = World::open(members(3)).await?;
         let run = w.preview().await?;
         let held = w.hold(saving).await?;
         w.act(&run, json!({ "action": "start" })).await?;
         let waiting = w.who_waits(saving).await?;
-        w.hang_up(&waiting).await?;
+        // One, two or all three payers wait there at that moment. Harbor says it once for each of them.
+        causes("terminating connection due to administrator command", w.hang_up(&waiting).await?)?;
         held.let_go().await?;
         w.is_taken_up_again(&run).await.with_context(|| format!("the connection was lost while Harbor saved this: {saving:?}"))?;
         w.finished(&run).await?;
@@ -171,8 +173,7 @@ async fn money_that_never_came_after_all_is_owed_again() -> Result<()> {
     ensure!(!w.was_not_collected(&payment).await?, "it is owed again while the provider still tries");
     w.days(8).await?;
     ensure!(w.book().await?.charges.len() == 1, "it was charged again before anybody decided");
-    // Nothing more comes by itself now, so the list has to say what to do. This is red until
-    // Harbor changes its sentence when the ten days are over.
+    // Nothing more comes by itself now, so the list has to say what to do.
     ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown it any more after ten days");
     let look = w.payment(0).await?["look"].as_str().unwrap_or_default().to_lowercase();
     ensure!(look.contains("ask the provider"), "after ten days without word it still says: {look}");
@@ -371,6 +372,54 @@ async fn a_gift_card_is_spent_or_refunded_and_not_both() -> Result<()> {
     w.proven().await
 }
 
+/// Whoever has a gift card can still give it to somebody else, so no more is taken from it than is owed, unless they say so.
+#[tokio::test]
+async fn a_gift_card_pays_what_is_owed_and_keeps_the_rest() -> Result<()> {
+    const LOCKER: i64 = 5_000;
+    let mut w = World::open(members(3)).await?;
+    w.bill().await?;
+    w.deliver().await?;
+    let (code, bill) = w.sell_gift_card(0, PRICE).await?;
+    // It costs as much as the month they have just paid, so whoever takes the money says which bill it is for.
+    let cash = w.prepares(0, Instead::ByHand("cash"), PRICE, &bill).await?;
+    w.settles(0, &cash).await?.done()?;
+    for n in [1, 2] {
+        w.rents_a_locker(n, LOCKER).await?;
+    }
+
+    // Two at the desk take the same card for the same person at once.
+    let (one, other) = tokio::try_join!(w.presses_gift_card(FINANCE, 1, &code, json!({})), w.presses_gift_card(MANAGER, 1, &code, json!({})))?;
+    let (went, refused) = if one.went()? { (one, other) } else { (other, one) };
+    w.gift_card_went(&went, 1, 0, (LOCKER, PRICE - LOCKER))?;
+    ensure!(!refused.went()?, "50.00 was owed, and two people took it from the gift card: {}", refused.body);
+
+    let too_much = w.presses_gift_card(FINANCE, 2, &code, json!({ "amount_minor": LOCKER + 1_000 })).await?;
+    ensure!(too_much.status == 422 && too_much.body["field"] == "amount_minor", "nobody was asked about 10.00 too much: {} {}", too_much.status, too_much.body);
+    let went = w.presses_gift_card(FINANCE, 2, &code, json!({})).await?;
+    w.gift_card_went(&went, 2, 0, (LOCKER, PRICE - 2 * LOCKER))?;
+    for n in [1, 2] {
+        let stands = w.stands(n).await?;
+        ensure!((stands.owes, stands.credit) == (0, 0), "the gift card paid the locker, and Ada{n} stands at {stands:?}");
+    }
+    w.minutes(11)?;
+    let nothing_owed = w.presses_gift_card(FINANCE, 2, &code, json!({})).await?;
+    ensure!(
+        nothing_owed.status == 422 && nothing_owed.body["field"] == "amount_minor",
+        "nothing is owed, and nobody was asked: {} {}",
+        nothing_owed.status,
+        nothing_owed.body
+    );
+    // The refused presses took nothing from it, or less would be there now.
+    let went = w.presses_gift_card(FINANCE, 2, &code, json!({ "more_than_owed": true })).await?;
+    w.gift_card_went_as_credit(&went, 2, 0, (PRICE - 2 * LOCKER, 0), PRICE - 2 * LOCKER)?;
+    let stands = w.stands(2).await?;
+    ensure!((stands.owes, stands.credit) == (0, PRICE - 2 * LOCKER), "all that was left on the gift card is meant as credit, and they stand at {stands:?}");
+    let empty = w.presses_gift_card(FINANCE, 1, &code, json!({ "more_than_owed": true })).await?;
+    ensure!(empty.status == 409, "an empty gift card was taken: {} {}", empty.status, empty.body);
+    w.rest().await?;
+    w.proven().await
+}
+
 /// The provider names the payment in every notice of a dispute only when the merchant switched
 /// that on.
 #[tokio::test]
@@ -394,18 +443,22 @@ async fn a_run_goes_on_after_the_power_was_cut_anywhere() -> Result<()> {
     let all = w.statements_to_bill().await?;
     w.proven().await?;
     let step = (all / places()).max(1);
-    let (mut cut_off, mut tried) = (0, 0);
+    let (mut cut_off, mut tried, mut missed) = (0, 0, Vec::new());
     for at in (1..=all).step_by(usize::try_from(step)?) {
         for cut in [Cut::Before(at), Cut::After(at)] {
             tried += 1;
             let mut w = World::open(members(2)).await?;
             let place = || format!("the power was cut {cut:?} of {all}");
-            cut_off += u64::from(w.bill_through_a_power_cut(cut).await.with_context(place)?);
+            if w.bill_through_a_power_cut(cut).await.with_context(place)? {
+                cut_off += 1;
+            } else {
+                missed.push(cut);
+            }
             w.proven().await.with_context(place)?;
         }
     }
     // Counting differs a little from one run to the next, so the last places can be missed.
-    ensure!(cut_off * 10 >= tried * 8, "the power went only {cut_off} times of {tried}");
+    ensure!(cut_off * 10 >= tried * 8, "the power went only {cut_off} times of {tried}. Billing took {all} statements, and it was done before {missed:?}");
     Ok(())
 }
 
@@ -428,7 +481,46 @@ async fn every_payout_is_matched_line_by_line() -> Result<()> {
     w.proven().await
 }
 
+/// The provider told of the debit when it was asked for, so nothing is missing however long the bank takes, and Harbor
+/// sounds no alarm. Nobody else pays at this club, so no other notice hides one.
+async fn nothing_is_missing_after_a_debit(mut w: World) -> Result<()> {
+    w.bill().await?;
+    w.days(5).await?;
+    w.debits_arrive().await?;
+    w.days(5).await?;
+    ensure!(w.payment(0).await?["state"] == "paid", "the debit arrived, and Harbor does not know");
+    ensure!(w.times_taken().await? == 1, "the month was not taken once");
+    w.proven().await
+}
+
+#[tokio::test]
+async fn a_debit_in_the_united_states_sounds_no_alarm() -> Result<()> {
+    nothing_is_missing_after_a_debit(World::open(vec![Member::ach()]).await?).await
+}
+
+#[tokio::test]
+async fn a_debit_at_stripe_sounds_no_alarm() -> Result<()> {
+    nothing_is_missing_after_a_debit(World::open_with_stripe(vec![Member::ach()]).await?).await
+}
+
+#[tokio::test]
+async fn a_debit_in_the_united_states_can_come_back() -> Result<()> {
+    let mut w = World::open(vec![Member::ach()]).await?;
+    w.bill().await?;
+    ensure!(w.owes(0).await? == 0, "the provider said that it took the debit, and {} is owed", w.owes(0).await?);
+    let payment = w.last_taken(0).await?;
+    w.days(4).await?;
+    w.bank(Event::Chargeback { payment, reason: "R10 Customer advises not authorized".into() }).await?;
+    w.bar(0, "the bank returned a debit as unauthorized")?;
+    w.deliver().await?;
+    w.days(8).await?;
+    ensure!(w.owes(0).await? == PRICE, "the bank took the debit back, and Harbor says that {} is owed", w.owes(0).await?);
+    ensure!(w.times_taken().await? == 1, "the account was debited again by itself");
+    w.proven().await
+}
+
 /// Harbor knows that a debit is under way. It arrives, and the report of the payout it is in comes before that notice.
+/// The provider has no word of such a debit until it arrives, which is no trouble for the first two weeks.
 async fn a_debit_is_paid_out_before_its_word() -> Result<(World, String)> {
     let mut w = World::open(vec![Member::debit()]).await?;
     w.bill().await?;
@@ -505,4 +597,46 @@ async fn a_payout_can_be_reported_before_its_payments_are_known() -> Result<()> 
     w.bank(Event::Payout).await?;
     w.deliver_backwards().await?;
     w.proven().await
+}
+
+/// Harbor writes an email to its disk, and the work of the night comes while that file is still open. It clears away what was
+/// left unfinished for a day, and this is not that, also when the story goes on to the next day in between.
+#[tokio::test]
+async fn a_file_on_a_disk_is_left_alone_while_harbor_writes_it() -> Result<()> {
+    for next_day in [false, true] {
+        let mut w = World::open(vec![Member::card()]).await?;
+        w.bill().await?;
+        w.deliver().await?;
+        let payment = w.last_taken(0).await?;
+        w.bank(Event::Chargeback { payment, reason: "13.1 Not provided".into() }).await?;
+        w.bar(0, "the member disputed a charge on it")?;
+        // The staff are told of the dispute by email.
+        w.files_stay_open(15_000)?;
+        w.deliver().await?;
+        let mut begun = Vec::new();
+        for _ in 0..900 {
+            begun = w.begun_files()?;
+            if begun.iter().any(|file| file.contains("/outbox/")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        w.files_stay_open(0)?;
+        ensure!(begun.iter().any(|file| file.contains("/outbox/")), "no email is being written, so this story shows nothing: {begun:?}");
+        if next_day {
+            w.nights_without_word(1).await?
+        } else {
+            w.nightly().await?
+        }
+        let left = w.begun_files()?;
+        // Harbor finds out when it gives the file its name, and logs it.
+        tokio::time::sleep(Duration::from_secs(16)).await;
+        ensure!(begun.iter().all(|file| left.contains(file)), "what is being written was taken away: {begun:?}, and left is {left:?}");
+        ensure!(w.begun_files()?.is_empty(), "something was never finished: {:?}", w.begun_files()?);
+        let mail = w.kept_mail().await?;
+        ensure!(mail.iter().any(|(kind, _, _)| kind == "staff_dispute"), "nobody was told of the dispute: {mail:?}");
+        ensure!(mail.iter().all(|(_, state, whole)| state.starts_with("sent") && *whole), "an email was not kept: {mail:?}");
+        w.holds().await?;
+    }
+    Ok(())
 }

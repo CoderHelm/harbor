@@ -1,8 +1,13 @@
 //! Tidewater's money: this month billed and charged, the next one waiting to be looked at,
 //! some people who owe, a company that pays for its staff, and a payout that does not quite match.
-//! Everything goes the way real billing goes. Only a few days are moved back afterwards.
+//! Everything goes the way real billing goes. The copies of the public demo have half a year of it, see [`past`]. Anywhere
+//! else only this month is billed, and the days of a few debts are moved back afterwards.
+
+pub mod past;
+mod story;
 
 use chrono::{Days, Months, NaiveDate};
+use harbor_core::zone::Zone;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -13,7 +18,7 @@ use super::owed::month_of;
 use super::payments::{ByHand, by_hand};
 use super::provider::{About, Notice, Outcome, Payout, PayoutLine};
 use super::settings::{self, Club};
-use super::{debts, matching, payments, runs};
+use super::{by_itself, debts, matching, payments, runs};
 use crate::app::App;
 use crate::db::fixed;
 use crate::error::Result;
@@ -26,6 +31,9 @@ const BY_NAME: &str = "(SELECT lower(p.last_name || ' ' || p.first_name) COLLATE
 
 /// Fills in what is missing. Clubs that have billed anything are left alone.
 pub async fn fill(app: &App) -> Result<()> {
+    if past::Made::here(&mut *app.pool.acquire().await?).await?.is_some() {
+        return Box::pin(story::tell(app)).await;
+    }
     let clubs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT c.id FROM platform.club c WHERE c.name LIKE 'Tidewater%' AND NOT EXISTS (SELECT 1 FROM billing.run WHERE club_id = c.id)
          ORDER BY (SELECT count(*) FROM billing.account WHERE club_id = c.id) DESC, c.name",
@@ -37,14 +45,6 @@ pub async fn fill(app: &App) -> Result<()> {
         let club = settings::club(&mut tx, id).await?;
         decide(&mut tx, &club, n).await?;
         let (this, _) = month_of(club.today);
-        // The second club is still charged by the system it comes from.
-        if n != 1 {
-            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = $2::date::timestamp AT TIME ZONE c.time_zone, version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
-                .bind(id)
-                .bind(this)
-                .execute(&mut *tx)
-                .await?;
-        }
         if n == 0 {
             // As if this month had not been billed by the old system.
             sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1 AND billed_through = $3")
@@ -53,8 +53,18 @@ pub async fn fill(app: &App) -> Result<()> {
                 .bind(this + Months::new(1) - Days::new(1))
                 .execute(&mut *tx)
                 .await?;
+        }
+        // The second club is still charged by the system it comes from.
+        if n != 1 {
+            sqlx::query("UPDATE platform.run_by r SET runner = 'here', charge_from = platform.moment($2::date::timestamp, c.zone_moments, c.zone_offsets), version = r.version + 1 FROM platform.club c WHERE c.id = $1 AND r.club_id = c.id AND r.area = 'payments'")
+                .bind(id)
+                .bind(this)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if n == 0 {
             behave(&mut tx, id).await?;
-            company(&mut tx, &club).await?;
+            company(&mut tx, &club, this).await?;
         }
         tx.commit().await?;
         if n == 0 {
@@ -72,24 +82,34 @@ pub async fn fill(app: &App) -> Result<()> {
                     .bind(run)
                     .bind(staff())
                     .bind(first)
-                    .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                    .bind(omar())
                     .execute(&app.pool)
                     .await?;
-                runs::bill(app, run, None).await?;
+                Box::pin(runs::bill(app, run, None)).await?;
             }
             app.publish().await;
-            after(app, &club).await?;
+            Box::pin(after(app, &club)).await?;
         } else {
             debts::daily(app, id).await?;
         }
-        a_run(app, id, this + Months::new(1)).await?;
+        let next = a_run(app, id, this + Months::new(1)).await?;
+        // The second club is not billed here.
+        if n != 1 {
+            starts_by_itself(app, id, next).await?;
+        }
     }
+    // Each copy of the demo has this database, and files of its own.
+    sqlx::query("UPDATE billing.on_record SET kept = false").execute(&app.pool).await?;
     app.publish().await;
     Ok(())
 }
 
 fn staff() -> Value {
     json!({ "kind": "staff", "name": "Petra Holm" })
+}
+
+fn omar() -> Value {
+    json!({ "kind": "staff", "name": "Omar Haddad" })
 }
 
 async fn decide(tx: &mut PgConnection, club: &Club, n: usize) -> Result<()> {
@@ -162,7 +182,7 @@ async fn behave(tx: &mut PgConnection, club: Uuid) -> Result<()> {
 }
 
 /// A company that pays a fixed amount toward what a few of its people pay, and what the bills of all companies say.
-async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
+async fn company(tx: &mut PgConnection, club: &Club, from: NaiveDate) -> Result<()> {
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Lantern and Sons', 'Oona Fell', 'office@lantern.example.com')",
@@ -191,7 +211,7 @@ async fn company(tx: &mut PgConnection, club: &Club) -> Result<()> {
             .bind(Uuid::now_v7())
             .bind(membership)
             .bind(account)
-            .bind(month_of(club.today).0)
+            .bind(from)
             .execute(&mut *tx)
             .await?;
     }
@@ -210,6 +230,50 @@ async fn a_run(app: &App, club: Uuid, month: NaiveDate) -> Result<Uuid> {
         .await?;
     runs::preview(app, id).await?;
     Ok(id)
+}
+
+/// Omar decided it some time ago, and the next month has been worked out already.
+async fn starts_by_itself(app: &App, club: Uuid, run: Uuid) -> Result<()> {
+    let month: NaiveDate = sqlx::query_scalar("SELECT period_start FROM billing.run WHERE id = $1").bind(run).fetch_one(&app.pool).await?;
+    if switched_on(app, club, month).await? {
+        sqlx::query("UPDATE billing.by_itself SET decided_at = now() - interval '40 days' WHERE club_id = $1").bind(club).execute(&app.pool).await?;
+    }
+    sqlx::query("UPDATE billing.by_itself SET month = $2, looked_at = now() WHERE club_id = $1").bind(club).bind(month).execute(&app.pool).await?;
+    // The first run after a move is a person's.
+    let first: bool = sqlx::query_scalar("SELECT billing.first_run_due($1)").bind(club).fetch_one(&app.pool).await?;
+    if first { Ok(()) } else { bills_itself(app, run).await }
+}
+
+/// From this month on Harbor bills the club by itself. Says whether that was decided just now.
+async fn switched_on(app: &App, club: Uuid, month: NaiveDate) -> Result<bool> {
+    let new = sqlx::query("INSERT INTO billing.by_itself (club_id, bills, decided_by, month) VALUES ($1, true, $2, $3) ON CONFLICT DO NOTHING")
+        .bind(club)
+        .bind(omar())
+        .bind(month)
+        .execute(&app.pool)
+        .await?
+        .rows_affected()
+        == 1;
+    if new {
+        sqlx::query("INSERT INTO billing.by_itself_time (club_id, from_month) VALUES ($1, $2)").bind(club).bind(month).execute(&app.pool).await?;
+    }
+    Ok(new)
+}
+
+/// A run that nobody has to start.
+async fn bills_itself(app: &App, run: Uuid) -> Result<()> {
+    let (month, zone): (NaiveDate, String) =
+        sqlx::query_as("SELECT r.period_start, c.time_zone FROM billing.run r JOIN platform.club c ON c.id = r.club_id WHERE r.id = $1")
+            .bind(run)
+            .fetch_one(&app.pool)
+            .await?;
+    sqlx::query("UPDATE billing.run SET by_itself = true, due_at = $2, created_by = $3 WHERE id = $1")
+        .bind(run)
+        .bind(by_itself::due_at(month, 1, 6, Zone::of_club(&zone)))
+        .bind(super::harbor())
+        .execute(&app.pool)
+        .await?;
+    Ok(())
 }
 
 fn line(description: &str, amount_minor: i64, ledger_code: &str) -> Line {
@@ -300,6 +364,15 @@ async fn after(app: &App, club: &Club) -> Result<()> {
     .bind(club.id)
     .execute(&mut *tx)
     .await?;
+    // A card is tried once a day, and today it was. Without this, a try whose day is over would wait in the past.
+    sqlx::query(
+        "INSERT INTO billing.debt_step_done (case_id, step_id, done_on) SELECT d.id, s.id, d.opened_on + s.after_days FROM billing.debt_case d JOIN billing.debt_step s ON s.club_id = d.club_id
+         WHERE d.club_id = $1 AND d.state = 'open' AND s.ended_at IS NULL AND s.action = 'retry' AND d.opened_on + s.after_days <= $2 ON CONFLICT DO NOTHING",
+    )
+    .bind(club.id)
+    .bind(club.today)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     debts::daily(app, club.id).await?;
 
@@ -319,7 +392,7 @@ async fn after(app: &App, club: &Club) -> Result<()> {
                 .bind(case)
                 .bind(due)
                 .bind(&club.currency)
-                .bind(json!({ "kind": "staff", "name": "Omar Haddad" }))
+                .bind(omar())
                 .execute(&mut *tx)
                 .await?;
         }
@@ -366,6 +439,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
         .into_iter()
         .enumerate()
         .map(|(n, (provider_ref, amount))| PayoutLine {
+            what: None,
             line_ref: provider_ref.clone(),
             kind: "payment".into(),
             provider_ref: Some(provider_ref),
@@ -375,6 +449,7 @@ async fn payout(tx: &mut PgConnection, club: &Club) -> Result<()> {
         })
         .collect();
     lines.push(PayoutLine {
+        what: None,
         line_ref: "terminal_0041".into(),
         kind: "payment".into(),
         provider_ref: Some("terminal_0041".into()),

@@ -1,0 +1,50 @@
+name: A file that is being written
+
+on:
+  push:
+    branches: [try-first-looks]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  stories:
+    name: ${{ matrix.path }}_${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {path: server, name: looks, parts: "looks", share: "", product: ""}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-${{ matrix.path }}
+          save-if: false
+      # Main as it is before the change, which the new stories have to find wrong.
+      - if: matrix.product != ''
+        env:
+          PRODUCT: ${{ matrix.product }}
+        run: |
+          git fetch -q --depth 1 origin "$PRODUCT"
+          git rm -rq crates/harbor-server crates/harbor-core infra web
+          git checkout "$PRODUCT" -- crates/harbor-server crates/harbor-core infra web
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server ${{ matrix.path == 'aws' && '--features aws' || '' }} --bin harbor
+      - run: crates/harbor-proof/run.sh
+        env:
+          PROOF_PATH: ${{ matrix.path }}
+          PROOF_PLACES: "12"
+          PROOF_SHOW: "yes"
+          PROOF_PARTS: ${{ matrix.parts }}
+          PROOF_SHARE: ${{ matrix.share }}
+          PROOF_LIMIT: "4200"

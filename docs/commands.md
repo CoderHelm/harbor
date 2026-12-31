@@ -12,7 +12,7 @@ Every command prints its own help with `--help`.
 
 | Command | What it does |
 | --- | --- |
-| `harbor serve` | Runs Harbor on this machine, and applies database changes first. With `--demo` it runs [a public demo](demo.md) |
+| `harbor serve` | Runs Harbor on this machine, and applies database changes first. With `--demo` it runs [a public demo](demo.md), and with `--past` as well its clubs have six months of billing |
 | `harbor migrate` | Applies database changes and stops |
 | `harbor demo` | Loads Tidewater, an invented group of clubs |
 | `harbor serve --teams <address>` | The same for [many teams](spec/09-hosted-clubs.md), each at a name below that address |
@@ -21,9 +21,9 @@ Every command prints its own help with `--help`.
 | `harbor sign-in-link <email>` | Prints a link that signs a staff member in once, within fifteen minutes |
 | `harbor api-key <name> <permission>...` | Makes a key another program can use. It is shown once |
 | `harbor import ...` | Moves data in. See below |
-| `harbor export <folder>` | Writes everything out to a new folder |
+| `harbor export <folder>` | Exports the records of your clubs to a new folder |
 | `harbor openapi` | Prints the API description |
-| `harbor tidy` | Does the hourly work once: asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. On AWS and with many teams it runs every hour by itself |
+| `harbor tidy` | Does the hourly work once. A running Harbor does it by itself, so this is only needed while none runs |
 
 ### Settings
 
@@ -35,7 +35,9 @@ Every command prints its own help with `--help`.
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 
-`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60. Run `harbor tidy` every hour beside it when it takes real payments.
+`harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60.
+
+A minute after it starts, and then every hour, `harbor serve` does the hourly work: it asks what became of payments without an answer, looks at debts and payouts, and removes old uploads, answers and sessions. When several run on one database, one of them does it each time.
 
 ### harbor import
 
@@ -67,7 +69,7 @@ The folder holds Harbor's own files, or another system's files with the `mapping
 harbor api-key "Reports" people.read audit.read
 ```
 
-[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows.
+[Keys, permissions, repeats and pages](developers/keys-and-rules.md) lists the permissions and what each allows. A key that can change something or see something sensitive works for a year. Any other works until you turn it off.
 
 This needs to reach the database, so on AWS make the key on screen instead, under **Settings, API keys**. There you can also give it clubs and a last day.
 

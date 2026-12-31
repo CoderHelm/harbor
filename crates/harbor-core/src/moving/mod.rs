@@ -42,7 +42,7 @@ pub const STEPS: &[Step] = &[
     step(
         "match",
         "Match",
-        "Someone who knows your present reports",
+        "Someone who knows your current reports",
         "Send the exports and tell Harbor what each column is. You do this once, and it is remembered.",
         "The latest files went through with no column or word left open.",
     ),
@@ -62,7 +62,7 @@ pub const STEPS: &[Step] = &[
     ),
     step(
         "look",
-        "Look",
+        "Compare",
         "Front desk staff who know the members",
         "Open the people Harbor picked and compare each one with your current system. Say right or wrong, and what is wrong.",
         "Everyone picked was looked at, and nobody is still wrong.",
@@ -80,6 +80,13 @@ pub const STEPS: &[Step] = &[
         "Finance",
         "Send the list of what your current system billed for a month. Harbor works out the same month without billing anybody, and shows where the two differ and why.",
         "Two months in a row have no difference left that is not explained by name.",
+    ),
+    step(
+        "prices",
+        "Prices for new members",
+        "Whoever decides what you charge",
+        "Look at the price of every plan for people who join from now on, change what is wrong, and publish them. Members who came along keep their own price.",
+        "Every plan that has members has a published price, or somebody left it out.",
     ),
     step(
         "rehearse",

@@ -65,12 +65,21 @@ export function home({ file, code }) {
 </div></section>
 
 <section class="part tint"><div class="wrap billing">
-  ${screen("run", "A billing run before it starts: the total for January, that nobody has been billed yet, and each reason the total differs from last month", { wide: "(max-width: 1000px) calc(100vw - 64px), 820px" })}
+  ${screen("run", "The billing runs of a club: when the next one starts by itself, its payers, its total, the difference to last month and what needs attention", { wide: "(max-width: 1000px) calc(100vw - 64px), 820px" })}
   <div class="words">
-    <h2>Review the whole billing run before anyone is charged</h2>
-    <p>Harbor works out the month for every payer and compares the total with the month before. Each reason for the difference has an amount, and opens the list of people behind it.</p>
-    <p>People who already owe money or have no way to pay are listed separately. Nothing is charged until someone with permission starts the run.</p>
+    <h2>Billing runs by itself every month</h2>
+    <p>Harbor bills every payer on the club's billing day and charges the stored card or bank account. Whoever needs a person's decision is set aside, and everybody else goes on.</p>
+    <p>If the total does not add up, the run does not start and nobody is charged. Harbor sends an alarm to the address given at the install and shows the reason on the billing page.</p>
   </div>
+</div></section>
+
+<section class="part"><div class="wrap">
+  <div class="across">
+    <h2>Scan a card and see who may come in</h2>
+    <div><p>A scan opens the member with a photo and plan, and says at once whether they may come in. If not, it says why and what settles it.</p>
+    <p>Staff sell and take what a member owes on the same page. They see that member's account, never the totals of the club.</p></div>
+  </div>
+  ${screen("desk", "The front desk after a scan: a member who may not come in, the reason and what settles it, the buttons for this member, and who came in today", { wide: "(max-width: 1408px) calc(100vw - 64px), 1344px" })}
 </div></section>
 
 <section class="part"><div class="wrap">
@@ -92,17 +101,17 @@ export function home({ file, code }) {
     ])}
     <p class="more"><a href="/docs/moving/">How a move works</a></p>
   </div>
-  ${screen("steps", "The ten steps of a move, from collecting the files to closing it, each with who does it, its dates and its status", { wide: "(max-width: 1000px) calc(100vw - 64px), 808px" })}
+  ${screen("steps", "The steps of a move, from collecting the files to closing it, each with who does it, its dates and its status", { wide: "(max-width: 1000px) calc(100vw - 64px), 808px" })}
 </div></section>
 
 <section class="part"><div class="wrap own">
   <div class="words">
     <h2>Run it in your own AWS account</h2>
     <p>Harbor is free under the Apache 2.0 license. You pay AWS for the servers it uses.</p>
-    <p class="more"><a href="/docs/install/">Install Harbor</a><a href="/docs/costs/">What it costs to run</a></p>
+    <p class="more"><a href="/install/">Install Harbor</a><a href="/docs/costs/">What it costs to run</a></p>
   </div>
   ${facts([
-    ["Your data", "Members, bills and files stay in your account. You can take everything out as plain files at any time."],
+    ["Your data", "Members, bills and files stay in your account. You can export members, memberships, balances and bookings as plain files at any time."],
     ["Access", "Each role sees only its own work, at the clubs you choose."],
     ["Audit log", "Every change is recorded with who made it and when. Nobody can edit or delete an entry, not even an administrator."],
     ["Backups and updates", "Backups are automatic. An update takes one click."],
