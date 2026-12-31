@@ -2943,6 +2943,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/entries/family": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check in several of one household at once. Each of them gets an answer and a visit of their own, and one who can't be checked in holds up nobody. Only a person can do this. */
+        post: operations["checkInFamily"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/entries/marks": {
         parameters: {
             query?: never;
@@ -2971,6 +2988,23 @@ export interface paths {
         get: operations["pageEntries"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/entries/{id}/instead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The card was that of somebody else in the household: take back their visit and write down the right person, in one step. It works for ten minutes. Only a person can do this. */
+        post: operations["checkInInstead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7799,24 +7833,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/desk/entries/family": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get?: never; put?: never;
-        post: operations["checkInFamily"];
-        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
-    };
-    "/v1/desk/entries/{id}/instead": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get?: never; put?: never;
-        post: operations["checkInInstead"];
-        delete?: never; options?: never; head?: never; patch?: never; trace?: never;
-    };
-    "/v1/people/{id}/photo/choice": {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        get: operations["readPhotoChoice"];
-        put: operations["savePhotoChoice"];
-        post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never;
-    };
     "/v1/people/{id}/photo": {
         parameters: {
             query?: never;
@@ -7828,6 +7844,24 @@ export interface paths {
         get: operations["readPhoto"];
         /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
         put: operations["setPhoto"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/people/{id}/photo/choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether there is a photo of someone, and whether they want one. */
+        get: operations["readPhotoChoice"];
+        /** Write down that someone does not want a photo, or take that back. Only a person can do this. */
+        put: operations["savePhotoChoice"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10804,16 +10838,21 @@ export interface components {
             /** Format: int32 */
             age?: number | null;
             allowed: boolean;
-            /** @description Came in today. */
-            inside: boolean;
-            /** @description When they came in today. */
-            in_at?: string | null;
+            /**
+             * Format: date
+             * @description Only when the first name, or the last name and the birth date, are those of somebody else here. Left out for whoever may not see it
+             *     outside the desk.
+             */
+            born?: string | null;
             /** @description Under 18, or known to be a child when there is no birth date. */
             child: boolean;
-            /** @description Left out for whoever may not see it outside the desk. */
-            born?: string | null;
-            /** @description The paper that is missing, when `reason` is `unsigned`. */
-            unsigned?: string | null;
+            /**
+             * Format: date-time
+             * @description When they came in today, the last time.
+             */
+            in_at?: string | null;
+            /** @description Came in today. */
+            inside: boolean;
             name: string;
             /** Format: uuid */
             person_id: string;
@@ -10821,6 +10860,8 @@ export interface components {
             photo?: number | null;
             /** @description Why, as in `decision`. */
             reason: string;
+            /** @description The paper that is missing, when `reason` is `unsigned`. */
+            unsigned?: string | null;
         };
         /** @enum {string} */
         AtScreen: "yes" | "no" | "again";
@@ -13434,10 +13475,16 @@ export interface components {
         DeskCard: {
             /** Format: int32 */
             age?: number | null;
+            /**
+             * Format: date
+             * @description Of a child without a photo by choice, to be asked for at each visit, and of somebody whose name another of the family has. Left out
+             *     for whoever may not see it outside the desk.
+             */
+            born?: string | null;
+            /** @description Under 18, or known to be a child when there is no birth date. */
+            child: boolean;
             classes: components["schemas"]["TodayClass"][];
             decision: components["schemas"]["EntryDecision"];
-            /** @description What a restriction stops at this club today: `enter`, `book`, `buy` and `sign_in`. */
-            restricted: string[];
             first_name: string;
             goes_by?: string | null;
             /**
@@ -13469,18 +13516,13 @@ export interface components {
             photo?: number | null;
             /** @description They said no to a photo, or a parent did for a child. Staff check who they are instead. */
             photo_declined: boolean;
-            /** @description Under 18, or known to be a child when there is no birth date. */
-            child: boolean;
-            /**
-             * Format: date
-             * @description Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk.
-             */
-            born?: string | null;
             /**
              * Format: date
              * @description The day the photo was saved.
              */
             photo_from?: string | null;
+            /** @description What a restriction stops at this club today: `enter`, `book`, `buy` and `sign_in`. */
+            restricted: string[];
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
@@ -13972,7 +14014,7 @@ export interface components {
             allowed: boolean;
             /** @description The plan the answer rests on, when there is one. */
             plan?: string | null;
-            /** @description `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. */
+            /** @description `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo. */
             reason: string;
             /**
              * Format: date
@@ -13993,6 +14035,8 @@ export interface components {
             next?: string | null;
         };
         EntryRow: {
+            /** @description Whose card or name was at the desk, when it was another of the family. */
+            came_with?: string | null;
             /** Format: date-time */
             happened_at: string;
             /** @description `code`, `card`, `no_card` or `guest`. */
@@ -14003,8 +14047,6 @@ export interface components {
             /** @description The person or the guest. Empty when nobody knows who it was. */
             name?: string | null;
             note?: string | null;
-            /** @description Whose card or name was at the desk, when it was another of the family. */
-            came_with?: string | null;
             /** @description Decided by a door that had lost its link. */
             offline: boolean;
             /** @description Let in though Harbor said no. */
@@ -14219,6 +14261,18 @@ export interface components {
             /** @description Other records that were made one with this. */
             merged: components["schemas"]["MergedRecord"][];
             ties: components["schemas"]["PersonTie"][];
+        };
+        /** @description The answer for one of them. */
+        FamilyEntry: {
+            decision: components["schemas"]["EntryDecision"];
+            entry?: components["schemas"]["EntryRow"] | null;
+            /** Format: uuid */
+            person_id: string;
+        };
+        FamilyMember: {
+            /** Format: uuid */
+            person_id: string;
+            photo?: components["schemas"]["WithoutPhoto"] | null;
         };
         Feed: {
             chosen?: components["schemas"]["Chosen"] | null;
@@ -15220,6 +15274,13 @@ export interface components {
              */
             paid_minor: number;
         };
+        InsteadOf: {
+            /**
+             * Format: uuid
+             * @description Who is really there.
+             */
+            person_id: string;
+        };
         Instructor: {
             bio?: string | null;
             club_ids: string[];
@@ -16076,6 +16137,8 @@ export interface components {
             answer: string;
             /** @description Who was at the desk. Empty when a door decided. */
             by?: string | null;
+            /** @description Whose card or name was at the desk, when it was another of the family. */
+            came_with?: string | null;
             club: string;
             /** Format: uuid */
             club_id: string;
@@ -16089,8 +16152,6 @@ export interface components {
             name?: string | null;
             /** @description What the desk wrote about it. */
             note?: string | null;
-            /** @description Whose card or name was at the desk, when it was another of the family. */
-            came_with?: string | null;
             /** @description The member number. */
             number?: string | null;
             /** @description Decided by a door that had lost its link. */
@@ -17563,14 +17624,6 @@ export interface components {
              */
             person_id: string;
         };
-        /** @enum {string} */
-        WithoutPhoto: "skipped" | "declined";
-        PhotoChoice: { photo?: number | null; declined: boolean; by_parent: boolean; said_at?: string | null; said_to?: string | null };
-        FamilyMember: { person_id: string; photo?: components["schemas"]["WithoutPhoto"] | null };
-        NewFamilyEntries: { club_id: string; point_id?: string | null; person_id: string; people: components["schemas"]["FamilyMember"][] };
-        FamilyEntry: { person_id: string; decision: components["schemas"]["EntryDecision"]; entry?: components["schemas"]["EntryRow"] | null };
-        InsteadOf: { person_id: string };
-        NewPhotoChoice: { declined: boolean };
         NewDeskEntry: {
             /** Format: uuid */
             club_id: string;
@@ -17648,6 +17701,19 @@ export interface components {
              * @description The turn of the guided move whose list this is about, for people who come early.
              */
             turn?: string | null;
+        };
+        NewFamilyEntries: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description Who is there, up to 30. The person at the desk is checked in only when they are named here too. */
+            people: components["schemas"]["FamilyMember"][];
+            /**
+             * Format: uuid
+             * @description The person at the desk. The others are of their household.
+             */
+            person_id: string;
+            /** Format: uuid */
+            point_id?: string | null;
         };
         NewGame: {
             /** Format: uuid */
@@ -18092,6 +18158,10 @@ export interface components {
             last_name: string;
             phone?: string | null;
             preferred_name?: string | null;
+        };
+        NewPhotoChoice: {
+            /** @description True when they do not want a photo. False asks them again at the next visit. */
+            declined: boolean;
         };
         NewPoint: {
             /** Format: uuid */
@@ -19847,6 +19917,22 @@ export interface components {
             starts_on?: string | null;
             /** Format: int32 */
             version: number;
+        };
+        /** @description What Harbor has of somebody's face, and what they said about it. */
+        PhotoChoice: {
+            /** @description A parent said so for a child. It ends when the child is 18. */
+            by_parent: boolean;
+            /** @description They do not want a photo. */
+            declined: boolean;
+            /**
+             * Format: int32
+             * @description Changes when the photo does. Empty when there is none.
+             */
+            photo?: number | null;
+            /** Format: date-time */
+            said_at?: string | null;
+            /** @description Who wrote it down. */
+            said_to?: string | null;
         };
         /** @description Someone's place in a session, or on its waitlist. */
         Place: {
@@ -24872,6 +24958,11 @@ export interface components {
             endpoint: components["schemas"]["Endpoint"];
             secret?: components["schemas"]["Secret"] | null;
         };
+        /**
+         * @description How somebody is checked in at the desk though Harbor has no photo of them.
+         * @enum {string}
+         */
+        WithoutPhoto: "skipped" | "declined";
         WordChoice: {
             label: string;
             value: string;
@@ -35314,6 +35405,66 @@ export interface operations {
             };
         };
     };
+    checkInFamily: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewFamilyEntries"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyEntry"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     markEntries: {
         parameters: {
             query: {
@@ -35449,6 +35600,68 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    checkInInstead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InsteadOf"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryRow"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -52291,38 +52504,6 @@ export interface operations {
             };
         };
     };
-    checkInFamily: {
-        parameters: { query?: never; header?: never; path?: never; cookie?: never };
-        requestBody: { content: { "application/json": components["schemas"]["NewFamilyEntries"] } };
-        responses: {
-            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["FamilyEntry"][] } };
-            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
-        };
-    };
-    checkInInstead: {
-        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never };
-        requestBody: { content: { "application/json": components["schemas"]["InsteadOf"] } };
-        responses: {
-            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["EntryRow"] } };
-            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
-        };
-    };
-    readPhotoChoice: {
-        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never };
-        requestBody?: never;
-        responses: {
-            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["PhotoChoice"] } };
-            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
-        };
-    };
-    savePhotoChoice: {
-        parameters: { query?: never; header?: never; path: { id: string }; cookie?: never };
-        requestBody: { content: { "application/json": components["schemas"]["NewPhotoChoice"] } };
-        responses: {
-            200: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["PhotoChoice"] } };
-            409: { headers: { [name: string]: unknown }; content: { "application/json": components["schemas"]["Problem"] } };
-        };
-    };
     readPhoto: {
         parameters: {
             query?: never;
@@ -52414,6 +52595,117 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readPhotoChoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChoice"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    savePhotoChoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPhotoChoice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoChoice"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

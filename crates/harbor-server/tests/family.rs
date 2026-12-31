@@ -46,7 +46,7 @@ async fn card(p: &Place, by: &Client, who: Uuid) -> Value {
     r.body
 }
 
-fn in_family<'a>(card: &'a Value, who: Uuid) -> Option<&'a Value> {
+fn in_family(card: &Value, who: Uuid) -> Option<&Value> {
     card["household"].as_array().unwrap().iter().find(|h| h["person_id"] == json!(who))
 }
 

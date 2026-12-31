@@ -16197,6 +16197,88 @@
         ]
       }
     },
+    "/v1/desk/entries/family": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Check in several of one household at once. Each of them gets an answer and a visit of their own, and one who can't be checked in holds up nobody. Only a person can do this.",
+        "operationId": "checkInFamily",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewFamilyEntries"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FamilyEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/entries/marks": {
       "get": {
         "tags": [
@@ -16488,6 +16570,96 @@
           },
           "422": {
             "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/entries/{id}/instead": {
+      "post": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "The card was that of somebody else in the household: take back their visit and write down the right person, in one step. It works for ten minutes. Only a person can do this.",
+        "operationId": "checkInInstead",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InsteadOf"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryRow"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -57428,7 +57600,8 @@
           "name",
           "allowed",
           "reason",
-          "inside"
+          "inside",
+          "child"
         ],
         "properties": {
           "age": {
@@ -57441,6 +57614,26 @@
           },
           "allowed": {
             "type": "boolean"
+          },
+          "born": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Only when the first name, or the last name and the birth date, are those of somebody else here. Left out for whoever may not see it\noutside the desk."
+          },
+          "child": {
+            "type": "boolean",
+            "description": "Under 18, or known to be a child when there is no birth date."
+          },
+          "in_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they came in today, the last time."
           },
           "inside": {
             "type": "boolean",
@@ -57463,6 +57656,13 @@
           "reason": {
             "type": "string",
             "description": "Why, as in `decision`."
+          },
+          "unsigned": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The paper that is missing, when `reason` is `unsigned`."
           }
         }
       },
@@ -64977,6 +65177,7 @@
           "photo_declined",
           "child",
           "decision",
+          "restricted",
           "member_of",
           "todos",
           "household",
@@ -65001,7 +65202,7 @@
               "null"
             ],
             "format": "date",
-            "description": "Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk."
+            "description": "Of a child without a photo by choice, to be asked for at each visit, and of somebody whose name another of the family has. Left out\nfor whoever may not see it outside the desk."
           },
           "child": {
             "type": "boolean",
@@ -65109,6 +65310,13 @@
             ],
             "format": "date",
             "description": "The day the photo was saved."
+          },
+          "restricted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a restriction stops at this club today: `enter`, `book`, `buy` and `sign_in`."
           },
           "todos": {
             "type": "array",
@@ -66537,6 +66745,13 @@
           "time_zone"
         ],
         "properties": {
+          "came_with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose card or name was at the desk, when it was another of the family."
+          },
           "happened_at": {
             "type": "string",
             "format": "date-time"
@@ -67093,6 +67308,57 @@
             "items": {
               "$ref": "#/components/schemas/PersonTie"
             }
+          }
+        }
+      },
+      "FamilyEntry": {
+        "type": "object",
+        "description": "The answer for one of them.",
+        "required": [
+          "person_id",
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/EntryDecision"
+          },
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EntryRow",
+                "description": "The visit. Empty when they were not checked in, and then nothing is written down."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "FamilyMember": {
+        "type": "object",
+        "required": [
+          "person_id"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WithoutPhoto",
+                "description": "Needed when all that is missing is a photo."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -69938,6 +70204,19 @@
           }
         }
       },
+      "InsteadOf": {
+        "type": "object",
+        "required": [
+          "person_id"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who is really there."
+          }
+        }
+      },
       "Instructor": {
         "type": "object",
         "required": [
@@ -72397,6 +72676,13 @@
               "null"
             ],
             "description": "Who was at the desk. Empty when a door decided."
+          },
+          "came_with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whose card or name was at the desk, when it was another of the family."
           },
           "club": {
             "type": "string"
@@ -76926,6 +77212,39 @@
             ],
             "format": "uuid",
             "description": "The turn of the guided move whose list this is about, for people who come early."
+          }
+        }
+      },
+      "NewFamilyEntries": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "person_id",
+          "people"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FamilyMember"
+            },
+            "description": "Who is there, up to 30. The person at the desk is checked in only when they are named here too."
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The person at the desk. The others are of their household."
+          },
+          "point_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           }
         }
       },
