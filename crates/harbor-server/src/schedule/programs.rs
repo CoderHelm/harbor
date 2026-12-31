@@ -1007,6 +1007,13 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, answer).await
 }
 
+/// Someone who teaches in a program.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ProgramCoach {
+    pub instructor_id: Uuid,
+    pub name: String,
+}
+
 /// A program with everyone and everything in it.
 #[derive(Serialize, ToSchema)]
 pub struct OfferingDetail {
@@ -1016,6 +1023,8 @@ pub struct OfferingDetail {
     pub enrolments: Vec<Enrolment>,
     pub waitlist: Vec<Enrolment>,
     pub next_sessions: Vec<Session>,
+    /// Everyone who teaches a session or game still to come.
+    pub coaches: Vec<ProgramCoach>,
     pub teams: Vec<teams::Team>,
     pub games: Vec<Session>,
 }
@@ -1042,10 +1051,17 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let coaches = sqlx::query_as(
+        "SELECT i.id AS instructor_id, i.name FROM bookings.instructor i WHERE EXISTS (SELECT 1 FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id
+           WHERE st.instructor_id = i.id AND st.removed_at IS NULL AND s.offering_id = $1 AND s.state <> 'cancelled' AND s.starts_at > now()) ORDER BY lower(i.name), i.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
     let teams = teams::of(&mut db, &o).await?;
     let version = o.version;
-    Ok(([(header::ETAG, change::etag(version)?)], Json(OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, teams, games }))
-        .into_response())
+    let detail = OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, coaches, teams, games };
+    Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

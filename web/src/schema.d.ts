@@ -18582,6 +18582,8 @@ export interface components {
         };
         /** @description A program with everyone and everything in it. */
         OfferingDetail: components["schemas"]["Offering"] & {
+            /** @description Everyone who teaches a session or game still to come. */
+            coaches: components["schemas"]["ProgramCoach"][];
             enrolments: components["schemas"]["Enrolment"][];
             games: components["schemas"]["ClassSession"][];
             next_sessions: components["schemas"]["ClassSession"][];
@@ -20211,6 +20213,12 @@ export interface components {
             status: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description Someone who teaches in a program. */
+        ProgramCoach: {
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
         };
         ProgramPart: {
             /** Format: int32 */
