@@ -307,7 +307,7 @@ pub(super) fn again(k: &Known, d: &Again, names: &HashMap<Uuid, String>) -> Owed
 fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, from: NaiveDate, to: NaiveDate) -> Owed {
     let life = &k.life;
     let term = life.term_on(from);
-    let mut period = period(cadence, life.cadence_began(from), 1, from);
+    let mut period = period(Cadence::Monthly, life.cadence_began(from), 1, from);
     // The bills after a change of cadence are not of the year that ended there.
     if let Some(next) = life.terms.iter().filter(|t| t.from > from && t.cadence != term.cadence).map(|t| t.from).min() {
         period.1 = period.1.min(next - Days::new(1));

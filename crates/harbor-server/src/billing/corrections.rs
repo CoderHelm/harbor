@@ -308,7 +308,7 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
 pub(super) async fn owed_again(db: &mut PgConnection, all: &[Known]) -> Result<Vec<(Again, Vec<(NaiveDate, NaiveDate)>)>> {
     let days: Vec<Again> = sqlx::query_as(
         "SELECT d.id, d.membership_id, d.addon_id, d.first_day, d.last_day, d.tax_rates, d.prices_include_tax, d.created_at, c.made_of
-         FROM billing.days_to_settle d CROSS JOIN LATERAL (SELECT made_of FROM billing.correction WHERE billed_days_id = d.id ORDER BY id DESC LIMIT 1) c
+         FROM billing.days_to_settle d CROSS JOIN LATERAL (SELECT made_of FROM billing.correction WHERE billed_days_id = d.id ORDER BY id LIMIT 1) c
          WHERE d.membership_id = ANY($1) ORDER BY d.membership_id, d.first_day, d.id",
     )
     .bind(all.iter().map(|k| k.membership_id).collect::<Vec<_>>())

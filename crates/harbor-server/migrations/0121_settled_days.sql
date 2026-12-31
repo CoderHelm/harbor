@@ -39,3 +39,5 @@ ALTER TABLE billing.missed_days ADD COLUMN given_back uuid, ADD COLUMN extra jso
     ((change_id IS NOT NULL)::int) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (given_back IS NOT NULL OR how IS DISTINCT FROM 'billed');
 COMMENT ON COLUMN billing.missed_days.given_back IS 'the billed days these are part of, when they were given back and are owed again';
 COMMENT ON COLUMN billing.missed_days.extra IS 'the extra as it was when the club went back to its old system. The membership does not have it any more';
+
+ALTER TABLE billing.billed_days DROP CONSTRAINT billed_once;
