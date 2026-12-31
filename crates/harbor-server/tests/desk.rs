@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::NaiveDate;
-use common::desk::{ALLOWED, Place, account, has_photo, id, keyed, member, no_photo, owe, owe_since, person, place};
+use common::desk::{ALLOWED, Place, account, entries_at, has_photo, id, keyed, member, no_photo, owe, owe_since, person, place};
 use common::{Client, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1550,10 +1550,10 @@ async fn somebody_without_a_photo_is_asked_for_one_and_may_skip_it(pool: PgPool)
     let skipped = keyed(&desk, "/v1/desk/entries", None, json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "photo": "skipped" })).await;
     assert_eq!((skipped.status.as_u16(), &skipped.body["overruled"], &skipped.body["reason"]), (201, &json!(false), &json!("ok")), "{}", skipped.body);
     assert_eq!(asked(&p, p.ada).await, ("ok".into(), false));
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '2 minutes'").execute(db).await.unwrap();
+    entries_at(db, "happened_at - interval '2 minutes'").await;
     assert_eq!(p.scan("TW0001").await["entry"]["let_in"], true, "the same day nobody asks again");
     // On another day, and when the visit was taken back, they are asked again.
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '1 day'").execute(db).await.unwrap();
+    entries_at(db, "happened_at - interval '1 day'").await;
     assert_eq!(asked(&p, p.ada).await.0, "photo");
     let again = checks_in(&p, p.ada, json!("skipped")).await.body;
     assert_eq!(p.post(&format!("/v1/desk/entries/{}/undo", id(&again)), json!({})).await.status, 200);
@@ -1601,7 +1601,7 @@ async fn no_photo_by_choice_is_said_once_and_can_be_taken_back(pool: PgPool) {
     assert_eq!(key.staff.send("PUT", &of(p.ada), Some(json!({ "declined": false }))).await.status, 403);
     assert_eq!(p.staff.send("PUT", &of(p.ada), Some(json!({ "declined": false }))).await.body["declined"], false);
     assert_eq!(lines().await, "photo.declined photo.asked_again");
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '1 day'").execute(db).await.unwrap();
+    entries_at(db, "happened_at - interval '1 day'").await;
     assert_eq!(asked(&p, p.ada).await, ("photo".into(), false));
 
     // The parent decides for a child, and staff see the birth date to ask for.
@@ -1614,7 +1614,7 @@ async fn no_photo_by_choice_is_said_once_and_can_be_taken_back(pool: PgPool) {
     assert_eq!(p.staff.get(&of(p.leo)).await.body["by_parent"], true);
     // At 18 they are asked themselves.
     sqlx::query("UPDATE people.person SET birth_date = current_date - interval '18 years 2 days' WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
-    sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '1 day'").execute(db).await.unwrap();
+    entries_at(db, "happened_at - interval '1 day'").await;
     assert_eq!(asked(&p, p.leo).await, ("photo".into(), false));
     checks_in(&p, p.leo, json!("declined")).await;
     assert_eq!(p.staff.get(&of(p.leo)).await.body["by_parent"], false);
