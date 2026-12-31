@@ -11,7 +11,7 @@ use axum::extract::{MatchedPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -19,10 +19,11 @@ use serde_json::json;
 use tokio::sync::OnceCell;
 use tower::ServiceExt;
 
-use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
+use super::{Limits, Place, Places, ROLES, Staff, ask_keeper, member};
 use crate::address::Address;
 use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
+use crate::developer::door::Invented;
 use crate::error::{Error, Result};
 use crate::{db, demo, demo_desk, signin, web};
 
@@ -78,6 +79,10 @@ pub fn router(demo: Arc<Demo>) -> Router {
         .route("/v1/demo", get(read).post(start))
         .route("/v1/demo/staff", post(switch))
         .route("/v1/demo/old-system.zip", get(old_system))
+        .route("/v1/demo/member", post(as_member))
+        .route("/v1/demo/me", any(of_member))
+        .route("/v1/demo/me/{*rest}", any(of_member))
+        .route("/v1/demo/pictures/{word}", get(member::picture))
         // Without a look at the database, so that asking does not wake it.
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
         // This one does look, once in a few seconds. A check from outside each minute keeps a sleeping database awake.
@@ -281,6 +286,29 @@ async fn switch(State(demo): State<Arc<Demo>>, headers: HeaderMap, Json(body): J
     same_site(&headers)?;
     let place = demo.find(&headers).await?.ok_or_else(Error::signed_out)?;
     enter(&demo, &headers, place, body.role()?, None).await
+}
+
+/// The copy this caller's cookie opens, with the secret in that cookie.
+async fn visited(demo: &Demo, headers: &HeaderMap) -> Result<(App, String)> {
+    same_site(headers)?;
+    let place = demo.find(headers).await?.ok_or_else(Error::signed_out)?;
+    let secret = cookie_named(headers, demo.cookie()).ok_or_else(Error::signed_out)?;
+    Ok((demo.places.app(place), secret))
+}
+
+/// Shows the visitor their copy as one of its members sees it. Whoever they are among the staff stays as it is.
+async fn as_member(State(demo): State<Arc<Demo>>, headers: HeaderMap) -> Result<Json<member::Visit>> {
+    let (app, secret) = visited(&demo, &headers).await?;
+    Ok(Json(member::enter(&app, &secret).await?))
+}
+
+/// What that member reads and does. The cookie says which copy it is, and the token that it is the member who asks.
+async fn of_member(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
+    let (app, secret) = visited(&demo, request.headers()).await?;
+    let me = member::known(&app, &secret, request.headers()).await?;
+    request.extensions_mut().insert(app.clone());
+    request.extensions_mut().insert(Invented(me));
+    Ok(on(member::routes(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
 }
 
 /// Files as another system might write them, to try a move with. Nobody in them is real.

@@ -9,13 +9,15 @@ use rust_embed::Embed;
 #[allow_missing = true]
 struct Built;
 
+const DEMO: &str = "data-demo ";
+
 pub async fn page(uri: Uri) -> Response {
     serve(&uri, "")
 }
 
 /// The same pages, told that they are the demo.
 pub fn demo_page(uri: &Uri) -> Response {
-    serve(uri, "data-demo ")
+    serve(uri, DEMO)
 }
 
 /// The same pages on a server with many teams, told what is at the address they were opened at.
@@ -49,10 +51,12 @@ fn serve(uri: &Uri, mark: &str) -> Response {
     if path.starts_with("assets/") {
         return StatusCode::NOT_FOUND.into_response();
     }
+    // The pages of a member are only in the demo. Anywhere else the same page says that there is nothing here.
+    let status = if (path == "my" || path.starts_with("my/")) && mark != DEMO { StatusCode::NOT_FOUND } else { StatusCode::OK };
     match Built::get("index.html") {
         Some(file) => {
             let html = marked(&String::from_utf8_lossy(&file.data), mark, &crate::version());
-            ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
+            (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
         }
         None => (StatusCode::NOT_FOUND, "The back office is not built into this program. Run: npm --prefix web run build").into_response(),
     }
