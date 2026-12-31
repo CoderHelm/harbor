@@ -38,3 +38,6 @@ GRANT DELETE ON platform.report_day, platform.report_day_split, platform.report_
 GRANT DELETE ON platform.front_link, platform.front_session, platform.team_person, platform.team_job TO harbor_app;
 -- The rules of the clocks come with an update and with nothing else.
 REVOKE INSERT, UPDATE ON platform.zone FROM harbor_app;
+-- Rentals and their dates are never removed, only ended.
+GRANT USAGE ON SCHEMA rentals TO harbor_app;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA rentals TO harbor_app;

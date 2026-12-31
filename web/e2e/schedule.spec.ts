@@ -206,7 +206,7 @@ test("on a phone, a request to rent says which room and when", async ({ page }) 
   const asked = await get<{ space: string; starts_local: string }[]>(page, `/v1/rentals?club_id=${await harbour(page)}`);
   expect(asked.length).toBeGreaterThan(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/closures/requests");
+  await page.goto("/rentals/requests");
   const rows = page.getByRole("table", { name: "Requests to rent" }).locator("tbody tr");
   await expect(rows).toHaveCount(asked.length);
   for (const [n, r] of asked.entries()) for (const words of [said(r), starts(r), r.space]) await expect(rows.nth(n)).toContainText(words, { useInnerText: true });

@@ -1,6 +1,6 @@
 //! The schedule, bookings and programs.
 //!
-//! Order of locks, so two changes never wait for each other in a circle: the club's schedule,
+//! Order of locks, so two changes never wait for each other in a circle: a rental, the club's schedule,
 //! then an offering, then sessions by id. A booking locks only its session.
 
 pub mod bookings;
@@ -14,6 +14,7 @@ pub mod outside;
 pub mod patterns;
 pub mod programs;
 pub mod publish;
+pub mod rentals;
 pub mod rules;
 pub mod sessions;
 pub mod setup;
@@ -50,7 +51,7 @@ macro_rules! begin {
 pub(crate) use begin;
 
 pub fn routes() -> OpenApiRouter<App> {
-    setup_routes().merge(class_routes()).merge(instructor_routes()).merge(booking_routes()).merge(program_routes())
+    setup_routes().merge(class_routes()).merge(rental_routes()).merge(instructor_routes()).merge(booking_routes()).merge(program_routes())
 }
 
 fn setup_routes() -> OpenApiRouter<App> {
@@ -83,6 +84,20 @@ fn class_routes() -> OpenApiRouter<App> {
         .routes(routes!(holds::remove))
         .routes(routes!(holds::rentals, holds::ask_rental))
         .routes(routes!(holds::answer_rental))
+}
+
+fn rental_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(rentals::page))
+        .routes(routes!(rentals::marks))
+        .routes(routes!(rentals::preview))
+        .routes(routes!(rentals::create))
+        .routes(routes!(rentals::read))
+        .routes(routes!(rentals::confirm))
+        .routes(routes!(rentals::hold))
+        .routes(routes!(rentals::cancel))
+        .routes(routes!(rentals::move_date))
+        .routes(routes!(rentals::cancel_date))
 }
 
 fn instructor_routes() -> OpenApiRouter<App> {
@@ -226,8 +241,13 @@ pub async fn need_session(db: &mut PgConnection, caller: &Caller, permission: &s
 
 /// Changes to one club's schedule happen one after another, so what is in the way can always be named.
 pub async fn lock_schedule(tx: &mut PgConnection, club: Uuid) -> Result<()> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("schedule {club}"))).execute(tx).await?;
-    Ok(())
+    take_schedule(tx, club, None).await
+}
+
+/// The same for whoever already holds the rental `changing`. A space whose hold has ended is free for the next one from here on.
+pub async fn take_schedule(tx: &mut PgConnection, club: Uuid, changing: Option<Uuid>) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(crate::db::lock_key(&format!("schedule {club}"))).execute(&mut *tx).await?;
+    rentals::let_ended_go(tx, club, changing).await
 }
 
 /// An instructor may teach at several clubs, so their time has a lock of its own.

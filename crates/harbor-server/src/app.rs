@@ -379,6 +379,9 @@ impl App {
         if let Err(e) = Box::pin(billing::by_itself::look(self)).await {
             tracing::error!(error = %e, "the billing that starts by itself could not be looked at");
         }
+        if let Err(e) = Box::pin(schedule::rentals::follow(self)).await {
+            tracing::error!(error = %e, "spaces whose hold for a rental has ended are still kept");
+        }
         if let Err(e) = Box::pin(jobs::take_up(self, false)).await {
             tracing::error!(error = %e, "price increases and exports that stood still could not be begun again");
         }

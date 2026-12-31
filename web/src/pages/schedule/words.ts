@@ -27,6 +27,12 @@ export function scheduleWords(action: string, after: Record<string, unknown>, be
     case "team.left": return to(`took a player off ${it}`);
     case "team.added": return person ? `added the team ${it} with` : `added the team ${it}`;
     case "rental.asked": return to(`asked to rent ${after.space ?? "a room"}`);
+    case "rental.held": return to(it ? `held a room for ${it}` : "held a rental until another day");
+    case "rental.confirmed": return after.title ? to(`confirmed the rental ${it}`) : to("confirmed a rental");
+    case "rental.moved": return to("moved a date of a rental");
+    case "rental.cancelled": return to("cancelled a rental");
+    case "rental.date_cancelled": return to("cancelled a date of a rental");
+    case "rental.hold_ended": return to("ended the hold of a rental");
     case "rental.answered": return to("answered a request to rent a room");
     case "schedule.published": return "published the schedule";
     case "cover.asked": return `asked for cover for ${it}`;

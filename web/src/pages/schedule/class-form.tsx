@@ -31,10 +31,10 @@ function Where({ lists, space, coach, onSpace, onCoach, reason, onReason, error,
   );
 }
 
-export function Days({ value, onChange, error }: { value: number[]; onChange: (days: number[]) => void; error?: string }) {
+export function Days({ value, onChange, error, quiet }: { value: number[]; onChange: (days: number[]) => void; error?: string; /** The label stands beside it. */ quiet?: boolean }) {
   return (
-    <fieldset className="weekdays"><legend>On</legend>
-      {[1, 2, 3, 4, 5, 6, 7].map((n) => <button type="button" key={n} aria-pressed={value.includes(n)} aria-label={weekdayName(n)} onClick={() => onChange(value.includes(n) ? value.filter((d) => d !== n) : [...value, n].sort())}>{weekdayName(n, true)}</button>)}
+    <fieldset className="weekdays">{!quiet && <legend>On</legend>}
+      {[1, 2, 3, 4, 5, 6, 7].map((n) => <button type="button" key={n} aria-pressed={value.includes(n)} onClick={() => onChange(value.includes(n) ? value.filter((d) => d !== n) : [...value, n].sort())}><span aria-hidden>{weekdayName(n, true)}</span><span className="hidden">{weekdayName(n)}</span></button>)}
       {error && <p className="wrong">{error}</p>}
     </fieldset>
   );
