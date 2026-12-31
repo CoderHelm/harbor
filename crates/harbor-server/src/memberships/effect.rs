@@ -1,5 +1,7 @@
 //! What a change does, for the person about to make it.
 
+use std::collections::BTreeSet;
+
 use chrono::NaiveDate;
 use harbor_core::membership::{Built, Cadence, Life, State, What, due};
 use serde::Serialize;
@@ -9,7 +11,8 @@ use uuid::Uuid;
 use super::store::Record;
 use super::terms::PlanPrice;
 use super::words::{Names, amount, describe};
-use crate::billing::ahead::Ahead;
+use crate::billing::ahead::{Ahead, Held};
+use crate::billing::corrections::Waits;
 
 /// One thing the terms say about it.
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -76,6 +79,20 @@ pub struct Set {
     pub why: String,
 }
 
+/// Money for days Harbor has billed that the next bill cannot settle yet. It is in no other sum.
+#[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
+pub struct HeldBack {
+    /// What it waits for: `dispute` for the end of a dispute, `answer` for the answer to a payment, `paid` for a bill that is open again,
+    /// `credit` for a person who says what a credit was for, or `other_club` for a person who settles it by hand. Someone who cannot
+    /// see the payer's payments is only told `payment` or `billing`.
+    pub waits_for: String,
+    /// How much the payer gets back. Below zero is more to pay. Empty when the days were billed in another currency.
+    pub amount_minor: Option<i64>,
+    pub text: String,
+    /// Whose payments to open to give it as credit, when the reader may do that.
+    pub person_id: Option<Uuid>,
+}
+
 /// Exactly what a change would do.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct Effect {
@@ -97,6 +114,8 @@ pub struct Effect {
     pub second_person: Option<String>,
     /// How much less the next bill takes, for days Harbor has billed that this makes cheaper. Below zero is more.
     pub paid_ahead_minor: i64,
+    /// What this changes for such days while something else has to happen first.
+    pub held_back: Vec<HeldBack>,
     /// The same for days that another system billed. Harbor does not give this back or take it by itself.
     pub paid_elsewhere_minor: i64,
     /// Owed once because of this change.
@@ -174,6 +193,48 @@ fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, nam
     out
 }
 
+/// What the change adds to the money that waits, each with what it waits for. `may` says what the reader may do at a club: who
+/// cannot see a payment is not told what became of it.
+pub(super) fn held_back(was: &Held, is: &Held, currency: &str, may: impl Fn(&str, Uuid) -> bool) -> Vec<HeldBack> {
+    let mut out = Vec::new();
+    let Some((payer, next)) = is.next.or(was.next) else { return out };
+    for key in was.waits.keys().chain(is.waits.keys()).collect::<BTreeSet<_>>() {
+        let of = |h: &Held| h.waits.get(key).and_then(|w| w.get(&payer)).copied();
+        let minor = of(was).unwrap_or(0) - of(is).unwrap_or(0);
+        let (waits, club) = key;
+        if let Waits::Abroad(billed_in, name) = waits {
+            if minor != 0 || of(was).is_some() != of(is).is_some() {
+                let text = format!("Days billed in {billed_in} at {name} are settled there.");
+                out.push(HeldBack { waits_for: "other_club".into(), amount_minor: None, text, person_id: None });
+            }
+            continue;
+        }
+        if minor == 0 {
+            continue;
+        }
+        let sum = format!("{} {} for days already billed", amount(minor.abs(), currency), if minor > 0 { "back" } else { "more" });
+        let sees = may("accounts.read", *club);
+        let mut by_hand = false;
+        let (waits_for, text) = match waits {
+            Waits::Explained(_) if !sees => ("billing", format!("{sum}, once Billing has looked at it.")),
+            Waits::Dispute | Waits::Answer | Waits::Paid if !sees => ("payment", format!("{sum}, once the payment for them is settled.")),
+            Waits::Dispute => ("dispute", format!("{sum}, once the dispute is settled.")),
+            Waits::Answer => ("answer", format!("{sum}, once the payment has an answer.")),
+            Waits::Paid => ("paid", format!("{sum}, once the open bill for them is paid.")),
+            Waits::Explained(credit) => ("credit", format!("{sum}, unless the credit of {credit} was for them. Someone has to say so under Billing runs.")),
+            Waits::Moved(name) if minor < 0 => ("other_club", format!("{sum} at {name}. Harbor doesn't bill this by itself.")),
+            Waits::Moved(name) if may("accounts.read", next) && may("billing.write", next) => {
+                by_hand = true;
+                ("other_club", format!("{sum} at {name}. Harbor doesn't give this back by itself. Open Payments, then choose More, Give credit."))
+            }
+            Waits::Moved(name) => ("other_club", format!("{sum} at {name}. Harbor doesn't give this back by itself. Billing can give it as credit.")),
+            Waits::Abroad(..) => continue,
+        };
+        out.push(HeldBack { waits_for: waits_for.into(), amount_minor: Some(minor), text, person_id: by_hand.then_some(payer) });
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn of(
     r: &Record,
@@ -217,6 +278,7 @@ pub(super) fn of(
         second_person: None,
         terms,
         paid_ahead_minor: was.corrected_minor - is.corrected_minor,
+        held_back: vec![],
         paid_elsewhere_minor,
         fee_minor: fees(&after.life) - before.map_or(0, |b| fees(&b.life)),
         set_aside,

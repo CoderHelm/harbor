@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { Link } from "react-router";
 import type { Schemas } from "../../api";
 import { count, date, local, money } from "../../format";
 import { Effect, Facts, Problem, stateWord } from "../../ui";
@@ -44,6 +45,7 @@ export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
   if (e.fee_minor !== 0) rows.push(["Fee", `${money(e.fee_minor, currency)}, once`]);
   if (e.paid_ahead_minor > 0) rows.push([next ? "Less on the next bill" : "Given back as credit", `${money(e.paid_ahead_minor, currency)}, for days billed already`]);
   if (e.paid_ahead_minor < 0) rows.push(["More on the next bill", `${money(-e.paid_ahead_minor, currency)}, for days billed already`]);
+  for (const h of e.held_back) rows.push([h.amount_minor == null ? "Other club" : h.amount_minor > 0 ? "Back later" : "More later", <>{local(h.text)}{h.person_id && <> <Link className="link" to={`/members/${h.person_id}/payments`}>Open Payments</Link></>}</>]);
   if (e.paid_elsewhere_minor) rows.push([e.paid_elsewhere_minor > 0 ? "To give back by hand" : "To take by hand", `${money(Math.abs(e.paid_elsewhere_minor), currency)}, for days that another system billed`]);
   rows.push(["Next payment", next ? <><NextPayment of={next} currency={currency} />{moved && <small>It was {money(was.amount_minor, currency)} on {date(was.on)}.</small>}</> : "None"]);
   if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);

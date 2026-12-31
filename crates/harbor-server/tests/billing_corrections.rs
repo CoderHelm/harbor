@@ -7,11 +7,12 @@ mod common;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 
 use axum::http::StatusCode;
-use billing_help::{World, change, club, days_in_month, dispute, membership, month, on, send, world};
+use billing_help::{EVERYTHING, World, change, club, days_in_month, dispute, membership, month, on, paid, send, world};
 use chrono::{Days, Months};
 use common::club::ruled;
-use common::{app, with_key, with_person};
+use common::{Client, app, with_key, with_person};
 use futures_util::FutureExt;
+use harbor::billing::provider::{About, Outcome};
 use harbor::billing::{check, payments, runs, stops};
 use harbor_core::membership::What;
 use serde_json::{Value, json};
@@ -439,6 +440,161 @@ async fn the_sum_said_at_the_desk_is_the_sum_that_is_taken(pool: PgPool) {
     next_month(&w).await;
     assert_eq!(Some(w.provider_took().await - before), next["amount_minor"].as_i64(), "taken is what was said");
     assert_eq!(paid_for(&w, 0).await, PRICE - too_much + 1_500, "every day is paid once");
+}
+
+/// A freeze from today, as the desk asks about it, and what the rest of this month costs less by it.
+async fn asked(w: &World, n: usize) -> (Value, i64) {
+    asked_by(w, &w.desk, n).await
+}
+
+async fn asked_by(w: &World, who: &Client, n: usize) -> (Value, i64) {
+    let today = harbor::billing::settings::today("America/New_York");
+    let ask = json!({ "kind": "freeze", "freeze_kind": "ordinary", "on": today, "until": month().0 + Months::new(2), "reason": "Asked at the desk" });
+    let seen = who.send("POST", &format!("/v1/memberships/{}/changes/preview", membership(w, n).await), Some(ask)).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    let day = (today - month().0).num_days() + 1;
+    (seen.body, share(PRICE, day, days_in_month()) - share(1_500, day, days_in_month()))
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_says_what_waits_and_why(pool: PgPool) {
+    let mut w = world(app(pool), &["good", "good", "silent", "good"]).await;
+    w.desk = with_person(&w.app, &[EVERYTHING, &["memberships.read", "memberships.sell", "memberships.write"]].concat()).await;
+    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&w.pool).await.unwrap();
+    w.billed().await;
+    assert_eq!(asked(&w, 0).await.0["held_back"], json!([]), "nothing waits when the days are paid");
+    assert_eq!(w.notice(dispute(w.last(0).await.0, PRICE, "open"), "a").await, StatusCode::OK);
+    assert_eq!(w.notice(dispute(w.last(1).await.0, PRICE, "lost"), "b").await, StatusCode::OK);
+    w.done("POST", &format!("/v1/billing/accounts/{}/credit", w.accounts[3]), json!({ "amount_minor": 1_000, "reason": "Sorry" })).await;
+    let given = harbor::billing::settings::today("America/New_York");
+    let ends = [
+        ("dispute", ", once the dispute is settled.".to_string()),
+        ("paid", ", once the open bill for them is paid.".to_string()),
+        ("answer", ", once the payment has an answer.".to_string()),
+        ("credit", format!(", unless the credit of 10.00 USD from {given} was for them. Someone has to say so under Billing runs.")),
+    ];
+    // Who cannot see the payments learns that something waits, and not what became of them.
+    let blind = with_person(&w.app, &["memberships.read", "memberships.sell"]).await;
+    for (n, (waits_for, end)) in ends.into_iter().enumerate() {
+        let (seen, back) = asked(&w, n).await;
+        let text = format!("{} USD back for days already billed{end}", harbor_core::money::format(back, "USD"));
+        assert_eq!(seen["held_back"], json!([{ "waits_for": waits_for, "amount_minor": back, "text": text, "person_id": null }]));
+        let (less, _) = asked_by(&w, &blind, n).await;
+        let (waits_for, end) = if n == 3 { ("billing", "once Billing has looked at it.") } else { ("payment", "once the payment for them is settled.") };
+        let text = format!("{} USD back for days already billed, {end}", harbor_core::money::format(back, "USD"));
+        assert_eq!(less["held_back"], json!([{ "waits_for": waits_for, "amount_minor": back, "text": text, "person_id": null }]));
+        // It is in no other sum. The credit that was given pays the next bill as before.
+        let next = 1_500 - if n == 3 { 1_000 } else { 0 };
+        assert_eq!((&seen["paid_ahead_minor"], &seen["after"]["next_payment"]["amount_minor"]), (&json!(0), &json!(next)), "{waits_for}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_desk_says_that_days_of_another_club_are_settled_by_hand(pool: PgPool) {
+    let app = app(pool);
+    let mut w = club(app.clone(), "a", &["good"]).await;
+    let there = club(app, "b", &[]).await;
+    w.desk = with_person(&w.app, &[EVERYTHING, &["memberships.read", "memberships.sell", "memberships.write"]].concat()).await;
+    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&w.pool).await.unwrap();
+    w.billed().await;
+    let today = harbor::billing::settings::today("America/New_York");
+    let path = format!("/v1/memberships/{}/changes", membership(&w, 0).await);
+    let ask = json!({ "kind": "transfer_club", "club_id": there.club, "on": today, "reason": "Moved house" });
+    let seen = w.desk.send("POST", &format!("{path}/preview"), Some(ask.clone())).await;
+    assert_eq!((seen.status, &seen.body["held_back"]), (StatusCode::OK, &json!([])), "{}", seen.body);
+    let made = send(&w.desk, "POST", &path, ask, seen.body["version"].as_i64()).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let (seen, back) = asked(&w, 0).await;
+    let payer: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[0]).fetch_one(&w.pool).await.unwrap();
+    let sum = format!("{} USD back for days already billed at Tidewater a. Harbor doesn't give this back by itself.", harbor_core::money::format(back, "USD"));
+    let text = format!("{sum} Open Payments, then choose More, Give credit.");
+    assert_eq!(seen["held_back"], json!([{ "waits_for": "other_club", "amount_minor": back, "text": text, "person_id": payer }]));
+    let blind = with_person(&w.app, &["memberships.read", "memberships.sell"]).await;
+    let text = format!("{sum} Billing can give it as credit.");
+    assert_eq!(asked_by(&w, &blind, 0).await.0["held_back"], json!([{ "waits_for": "other_club", "amount_minor": back, "text": text, "person_id": null }]));
+    assert_eq!(seen["paid_ahead_minor"], 0);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_billed_in_another_currency_are_named_without_a_sum(pool: PgPool) {
+    let app = app(pool);
+    let mut w = club(app.clone(), "a", &["good"]).await;
+    let there = club(app, "b", &[]).await;
+    w.desk = with_person(&w.app, &[EVERYTHING, &["memberships.read", "memberships.sell", "memberships.write"]].concat()).await;
+    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&w.pool).await.unwrap();
+    let run = w.billed().await;
+    sqlx::query("UPDATE platform.club SET currency = 'EUR' WHERE id = $1").bind(there.club).execute(&w.pool).await.unwrap();
+    let account_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO billing.account (id, person_id, club_id, currency) SELECT $1, person_id, $2, 'EUR' FROM billing.account WHERE id = $3")
+        .bind(account_id)
+        .bind(there.club)
+        .bind(w.accounts[0])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    // The number is the same in both, and it is still not the same money.
+    let moved = What::TransferClub { from_club: w.club, club_id: there.club, account_id, currency: "EUR".into(), amount_minor: PRICE, published: None };
+    change(&w, 0, harbor::billing::settings::today("America/New_York"), moved).await;
+    let listed = found(&w, run).await.listed;
+    assert_eq!(listed.iter().map(|l| (l.reason.as_str(), l.amount_minor)).collect::<Vec<_>>(), [("other_club", 0)]);
+    assert!(listed[0].note.as_deref().unwrap().ends_with("These days were billed in USD, and the other club has another currency."));
+    let (seen, _) = asked(&w, 0).await;
+    let text = "Days billed in USD at Tidewater a are settled there.";
+    assert_eq!(seen["held_back"], json!([{ "waits_for": "other_club", "amount_minor": null, "text": text, "person_id": null }]));
+}
+
+/// However it ends, the next run puts the days right without anybody, and once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_waited_is_put_right_by_itself_however_it_ends(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good", "silent", "silent", "good", "silent"]).await;
+    let run = w.billed().await;
+    let back = share(PRICE, 11, 20);
+    let rest = share(PRICE, 11, days_in_month());
+    let mut payments = Vec::new();
+    for n in 0..7 {
+        // The last two leave, so nothing else is billed for them any more.
+        let what = if n < 5 { freeze(20, 0) } else { What::Cancel { asked_on: on(1) } };
+        change(&w, n, on(11), what).await;
+        payments.push(w.last(n).await.0);
+    }
+    for (n, state) in [(0, "open"), (1, "lost"), (2, "lost"), (5, "open")] {
+        assert_eq!(w.notice(dispute(payments[n], PRICE, state), &format!("first {n}")).await, StatusCode::OK);
+    }
+    w.billed().await;
+    assert!(corrections(&w).await.is_empty(), "everything waits");
+    assert_eq!(found(&w, run).await.listed.len(), 7);
+
+    // Won, paid in another way, and written off.
+    for n in [0, 5] {
+        assert_eq!(w.notice(dispute(payments[n], PRICE, "won"), &format!("won {n}")).await, StatusCode::OK);
+    }
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[1], "amount_minor": PRICE, "how": "cash" })).await;
+    let debts = w.get("/v1/billing/debts").await;
+    let debt = debts["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(w.accounts[2])).unwrap()["id"].as_str().unwrap().to_string();
+    let asked = w.done("POST", &format!("/v1/billing/debts/{debt}/write-off"), json!({ "amount_minor": null, "reason": "Moved abroad" })).await;
+    let other = with_person(&w.app, &["billing.read", "billing.refund"]).await;
+    let path = format!("/v1/billing/write-offs/{}", asked["debt"]["write_off"]["id"].as_str().unwrap());
+    let r = send(&other, "POST", &path, json!({ "approve": true }), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // Answered at last: paid, refused, and paid.
+    for n in [3, 6] {
+        assert_eq!(w.notice(paid(payments[n], PRICE), &format!("paid {n}")).await, StatusCode::OK);
+    }
+    let provider_ref = format!("demo_{}", payments[4].simple());
+    let outcome = Outcome::Declined { provider_ref: Some(provider_ref.clone()), code: "insufficient_funds".into(), text: "Not enough money".into() };
+    let refused = About::Charge { reference: Some(payments[4]), provider_ref, outcome };
+    assert_eq!(w.notice(refused, "refused 4").await, StatusCode::OK);
+
+    for _ in 0..2 {
+        w.billed().await;
+        let mut stand = Vec::new();
+        for n in 0..7 {
+            stand.push(w.credit(n).await - w.owes(n).await);
+        }
+        // Whose bill was written off paid nothing, and whose card was refused owes only what is left.
+        assert_eq!(stand, [back, back, 0, back, back - PRICE, rest, rest]);
+    }
+    w.sound().await;
 }
 
 /// Billed to the tenth of the month elsewhere, so this run bills the rest of it, and the desk says so.

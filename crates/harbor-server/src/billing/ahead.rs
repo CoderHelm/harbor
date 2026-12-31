@@ -1,11 +1,13 @@
 //! What the next bill takes for one membership, worked out the way the run does it. This is what people are told at the desk.
 
+use std::collections::{BTreeMap, HashMap};
+
 use chrono::{Months, NaiveDate};
 use harbor_core::membership::{Item, Life};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::corrections::{self, first_day};
+use super::corrections::{self, Unsettled, Waits, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
 use super::runs::{Part, Ways, books, dues, payers};
@@ -19,8 +21,42 @@ pub struct Ahead {
     pub next: Option<ExpectedPayment>,
     /// What the next bill changes by for days that were billed and cost something else now, with tax.
     pub corrected_minor: i64,
+    /// What such days change by that no bill takes yet. It is in no sum here.
+    pub held: Held,
     /// The last day that a person settles by hand: another system billed it, or the membership was given back since.
     pub billed_elsewhere: Option<NaiveDate>,
+}
+
+/// Corrections that wait for something, by what that is and the club that billed the days. A payer has an account at each club,
+/// so they are kept by person or company.
+#[derive(Default)]
+pub struct Held {
+    /// Who pays the next bill, and the club that sends it.
+    pub next: Option<(Uuid, Uuid)>,
+    pub waits: BTreeMap<(Waits, Uuid), HashMap<Uuid, i64>>,
+}
+
+async fn held(db: &mut PgConnection, club: Uuid, own: Uuid, unsettled: Vec<(Uuid, Unsettled)>) -> Result<Held> {
+    if unsettled.is_empty() {
+        return Ok(Held::default());
+    }
+    let accounts: Vec<Uuid> = unsettled.iter().flat_map(|(_, u)| u.by_payer.keys().copied()).chain([own]).collect();
+    let payers: HashMap<Uuid, Uuid> = sqlx::query_as("SELECT id, coalesce(person_id, company_id) FROM billing.account WHERE id = ANY($1)")
+        .bind(accounts)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .collect();
+    let mut out = Held { next: payers.get(&own).map(|p| (*p, club)), ..Held::default() };
+    for (club, u) in unsettled {
+        let to = out.waits.entry((u.waits, club)).or_default();
+        for (account, minor) in u.by_payer {
+            if let Some(payer) = payers.get(&account) {
+                *to.entry(*payer).or_default() += minor;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Looks ahead from a membership as it is given, which may be how it would stand after a change.
@@ -34,12 +70,30 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let club = if term.club_id == here.id { here } else { settings::club(db, term.club_id).await? };
     let own = term.account_id;
     let next = owed::next(db, k, &club).await?;
-    let mut fixes = corrections::of(db, &club, std::slice::from_ref(k)).await?.fixes;
+    let found = corrections::of(db, &club, std::slice::from_ref(k)).await?;
+    let mut unsettled: Vec<(Uuid, Unsettled)> = found.unsettled.into_iter().map(|u| (club.id, u)).collect();
+    // Days that another club billed are looked at by that club.
+    let others: Vec<Uuid> = sqlx::query_scalar("SELECT DISTINCT club_id FROM billing.days_to_settle WHERE membership_id = $1 AND club_id <> $2 ORDER BY 1")
+        .bind(k.membership_id)
+        .bind(club.id)
+        .fetch_all(&mut *db)
+        .await?;
+    for other in others {
+        let other = settings::club(db, other).await?;
+        for mut u in corrections::of(db, &other, std::slice::from_ref(k)).await?.unsettled {
+            if other.currency != club.currency {
+                u.waits = Waits::Abroad(other.currency.clone(), other.name.clone());
+            }
+            unsettled.push((other.id, u));
+        }
+    }
+    let held = held(db, club.id, own, unsettled).await?;
+    let mut fixes = found.fixes;
     fixes.retain(|f| f.account_id == own && f.given.is_none());
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
     let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;
     noted.retain(|f| f.membership_id == Some(k.membership_id));
-    let mut out = Ahead { next: None, corrected_minor, billed_elsewhere };
+    let mut out = Ahead { next: None, corrected_minor, held, billed_elsewhere };
 
     let (month, owed) = match next {
         Some(next) => next,

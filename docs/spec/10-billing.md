@@ -98,8 +98,10 @@ A person decides, and Harbor corrects nothing, when:
 | Reason | What it is |
 | --- | --- |
 | `credit_unclear` | Somebody gave this payer credit after the days were billed, and Harbor cannot tell whether it was for them. Say what it was for with `POST /v1/billing/credits/{id}`, or when giving the credit. What was given for the days counts, so nobody gets it twice |
-| `payment_open` | The payment for the days is disputed, was taken back, or has no answer yet. They are corrected once that is settled |
+| `payment_open` | The payment for the days is disputed, was taken back, or has no answer yet. The next run corrects them once that is settled |
 | `other_club` | The membership has moved to another club since |
+
+The preview of a change names what waits like this in `held_back`: the amount, what it waits for, and a sentence to read out. It is in no sum of the next bill. Someone who cannot see the payments of the payer is only told that something waits. Days that were billed in another currency are named without an amount.
 
 Harbor corrects only days it has billed itself. When a club goes back to its old system, all that Harbor billed until then keeps the payer, the price and the parts it was billed with, also when the club switches again. The view `billing.days_to_settle` leaves those days out. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
 

@@ -153,6 +153,34 @@ pub struct Unsettled {
     pub amount_minor: i64,
     pub credit_id: Option<Uuid>,
     pub note: String,
+    /// What each payer would get back, below zero, or pay on top.
+    pub by_payer: HashMap<Uuid, i64>,
+    pub waits: Waits,
+}
+
+/// What has to happen before a correction can be made.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Waits {
+    /// The payment for the days is disputed.
+    Dispute,
+    /// The payment for the days has no answer yet.
+    Answer,
+    /// The payment for the days was taken back, so the bill is open again.
+    Paid,
+    /// A person has to say what a credit was for. This is the credit, in words.
+    Explained(String),
+    /// The membership has left the club of this name, and nobody corrects its days but a person.
+    Moved(String),
+    /// The club of this name billed the days in its own currency, which is the first of the two.
+    Abroad(String, String),
+}
+
+fn by_payer(found: &[(Fix, DateTime<Utc>)], membership: Uuid) -> HashMap<Uuid, i64> {
+    let mut out = HashMap::new();
+    for (f, _) in found.iter().filter(|f| f.0.membership_id == membership) {
+        *out.entry(f.account_id).or_default() += f.total();
+    }
+    out
 }
 
 #[derive(Default)]
@@ -238,9 +266,25 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
         let price = |s: &Sum| if d.prices_include_tax { s.net + s.tax } else { s.net };
         if o.lines.iter().any(|l| l.club_id != club.id) {
             let off = o.amount() - was.values().map(price).sum::<i64>();
-            if off != 0 {
-                let note = "It has moved to another club since, so nobody can tell which of the two is to put this right.".into();
-                out.unsettled.push(Unsettled { membership_id: d.membership_id, reason: "other_club", amount_minor: off, credit_id: None, note });
+            let abroad = lives.get(&d.membership_id).is_some_and(|k| o.lines.iter().any(|l| k.life.term_on(l.from).currency != club.currency));
+            if off != 0 || abroad {
+                let mut note = String::from("It has moved to another club since, so nobody can tell which of the two is to put this right.");
+                if abroad {
+                    note += &format!(" These days were billed in {}, and the other club has another currency.", club.currency);
+                }
+                let mut by_payer: HashMap<Uuid, i64> = HashMap::new();
+                costs.iter().for_each(|(k, c)| *by_payer.entry(k.0).or_default() += c.0);
+                was.iter().for_each(|(k, s)| *by_payer.entry(k.0).or_default() -= price(s));
+                out.unsettled.push(Unsettled {
+                    membership_id: d.membership_id,
+                    reason: "other_club",
+                    // Two currencies have no difference.
+                    amount_minor: if abroad { 0 } else { off },
+                    credit_id: None,
+                    note,
+                    by_payer,
+                    waits: if abroad { Waits::Abroad(club.currency.clone(), club.name.clone()) } else { Waits::Moved(club.name.clone()) },
+                });
             }
             continue;
         }
@@ -326,7 +370,7 @@ async fn paid_for(db: &mut PgConnection, found: Vec<(Fix, DateTime<Utc>)>, bille
         return Ok(found);
     }
     let open: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "SELECT i.id, i.account_id, CASE WHEN bool_or(d.disputed) THEN 'is disputed' WHEN bool_or(p.state <> 'paid') THEN 'has no answer yet' ELSE 'was taken back' END
+        "SELECT i.id, i.account_id, CASE WHEN bool_or(d.disputed) THEN 'disputed' WHEN bool_or(p.state <> 'paid') THEN 'unknown' ELSE 'lost' END
          FROM billing.invoice_standing i JOIN billing.payment p ON p.invoice_id = i.id OR p.id IN (SELECT source_id FROM billing.settlement WHERE invoice_id = i.id)
          CROSS JOIN LATERAL (SELECT coalesce(bool_or(state = 'open'), false) AS disputed, coalesce(bool_or(state = 'lost'), false) AS lost FROM billing.dispute WHERE payment_id = p.id) d
          WHERE i.id = ANY($1) AND (d.disputed OR p.state IN ('sent', 'unknown', 'pending') OR (d.lost AND i.open_minor > 0)) GROUP BY i.id, i.account_id",
@@ -341,9 +385,15 @@ async fn paid_for(db: &mut PgConnection, found: Vec<(Fix, DateTime<Utc>)>, bille
         }
     }
     for (membership_id, what) in &waits {
-        let amount_minor = found.iter().filter(|f| f.0.membership_id == *membership_id).map(|f| f.0.total()).sum();
+        let by_payer = by_payer(&found, *membership_id);
+        let (what, waits) = match *what {
+            "disputed" => ("is disputed", Waits::Dispute),
+            "unknown" => ("has no answer yet", Waits::Answer),
+            _ => ("was taken back", Waits::Paid),
+        };
         let note = format!("The payment for the same days {what}. They are corrected once that is settled.");
-        out.unsettled.push(Unsettled { membership_id: *membership_id, reason: "payment_open", amount_minor, credit_id: None, note });
+        let amount_minor = by_payer.values().sum();
+        out.unsettled.push(Unsettled { membership_id: *membership_id, reason: "payment_open", amount_minor, credit_id: None, note, by_payer, waits });
     }
     let waits: HashSet<Uuid> = waits.into_keys().collect();
     Ok(found.into_iter().filter(|f| !waits.contains(&f.0.membership_id)).collect())
@@ -543,8 +593,19 @@ async fn against_credit(db: &mut PgConnection, club: &Club, found: Vec<(Fix, Dat
             c.given_on.format("%b %-d"),
             c.reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default()
         );
-        let amount_minor = found.iter().filter(|f| f.0.membership_id == *membership_id).map(|f| f.0.total()).sum();
-        out.unsettled.push(Unsettled { membership_id: *membership_id, reason: "credit_unclear", amount_minor, credit_id: Some(*credit_id), note });
+        let by_payer = by_payer(&found, *membership_id);
+        let waits =
+            Waits::Explained(format!("{} {} from {}", harbor_core::money::format(c.amount_minor - c.used_minor, &club.currency), club.currency, c.given_on));
+        let amount_minor = by_payer.values().sum();
+        out.unsettled.push(Unsettled {
+            membership_id: *membership_id,
+            reason: "credit_unclear",
+            amount_minor,
+            credit_id: Some(*credit_id),
+            note,
+            by_payer,
+            waits,
+        });
     }
     out.unsettled.sort_by_key(|u| u.membership_id);
     for (mut f, at) in found.into_iter().filter(|f| !unclear.contains_key(&f.0.membership_id)) {

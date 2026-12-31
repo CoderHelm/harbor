@@ -13731,6 +13731,8 @@ export interface components {
              * @description Owed once because of this change.
              */
             fee_minor: number;
+            /** @description What this changes for such days while something else has to happen first. */
+            held_back: components["schemas"]["HeldBack"][];
             /** @description What the member no longer has. */
             lost: string[];
             /** @description Whether the terms have to be set aside to do this. */
@@ -14778,6 +14780,26 @@ export interface components {
             /** Format: date */
             to?: string | null;
             while_frozen: boolean;
+        };
+        /** @description Money for days Harbor has billed that the next bill cannot settle yet. It is in no other sum. */
+        HeldBack: {
+            /**
+             * Format: int64
+             * @description How much the payer gets back. Below zero is more to pay. Empty when the days were billed in another currency.
+             */
+            amount_minor?: number | null;
+            /**
+             * Format: uuid
+             * @description Whose payments to open to give it as credit, when the reader may do that.
+             */
+            person_id?: string | null;
+            text: string;
+            /**
+             * @description What it waits for: `dispute` for the end of a dispute, `answer` for the answer to a payment, `paid` for a bill that is open again,
+             *     `credit` for a person who says what a credit was for, or `other_club` for a person who settles it by hand. Someone who cannot
+             *     see the payer's payments is only told `payment` or `billing`.
+             */
+            waits_for: string;
         };
         HeldBy: {
             /** Format: date */

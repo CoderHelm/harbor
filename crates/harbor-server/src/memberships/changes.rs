@@ -886,8 +886,9 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
     let second_person = exceptions::needs_two(&mut tx, p.record.row.club_id, p.record.today, p.worked.given, &p.record.row.currency).await?;
+    let held_back = effect::held_back(&ahead.0.held, &ahead.1.held, &p.record.row.currency, |right, club| caller.need_at(right, club).is_ok());
     let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead);
-    Ok(Json(Effect { second_person, plan_price: p.worked.price, ..effect }))
+    Ok(Json(Effect { second_person, plan_price: p.worked.price, held_back, ..effect }))
 }
 
 /// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.

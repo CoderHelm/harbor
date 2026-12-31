@@ -65842,6 +65842,7 @@
           "terms",
           "needs_waiver",
           "paid_ahead_minor",
+          "held_back",
           "paid_elsewhere_minor",
           "fee_minor",
           "set_aside"
@@ -65867,6 +65868,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Owed once because of this change."
+          },
+          "held_back": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeldBack"
+            },
+            "description": "What this changes for such days while something else has to happen first."
           },
           "lost": {
             "type": "array",
@@ -68641,6 +68649,39 @@
           },
           "while_frozen": {
             "type": "boolean"
+          }
+        }
+      },
+      "HeldBack": {
+        "type": "object",
+        "description": "Money for days Harbor has billed that the next bill cannot settle yet. It is in no other sum.",
+        "required": [
+          "waits_for",
+          "text"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much the payer gets back. Below zero is more to pay. Empty when the days were billed in another currency."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Whose payments to open to give it as credit, when the reader may do that."
+          },
+          "text": {
+            "type": "string"
+          },
+          "waits_for": {
+            "type": "string",
+            "description": "What it waits for: `dispute` for the end of a dispute, `answer` for the answer to a payment, `paid` for a bill that is open again,\n`credit` for a person who says what a credit was for, or `other_club` for a person who settles it by hand. Someone who cannot\nsee the payer's payments is only told `payment` or `billing`."
           }
         }
       },

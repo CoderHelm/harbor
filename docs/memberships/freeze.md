@@ -22,6 +22,7 @@ A freeze pauses a membership. The member pays what the rule for this kind of fre
 
 - **The next payment**, with the days it was made from.
 - **Less on the next bill**, if the member already paid for days that are now frozen. Harbor takes it off by itself.
+- **Back later**, if the payment for those days is disputed, has no answer yet or was taken back. It says what has to happen first. The next bill after that takes it off by itself, and until then it is in no other amount.
 - **Lost**: nobody on the membership can come in while it is frozen.
 - **Terms**: what the rule allows in a year, and how much of it this uses.
 

@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
-import { person, type Role } from "./world";
+import { answer, person, type Role } from "./world";
 
 const who = (fits: (p: ReturnType<typeof person>) => boolean) => { for (let i = 100; ; i++) { const p = person(i); if (p.age > 30 && fits(p)) return p; } };
 const open = async (page: Page, p: ReturnType<typeof person>, role: Role = "administrator") => {
@@ -65,6 +65,34 @@ test("the front desk has the pages of its work, and what the one in front of the
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["All", "Frozen", "Leaving soon"]);
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".row .late")).toHaveCount(0);
+});
+
+test("money that waits is said where the credit would stand, and in no sum", async ({ page }) => {
+  const kind = {
+    code: "ordinary", name: "Ordinary", fee_minor: 0, fee_once: false, counts: false, own_year: false, notice_days: 0, begins_with_month: false, not_first_days: 0, not_while_owing: false,
+    not_after_notice: false, back_days: 0, extends_commitment: false, rule_id: "rule-freeze", rule: "Freezes", why: "This is the rule of every club.", first_day: "2026-12-24", on: "2026-12-24", shortest: "2026-12-24",
+  };
+  await open(page, who((p) => p.status === "active" && !p.owes_minor));
+  await page.route(/\/v1\/memberships\/[^/]+\/freezes(\?|$)/, (route) => route.fulfill({ json: [kind] }));
+  await page.route(/\/v1\/memberships\/[^/]+\/changes\/preview$/, async (route) => {
+    const said = answer("POST", route.request().url(), route.request().postData(), "administrator").body as { held_back: unknown };
+    said.held_back = [
+      { waits_for: "dispute", amount_minor: 722, text: "7.22 USD back for days already billed, once the dispute is settled." },
+      { waits_for: "answer", amount_minor: -150, text: "1.50 USD more for days already billed, once the payment has an answer." },
+      { waits_for: "other_club", amount_minor: 300, text: "3.00 USD back for days already billed at Tidewater South. Harbor doesn't give this back by itself. Open Payments, then choose More, Give credit.", person_id: "p7" },
+      { waits_for: "other_club", text: "Days billed in EUR at Tidewater Lakes are settled there." },
+    ];
+    await route.fulfill({ json: said });
+  });
+  await page.getByRole("button", { name: "Freeze", exact: true }).click();
+  const facts = page.getByRole("dialog").locator(".effect");
+  await expect(facts).toContainText("Back later$7.22 back for days already billed, once the dispute is settled.");
+  await expect(facts).toContainText("More later$1.50 more for days already billed, once the payment has an answer.");
+  await expect(facts).toContainText("Back later$3.00 back for days already billed at Tidewater South.");
+  await expect(facts.getByRole("link")).toHaveAttribute("href", "/members/p7/payments");
+  await expect(facts).toContainText("Other clubDays billed in EUR at Tidewater Lakes are settled there.");
+  await expect(facts).not.toContainText("next bill");
+  expect(await problems(page)).toEqual([]);
 });
 
 test("what is done to a membership are buttons, and the rest is in groups", async ({ page }) => {
