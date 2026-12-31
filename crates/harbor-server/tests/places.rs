@@ -273,6 +273,13 @@ async fn a_key_never_sells_a_place_and_rights_are_asked_at_the_club(pool: PgPool
     assert_eq!(c.price_as(&key, json!({ "money": "here", "amount_minor": 1 })).await.status, 403);
     // Without a price a key enrolls as before.
     assert_eq!(send(&key, "POST", &c.path(), json!({ "person_id": kids[0] }), None).await.status, 201);
+    // With everything a person would send, the payer's word too, a key gets no place and makes no bill.
+    c.price(35_000).await;
+    let q = c.quote(kids[1]).await;
+    assert!(q["agreement"].is_string() && q["seen"].is_string() && q["payer_id"].is_string() && q["why_not"].is_null(), "{q}");
+    let r = send(&key, "POST", &c.path(), c.sale(kids[1], &q), None).await;
+    let made = "SELECT (SELECT count(*) FROM billing.invoice WHERE club_id = $1) + (SELECT count(*) FROM billing.place)";
+    assert_eq!((r.status.as_u16(), c.w.number(made).await, c.detail().await["taken"].as_i64()), (403, 0, Some(1)), "{}", r.body);
     // Also for an account that is billed by invoice, and also when it is free.
     let account = format!("/v1/billing/accounts/{}", c.w.accounts[0]);
     let version = c.get(&account).await["version"].as_i64();
@@ -657,30 +664,46 @@ async fn the_release_before_gives_no_place_away_and_ends_one_safely(pool: PgPool
     assert_eq!(c.w.provider_took().await, 0);
 }
 
+/// Tries each statement by itself and takes it back, so that one that is allowed hides no other. Gives those that were allowed.
+async fn went_through(pool: &PgPool, statements: &[&'static str]) -> Vec<&'static str> {
+    let mut went = Vec::new();
+    for sql in statements {
+        let mut tx = pool.begin().await.unwrap();
+        if sqlx::raw_sql(*sql).execute(&mut *tx).await.is_ok() && sqlx::raw_sql("SET CONSTRAINTS ALL IMMEDIATE").execute(&mut *tx).await.is_ok() {
+            went.push(*sql);
+        }
+        tx.rollback().await.unwrap();
+    }
+    went
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_sold_stays_as_it_was_sold(pool: PgPool) {
     let c = Club::new(pool, &["good"]).await;
     c.price(40_000).await;
     let sold = c.sold(c.kids(1).await[0]).await;
-    for sql in [
-        "UPDATE billing.place SET total_minor = 1",
-        "UPDATE billing.place SET reason = 'x'",
-        // A place in a program always has its person.
-        "UPDATE billing.place SET person_id = NULL",
-        "DELETE FROM billing.place",
-        "UPDATE billing.price SET amount_minor = 1",
-        "UPDATE billing.price SET ended_at = now(), ended_by = '{}', amount_minor = 1",
-        "DELETE FROM billing.price",
-        "TRUNCATE billing.place CASCADE",
-    ] {
-        sqlx::raw_sql(sql).execute(&c.w.pool).await.unwrap_err();
-    }
+    let went = went_through(
+        &c.w.pool,
+        &[
+            "UPDATE billing.place SET total_minor = 1",
+            "UPDATE billing.place SET reason = 'x'",
+            // A place in a program always has its person.
+            "UPDATE billing.place SET person_id = NULL",
+            "DELETE FROM billing.place",
+            "UPDATE billing.price SET amount_minor = 1",
+            "UPDATE billing.price SET ended_at = now(), ended_by = '{}', amount_minor = 1",
+            "DELETE FROM billing.price",
+            "TRUNCATE billing.place CASCADE",
+        ],
+    )
+    .await;
+    assert!(went.is_empty(), "went through: {went:#?}");
     c.end(&sold).await;
     let bill = sold["place"]["invoice_id"].as_str().unwrap();
     c.ok("POST", &format!("/v1/invoices/{bill}/keep"), json!({})).await;
-    for sql in ["UPDATE billing.place_end SET decided_at = NULL, decided = NULL, decided_by = NULL", "DELETE FROM billing.place_end"] {
-        sqlx::raw_sql(sql).execute(&c.w.pool).await.unwrap_err();
-    }
+    let went =
+        went_through(&c.w.pool, &["UPDATE billing.place_end SET decided_at = NULL, decided = NULL, decided_by = NULL", "DELETE FROM billing.place_end"]).await;
+    assert!(went.is_empty(), "went through: {went:#?}");
 }
 
 /// Two records of the payer, and two of the child, become one each. The bill and the place move with them.
