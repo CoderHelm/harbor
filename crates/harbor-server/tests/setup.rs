@@ -664,10 +664,18 @@ async fn the_front_desk_has_doors_ways_to_pay_papers_and_messages(pool: PgPool) 
     sqlx::query("UPDATE access.machine SET last_seen_at = now()").execute(&pool).await.unwrap();
     is(&ada, "doors", "done", "").await;
 
-    add_club(&ada, "Tidewater South", "EUR").await;
+    let south = add_club(&ada, "Tidewater South", "EUR").await;
     for code in ["doors", "pay_ways", "papers", "messages"] {
         is(&ada, code, "todo", "Tidewater South").await;
     }
+    // One rule can be for several clubs.
+    let rule = format!("/v1/signature-rules/{}", asked["id"].as_str().unwrap());
+    let read = |version: &Value| Client { app: ada.app.clone(), headers: ada.headers.clone() }.with("if-match", &format!("\"{version}\""));
+    let version = ada.get(&rule).await.body["version"].clone();
+    let saved = sends(&read(&version), "PATCH", &rule, json!({ "club_ids": [north, south] })).await;
+    is(&ada, "papers", "todo", "Tidewater South").await;
+    sends(&read(&saved["version"]), "POST", &format!("{rule}/publish"), json!({})).await;
+    is(&ada, "papers", "done", "signature").await;
     sends(&ada, "POST", &format!("/v1/document-requirements/{}/end", asked["id"].as_str().unwrap()), json!({})).await;
     is(&ada, "papers", "todo", "Nobody has to sign anything yet.").await;
 }
