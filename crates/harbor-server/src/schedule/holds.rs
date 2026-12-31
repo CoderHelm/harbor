@@ -91,7 +91,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
 
 /// Free a space that was kept.
 #[utoipa::path(post, path = "/v1/schedule/holds/{id}/remove", operation_id = "removeHold", tag = "Schedule", params(("id" = Uuid, Path)),
-    responses((status = 200, body = RoomHold), (status = 404, body = Problem)))]
+    responses((status = 200, body = RoomHold), (status = 404, body = Problem), (status = 409, description = "It is kept for a rental", body = Problem)))]
 pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
     let mut change = begin!(&app, &caller, &headers, &id, "POST /v1/schedule/holds/{id}/remove");
@@ -105,6 +105,13 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (space, club, title) = row.ok_or_else(|| Error::not_found("hold"))?;
     caller.need_of("schedule.write", club, "hold")?;
     lock_schedule(tx, club).await?;
+    let rental: Option<i32> = sqlx::query_scalar("SELECT a.number FROM rentals.date d JOIN rentals.agreement a ON a.id = d.agreement_id WHERE d.hold_id = $1")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if let Some(number) = rental {
+        return Err(Error::conflict(format!("This time is kept for rental {number}. Cancel or move the date there.")));
+    }
     sqlx::query("UPDATE bookings.space_hold SET removed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
     audit(tx, &actor, "hold.removed", ("space_hold", id), None, Some(json!({ "title": title })), None).await?;
     event(tx, &actor, "space.freed", ("space", space), 2, json!({ "club_id": club, "hold_id": id })).await?;

@@ -408,7 +408,7 @@ async fn a_rental_keeps_the_room_only_once_it_is_approved(pool: PgPool) {
     t.refused(&format!("/v1/rentals/{}/answer", id(&a)), json!({ "state": "declined" }), 422).await;
     t.made(&format!("/v1/rentals/{}/answer", id(&a)), json!({ "state": "approved" })).await;
     let said = t.refused("/v1/schedule/sessions", t.session(&at(6, "15:00"), json!({ "space_id": t.room })), 409).await;
-    assert!(said.contains("Birthday"), "{said}");
+    assert!(said.contains("is taken by a rental") && !said.contains("Birthday"), "{said}");
     t.refused(&format!("/v1/rentals/{}/answer", id(&b)), json!({ "state": "approved" }), 409).await;
     let listed = t.get("/v1/rentals").await;
     assert_eq!((listed[0]["state"].clone(), listed[0]["taken"].clone()), (json!("asked"), json!(true)));

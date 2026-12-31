@@ -162,14 +162,15 @@ pub async fn may_write(tx: &mut PgConnection, by: &By, club: Uuid, activity: Uui
     }
 }
 
-/// What already fills a space then, in words.
+/// What already fills a space then, in words. A rental is said by its number, since not everyone who reads this may know who rents.
 pub async fn space_taken(db: &mut PgConnection, site: &Site, space: Uuid, from: DateTime<Utc>, to: DateTime<Utc>, except: Uuid) -> Result<Option<String>> {
     type Taken = (String, String, DateTime<Utc>, DateTime<Utc>, i32);
     let row: Option<Taken> = sqlx::query_as(
-        "SELECT sp.name, coalesce(s.title, o.name, a.name, h.title), lower(u.during), coalesce(s.ends_at, upper(u.during)), coalesce(s.turnover_minutes, 0)
+        "SELECT sp.name, coalesce(s.title, o.name, a.name, CASE WHEN r.id IS NOT NULL THEN 'rental ' || r.number WHEN h.kind = 'rental' THEN 'a rental' ELSE h.title END), lower(u.during), coalesce(s.ends_at, upper(u.during)), coalesce(s.turnover_minutes, 0)
          FROM bookings.space_use u JOIN bookings.space sp ON sp.id = u.space_id
          LEFT JOIN bookings.session s ON s.id = u.source_id LEFT JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
          LEFT JOIN bookings.space_hold h ON h.id = u.source_id
+         LEFT JOIN rentals.date d ON d.hold_id = h.id LEFT JOIN rentals.agreement r ON r.id = d.agreement_id
          WHERE u.live AND u.space_id = $1 AND u.during && tstzrange($2, $3) AND u.source_id <> $4 ORDER BY lower(u.during) LIMIT 1",
     )
     .bind(space)
@@ -743,9 +744,14 @@ pub struct Hold {
     /// `upkeep`, `rental`, `own_use`, or a kind the club added.
     pub kind: String,
     pub kind_name: String,
+    /// `Reserved` where it is kept for a rental, unless a person who signed in asks.
     pub title: String,
     pub starts_local: String,
     pub minutes: i32,
+    /// The rental it is kept for, who rents, and until when it is held if nobody confirmed it yet. Only for a person who signed in.
+    pub rental_id: Option<Uuid>,
+    pub renter: Option<String>,
+    pub held_until_local: Option<String>,
 }
 
 /// Time an instructor cannot be given: away, or teaching at another club.
@@ -792,15 +798,20 @@ pub async fn timetable(State(app): State<App>, caller: Caller, Query(q): Query<S
         .fetch_all(&mut *db)
         .await?;
     let holds = sqlx::query_as(
-        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, h.title, to_char(h.starts_at AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
+        "SELECT h.id, h.space_id, sp.name AS space, h.kind, k.name AS kind_name, CASE WHEN h.kind = 'rental' AND NOT $5 THEN $6 ELSE coalesce(a.title, h.title) END AS title,
+           a.id AS rental_id, coalesce(co.name, p.first_name || ' ' || p.last_name) AS renter, to_char(a.held_until AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS held_until_local, to_char(h.starts_at AT TIME ZONE $4, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local,
            (extract(epoch FROM h.ends_at - h.starts_at) / 60)::int AS minutes
          FROM bookings.space_hold h JOIN bookings.space sp ON sp.id = h.space_id JOIN bookings.hold_kind k ON k.code = h.kind
+         LEFT JOIN rentals.date d ON d.hold_id = h.id AND $5 LEFT JOIN rentals.agreement a ON a.id = d.agreement_id
+         LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
          WHERE sp.club_id = $1 AND h.removed_at IS NULL AND h.starts_at < $3 AND h.ends_at > $2 ORDER BY h.starts_at, h.id",
     )
     .bind(q.club_id)
     .bind(from)
     .bind(to)
     .bind(site.zone.name())
+    .bind(caller.person().is_ok())
+    .bind(super::rentals::RESERVED)
     .fetch_all(&mut *db)
     .await?;
     let busy = sqlx::query_as(

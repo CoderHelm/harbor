@@ -127,7 +127,19 @@ export const REFERENCE = [
       ["addHold", "Reserve a space", "Keeps a space for upkeep, a rental or your own use."],
       ["removeHold", "Release a space", "Frees a space that was reserved."],
     ] },
-    { slug: "rentals", name: "Rentals", object: "Rental", about: "Requests to rent a space, and the answers to them.", routes: [
+    { slug: "rental-agreements", name: "Rentals", object: "RentalAgreement", about: "One renter with many dates, held for some days or confirmed. Only a person who signed in can use these.", routes: [
+      ["pageRentalAgreements", "List rentals by page", "Returns one page of the rentals, with the filters and the order you ask for."],
+      ["markRentalAgreements", "Get places in the list of rentals", "Returns about a hundred places spread over the list of rentals, to jump to."],
+      ["previewRentalAgreement", "Look at dates", "Says which dates are free, and what is in the way of the others. Nothing is kept."],
+      ["addRentalAgreement", "Create a rental", "Holds or confirms up to 200 dates at once. When one of them is taken, none is kept."],
+      ["readRentalAgreement", "Get a rental", "Returns a rental with all of its dates."],
+      ["confirmRentalAgreement", "Confirm a rental", "Confirms a rental that is held."],
+      ["holdRentalAgreement", "Hold a rental until another day", "Changes the day a hold ends."],
+      ["cancelRentalAgreement", "Cancel a rental", "Cancels every date that has not begun, and frees their spaces."],
+      ["moveRentalDate", "Move one date", "Moves one date to another time or space of the club."],
+      ["cancelRentalDate", "Cancel one date", "Cancels one date and frees its space. The others stay."],
+    ] },
+    { slug: "rentals", name: "Rental requests", object: "Rental", about: "Requests to rent a space, and the answers to them.", routes: [
       ["listRentals", "List rentals", "Lists requests to rent a space. The ones waiting for an answer come first."],
       ["askRental", "Request a rental", "Asks to rent a space. Nothing is reserved until it is approved."],
       ["answerRental", "Answer a rental request", "Approves a request, which reserves the space, or declines it with a reason."],

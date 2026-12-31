@@ -8,6 +8,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::patterns::{self, NewPattern};
+use super::rentals::{self, NewRentalDate};
 use super::sessions::{self, Assign, Make};
 use super::{By, Site, programs, site, time};
 use crate::app::App;
@@ -929,6 +930,7 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
                 .await?;
         }
     }
+    rent(tx, town).await?;
     let who: Vec<(Uuid,)> =
         sqlx::query_as("SELECT id FROM people.person WHERE home_club_id = $1 AND birth_date < '1995-01-01' ORDER BY md5(first_name || last_name) LIMIT 3")
             .bind(site.id)
@@ -950,6 +952,51 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
             .bind(starts + Duration::minutes(minutes))
             .execute(&mut *tx)
             .await?;
+    }
+    Ok(())
+}
+
+/// A school with ten evenings in the hall, and a birthday that is only held so far.
+async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
+    let site = &town.sites["Harbour"];
+    let today = time::today(site.zone);
+    let school = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Saltmarsh School', 'Wren Adair', 'sport@saltmarsh.example.com')",
+    )
+    .bind(school)
+    .execute(&mut *tx)
+    .await?;
+    let person: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people.person WHERE home_club_id = $1 AND birth_date < '1985-01-01' ORDER BY md5(last_name || first_name) LIMIT 1")
+            .bind(site.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let tuesday = (1..=7).map(|n| today + Days::new(n)).find(|d| d.weekday() == chrono::Weekday::Tue).unwrap_or(today);
+    let evenings = (0..10).map(|week| (tuesday + Days::new(7 * week), clock(17, 0), 90)).collect();
+    for (room, company, person, title, people, until, dates) in [
+        ("Sports Hall", Some(school), None, "Winter training", 28, None, evenings),
+        ("Studio 1", None, person, "Birthday party", 20, Some(5), vec![(today + Days::new(16), clock(14, 0), 120)]),
+    ] {
+        if person.or(company).is_none() {
+            continue;
+        }
+        let dates: Vec<NewRentalDate> = dates
+            .into_iter()
+            .map(|(day, at, minutes)| NewRentalDate {
+                space_id: town.space[&("Harbour", room)],
+                starts_local: time::write(site.zone, time::moment(site.zone, day.and_time(at))),
+                minutes,
+            })
+            .collect();
+        let mut slots = rentals::look(tx, site, &dates, Uuid::nil()).await?;
+        slots.retain(|s| s.taken.is_none());
+        if slots.is_empty() {
+            continue;
+        }
+        let until = until.map(|days| time::span(site.zone, today, today + Days::new(days)).1);
+        let agreed = rentals::Agreed { club: site.id, person, company, title: title.into(), people: Some(people), until, adult_said: false };
+        agreed.save(tx, &slots).await?;
     }
     Ok(())
 }
