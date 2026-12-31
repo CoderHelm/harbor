@@ -3284,7 +3284,7 @@ async fn days_no_run_billed_are_listed_when_the_club_goes_back(pool: PgPool) {
     assert_eq!(kept().await, [(sold, today, today)], "the other system bills the days after it");
 }
 
-/// A run gave Fay the days after the 10th of next month back. Then she stays, until a day or for good, and the club goes back.
+/// A run gave Fay the days after the 10th of next month back. Then they stay, up to a day or for good, and the club goes back.
 async fn given_back_and_owed_again(pool: PgPool, stays: Option<u32>, run_between: bool) {
     let app = app(pool.clone());
     let boss = someone(&app, ALL).await;
