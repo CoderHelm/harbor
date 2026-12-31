@@ -131,6 +131,7 @@ pub const OPEN: &[&str] = &[
     "signature-rules",
     "spaces",
     "staff",
+    "staff-passkeys",
     "stock",
     "switch-exceptions",
     "team-members",

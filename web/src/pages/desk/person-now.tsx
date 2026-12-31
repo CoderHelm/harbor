@@ -21,7 +21,7 @@ import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
 type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
-export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean };
+export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean; /** When a screen sent somebody here whose card is nobody's. */ sent?: string };
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
