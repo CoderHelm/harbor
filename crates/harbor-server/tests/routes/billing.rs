@@ -96,6 +96,7 @@ pub fn routes() -> Vec<Route> {
         ("changeBillingSettings", person(May("settings.manage", Named)), none()),
         ("listRunsToGoOn", Bills(Named), none()),
         ("chargeAgain", person(Bills(Named)), none()),
+        ("tryPaymentWorkNow", person(Bills(Named)), none()),
         ("setBillingPart", person(May("settings.manage", Named)), json!({ "provider": { "provider": "demo", "key_name": "", "settings": {}, "on": true } })),
     ]
 }

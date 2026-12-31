@@ -34,6 +34,8 @@ pub enum Asks {
     Bills(Where),
     /// The same, and `settings.manage` with it.
     BillsAndSets(Where),
+    /// `settings.manage` or, for a person, what `Bills` takes, at the club of the record.
+    SetsOrBills,
     /// A report: `reports.read` and this, at the clubs somebody has both for.
     Report(&'static str),
     /// One of these is enough, at the club of the record.

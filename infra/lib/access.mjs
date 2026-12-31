@@ -54,7 +54,7 @@ export function access() {
     allow(["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], "*"),
     allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:DeleteBucket"], ["release", "files"].flatMap((k) => [s3(k), s3(k, "/*")])),
     allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListBucket", "s3:ListBucketVersions"], [s3("kept"), s3("kept", "/*")]),
-    allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"], arn("sqs", `${NAME}-*`)),
+    allow(["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility", "sqs:SendMessage", "sqs:StartMessageMoveTask"], arn("sqs", `${NAME}-*`)),
     // The account is the club's own, and it sends from any address it has proved there.
     allow("ses:SendEmail", [arn("ses", "identity/*"), arn("ses", `configuration-set/${NAME}`)]),
     allow("events:PutEvents", arn("events", `event-bus/${NAME}`)),

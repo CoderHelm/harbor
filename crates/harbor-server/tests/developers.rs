@@ -982,6 +982,21 @@ async fn a_code_proves_only_the_email_it_was_sent_to(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_code_goes_out_once_the_visit_is_over(pool: PgPool) {
+    let w = World::new(pool).await;
+    let page = w.call("GET", &w.address(&[]), &[], None).await;
+    let cookie = page.headers["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    let attempt = page.text.split("name=\"attempt\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert_eq!(w.form("/v1/oauth/email", &[("cookie", &cookie)], &[("attempt", &attempt), ("email", "ada@example.com")]).await.status, 200);
+    let longest: bool =
+        sqlx::query_scalar("SELECT bool_and(expires_at <= now() + interval '30 minutes') FROM members.attempt").fetch_one(&w.app.pool).await.unwrap();
+    assert!(longest, "so a job that waited for hours is always too late");
+    sqlx::query("UPDATE members.attempt SET expires_at = now()").execute(&w.app.pool).await.unwrap();
+    w.app.run(Job::MemberCode(attempt.parse().unwrap()), None).await.unwrap();
+    assert_eq!(w.code(&attempt).await, None);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_proven_attempt_keeps_its_email(pool: PgPool) {
     let w = World::new(pool).await;
     sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value) SELECT gen_random_uuid(), id, 'email', 'ada@example.com' FROM people.person WHERE first_name = 'Cal'")

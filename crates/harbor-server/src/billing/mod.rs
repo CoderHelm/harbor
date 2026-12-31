@@ -35,6 +35,7 @@ pub mod slips;
 pub mod stops;
 pub mod terminals;
 mod tries;
+pub mod waiting_work;
 
 use std::time::Duration;
 

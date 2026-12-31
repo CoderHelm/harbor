@@ -5067,6 +5067,10 @@ async fn a_switch_lost_three_times_waits_for_a_person_who_goes_on(pool: PgPool) 
     assert_eq!((first.len(), &first[0]["turn_id"], &first[0]["club"]), (1, &json!(at), &json!("Tidewater North")), "{first:?}");
     assert_eq!(billed_by(&pool, club, ada).await, "there");
 
+    // Its job comes back days later, when nobody is looking.
+    app.run(job, None).await.unwrap();
+    assert_eq!((now(&boss, &north, at).await["state"].as_str(), billed_by(&pool, club, ada).await), (Some("switching"), "there"));
+
     let go_on = format!("{path}/{at}/go-on");
     let clerk = someone(&app, &["people.read"]).await;
     assert_eq!(clerk.send("POST", &go_on, None).await.status, 403);

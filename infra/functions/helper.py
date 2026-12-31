@@ -278,6 +278,20 @@ def enough():
         raise ValueError(f"This account has {max(free, 0)} of Lambda's concurrent executions to spare in this region, and a server with many teams needs {MANY}. Ask AWS for more under Service Quotas, Lambda, Concurrent executions. The database was not made.")
 
 
+def send_back(queues):
+    """Moves what a queue gave up back to it. What was done meanwhile leaves nothing to do again. One that fails holds up no other."""
+    sqs, failed = boto3.client("sqs"), []
+    for holding, queue in queues:
+        try:
+            sqs.start_message_move_task(SourceArn=holding, DestinationArn=queue)
+        except Exception as error:
+            # Another one is still at it.
+            if code(error) not in ("UnsupportedOperation", "AWS.SimpleQueueService.UnsupportedOperation"):
+                failed.append(f"{holding}: {error}")
+    if failed:
+        raise RuntimeError("; ".join(failed))
+
+
 # What names or fills the database and the files. AWS would make new, empty ones for another value.
 MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
 
@@ -331,6 +345,9 @@ def act(event):
 
 
 def handler(event, context):
+    if "SendBack" in event:
+        send_back(event["SendBack"])
+        return
     if "RequestType" not in event:  # the clock, since an account may be given more
         print(json.dumps(room(event)))
         return

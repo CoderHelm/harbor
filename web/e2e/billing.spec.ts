@@ -680,3 +680,34 @@ test("a payment without an answer is let go only by whoever looked at the provid
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await page.screenshot({ path: "shots/billing-found-at-the-provider.png" });
 });
+
+test("billing says why payment work is waiting, and a refused key is tried before anyone is charged", async ({ page }) => {
+  await chooseClub(page);
+  const line = (n: number, more: object) => ({ provider_account_id: `00000000-0000-7000-8000-00000000000${n}`, pieces: 12, since: new Date(Date.now() - 3 * 3_600_000).toISOString(), next_at: null, ...more });
+  const waiting_work = [
+    line(1, { cause: "refused", text: "Stripe no longer accepts the key. Harbor can't charge anyone through Stripe until the key is fixed." }),
+    line(2, { cause: "unread", text: "Harbor can't get the details of some notices from Adyen. Harbor will try again by itself.", pieces: 1, next_at: new Date(Date.now() + 3_600_000).toISOString() }),
+    line(3, { cause: "signature", text: "Some notices from Adyen don't match the key for notices. Check the key for notices. If it's right, someone else sent these and you can ignore them." }),
+  ];
+  await page.route((url) => url.pathname === "/v1/billing", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), waiting_work } });
+  });
+  const pressed: string[] = [];
+  await page.route("**/billing/try-now", (route) => { pressed.push("now"); return route.fulfill({ json: waiting_work }); });
+  await page.route("**/v1/billing/provider-accounts/*/test", (route) => { pressed.push("key"); return route.fulfill({ json: { id: crypto.randomUUID(), answer: "refused_club", note: "Invalid API Key provided" } }); });
+  await page.goto("/billing");
+  const refused = page.locator(".now").filter({ hasText: "Stripe no longer accepts the key" }), unread = page.locator(".now").filter({ hasText: "some notices from Adyen. Harbor" }), fake = page.locator(".now").filter({ hasText: "don't match the key for notices" });
+  await expect(refused.getByText("12 payers waiting to be charged.")).toBeVisible();
+  await expect(unread.getByText(/^1 notice waiting\. Since .+\. Harbor will try again .+\.$/)).toBeVisible();
+  await expect(fake.getByText("12 notices waiting.")).toBeVisible();
+  await expect(fake.getByRole("button")).toHaveCount(0);
+  await unread.getByRole("button", { name: "Try now" }).click();
+  await expect(page.getByText("Harbor is trying again now.")).toBeVisible();
+  await refused.getByRole("button", { name: "Try now" }).click();
+  await expect(refused.getByRole("status")).toHaveText("Invalid API Key provided");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(pressed).toEqual(["now", "key"]);
+  await sound(page, "billing waiting work");
+  await page.screenshot({ path: "shots/billing-waiting-work.png" });
+});

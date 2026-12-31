@@ -128,11 +128,19 @@ async fn a_forwarded_link_is_worth_nothing_without_the_code(pool: PgPool) {
     assert!(p.one::<bool>("SELECT bool_and(body = 'The code is not shown.' AND html IS NULL) FROM messages.message WHERE kind = 'sign_code'").await);
     // Codes are not sent without end.
     let phone = opened(&p, p.leo).await;
+    // One that could not go before it ran out does not go hours later.
+    phone.send("POST", "/v1/sign/code", None).await;
+    let late = "UPDATE messages.message SET holds = jsonb_build_object('until', (holds ->> 'until')::timestamptz - interval '10 minutes') WHERE kind = 'sign_code' AND state = 'waiting'";
+    assert_eq!(sqlx::query(late).execute(&p.app.pool).await.unwrap().rows_affected(), 1);
+    p.app.run(Job::Send, None).await.unwrap();
+    let went: (String, String) =
+        sqlx::query_as("SELECT state, body FROM messages.message WHERE kind = 'sign_code' ORDER BY id DESC LIMIT 1").fetch_one(&p.app.pool).await.unwrap();
+    assert_eq!(went, ("not_sent".into(), "The code is not shown.".into()));
     let mut said = Vec::new();
     for _ in 0..6 {
         said.push(phone.send("POST", "/v1/sign/code", None).await.status.as_u16());
     }
-    assert_eq!(said, [200, 200, 200, 200, 200, 429]);
+    assert_eq!(said, [200, 200, 200, 200, 429, 429]);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

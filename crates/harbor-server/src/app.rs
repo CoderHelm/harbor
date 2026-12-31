@@ -113,6 +113,11 @@ pub enum Job {
     Sender(Uuid),
     /// Deletes papers whose time is up.
     Keep,
+    /// Sends the payment work of a club back at once that would be tried again later.
+    TryAgain {
+        club: Uuid,
+        pressed: DateTime<Utc>,
+    },
     /// Look stored ways to pay up at their provider.
     Prove(Uuid),
     /// Something somebody asked for on a page and waits for.
@@ -301,7 +306,7 @@ impl App {
             Job::Load(id) => Box::pin(async move { self.or_later(job, imports::load(self, id, deadline).await?).await }),
             Job::Export(id) => Box::pin(async move { self.or_later(job, jobs::export(self, id).await?).await }),
             Job::Turn(id) => Box::pin(turn::run(self, id)),
-            Job::Follow => Box::pin(self.follow()),
+            Job::Follow => Box::pin(self.follow(deadline)),
             Job::MemberCode(id) => Box::pin(developer::oauth::send_code(self, id)),
             Job::Memberships => Box::pin(async move { self.or_later(job, memberships::settle::run(self, Utc::now(), deadline).await?).await }),
             Job::PriceIncrease(id) => Box::pin(async move { self.or_later(job, jobs::increase(self, id, deadline).await?).await }),
@@ -316,7 +321,10 @@ impl App {
                 billing::by_itself::worked_out(self, id).await
             }),
             Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
-            Job::Heard(id) => Box::pin(async move { self.or_later(job, billing::payments::heard_file(self, id, deadline).await?).await }),
+            Job::Heard(id) => Box::pin(async move { billing::payments::heard_file(self, id, deadline).await.map(drop) }),
+            Job::TryAgain { club, pressed } => {
+                Box::pin(async move { self.or_later(job, billing::waiting_work::try_now(self, club, pressed, deadline).await?).await })
+            }
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
@@ -340,7 +348,7 @@ impl App {
             Ok::<_, Error>(())
         };
         // A server with many teams has no shorter clock for what others are waited for.
-        let follow = async { if self.team.is_some() { self.follow().await } else { Ok(()) } };
+        let follow = async { if self.team.is_some() { self.follow(deadline).await } else { Ok(()) } };
         let steps: [Step<'_>; 12] = [
             Box::pin(tidy(self)),
             Box::pin(messages::setup::note_address(self)),
@@ -372,7 +380,7 @@ impl App {
     }
 
     /// Billing runs, switches, price increases and exports nobody is at, and what others are waited for: pages payers have open, deliveries of other systems, card readers, and the look at stored cards.
-    async fn follow(&self) -> Result<()> {
+    async fn follow(&self, deadline: Option<Instant>) -> Result<()> {
         if let Err(e) = Box::pin(billing::runs::carry_on(self)).await {
             tracing::error!(error = %e, "billing runs could not be carried on");
         }
@@ -399,6 +407,9 @@ impl App {
         }
         if let Err(e) = long_jobs::carry_on(self).await {
             tracing::error!(error = %e, "work somebody waits for could not be carried on");
+        }
+        if let Err(e) = Box::pin(billing::waiting_work::look(self, deadline)).await {
+            tracing::error!(error = %e, "payment work that was given up could not be sent back");
         }
         let fed = Box::pin(feeds::look(self)).await;
         if let Err(e) = Box::pin(billing::payments::follow_readers(self)).await {
@@ -445,6 +456,8 @@ async fn tidy(app: &App) -> Result<()> {
     long_jobs::tidy(app).await?;
     for sql in [
         "DELETE FROM platform.request_key WHERE expires_at < now()",
+        // Its question was given up, and nobody ever got the page.
+        "UPDATE billing.method_setup SET state = 'failed', failure = 'The payment provider didn''t answer. Try again.', updated_at = now() WHERE state = 'asked' AND created_at < now() - interval '1 hour'",
         "DELETE FROM platform.sign_in_link WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.staff_session WHERE expires_at < now() - interval '7 days'",
         "DELETE FROM platform.sign_in_attempt WHERE expires_at < now() - interval '1 day'",
@@ -861,6 +874,7 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::slips::confirm))
         .routes(routes!(billing::slips::answer))
         .routes(routes!(billing::refusals::to_go_on, billing::refusals::works_again))
+        .routes(routes!(billing::waiting_work::now))
         .routes(routes!(billing::terminals::list, billing::terminals::add))
         .routes(routes!(billing::terminals::remove))
         .routes(routes!(billing::terminals::pay))

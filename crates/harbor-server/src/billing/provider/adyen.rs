@@ -643,16 +643,18 @@ impl Adyen {
             item.get("success").map(|v| v.to_string().replace('"', "")).unwrap_or_default()
         );
         let about = match kind.as_str() {
-            "REPORT_AVAILABLE" => self.report(&text(item, "/reason").unwrap_or_default()).await?,
+            "REPORT_AVAILABLE" => self.report(&text(item, "/reason").unwrap_or_default()).await.map_err(Answer::for_a_notice)?,
             _ => about(item),
         };
         // Without the details in the notice, what was stored is asked for.
         let about = match about {
             // What was stored at an earlier account cannot be charged at this one.
             About::Stored { .. } if earlier => About::Other,
-            About::Other if !earlier && kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => self.just_stored(item).await?,
+            About::Other if !earlier && kind == "AUTHORISATION" && item.pointer("/amount/value") == Some(&json!(0)) => {
+                self.just_stored(item).await.map_err(Answer::for_a_notice)?
+            }
             About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, .. } if kind == "bank" => {
-                let list = self.held(&self.place.merchant_account, &payer).await?;
+                let list = self.held(&self.place.merchant_account, &payer).await.map_err(Answer::for_a_notice)?;
                 let same_account = list.into_iter().find(|l| l.token == token).and_then(|l| l.same_account);
                 About::Stored { reference, token, payer: Some(payer), kind, label, expires_on, same_account }
             }
@@ -711,7 +713,7 @@ impl Adyen {
                         Some(l) => About::Renewed { token, label: Some(l.label), last_four: l.last_four, expires_on: l.expires_on },
                         None => About::Other,
                     },
-                    Err(answer) => return answer,
+                    Err(answer) => return answer.for_a_notice(),
                 },
                 None => About::Unknown,
             },

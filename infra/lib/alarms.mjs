@@ -45,6 +45,9 @@ export const FUNCTIONS = {
   Migrate: { name: "migrate", what: "The database could not be brought up to date, so an update cannot go on" },
 };
 
+/** Harbor sends what these gave up back by itself every six hours. So an email about it comes when that has not helped for a day. */
+const SENT_BACK = ["Jobs", "Payments"];
+
 const HOUR = 3600;
 /** What the gateway lets through in a second. The template sets its limits from here. */
 export const GATEWAY = { usual: { rate: 500, burst: 1000 }, demo: { rate: 50, burst: 100 } };
@@ -97,8 +100,11 @@ export function alarms(add, resources) {
   // ---------------------------------------------------------------- queues
   for (const [id, { name, late, what }] of Object.entries(QUEUES)) {
     const on = (queue, measured) => ({ ...metric("AWS/SQS", measured, { QueueName: att(queue, "QueueName") }), Statistic: "Maximum" });
-    alarm(`${id}Stuck`, `${name}-stuck`, `${what}: some of it was tried several times and given up. It is kept for 14 days in the holding queue.`, "work-that-was-given-up",
-      { ...on(`${id}Holding`, "ApproximateNumberOfMessagesVisible"), ...over(1, 300, 1, 1) }, conditionOf(id));
+    const back = SENT_BACK.includes(id);
+    alarm(`${id}Stuck`, `${name}-stuck`, back
+      ? `${what}: some of it has been stuck for a day. The log of the function says why.`
+      : `${what}: some of it was tried several times and given up. It is kept for 14 days in the holding queue.`, "work-that-was-given-up",
+      { ...on(`${id}Holding`, "ApproximateNumberOfMessagesVisible"), ...(back ? over(1, HOUR, 20, 24) : over(1, 300, 1, 1)) }, conditionOf(id));
     alarm(`${id}Late`, `${name}-late`, `${what}: the oldest has waited for more than ${late / 60} minutes. Look whether the function that does it is failing.`, "work-that-waits",
       { ...on(id, "ApproximateAgeOfOldestMessage"), ...over(late, 300, 2, 2) }, conditionOf(id));
   }

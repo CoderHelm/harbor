@@ -71,9 +71,11 @@ export function toDeploy(template, stack, { making, many, unknown }) {
 /** Each call the functions of this template make at run time, but for the emails of the demo, which may send none. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
 export function toRun(template, { name, account, host, secret }, stage) {
   const at = (service, rest) => `arn:aws:${service}:us-east-1:${account}:${rest}`;
-  const kind = stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone"];
-  const roles = Object.entries(template.Resources ?? {}).filter(([id, x]) => x.Type === "AWS::IAM::Role" && id !== "DeployRole" && (!x.Condition || kind.includes(x.Condition)));
-  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).filter((action) => stage !== "demo" || action !== "ses:SendEmail").flatMap((action) => list(s.Resource).map((resource) => {
+  const kind = stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone", "RunsByTheClock"];
+  const here = Object.entries(template.Resources ?? {}).filter(([, x]) => !x.Condition || kind.includes(x.Condition));
+  const roles = here.filter(([id, x]) => x.Type === "AWS::IAM::Role" && id !== "DeployRole");
+  const apart = (id) => here.filter(([, x]) => x.Type === "AWS::IAM::RolePolicy" && x.Properties.RoleName.Ref === id).map(([, x]) => x.Properties);
+  return roles.flatMap(([id, role]) => where([...role.Properties.Policies ?? [], ...apart(id)], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).filter((action) => stage !== "demo" || action !== "ses:SendEmail").flatMap((action) => list(s.Resource).map((resource) => {
     // Names as this stack fills them in. An id is replaced by one of the same kind.
     const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? list(resource["Fn::Sub"])[0] : "";
     const on = text.includes("MasterUserSecret") ? secret : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")

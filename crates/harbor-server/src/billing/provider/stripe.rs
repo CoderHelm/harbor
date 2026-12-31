@@ -745,7 +745,7 @@ impl Provider for Stripe<'_> {
         }
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::refused("The notice could not be read.") };
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::refused("The notice has no id.") };
-        or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await, |about| {
+        or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await.map_err(Answer::for_a_notice), |about| {
             Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
         })
     }

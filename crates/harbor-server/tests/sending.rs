@@ -185,6 +185,24 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_was_found_for_an_earlier_question_about_a_sender_changes_nothing(pool: PgPool) {
+    let mut p = place(pool).await;
+    let way = p.made("/v1/message-adapters", json!({ "name": "SES", "kind": "ses", "from": "Tidewater <desk@example.com>" })).await;
+    let check = format!("/v1/message-adapters/{}/check", id(&way["adapter"]));
+    p.app.work = Work::Queue;
+    let adapter = id(&way["adapter"]);
+    assert_eq!(p.post(&check, json!({})).await.status, 202);
+    let hours_ago = Uuid::new_v7(uuid::Timestamp::from_unix(uuid::NoContext, (chrono::Utc::now().timestamp() - 6 * 3600).unsigned_abs(), 0));
+    for (word, read) in [(hours_ago, false), (Uuid::now_v7(), true)] {
+        p.app.files.put(&format!("sent/{word}.json"), serde_json::to_vec(&Word::Looked { adapter, found: vec![] }).unwrap()).await.unwrap();
+        p.app.run(Job::Word(word), None).await.unwrap();
+        assert_eq!(p.staff.get(&check).await.body["read_at"].is_string(), read);
+    }
+    // The way out may be gone by the time its job comes back, and then there is nothing to do.
+    p.app.run(Job::Sender(Uuid::now_v7()), None).await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool) {
     let p = place(pool).await;
     p.sends().await;

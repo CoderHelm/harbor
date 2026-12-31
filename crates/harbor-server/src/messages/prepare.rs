@@ -620,10 +620,15 @@ pub async fn gather_kept(tx: &mut PgConnection) -> Result<bool> {
 pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool> {
     let Some(h) = holds else { return Ok(true) };
     let id = |name: &str| h[name].as_str().and_then(|v| Uuid::try_parse(v).ok());
+    let when = |name: &str| h[name].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok());
+    // A code that no longer works helps nobody.
+    if let Some(until) = when("until") {
+        return Ok(Utc::now() < until);
+    }
     if h["coach"].is_string() {
         return Ok(sqlx::query_scalar("SELECT messages.coach_holds($1)").bind(h).fetch_one(db).await?);
     }
-    if let (Some(booking), Some(at)) = (id("booking"), h["starts_at"].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok())) {
+    if let (Some(booking), Some(at)) = (id("booking"), when("starts_at")) {
         // Only a reminder can be overtaken: the others say what happened, and that stays true. All of them end when the class begins.
         let reminder = h["reminder"] == true;
         let (so,): (bool,) = sqlx::query_as(

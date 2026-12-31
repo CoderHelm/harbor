@@ -574,13 +574,20 @@ async fn tested(db: &mut PgConnection, id: Uuid) -> Result<ConnectionTest> {
         .ok_or_else(|| Error::not_found("connection test"))
 }
 
+/// For whoever sets providers up, and for a person who runs the billing. Without a club it is a first look, before it is known which one it is about.
+fn may_try(caller: &Caller, club: Option<Uuid>, what: &'static str) -> Result<()> {
+    let may = |permission: &str| club.map_or_else(|| caller.need_any(&[permission]), |club| caller.need_of(permission, club, what));
+    let sets = may("settings.manage");
+    if sets.is_ok() || caller.is_key() { sets } else { caller.bills_a_club().iter().try_for_each(|permission| may(permission)) }
+}
+
 /// Try a provider account's keys with a call that charges nothing.
 #[utoipa::path(post, path = "/v1/billing/provider-accounts/{id}/test", operation_id = "testProviderAccount", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = ConnectionTest)))]
 pub async fn works(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ConnectionTest>> {
-    caller.need_any(&["settings.manage"])?;
+    may_try(&caller, None, "payment provider")?;
     let mut tx = app.pool.begin().await?;
     let account = provider_account(&mut tx, id).await?;
-    caller.need_of("settings.manage", account.club_id, "payment provider")?;
+    may_try(&caller, Some(account.club_id), "payment provider")?;
     let ask = question(&mut tx, &account, "works", id, What::Works).await?;
     tx.commit().await?;
     let asked = ask.id;
@@ -591,13 +598,13 @@ pub async fn works(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 /// What came of trying a provider account's keys.
 #[utoipa::path(get, path = "/v1/billing/provider-tests/{id}", operation_id = "readProviderTest", tag = "Moving payments", params(("id" = Uuid, Path)), responses((status = 200, body = ConnectionTest)))]
 pub async fn test_result(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<ConnectionTest>> {
-    caller.need_any(&["settings.manage"])?;
+    may_try(&caller, None, "connection test")?;
     let club: Option<Uuid> = sqlx::query_scalar(
         "SELECT v.club_id FROM billing.provider_ask q JOIN billing.provider_account v ON v.id = q.provider_account_id WHERE q.id = $1 AND q.what = 'works'",
     )
     .bind(id)
     .fetch_optional(&app.pool)
     .await?;
-    caller.need_of("settings.manage", club.ok_or_else(|| Error::not_found("connection test"))?, "connection test")?;
+    may_try(&caller, Some(club.ok_or_else(|| Error::not_found("connection test"))?), "connection test")?;
     Ok(Json(tested(&mut *app.pool.acquire().await?, id).await?))
 }

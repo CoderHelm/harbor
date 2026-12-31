@@ -8,7 +8,7 @@ import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed
 import { useSession } from "../../session";
 import { BillingDay, needs } from "./by-itself";
 import { BillingDays } from "./days";
-import { WorksAgain } from "./works-again";
+import { TryKey, WaitingWork } from "./waiting-work";
 import { type ClubLine, lastNotice, looked, lookedWord, OneClub, useCan, useDo, useSettings, WhoCan, wrong, Wrong } from "./shared";
 
 type All = Schemas["BillingSettings"];
@@ -100,20 +100,19 @@ function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
 function Providers({ all }: Shown) {
   const [editing, setEditing] = useState<Schemas["ProviderAccount"] | "new">(), sets = useCan(all.club_id)("settings.manage");
   const nameOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.name ?? code;
-  const [again, setAgain] = useState(false);
   const bills = useCan(all.club_id)("billing.write");
   const eventsOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.events ?? [];
   return (
     <>
-      {again && <WorksAgain club={all.club_id} onClose={() => setAgain(false)} />}
+      <WaitingWork club={all.club_id} work={all.waiting_work.filter((w) => w.cause !== "refused")} />
       {all.providers.map((p) => (
         <Fragment key={p.id}>
           {p.state === "on" && p.refused && (
             <Now problem title={`Nobody is charged through ${p.name ?? nameOf(p.provider)}`}>
               <p>{p.refused.text} Since {moment(p.refused.since)}. What the provider said: {p.refused.said}</p>
               {p.refused.other_clubs.length > 0 && <p>The same key is used at {p.refused.other_clubs.slice(0, 5).join(", ")}{p.refused.other_clubs.length > 5 && ` and ${many(p.refused.other_clubs.length - 5, "other club")}`}.</p>}
-              <p>Put the key right, and then say so here.</p>
-              {bills && <p><Button onClick={() => setAgain(true)}>The provider accepts it again</Button></p>}
+              <p>Fix the key, then try it here.</p>
+              {bills && <TryKey club={all.club_id} account={p.id} />}
             </Now>
           )}
           <Section title={p.name ?? nameOf(p.provider)} aside={sets && <TextButton onClick={() => setEditing(p)}>Change</TextButton>}>

@@ -174,6 +174,25 @@ test("a notice that could not be read is kept for a month, and put back by the f
   assert.ok(!text(t.Resources.Files.Properties.NotificationConfiguration).includes("notices/"));
 });
 
+test("work that was given up goes back by itself, to its own queue and no other", () => {
+  const rule = t.Resources.SendBack.Properties;
+  assert.equal(rule.ScheduleExpression, "rate(6 hours)");
+  const input = rule.Targets[0].Input["Fn::Sub"], payments = input[1].More["Fn::If"][1]["Fn::Sub"];
+  const say = ([words, names]) => words.replace(/\$\{(\w+)\}/g, (_, n) => names[n]["Fn::GetAtt"]?.[0] ?? say(payments));
+  assert.deepEqual(JSON.parse(say(input)), { SendBack: [["JobsHolding", "Jobs"], ["PaymentsHolding", "Payments"]] });
+  const [move, send, ...more] = t.Resources.HelperQueues.Properties.PolicyDocument.Statement;
+  assert.ok(!more.length && move.Action.includes("sqs:StartMessageMoveTask") && !move.Action.includes("sqs:SendMessage"));
+  assert.deepEqual([move, send].map((s) => s.Resource.map((r) => (r["Fn::If"]?.[1] ?? r)["Fn::GetAtt"][0])), [["JobsHolding", "PaymentsHolding"], ["Jobs", "Payments"]]);
+  // Nobody hears of one that mends itself within a day.
+  for (const id of ["JobsStuck", "PaymentsStuck"]) {
+    const { Period, EvaluationPeriods, DatapointsToAlarm } = t.Resources[id].Properties;
+    assert.ok(Period * EvaluationPeriods === 86400 && DatapointsToAlarm >= 20, id);
+  }
+  for (const id of ["WorkerFeed", "TellerFeed"]) assert.deepEqual(t.Resources[id].Properties.FunctionResponseTypes, ["ReportBatchItemFailures"], id);
+  const may = (action) => statements(t.Resources.WorkerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) for (const folder of ["asks", "answers"]) assert.ok(may(action).includes(`/payments/${folder}/*`), `${action} ${folder}`);
+});
+
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
   const may = (role, action) => statements(t.Resources[role]).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
   for (const role of ["ApiRole", "WorkerRole"]) {
@@ -358,6 +377,9 @@ test("whatever a role is given, the boundary allows", () => {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
   }
+  const apart = of("AWS::IAM::RolePolicy");
+  assert.deepEqual(apart.map(([id]) => id), ["HelperSecret", "HelperQueues"]);
+  for (const [id, p] of apart) for (const a of p.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
 });
 
 test("the sign-in settings are JSON, and hold no secret", () => {

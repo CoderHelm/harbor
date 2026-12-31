@@ -16,6 +16,7 @@ use sqlx::PgPool;
 /// Changes that move no money and change nothing that is owed, or that cannot happen twice by themselves.
 const FREE: &[&str] = &[
     // Repeated, these find what the first one made or did.
+    "POST /v1/clubs/{id}/billing/try-now",
     "POST /v1/billing/accounts",
     "POST /v1/billing/accounts/{id}/methods",
     "POST /v1/billing/debts/{id}/promise",

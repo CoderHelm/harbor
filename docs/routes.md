@@ -49,7 +49,7 @@ Each area has a file in `crates/harbor-server/tests/routes`. A new area adds its
 ("addLevel", May("schedule.write", Every), json!({ "group_id": NOBODY, "name": "x" })),
 ```
 
-`Any` takes one of several permissions, `Both` takes two, and `Bills` is for a change about the billing of a whole club, for which a person also needs to see it. `BillsAndSets` takes `settings.manage` as well. What only a person may do is written `person(...)`:
+`Any` takes one of several permissions, `Both` takes two, and `Bills` is for a change about the billing of a whole club, for which a person also needs to see it. `BillsAndSets` takes `settings.manage` as well, and `SetsOrBills` takes one or the other. What only a person may do is written `person(...)`:
 
 ```rust
 ("changeBillingRun", person(May("billing.write", Its)), json!({ "action": "start" })),

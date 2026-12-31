@@ -172,6 +172,10 @@ async fn data_moves_in_and_out_through_the_api(pool: PgPool) {
     crate::common::program(&app).await.run(Job::Load(id.parse().unwrap()), None).await.unwrap();
     let done = me.get(&format!("/v1/imports/{id}")).await.body;
     assert_eq!((done["state"].as_str(), done["reconcile"]["agrees"].as_bool()), (Some("done"), Some(true)));
+    for late in [Job::Check(id.parse().unwrap()), Job::Load(id.parse().unwrap())] {
+        crate::common::program(&app).await.run(late, None).await.unwrap();
+        assert_eq!(me.get(&format!("/v1/imports/{id}")).await.body, done, "a job that comes back leaves it as it is");
+    }
 
     let out = me.send("POST", "/v1/exports", None).await.body;
     let out = out["id"].as_str().unwrap();

@@ -590,10 +590,12 @@ pub async fn look_up(domain: String, dkim: Option<String>, ses: bool) -> Vec<Sen
     tokio::task::spawn_blocking(move || look(&domain, dkim.as_deref(), ses)).await.unwrap_or_default()
 }
 
-pub async fn save_check(app: &App, id: Uuid, found: &[SenderRecord]) -> Result<()> {
-    sqlx::query("UPDATE messages.sender_check SET read_at = now(), found = $2 WHERE adapter_id = $1")
+/// Saves what was found then. An answer to an earlier question changes nothing. The minute is for clocks that differ.
+pub async fn save_check(app: &App, id: Uuid, found: &[SenderRecord], looked: DateTime<Utc>) -> Result<()> {
+    sqlx::query("UPDATE messages.sender_check SET read_at = now(), found = $2 WHERE adapter_id = $1 AND asked_at < $3 + interval '1 minute'")
         .bind(id)
         .bind(sqlx::types::Json(found))
+        .bind(looked)
         .execute(&app.pool)
         .await?;
     Ok(())

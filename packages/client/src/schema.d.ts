@@ -1873,6 +1873,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clubs/{id}/billing/try-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try the waiting payment work of a club again now. This never adds a charge.
+         *     Only a person who signed in just now can do this.
+         */
+        post: operations["tryPaymentWorkNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/clubs/{id}/billing/works-again": {
         parameters: {
             query?: never;
@@ -11236,6 +11256,8 @@ export interface components {
             returns?: components["schemas"]["ReturnRate"] | null;
             runs: components["schemas"]["RunRow"][];
             sums?: components["schemas"]["BookSums"] | null;
+            /** @description Why payment work is waiting, in one line for each reason. */
+            waiting_work: components["schemas"]["WaitingWork"][];
         };
         BillingProof: {
             by: string;
@@ -11300,6 +11322,8 @@ export interface components {
             steps: components["schemas"]["DebtStep"][];
             tax_categories: components["schemas"]["TaxCategory"][];
             tax_rates: components["schemas"]["TaxRate"][];
+            /** @description Why payment work is waiting, in one line for each reason. */
+            waiting_work: components["schemas"]["WaitingWork"][];
         };
         Block: {
             by: string;
@@ -24539,6 +24563,29 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description Payment work that is waiting, in one line for each reason. */
+        WaitingWork: {
+            /**
+             * @description `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `full`: too many do not match it, and no more are kept.
+             *     `unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers.
+             */
+            cause: string;
+            /**
+             * Format: date-time
+             * @description When Harbor tries again by itself. None when someone has to fix the key first.
+             */
+            next_at?: string | null;
+            /**
+             * Format: int64
+             * @description How many payers are waiting to be charged, or how many notices or answers are waiting.
+             */
+            pieces: number;
+            /** Format: uuid */
+            provider_account_id: string;
+            /** Format: date-time */
+            since: string;
+            text: string;
+        };
         Waits: {
             /**
              * Format: int64
@@ -31437,6 +31484,55 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    tryPaymentWorkNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingWork"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SetsOrBills, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -64,6 +64,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         Both(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
         BillsAndSets(_) => vec!["billing.write", "billing.read", "settings.manage"],
+        SetsOrBills => vec!["settings.manage", "billing.write", "billing.read"],
         Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
         _ => vec![],
@@ -71,6 +72,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
         Both(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
+        SetsOrBills => vec![vec!["settings.manage"], vec!["billing.write", "billing.read"]],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -87,14 +89,13 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         let at_one = Browser::staff(&app, &format!("one-{}@example.com", way.join("-")), &[(&role, Some(vec![club]))]).await;
         with.insert(way, (everywhere, at_one));
     }
-    for (_, asks, _) in &table {
-        if let Any(list) = inside(asks)
-            && !none_of.contains_key(list)
-        {
-            let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| !list.contains(x)).collect();
-            let name = format!("none of {}", list.join(" "));
-            none_of.insert(*list, someone(&app, &name, &without).await);
-        }
+    // Without the settings, one half of billing is not enough.
+    let halves: [&[&str]; 2] = [&["settings.manage", "billing.write"], &["settings.manage", "billing.read"]];
+    let lists = table.iter().filter_map(|r| if let Any(list) = inside(&r.1) { Some(*list) } else { None });
+    for list in lists.chain(halves).collect::<BTreeSet<_>>() {
+        let without: Vec<&str> = auth::PERMISSIONS.iter().copied().filter(|x| !list.contains(x)).collect();
+        let name = format!("none of {}", list.join(" "));
+        none_of.insert(list, someone(&app, &name, &without).await);
     }
     let (guest, everyone) = (Browser::new(&app), someone(&app, "with everything", auth::PERMISSIONS).await);
     // A key that was given all there is.
@@ -136,6 +137,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         );
         let lacking: Vec<&Browser> = match asks {
             Any(list) => vec![&none_of[list]],
+            SetsOrBills => halves.iter().map(|list| &none_of[list]).collect(),
             _ => needs(asks).into_iter().map(|p| &without[p]).collect(),
         };
         for b in lacking {
@@ -149,7 +151,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             // The same at one club only. What names a club names another one here.
             let r = ask(at_one).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_));
+            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_) | SetsOrBills);
             assert_eq!(refused, !passes, "{name} with {way:?} at one club: {} {}", r.status, r.body);
         }
     }
@@ -210,6 +212,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
             Both(p, q) => &[*p, *q],
             Bills(_) => &["billing.write", "billing.read"],
             BillsAndSets(_) => &["billing.write", "billing.read", "settings.manage"],
+            SetsOrBills => &["settings.manage", "billing.write", "billing.read"],
             Report(p) => &["reports.read", *p],
             Any(list) => list,
             ItsOwnKey => {
@@ -298,6 +301,7 @@ fn what_a_key_can_do_with_money_is_named() {
         Both(p, q) => [*p, *q].contains(&permission),
         Bills(_) => permission == "billing.write",
         BillsAndSets(_) => ["billing.write", "settings.manage"].contains(&permission),
+        SetsOrBills => permission == "settings.manage",
         Report(p) => ["reports.read", *p].contains(&permission),
         Any(list) => list.contains(&permission),
         _ => false,

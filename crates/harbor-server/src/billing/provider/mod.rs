@@ -10,12 +10,13 @@ pub(crate) use stripe::EVENTS as STRIPE_EVENTS;
 
 pub use demo::sign as sign_demo_notice;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::pin::Pin;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use harbor_core::paying::Listed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -310,6 +311,14 @@ impl Answer {
         match self.turned_down() {
             Some(why) => Answer::Unknown { why: why.into() },
             None => self,
+        }
+    }
+
+    /// What a question says that was asked because of a real notice. Whatever turned it down, the notice still waits to be read.
+    fn for_a_notice(self) -> Answer {
+        match self {
+            Answer::Refused { why, .. } => Answer::Unknown { why },
+            other => other,
         }
     }
 
@@ -736,7 +745,8 @@ pub const ASKS_FOR: Duration = Duration::from_secs(240);
 /// A question is certainly over this long after its mark was written.
 const SURELY_OVER: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
-/// The queue brings a question back within this long after whoever asked it stopped halfway, or puts it aside.
+/// The queue brings a question back within this long after whoever asked it stopped halfway, or gives it up. One that was given
+/// up comes back later than that and finds the mark that stops it.
 const COMES_BACK: chrono::TimeDelta = chrono::TimeDelta::hours(2);
 
 /// What every request that can move money goes through, so that none leaves once a person has stopped it.
@@ -767,6 +777,15 @@ fn stopped(of: Uuid) -> String {
 pub(super) fn question_file(ask: Uuid) -> String {
     format!("payments/asks/{ask}.json")
 }
+
+/// The same with what is known of it. The name of a notice says whose it is, so that those that wait are counted without reading them.
+pub(super) fn file_of(ask: &Ask) -> String {
+    if matches!(ask.what, What::Notice { .. }) { format!("{NOTICE}{}-{}.json", ask.provider_account, ask.id) } else { question_file(ask.id) }
+}
+
+pub(super) const NOTICE: &str = "payments/asks/notice-";
+/// The job for an answer, by whose it is.
+pub(super) const HEARD: &str = "jobs/heard-";
 
 pub(super) fn answer_file(answer: Uuid) -> String {
     format!("payments/answers/{answer}.json")
@@ -1026,11 +1045,31 @@ async fn once(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> Answer 
     }
 }
 
+impl Ask {
+    /// Whether it was made so long ago that nobody asks it any more. The regular work asks a new question about every open
+    /// payment, and a page or a cancellation is asked for anew by a person. A provider that forgot the key would make a second one.
+    pub(super) fn is_over(&self, now: DateTime<Utc>) -> bool {
+        let moves = matches!(
+            self.what,
+            What::Charge(_)
+                | What::ChargeState(_)
+                | What::Refund(_)
+                | What::RefundState(_)
+                | What::DeskCharge(_)
+                | What::PayPage(_)
+                | What::StorePage(_)
+                | What::Cancel(_)
+        );
+        moves && now.timestamp() - came_at(self) > KEYS_LAST.num_seconds()
+    }
+}
+
 fn keys_of(keys: &HashMap<String, Keys>, ask: &Ask) -> Option<Keys> {
     keys.get(&ask.key_name).filter(|k| !k.api_key.is_empty()).cloned().or_else(|| pretend_keys(&ask.settings))
 }
 
-/// When Harbor was given a notice, in seconds. Its id is made in that moment. It can be read much later, and is no older for that.
+/// When a question was made or Harbor was given a notice, in seconds. The id is made in that moment. It can be read much later,
+/// and a notice is no older for that.
 fn came_at(ask: &Ask) -> i64 {
     ask.id.get_timestamp().map_or_else(|| Utc::now().timestamp(), |t| i64::try_from(t.to_unix().0).unwrap_or(i64::MAX))
 }
@@ -1041,14 +1080,27 @@ fn print_of(keys: Option<&Keys>) -> String {
     hex::encode(hmac_sha256(k.notice_secret.as_bytes(), &[b"harbor notices ".as_slice(), k.token_secret.as_bytes()].concat()))[..16].into()
 }
 
+/// The same for all keys, since a notice that fits can wait for the key that its details are asked for with.
+fn print_of_all(keys: Option<&Keys>) -> String {
+    let Some(k) = keys else { return "none".into() };
+    hex::encode(hmac_sha256(k.api_key.as_bytes(), format!("harbor keys {}\n{}", k.report_key, print_of(keys)).as_bytes()))[..16].into()
+}
+
 /// Where notices wait that could not be read with the keys there were: `<account>/<name of the keys>/<print of the keys>-<question>.json`.
 pub(super) const UNREAD: &str = "notices/unread";
 
 /// How many of them are kept for one account. Whoever knows the address of an account can send any number that is made up.
+/// Each program that runs counts for itself, so there can be a few more.
 pub(super) const KEEPS: usize = 20_000;
+
+/// How long a count of them is good for. In between, what is stored is added to it.
+const COUNTED_FOR: Duration = Duration::from_secs(300);
 
 /// How long somebody looks for notices to read again after a question was answered.
 pub(super) const LOOKS_FOR: Duration = Duration::from_secs(20);
+
+/// What was stored so short a time ago is being tried.
+pub(super) const TRIED_JUST_NOW: TimeDelta = TimeDelta::minutes(5);
 
 fn this_hour() -> i64 {
     Utc::now().timestamp() / 3600
@@ -1056,33 +1108,74 @@ fn this_hour() -> i64 {
 
 /// Keeps a notice that was refused. Its provider was told that Harbor has it and does not send it again, and the reason can be
 /// that Harbor had the wrong key. Anybody can send one that is made up, so it is read again only once the keys have changed.
-/// When there is no more room the first ones stay, and whether there is room again is looked at once an hour.
+/// When there is no more room the first ones stay.
 pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
-    let (account, hour) = (ask.provider_account, this_hour().to_string());
-    let full = format!("notices/full/{account}");
-    if files.get(&full).await?.is_some_and(|at| at == hour.as_bytes()) {
-        return Ok(());
+    static COUNTED: Mutex<BTreeMap<Uuid, (tokio::time::Instant, usize)>> = Mutex::new(BTreeMap::new());
+    let account = ask.provider_account;
+    let known = COUNTED.lock().ok().and_then(|c| c.get(&account).copied()).filter(|(at, _)| at.elapsed() < COUNTED_FOR);
+    let (at, there) = match known {
+        Some(counted) => counted,
+        None => {
+            let there = files.list_up_to(&format!("{UNREAD}/{account}"), KEEPS).await?.len();
+            if there >= KEEPS {
+                tracing::error!(%account, most = KEEPS, "too many notices fit no key, and no other is kept until there is room");
+            }
+            (tokio::time::Instant::now(), there)
+        }
+    };
+    let room = there < KEEPS;
+    if room {
+        let with = print_of(keys_of(keys, ask).as_ref());
+        files.put(&format!("{UNREAD}/{account}/{}/{with}-{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await?;
     }
-    if files.list_up_to(&format!("{UNREAD}/{account}"), KEEPS).await?.len() >= KEEPS {
-        tracing::error!(%account, most = KEEPS, "too many notices fit no key, and from now on none is kept");
-        return files.put(&full, hour.into_bytes()).await;
+    if let Ok(mut counted) = COUNTED.lock() {
+        // Others may have stored some at the same moment.
+        let now = counted.get(&account).filter(|c| c.0 == at).map_or(there, |c| c.1);
+        counted.insert(account, (at, now + usize::from(room)));
     }
-    let with = print_of(keys_of(keys, ask).as_ref());
-    files.put(&format!("{UNREAD}/{account}/{}/{with}-{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await
+    Ok(())
 }
 
-/// Puts the notices of an account back that were refused with other keys than there are now. Whatever is left when time runs out
-/// is put back with the next question.
-pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
-    let (now, seen) = (print_of(keys_of(keys, ask).as_ref()), format!("notices/keys/{}", ask.provider_account));
-    // One that was being refused while the keys changed is stored a moment later, so it is looked for once more in the next hour.
-    let looked = format!("{} {now} {}", ask.key_name, this_hour());
-    if files.get(&seen).await?.is_some_and(|before| before == looked.as_bytes()) {
+/// Where it is written with which keys the notices of an account were last looked for.
+fn seen_by(ask: &Ask) -> String {
+    format!("notices/keys/{}", ask.provider_account)
+}
+
+fn names_of(keys: &HashMap<String, Keys>, ask: &Ask) -> String {
+    let its = keys_of(keys, ask);
+    format!("{} {} {} ", ask.key_name, print_of(its.as_ref()), print_of_all(its.as_ref()))
+}
+
+/// Writes down that a notice waits although these keys were tried, so that it goes back once there are others.
+pub(super) async fn tried_with(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
+    let (seen, with) = (seen_by(ask), names_of(keys, ask));
+    if files.get(&seen).await?.is_some_and(|before| before.starts_with(with.as_bytes())) {
         return Ok(());
+    }
+    files.put(&seen, with.into_bytes()).await
+}
+
+/// Puts the notices of an account back that were refused with other keys than there are now, or whose details were. Whatever is left
+/// when time runs out is put back with the next question.
+pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
+    let (now, seen) = (print_of(keys_of(keys, ask).as_ref()), seen_by(ask));
+    // One that was being refused while the keys changed is stored a moment later, so it is looked for once more in the next hour.
+    let with = names_of(keys, ask);
+    let looked = format!("{with}{}", this_hour());
+    let before = files.get(&seen).await?.unwrap_or_default();
+    if before == looked.as_bytes() {
+        return Ok(());
+    }
+    let changed = !before.starts_with(with.as_bytes());
+    if changed {
+        let (its, moment) = (format!("{NOTICE}{}-", ask.provider_account), Utc::now() - TRIED_JUST_NOW);
+        for (file, _) in files.list_with_times("payments/asks").await?.into_iter().filter(|(file, stored)| file.starts_with(&its) && *stored < moment) {
+            files.store_again(&file).await?;
+        }
     }
     // Several can be stored at the same moment, so there may be a few more than are kept.
     let unread = files.list_up_to(&format!("{UNREAD}/{}", ask.provider_account), 2 * KEEPS).await?;
-    if unread.is_empty() {
+    if unread.is_empty() && !changed {
         return Ok(());
     }
     for file in unread.iter().filter(|file| file.rsplit('/').next().is_some_and(|name| !name.starts_with(&now))) {
@@ -1091,14 +1184,14 @@ pub(super) async fn read_again(files: &Files, keys: &HashMap<String, Keys>, ask:
         notice.key_name.clone_from(&ask.key_name);
         notice.settings.clone_from(&ask.settings);
         // Stored first, so that one that is stopped here comes twice and not never.
-        files.put(&question_file(notice.id), serde_json::to_vec(&notice)?).await?;
+        files.put(&file_of(&notice), serde_json::to_vec(&notice)?).await?;
         files.remove(file).await?;
     }
     files.put(&seen, looked.into_bytes()).await
 }
 
 fn no_keys(name: &str) -> Answer {
-    Answer::refused_club(format!("No keys are stored under the name {name}."))
+    Answer::refused_club(format!("No keys are stored under the name {name}, or the secret they are in does not have the shape the docs show."))
 }
 
 /// The keys on this machine: a file named by HARBOR_PAYMENT_KEYS, in the same shape as the secret on AWS.

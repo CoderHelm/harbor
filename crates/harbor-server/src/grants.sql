@@ -30,6 +30,8 @@ REVOKE UPDATE ON memberships.membership_start, people.person_merge FROM harbor_a
 GRANT DELETE ON people.photo_refusal, people.listed, people.touched, people.touching, people.list_later, billing.unpaid, catalog.plan_count, catalog.plan_stale TO harbor_app;
 -- Which failures have not been read yet.
 GRANT DELETE ON billing.unread TO harbor_app;
+-- What was sent back and still waits, written anew at every look.
+GRANT DELETE ON billing.waiting_work TO harbor_app;
 -- What is not in the bank yet, worked out from payments and payouts.
 GRANT DELETE ON billing.not_banked, billing.payout_usual, billing.open_invoice TO harbor_app;
 -- Sums of the reports, which can always be counted again.

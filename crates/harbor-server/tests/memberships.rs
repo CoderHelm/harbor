@@ -789,8 +789,12 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert_eq!(file[1], ["Family", "All clubs", "5% more", &day(40), "Not decided", "2", "12.90", "USD", "Monthly"]);
     // One member's price is changed between looking and committing.
     c.made(&ids[0], json!({ "kind": "price", "price_minor": 12000, "price_reason": "staff_override" })).await;
-    assert_eq!(c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);
     let increase: uuid::Uuid = id.parse().unwrap();
+    let raised = "SELECT count(*) FROM memberships.membership_change WHERE kind = 'price' AND increase_id IS NOT NULL";
+    let late = async || crate::common::program(&c.app).await.run(harbor::app::Job::PriceIncrease(increase), None).await.unwrap();
+    late().await;
+    assert_eq!(c.count(raised).await, 0, "nobody decided it yet");
+    assert_eq!(c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);
     assert!(!harbor::memberships::increases::run(&crate::common::program(&c.app).await, increase, Some(std::time::Instant::now())).await.unwrap());
     let (a, b) = tokio::join!(async { harbor::memberships::increases::run(&crate::common::program(&c.app).await, increase, None).await }, async {
         harbor::memberships::increases::run(&crate::common::program(&c.app).await, increase, None).await
@@ -800,7 +804,9 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert_eq!((done["state"].as_str(), done["done"].as_i64(), done["refused"].as_i64()), (Some("done"), Some(1), Some(1)), "{done}");
     assert_eq!((listed("where=status:any:planned").await, listed("where=status:any:draft,in_effect").await), (Some(1), Some(0)));
     assert_eq!(c.desk.get("/v1/price-increases/page").await.body["rows"][0]["status"], "planned");
-    assert_eq!(c.count("SELECT count(*) FROM memberships.membership_change WHERE kind = 'price' AND increase_id IS NOT NULL").await, 1);
+    assert_eq!(c.count(raised).await, 1);
+    late().await;
+    assert_eq!(c.count(raised).await, 1, "a job that comes back finds that it is done");
     c.settle(75).await;
     assert_eq!(c.count("SELECT count(*) FROM memberships.membership_price_line WHERE amount_minor = 13545").await, 1);
     let r = c.post(&format!("{path}/drop"), Some(done["version"].as_i64().unwrap()), json!({})).await;

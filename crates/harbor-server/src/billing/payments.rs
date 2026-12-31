@@ -236,7 +236,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     }
     match app.work {
         // Nothing leaves a copy of the demo, so its pretend provider answers right here.
-        Work::Queue if leaves(app) => app.files.put(&provider::question_file(ask.id), serde_json::to_vec(&ask)?).await?,
+        Work::Queue if leaves(app) => app.files.put(&provider::file_of(&ask), serde_json::to_vec(&ask)?).await?,
         Work::Caller => {
             Box::pin(ask_now(app.clone(), ask)).await?;
         }
@@ -545,7 +545,7 @@ pub struct Heard {
     pub said: Said,
 }
 
-/// False when time ran out before all of it was recorded, so that the next run goes on.
+/// False when time ran out before all of it was recorded, and another job goes on.
 pub async fn heard_file(app: &App, answer: Uuid, deadline: Option<Instant>) -> Result<bool> {
     heard_file_until(app, answer, Until::long(), deadline).await
 }
@@ -556,6 +556,9 @@ async fn heard_file_until(app: &App, answer: Uuid, until: Until, deadline: Optio
     let Some(bytes) = app.files.get(&key).await? else { return Ok(true) };
     let h: Heard = serde_json::from_slice(&bytes)?;
     if !book_payouts(app, &h, until, deadline).await? {
+        // Named like the first one, so that billing still says it waits if this one is given up.
+        let next = format!("{}{}-{answer}-{}.json", provider::HEARD, h.ask.provider_account, Uuid::now_v7());
+        app.files.put(&next, serde_json::to_vec(&Job::Heard(answer))?).await?;
         return Ok(false);
     }
     heard_until(app, &h, until).await?;
@@ -669,6 +672,11 @@ async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
     app.publish().await;
     super::runs::pause_on_trouble(app, subject).await?;
     super::runs::close_for(app, subject).await?;
+    if let (Said::Works { .. }, Work::Queue) = (&h.said, app.work) {
+        let club: Uuid =
+            sqlx::query_scalar("SELECT club_id FROM billing.provider_account WHERE id = $1").bind(h.ask.provider_account).fetch_one(&app.pool).await?;
+        app.start(Job::TryAgain { club, pressed: Utc::now() }).await?;
+    }
     if let (What::Look(_), Work::Queue) = (&h.ask.what, app.work) {
         app.start(Job::Prove(subject)).await?;
     }
@@ -4427,6 +4435,7 @@ pub async fn tell_until(
         }
     };
     if let (What::Notice { .. }, Said::Unknown { why }) = (&ask.what, &said) {
+        provider::tried_with(files, keys, &ask).await?;
         anyhow::bail!("a notice could not be read yet: {why}");
     }
     if let (What::Notice { .. }, Said::Refused { .. }) = (&ask.what, &said) {
@@ -4441,7 +4450,7 @@ pub async fn tell_until(
     let answer = Uuid::now_v7();
     let heard = Heard { ask, said };
     files.put(&provider::answer_file(answer), serde_json::to_vec(&heard)?).await?;
-    files.put(&format!("jobs/{answer}.json"), serde_json::to_vec(&Job::Heard(answer))?).await?;
+    files.put(&format!("{}{}-{answer}.json", provider::HEARD, heard.ask.provider_account), serde_json::to_vec(&Job::Heard(answer))?).await?;
     gate.waits(&heard.ask.what, &heard.said, answer).await?;
     files.remove(key).await?;
     // The question is over, and nothing about the notices of others changes that.
@@ -4452,6 +4461,40 @@ pub async fn tell_until(
         Err(_) => tracing::warn!("time ran out before all notices from before the keys changed were put back"),
     }
     Ok(())
+}
+
+/// The same for one that a queue announced, which can be days after it was made.
+pub async fn tell_announced(
+    files: &crate::files::Files,
+    keys: &std::collections::HashMap<String, provider::Keys>,
+    key: &str,
+    until: tokio::time::Instant,
+) -> anyhow::Result<()> {
+    let Some(bytes) = files.get(key).await? else { return Ok(()) };
+    let ask: Ask = serde_json::from_slice(&bytes)?;
+    // The release before gave a notice a name that does not say whose it is. Under its own it is announced anew.
+    if matches!(ask.what, What::Notice { .. }) && key == provider::question_file(ask.id) {
+        files.put(&provider::file_of(&ask), bytes).await?;
+        return files.remove(key).await;
+    }
+    if ask.is_over(Utc::now()) {
+        tracing::warn!(key, "a question to a payment provider came back too late and was dropped");
+        return files.remove(key).await;
+    }
+    tell_until(files, keys, key, until).await
+}
+
+/// Gives the job for an answer the name that says whose it is, when the release before made it without. One without it
+/// is on no list. False when it has that name, or when its answer is gone.
+pub async fn name_anew(files: &crate::files::Files, key: &str, answer: Uuid) -> anyhow::Result<bool> {
+    if key.starts_with(provider::HEARD) {
+        return Ok(false);
+    }
+    let Some(bytes) = files.get(&provider::answer_file(answer)).await? else { return Ok(false) };
+    let heard: Heard = serde_json::from_slice(&bytes)?;
+    files.put(&format!("{}{}-{answer}.json", provider::HEARD, heard.ask.provider_account), serde_json::to_vec(&Job::Heard(answer))?).await?;
+    files.remove(key).await?;
+    Ok(true)
 }
 
 /// The same with all the time there is.

@@ -861,6 +861,7 @@ pub async fn send_code(State(app): State<App>, link: SignLink) -> Result<Json<Si
     let mut facts = Facts::new(club_of(&mut tx, &row).await?, To::Person(row.signer_person_id), None);
     facts.say("code", format!("{} {}", &code[..3], &code[3..]));
     facts.say("minutes", MINUTES.to_string());
+    facts.holds = Some(json!({ "until": Utc::now() + Duration::minutes(MINUTES) }));
     let to = write_now(&mut tx, "sign_code", &facts).await?;
     sqlx::query(
         "UPDATE documents.sign_link SET code_hash = $2, code_until = now() + make_interval(mins => $3), code_tries = 0, code_sent_to = $4 WHERE id = $1",

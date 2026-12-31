@@ -332,6 +332,11 @@ export function template({ version, files, source, helper, updater, mailer }) {
   });
   // Apart from the rest, so that the helper can already work before there is a database.
   add("HelperSecret", "AWS::IAM::RolePolicy", { RoleName: ref("HelperRole"), PolicyName: "database", PolicyDocument: policy(allow("secretsmanager:GetSecretValue", att("Database", "MasterUserSecret.SecretArn"))) });
+  // Moves what was given up back, between these queues and no others. A copy of the demo is gone before that would help.
+  add("HelperQueues", "AWS::IAM::RolePolicy", { RoleName: ref("HelperRole"), PolicyName: "queues", PolicyDocument: policy(
+    allow(["sqs:StartMessageMoveTask", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], [att("JobsHolding"), when("IsForAClub", att("PaymentsHolding"))]),
+    allow("sqs:SendMessage", [att("Jobs"), when("IsForAClub", att("Payments"))]),
+  ) }, { Condition: "RunsByTheClock" });
   const custom = (id, properties, rest = {}) => add(id, `Custom::Harbor${id}`, { ServiceToken: att("Helper"), ServiceTimeout: 890, ...properties }, rest);
   // The release's files, fetched into this account and refused unless each matches its fingerprint here.
   custom("Release", { Kind: "release", Version: version, Source: source, Files: Object.entries(files).map(([name, sha256]) => ({ name, sha256 })) }, { DependsOn: ["ReleaseBucket", "HelperRole"] });
@@ -433,7 +438,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   fn("Worker", "worker", {
     ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
-    forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", [s3("files", "/events/*"), s3("files", "/payments/asks/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/payments/answers/*")),
+    forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", s3("files", "/events/*")), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/payments/asks/*"), s3("files", "/payments/answers/*")]),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
       allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
       // It files letters, and takes back one that was filed already.
@@ -506,10 +511,10 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ],
   });
   const feed = (id, target, from, size, most, rest = {}, more = {}) => add(id, "AWS::Lambda::EventSourceMapping", { FunctionName: ref(target), EventSourceArn: att(from), BatchSize: size, ...more, ...(most ? { ScalingConfig: { MaximumConcurrency: most } } : {}) }, rest);
-  feed("WorkerFeed", "Worker", "Jobs", 1, when("HoldsMany", 20, 5));
+  feed("WorkerFeed", "Worker", "Jobs", 1, when("HoldsMany", 20, 5), {}, { FunctionResponseTypes: ["ReportBatchItemFailures"] });
   feed("RelayFeed", "Relay", "Events", 10, 10);
   feed("CourierFeed", "Courier", "Outgoing", 1, when("HoldsMany", 20, 10), {}, { FunctionResponseTypes: ["ReportBatchItemFailures"] });
-  feed("TellerFeed", "Teller", "Payments", 1, 10, clubOnly);
+  feed("TellerFeed", "Teller", "Payments", 1, 10, clubOnly, { FunctionResponseTypes: ["ReportBatchItemFailures"] });
   // One at a time each, because someone is waiting for the answer.
   feed("DirectoryFeed", "Directory", "DirectoryRequests", 1, 10);
   feed("ReaderFeed", "Reader", "ReaderRequests", 1, when("HoldsMany", 10, 2));
@@ -528,6 +533,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // On a server with many teams nobody can leave a delivery in the bucket, and the hourly clock looks at the rest.
   clock("Follow", "follow", "Worker", "rate(5 minutes)", { State: when("HoldsMany", "DISABLED", State), job: "follow" });
   clock("RoomCheck", "room", "Helper", "rate(1 day)", { input: { "Fn::Sub": ['{"Wanted":"${RequestsAtOnce}","Hosting":"${Hosting}","Demo":"${Demo}","Min":"${DatabaseMin}","Max":"${DatabaseMax}","Cluster":"${Cluster}","Secret":"${Secret}"}', { Cluster: fit.Cluster, Secret: fit.Secret }] } });
+  // Work that stopped a function halfway, every time, goes back to its queue.
+  clock("SendBack", "send-back", "Helper", "rate(6 hours)", { input: { "Fn::Sub": [`{"SendBack":[["\${From}","\${To}"]\${More}]}`, { From: att("JobsHolding"), To: att("Jobs"), More: when("IsForAClub", { "Fn::Sub": [`,["\${From}","\${To}"]`, { From: att("PaymentsHolding"), To: att("Payments") }] }, "") }] }, rest: { Condition: "RunsByTheClock" } });
   clock("UpdateCheck", "update-check", "Updater", "cron(7 * * * ? *)", { State: when("UpdatesItself", State, "DISABLED") });
   clock("Keep", "keep", "Keeper", when("IsDemo", "rate(15 minutes)", "rate(1 minute)"), { rest: makesDatabases });
 

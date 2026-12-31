@@ -50,6 +50,11 @@ pub async fn overdue(app: &App) -> Result<Vec<(&'static str, i64)>> {
             ),
         ),
     ];
+    // Harbor sends it back by itself, and by then that has not helped for a day. A stranger can send notices that fit no key.
+    asked.push((
+        "work_waits",
+        "SELECT coalesce(sum(pieces), 0)::bigint FROM billing.waiting_work WHERE cause <> 'signature' AND since < now() - interval '1 day'".to_owned(),
+    ));
     // This one waits for a person.
     asked.push(("dispute_without_end", format!("SELECT count(*) FROM {} e", crate::billing::failures::NO_END)));
     // Three tries came to nothing, and only a person begins it again.
