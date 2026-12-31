@@ -59,5 +59,5 @@ test("whoever lets Harbor charge says there whether it bills the club by itself"
     await dialog.getByRole("button", { name: "Start charging in Harbor" }).click();
     await expect(dialog).toHaveCount(0);
   }
-  expect(sent).toEqual([true, false].map((bills_by_itself) => ({ payers: 1, made_at: null, bills_by_itself })));
+  expect(sent).toEqual([true, false].map((bills_by_itself) => ({ payers: 1, made_at: null, settled: null, bills_by_itself })));
 });
