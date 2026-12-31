@@ -200,6 +200,8 @@ const FREE: &[&str] = &[
     "POST /v1/people/{id}/notes",
     "POST /v1/programs",
     "PUT /v1/programs/{id}",
+    // What the next person pays. Nobody who has a place owes anything else.
+    "PUT /v1/programs/{id}/price",
     "POST /v1/programs/{id}/games",
     "POST /v1/programs/{id}/levels",
     "POST /v1/programs/{id}/parts",

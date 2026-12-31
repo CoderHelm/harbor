@@ -208,6 +208,8 @@ async fn a_key_takes_nothing_from_anybody_and_changes_nothing_they_owe(pool: PgP
         ("POST", format!("/v1/billing/accounts/{account}/gift-card"), json!({ "code": "nothing" })),
         ("POST", format!("/v1/payments/{payment}/refunds"), why()),
         ("POST", format!("/v1/invoices/{bill}/credit"), why()),
+        ("POST", format!("/v1/invoices/{bill}/keep"), json!({})),
+        ("PUT", format!("/v1/programs/{nothing}/price"), json!({ "money": "here", "amount_minor": 1_000 })),
         ("POST", format!("/v1/invoices/{bill}/installments"), json!({ "parts": [{ "due_on": today, "amount_minor": 2_000 }] })),
         ("POST", format!("/v1/bookings/{missed}/bill-fee"), json!({ "not_charged_elsewhere": true })),
         ("POST", format!("/v1/bookings/{missed}/waive-fee"), why()),

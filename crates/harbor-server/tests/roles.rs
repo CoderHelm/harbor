@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use common::{Browser, Client, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn, Together};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -61,7 +61,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     // else, and somebody with that at one club.
     let needs = |a: &Asks| match inside(a) {
         May(p, _) => vec![*p],
-        Both(p, q) => vec![*p, *q],
+        Both(p, q) | Together(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
         BillsAndSets(_) => vec!["billing.write", "billing.read", "settings.manage"],
         Report(p) => vec!["reports.read", *p],
@@ -70,7 +70,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
+        Both(..) | Together(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -147,7 +147,7 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
             // The same at one club only. What names a club names another one here.
             let r = ask(at_one).await;
             let refused = (r.status.as_u16(), &r.body["type"]) == (403, &json!("forbidden"));
-            let passes = matches!(asks, May(_, Its) | Bills(Its) | Report(_) | Any(_));
+            let passes = matches!(asks, May(_, Its) | Together(..) | Bills(Its) | Report(_) | Any(_));
             assert_eq!(refused, !passes, "{name} with {way:?} at one club: {} {}", r.status, r.body);
         }
     }
@@ -205,7 +205,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
                 continue;
             }
             May(p, _) => &[*p],
-            Both(p, q) => &[*p, *q],
+            Both(p, q) | Together(p, q) => &[*p, *q],
             Bills(_) => &["billing.write", "billing.read"],
             BillsAndSets(_) => &["billing.write", "billing.read", "settings.manage"],
             Report(p) => &["reports.read", *p],
@@ -293,7 +293,7 @@ fn what_a_key_can_do_with_money_is_named() {
     let (table, spec) = (routes::all(), spec());
     let asks = |route: &routes::Route, permission: &str| match inside(&route.1) {
         May(p, _) => *p == permission,
-        Both(p, q) => [*p, *q].contains(&permission),
+        Both(p, q) | Together(p, q) => [*p, *q].contains(&permission),
         Bills(_) => permission == "billing.write",
         BillsAndSets(_) => ["billing.write", "settings.manage"].contains(&permission),
         Report(p) => ["reports.read", *p].contains(&permission),
