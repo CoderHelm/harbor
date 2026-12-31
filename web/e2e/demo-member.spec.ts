@@ -52,6 +52,25 @@ async function together(name: string) {
   }
   await page.emulateMedia({ colorScheme: "light" });
 }
+/** A page of the back office from its menu, which is folded beside the phone. Nothing is loaded again. */
+async function open(name: string) {
+  await page.getByRole("navigation", { name: "Menu" }).getByRole("button", { name, exact: true }).click();
+  await page.getByRole("link", { name, exact: true }).or(page.getByRole("menuitem", { name, exact: true })).first().click();
+}
+/** The front desk of the club. It asks once which one it stands at. */
+async function atDesk() {
+  const main = page.locator("#main"), which = main.getByRole("heading", { name: "Which club is this desk at?" }), desk = main.getByRole("heading", { name: "Front desk", exact: true });
+  await expect(which.or(desk)).toBeVisible();
+  if (await which.isVisible()) await main.getByRole("option", { name: "Tidewater Harbour" }).click();
+  await expect(desk).toBeVisible();
+}
+/** Once somebody stands at the desk, the sample card is under More. */
+async function scan() {
+  const main = page.locator("#main"), card = main.getByRole("button", { name: "Scan a sample card" });
+  if (await card.isVisible()) return await card.click();
+  await main.locator(".desk-bar").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Scan a sample card" }).click();
+}
 /** Whom the visitor is on the member's side. */
 const member = () => page.evaluate(async () => {
   const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
@@ -248,11 +267,11 @@ test("both sides stand next to each other, and each shows what is done on the ot
 test("the desk scans the door code of the phone beside it", async () => {
   const me = await member();
   await page.goto("/desk");
-  await expect(phone).toBeVisible();
+  await atDesk();
   await tab("Door code").click();
   await expect(phone.getByRole("img", { name: /^A square code/ })).toBeVisible();
   const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
-  await page.locator("#main").getByRole("button", { name: "Scan a sample card" }).click();
+  await scan();
   const answer = await (await heard).json() as { kind: string; card?: { person_id: string } };
   expect([answer.kind, answer.card?.person_id]).toEqual(["person", me.id]);
   await expect(page.locator("#main").getByRole("heading").filter({ hasText: me.last_name }).first()).toBeVisible();
@@ -265,22 +284,22 @@ test("five busy minutes on both sides ask for less than half of what one address
   let asked = 0;
   const counts = () => { asked++; };
   page.on("request", counts);
-  const menu = page.getByRole("navigation", { name: "Menu" }), sheet = phone.getByRole("dialog");
+  const sheet = phone.getByRole("dialog");
   const days = phone.getByRole("group", { name: "Day" }).getByRole("button");
   let done = 0;
   // Something every ten seconds. The changes are read again on the other side before the next.
   const step = async (what: () => Promise<unknown>) => { const at = Date.now(); await what(); done++; await page.waitForTimeout(Math.max(0, 10_000 - (Date.now() - at))); };
   const from = Date.now();
   for (let n = 1; n <= 3; n++) {
-    await step(() => menu.getByRole("link", { name: "Calendar" }).click());
+    await step(async () => { await page.locator("#main .desk-bar").getByRole("link", { name: "Overview" }).click(); await open("Calendar"); });
     await step(() => tab("Classes").click());
     await step(() => days.nth(n + 1).click());
     await step(() => phone.getByRole("button", { name: /^(Book|Join waitlist for) / }).first().click());
     await step(() => sheet.getByRole("button", { name: /^(Book|Join)/ }).last().click());
     await step(async () => { if (await sheet.isVisible()) await sheet.getByRole("button", { name: "Close" }).click(); await tab("Home").click(); });
-    await step(() => menu.getByRole("link", { name: "Front desk" }).click());
+    await step(async () => { await open("Front desk"); await atDesk(); });
     await step(() => tab("Door code").click());
-    await step(() => page.locator("#main").getByRole("button", { name: "Scan a sample card" }).first().click());
+    await step(scan);
     await step(() => tab("Bills").click());
   }
   page.off("request", counts);
