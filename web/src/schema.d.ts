@@ -3697,7 +3697,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting. */
+        /**
+         * End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting. A bill for the place stays, and nothing
+         *     more of it is charged automatically until somebody keeps it or takes an amount off.
+         */
         post: operations["cancelEnrollment"];
         delete?: never;
         options?: never;
@@ -4750,6 +4753,26 @@ export interface paths {
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["payInInstallments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invoices/{id}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep a bill as it is although the place it is for has ended. What is not paid of it is due as before. Only a person can.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["keepInvoice"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8006,7 +8029,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Enroll a person in a program, with a place in every one of its sessions. */
+        /**
+         * Enroll a person in a program, with a place in every one of its sessions. In a program with a price the place is billed in the same step, to the
+         *     payer and at the price that the quote showed. Only a person can do that.
+         */
         post: operations["enroll"];
         delete?: never;
         options?: never;
@@ -8059,6 +8085,40 @@ export interface paths {
         put?: never;
         /** Add a part, such as a camp week, or an alternative to choose from. */
         post: operations["addProgramPart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/price": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set what a program costs. Whoever has a place already keeps the price they got it for. Only a person can, and needs `If-Match`. */
+        put: operations["setProgramPrice"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/programs/{id}/quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a place in a program comes to for somebody, and who may pay for it. Nothing is billed. Only a person can. */
+        get: operations["quoteProgram"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10758,6 +10818,20 @@ export interface components {
         BilledMonth: {
             /** @description One for each payer. */
             invoices: components["schemas"]["Invoice"][];
+        };
+        /** @description The place a bill is for. */
+        BilledPlace: {
+            /** Format: uuid */
+            enrolment_id: string;
+            program: string;
+            /** Format: uuid */
+            program_id: string;
+            /**
+             * Format: date-time
+             * @description Set when the place has ended and nobody has decided yet what happens to its money. Until then nothing on this bill is charged
+             *     automatically and no reminder goes out for it.
+             */
+            waits_since?: string | null;
         };
         BillingAccount: {
             /** Format: date */
@@ -13525,6 +13599,7 @@ export interface components {
             part_ids: string[];
             /** Format: uuid */
             person_id: string;
+            place?: components["schemas"]["SoldPlace"] | null;
             reason?: string | null;
             /** Format: date */
             starts_on?: string | null;
@@ -14802,6 +14877,7 @@ export interface components {
             period_end?: string | null;
             /** Format: date */
             period_start?: string | null;
+            place?: components["schemas"]["BilledPlace"] | null;
             reason?: string | null;
             /** Format: uuid */
             run_id?: string | null;
@@ -15592,6 +15668,11 @@ export interface components {
             status: string;
             /** Format: int64 */
             total_minor: number;
+            /**
+             * Format: date
+             * @description The day a place on it ended, while nobody has decided what happens to the money. Nothing of it is charged automatically until then.
+             */
+            undecided_since?: string | null;
         };
         ListedInvoices: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["ListedInvoice"][];
@@ -15865,6 +15946,12 @@ export interface components {
             reading: components["schemas"]["PayoutReport"][];
             /** @description Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`. */
             reports: boolean;
+        };
+        /** @description Somebody who may pay for this person. */
+        MayPay: {
+            name: string;
+            /** Format: uuid */
+            person_id: string;
         };
         Me: {
             address?: components["schemas"]["HomeAddress"] | null;
@@ -16918,6 +17005,11 @@ export interface components {
             club_id: string;
             /**
              * Format: uuid
+             * @description The one bill it is for. Without it what is due first is paid first.
+             */
+            invoice_id?: string | null;
+            /**
+             * Format: uuid
              * @description The card or bank account on file that was named to them.
              */
             method_id: string;
@@ -16955,6 +17047,11 @@ export interface components {
             /** Format: uuid */
             club_id: string;
             /**
+             * Format: uuid
+             * @description The one bill it is for. Without it what is due first is paid first.
+             */
+            invoice_id?: string | null;
+            /**
              * Format: int64
              * @description What they owed on the screen of whoever takes it. When that has changed meanwhile, nothing is taken.
              */
@@ -16980,6 +17077,8 @@ export interface components {
             person_id?: string | null;
         };
         NewEnrolment: {
+            /** @description The payer agreed to what the quote says in `agreement`. */
+            agreed?: boolean;
             /**
              * Format: uuid
              * @description The person enrolling, for themselves or for someone they hold the right to book for. Left out when staff do it.
@@ -16987,11 +17086,20 @@ export interface components {
             booked_by_id?: string | null;
             /** @description Join the waitlist when it is full. */
             or_wait?: boolean;
+            /** @description It is paid outside Harbor, so no bill is made. Needs the right to bill members, and a reason. */
+            outside?: boolean;
             part_ids?: string[];
+            /**
+             * Format: uuid
+             * @description Who pays, for a program with a price.
+             */
+            payer_id?: string | null;
             /** Format: uuid */
             person_id: string;
-            /** @description Why staff let them in when the rules would not. Staff only. */
+            /** @description Why staff let them in when the rules would not, or how it is paid outside Harbor. Staff only. */
             reason?: string | null;
+            /** @description The `seen` of the quote that was shown. When the price has changed since, nobody is enrolled. */
+            seen?: string | null;
         };
         NewExceptions: {
             /** @description Each one by itself. There is no way to accept all of a kind at once. */
@@ -17912,10 +18020,13 @@ export interface components {
             meets: components["schemas"]["Meets"][];
             /** Format: int32 */
             min_age?: number | null;
+            /** @description `here` when whoever gets a place pays in Harbor, or gets it for free. `outside` when Harbor asks for no money. */
+            money: string;
             name: string;
             parts: components["schemas"]["ProgramPart"][];
             /** Format: int64 */
             planned_sessions: number;
+            price?: components["schemas"]["ProgramPrice"] | null;
             /** Format: uuid */
             season_id: string;
             /** Format: int64 */
@@ -19208,6 +19319,44 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description What a place comes to for one person and one payer, before anything is billed. */
+        PlaceQuote: {
+            /** @description What the payer has to agree to. Empty when nothing is charged to them automatically. */
+            agreement?: string | null;
+            /**
+             * Format: int64
+             * @description As the club writes its prices.
+             */
+            amount_minor: number;
+            /**
+             * Format: int64
+             * @description What was paid ahead, or is there as account credit, and pays the bill at once.
+             */
+            credit_minor: number;
+            currency: string;
+            /** Format: date */
+            due_on: string;
+            /**
+             * Format: int64
+             * @description What is left to pay after that.
+             */
+            left_minor: number;
+            /** Format: uuid */
+            payer_id: string;
+            payers: components["schemas"]["MayPay"][];
+            /** @description Send this back as `seen` to enroll at exactly this price. */
+            seen: string;
+            tax_included: boolean;
+            /** Format: int64 */
+            tax_minor: number;
+            /**
+             * Format: int64
+             * @description What the bill comes to.
+             */
+            total_minor: number;
+            /** @description Why Harbor cannot bill this payer. Empty when it can. */
+            why_not?: string | null;
+        };
         Plan: {
             billing_cadence: string;
             /** Format: int32 */
@@ -19531,6 +19680,21 @@ export interface components {
             starts_on?: string | null;
             /** Format: int32 */
             taken: number;
+        };
+        /** @description The price a program is sold for today. */
+        ProgramPrice: {
+            /**
+             * Format: int64
+             * @description As the club writes its prices, with or without tax. 0 is free.
+             */
+            amount_minor: number;
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The account for programs when empty. */
+            ledger_code?: string | null;
+            /** @description The club's usual tax when empty. */
+            tax_category?: string | null;
         };
         ProvedMethod: {
             /** Format: uuid */
@@ -21765,6 +21929,17 @@ export interface components {
             /** @description A code from the list of price reasons, such as `staff_override`. */
             price_reason: string;
         };
+        SetProgramPrice: {
+            /**
+             * Format: int64
+             * @description The price for the whole program, as the club writes its prices. 0 is free. Needed with `here`.
+             */
+            amount_minor?: number | null;
+            ledger_code?: string | null;
+            /** @description `here` when whoever gets a place pays in Harbor, or gets it for free. `outside` when Harbor asks for no money. */
+            money: string;
+            tax_category?: string | null;
+        };
         Settings: {
             address?: string | null;
             /** @description Somebody else than the person who worked a run out has to approve it before it starts. */
@@ -22476,6 +22651,28 @@ export interface components {
             /** Format: int64 */
             amount_minor: number;
             currency: string;
+        };
+        /** @description What was agreed for a place, and how its bill stands. */
+        SoldPlace: {
+            /** Format: uuid */
+            account_id?: string | null;
+            currency: string;
+            /** @description `billed`, `free` or `outside`, when it is paid outside Harbor. */
+            how: string;
+            /** @description The number of the bill as it is printed. */
+            invoice?: string | null;
+            /** Format: uuid */
+            invoice_id?: string | null;
+            /**
+             * Format: int64
+             * @description What is still to be paid.
+             */
+            open_minor: number;
+            payer?: string | null;
+            /** Format: uuid */
+            payer_id?: string | null;
+            /** Format: int64 */
+            total_minor: number;
         };
         SourceConnection: {
             /** @description It has certificates of its own to trust. */
@@ -40981,6 +41178,55 @@ export interface operations {
             };
         };
     };
+    keepInvoice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invoice"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listJobs: {
         parameters: {
             query?: never;
@@ -52657,6 +52903,141 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setProgramPrice: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProgramPrice"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Offering"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    quoteProgram: {
+        parameters: {
+            query: {
+                person_id: string;
+                /** @description Who pays. Whoever is likely to when left out. */
+                payer_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaceQuote"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
