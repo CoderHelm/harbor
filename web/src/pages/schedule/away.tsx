@@ -7,6 +7,7 @@ import { Button, DateField, Dialog, Empty, Failed, Field, Icon, Loading, Menu, P
 import { ask, daySpan, fresh, longDay, loose, shortDay, useInstructors, useSetup, wrong } from "./data";
 import { dayOf, span } from "./plan";
 import { type Choice, nobody, others, type Row, suggested, useSettle, whyOf } from "./settle";
+import { TellCoaches } from "./tell";
 import "./calendar/calendar.css";
 
 const words = (c: Choice) => (c.do === "assign" ? c.name : c.do === "ask" ? "Ask who is free" : c.do === "cancel" ? "Cancel the class" : "Leave it open");
@@ -21,7 +22,7 @@ export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: 
     queryKey: ["schedule", "away", coach.id, first, last, hours && from, hours && to], enabled: good && !left && !saving, placeholderData: keepPreviousData,
     queryFn: () => ask(api.GET("/v1/instructors/{id}/away/preview", { params: { path: { id: coach.id }, query: { first_day: first!, last_day: last!, ...times } } })),
   });
-  const s = useSettle(suggested), its = left ?? (good ? q.data?.classes : undefined) ?? [], going = s.going(its), open = its.length - going.length, cancels = going.some((r) => s.choice(r).do === "cancel"), people = going.filter((r) => s.choice(r).do !== "ask").reduce((n, r) => n + r.people, 0);
+  const s = useSettle(suggested, coaches), its = left ?? (good ? q.data?.classes : undefined) ?? [], going = s.going(its), open = its.length - going.length, cancels = going.some((r) => s.choice(r).do === "cancel"), people = going.filter((r) => s.choice(r).do !== "ask").reduce((n, r) => n + r.people, 0);
   const busy = saving || s.busy, fixed = busy || s.stuck, ready = left ? going.length > 0 || s.stuck : good && q.data !== undefined && !q.isPlaceholderData;
   const save = async () => {
     setSaving(true); setError(undefined);
@@ -59,6 +60,7 @@ export function AwayPanel({ coach, day, onClose }: { coach: { id: string; name: 
       {its.length > 0 && <div className="cal-cover">
         {cancels && <Field label="Why classes are cancelled" hint="Members read it." value={s.reason} disabled={fixed} onChange={(e) => s.setReason(e.target.value)} />}
         {people > 0 && <Tick label={`Tell the ${many(people, "member", "members")} booked or waiting`} checked={s.tell} disabled={fixed} onChange={(e) => s.setTell(e.target.checked)} />}
+        <TellCoaches heard={s.heard(its)} checked={s.tellCoaches} disabled={fixed} onChange={s.setTellCoaches} />
         <h3>{many(its.length, "class needs", "classes need")} someone else</h3>
         <ul>{its.map((r) => {
           const c = s.choice(r), also = s.twice(r, its), about = c.do === "assign" ? r.coaches.find((x) => x.id === c.id) : undefined, why = s.failed.get(r.session_id) ?? r.problem ?? (also ? `${words(c)} teaches ${also.name} then.` : undefined);
