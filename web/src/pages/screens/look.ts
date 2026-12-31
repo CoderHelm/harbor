@@ -22,6 +22,7 @@ export function welcome(words: Words, name?: string | null): [before: string, na
 }
 
 export const plain: Screens = {
-  words: {}, logo: null, accent: "none", background: "dark", answers: "soft", photo: true, first_name: true, amount: true, no_photo: "ask", photo_years_child: 1, photo_years_adult: 5,
+  words: { checked_in: null, not_yet: null, cannot: null, again: null, waiting: null, welcome: null, see_desk: null, see_desk_more: null, scan_again: null },
+  logo: null, accent: "none", background: "dark", answers: "soft", photo: true, first_name: true, amount: true, no_photo: "ask", photo_years_child: 1, photo_years_adult: 5,
   sounds: { yes: "soft", no: "soft", again: "soft" },
 };

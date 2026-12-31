@@ -777,6 +777,223 @@
         ]
       }
     },
+    "/v1/access/screens": {
+      "get": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "What a club shows and says when somebody checks in, or what holds for all clubs.",
+        "operationId": "readCheckInScreens",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "description": "Left out for the settings of all clubs.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckInScreensOf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Change what is shown and said when somebody checks in. Send the version you read. Only a person can do this.",
+        "operationId": "saveCheckInScreens",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCheckInScreens"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckInScreensOf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/access/screens/follow": {
+      "post": {
+        "tags": [
+          "Access"
+        ],
+        "summary": "Remove the settings a club has of its own, so that it follows those for all clubs again. Only a person can do this.",
+        "operationId": "followCheckInScreens",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowCheckInScreens"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckInScreensOf"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/activities": {
       "post": {
         "tags": [
@@ -18507,6 +18724,81 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LetInSince"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/desk/screen/logo": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "The logo a scan screen of this club shows while it waits.",
+        "operationId": "readScreenLogo",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
                 }
               }
             }
@@ -59974,6 +60266,108 @@
           }
         }
       },
+      "CheckInScreens": {
+        "type": "object",
+        "description": "How the front desk and the scan screens answer.",
+        "properties": {
+          "accent": {
+            "$ref": "#/components/schemas/ScreenAccent",
+            "description": "The color of a line while a scan screen waits.",
+            "default": "none"
+          },
+          "amount": {
+            "type": "boolean",
+            "description": "The front desk says how much is overdue beside the answer.",
+            "default": true
+          },
+          "answers": {
+            "$ref": "#/components/schemas/ScreenColors",
+            "default": "soft"
+          },
+          "background": {
+            "$ref": "#/components/schemas/ScreenBackground",
+            "default": "dark"
+          },
+          "first_name": {
+            "type": "boolean",
+            "description": "A scan screen welcomes them by their first name.",
+            "default": true
+          },
+          "logo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An image of the library, shown while a scan screen waits.",
+            "default": null
+          },
+          "no_photo": {
+            "$ref": "#/components/schemas/NoPhoto",
+            "default": "ask"
+          },
+          "photo": {
+            "type": "boolean",
+            "description": "A scan screen shows the photo of an adult who checked in.",
+            "default": true
+          },
+          "photo_years_adult": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The same for an adult.",
+            "default": 5
+          },
+          "photo_years_child": {
+            "type": "integer",
+            "format": "int32",
+            "description": "After so many years the front desk asks for a new photo of a child. 0 never does.",
+            "default": 1
+          },
+          "sounds": {
+            "$ref": "#/components/schemas/ScreenSounds",
+            "default": {
+              "again": "soft",
+              "no": "soft",
+              "yes": "soft"
+            }
+          },
+          "words": {
+            "$ref": "#/components/schemas/ScreenWords",
+            "default": {
+              "again": null,
+              "cannot": null,
+              "checked_in": null,
+              "not_yet": null,
+              "scan_again": null,
+              "see_desk": null,
+              "see_desk_more": null,
+              "waiting": null,
+              "welcome": null
+            }
+          }
+        }
+      },
+      "CheckInScreensOf": {
+        "type": "object",
+        "required": [
+          "own",
+          "settings",
+          "version"
+        ],
+        "properties": {
+          "own": {
+            "type": "boolean",
+            "description": "This club has settings of its own."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/CheckInScreens"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "Child": {
         "type": "object",
         "description": "A child the member may act for.",
@@ -67665,6 +68059,24 @@
           }
         }
       },
+      "FollowCheckInScreens": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you read."
+          }
+        }
+      },
       "ForgetRequest": {
         "type": "object",
         "description": "Somebody asked for their papers to be deleted.",
@@ -71617,7 +72029,7 @@
               "string",
               "null"
             ],
-            "description": "Whom the screen may greet now."
+            "description": "Whom the screen may greet now. Left out when the club shows no names there."
           },
           "let_in": {
             "type": "boolean",
@@ -79137,6 +79549,15 @@
             "description": "The next delivery has to hold everything."
           }
         }
+      },
+      "NoPhoto": {
+        "type": "string",
+        "description": "What happens when somebody without a photo checks in at the front desk.",
+        "enum": [
+          "ask",
+          "remind",
+          "off"
+        ]
       },
       "NoPriceYet": {
         "type": "object",
@@ -89729,6 +90150,31 @@
           }
         }
       },
+      "SaveCheckInScreens": {
+        "type": "object",
+        "required": [
+          "settings",
+          "version"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Left out for the settings of all clubs. A club that gets settings of its own no longer follows them."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/CheckInScreens"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version you read."
+          }
+        }
+      },
       "SaveMessageDraft": {
         "type": "object",
         "required": [
@@ -90030,6 +90476,18 @@
           }
         }
       },
+      "ScreenAccent": {
+        "type": "string",
+        "enum": [
+          "none",
+          "green",
+          "teal",
+          "blue",
+          "violet",
+          "red",
+          "orange"
+        ]
+      },
       "ScreenAnswer": {
         "type": "object",
         "required": [
@@ -90069,10 +90527,27 @@
           }
         }
       },
+      "ScreenBackground": {
+        "type": "string",
+        "enum": [
+          "light",
+          "dark",
+          "computer"
+        ]
+      },
+      "ScreenColors": {
+        "type": "string",
+        "description": "The colors of the answers. In both, a yes and a no look different and can be read from across a room.",
+        "enum": [
+          "soft",
+          "strong"
+        ]
+      },
       "ScreenRule": {
         "type": "object",
         "required": [
-          "card_lengths"
+          "card_lengths",
+          "screens"
         ],
         "properties": {
           "card_lengths": {
@@ -90082,6 +90557,10 @@
               "format": "int32"
             },
             "description": "How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for."
+          },
+          "screens": {
+            "$ref": "#/components/schemas/CheckInScreens",
+            "description": "What the club chose to show and to say. The front desk goes by it too."
           }
         }
       },
@@ -90111,6 +90590,109 @@
           "text": {
             "type": "string",
             "description": "What the scanner typed, or the camera read."
+          }
+        }
+      },
+      "ScreenSound": {
+        "type": "string",
+        "enum": [
+          "soft",
+          "clear",
+          "none"
+        ]
+      },
+      "ScreenSounds": {
+        "type": "object",
+        "properties": {
+          "again": {
+            "$ref": "#/components/schemas/ScreenSound",
+            "default": "soft"
+          },
+          "no": {
+            "$ref": "#/components/schemas/ScreenSound",
+            "default": "soft"
+          },
+          "yes": {
+            "$ref": "#/components/schemas/ScreenSound",
+            "default": "soft"
+          }
+        }
+      },
+      "ScreenWords": {
+        "type": "object",
+        "description": "The words of a club. One that is empty is Harbor's own.",
+        "properties": {
+          "again": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At the front desk: Scan again.",
+            "default": null
+          },
+          "cannot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At the front desk: Can't check in.",
+            "default": null
+          },
+          "checked_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At the front desk: Checked in.",
+            "default": null
+          },
+          "not_yet": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At the front desk: Not checked in yet.",
+            "default": null
+          },
+          "scan_again": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a scan screen: Scan again.",
+            "default": null
+          },
+          "see_desk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a scan screen: Please see the front desk.",
+            "default": null
+          },
+          "see_desk_more": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A second line under it.",
+            "default": null
+          },
+          "waiting": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a scan screen: Scan your card or phone.",
+            "default": null
+          },
+          "welcome": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "On a scan screen: Welcome, {first name}. The only one that can hold the name.",
+            "default": null
           }
         }
       },
