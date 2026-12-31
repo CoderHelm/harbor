@@ -119,7 +119,9 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         nobody.link("nobody@example.com").await;
         let r = ask(&nobody).await;
         if *asks == SignedIn {
-            assert!(![401, 403].contains(&r.status.as_u16()), "{name} for oneself");
+            // An empty answer to a passkey is a wrong one, and that says nothing about what somebody may do.
+            let wrong = r.status == 403 && r.body["type"] == "refused" && ["addPasskey", "proveWithPasskey"].contains(name);
+            assert!(wrong || ![401, 403].contains(&r.status.as_u16()), "{name} for oneself: {} {}", r.status, r.body);
             continue;
         }
         assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("no_role")), "{name} without a role");

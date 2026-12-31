@@ -42,7 +42,18 @@ pub async fn person(db: &PgPool, club: Uuid, first: &str, born: &str) -> Uuid {
         .execute(db)
         .await
         .unwrap();
+    has_photo(db, id).await;
     id
+}
+
+/// Without one, the desk asks for it before they are checked in.
+pub async fn has_photo(db: &PgPool, person: Uuid) {
+    let sql = "INSERT INTO people.person_photo (person_id, object_key, content_type) VALUES ($1, 'documents/photos/none', 'image/jpeg') ON CONFLICT DO NOTHING";
+    sqlx::query(sql).bind(person).execute(db).await.unwrap();
+}
+
+pub async fn no_photo(db: &PgPool, person: Uuid) {
+    sqlx::query("DELETE FROM people.person_photo WHERE person_id = $1").bind(person).execute(db).await.unwrap();
 }
 
 pub async fn email(db: &PgPool, person: Uuid, value: &str) {
@@ -228,6 +239,15 @@ pub async fn owe_since(db: &PgPool, account: Uuid, amount: i64, days: i32) {
         .await
         .unwrap();
     }
+    tx.commit().await.unwrap();
+}
+
+/// Moves every visit in time, as a later hour would find them. Visits are only ever added, so this steps around that.
+pub async fn entries_at(db: &PgPool, time: &str) {
+    let mut tx = db.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    let moved = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("UPDATE access.entry SET happened_at = {time}"))).execute(&mut *tx).await.unwrap();
+    assert!(moved.rows_affected() > 0);
     tx.commit().await.unwrap();
 }
 

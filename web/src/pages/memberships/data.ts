@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import api, { ask, onceFor, type Schemas, sure } from "../../api";
-import { date, every, money } from "../../format";
+import { date, every, many, money } from "../../format";
 
 export type Held = Schemas["HeldMembership"];
 export type Entry = Schemas["MembershipEntry"];
@@ -15,6 +15,12 @@ export const useHeld = (id: string) => useQuery({ queryKey: ["held", id], queryF
 export const useFamily = (id: string) => useQuery({ queryKey: ["family", id], queryFn: () => ask(api.GET("/v1/people/{id}/family", path(id))), enabled: id !== "" });
 export const useTimeline = (id: string) => useQuery({ queryKey: ["timeline", id], queryFn: () => ask(api.GET("/v1/people/{id}/timeline", path(id))) });
 export const useChoices = () => useQuery({ queryKey: ["choices"], queryFn: () => ask(api.GET("/v1/membership-choices")), staleTime: 300_000 }).data;
+type Terms = { commitment_months?: number | null; at_clubs?: { clubs: string[]; commitment_months?: number | null }[] };
+/** The shortest stay of a plan, at a club where that is another one. */
+export const committed = (p: Terms, club?: string) => {
+  const months = p.at_clubs?.find((t) => club && t.clubs.includes(club))?.commitment_months ?? p.commitment_months;
+  return months ? `${many(months, "month")} commitment` : "no commitment";
+};
 /** What a club sells on a day, at the prices that are published for it. */
 export const usePlansForSale = (club?: string, on?: string | null) =>
   useQuery({ queryKey: ["plans-for-sale", club, on], queryFn: () => ask(api.GET("/v1/plans-for-sale", { params: { query: { club_id: club!, on: on! } } })), enabled: !!club && !!on, placeholderData: (last, q) => (q?.queryKey[1] === club ? last : undefined) });
@@ -26,7 +32,7 @@ export const seen = (id: string, version: number) => ({ path: { id }, header: { 
 /** Everything that shows people or memberships is read again. */
 export function useFresh() {
   const client = useQueryClient();
-  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "list", "plans-for-sale"]) void client.invalidateQueries({ queryKey: [key] }); };
+  return () => { for (const key of ["person", "people", "held", "family", "timeline", "coming", "audit", "overview", "increases", "companies", "preview", "list", "exceptions", "plans-for-sale"]) void client.invalidateQueries({ queryKey: [key] }); };
 }
 
 export function useUndo() {

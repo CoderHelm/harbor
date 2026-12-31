@@ -61,7 +61,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<DeskPl
     let today = store::club_today(&mut db, q.club_id).await?;
     let mut plans: Vec<DeskPlan> = sqlx::query_as(
         "WITH sold AS (SELECT plan_id, count(*) AS n FROM memberships.membership WHERE club_id = $1 AND starts_on BETWEEN $2::date - 90 AND $2::date + 90 GROUP BY plan_id)
-         SELECT p.id, p.name, p.billing_cadence AS cadence, p.commitment_months, p.people_covered, coalesce(s.n, 0)::bigint AS sold_lately, count(*) OVER () AS total
+         SELECT p.id, p.name, p.billing_cadence AS cadence, nullif(catalog.term_at(p, $1, 'commitment_months'), 0) AS commitment_months, p.people_covered, coalesce(s.n, 0)::bigint AS sold_lately, count(*) OVER () AS total
          FROM catalog.plan p LEFT JOIN sold s ON s.plan_id = p.id
          WHERE ($3::text IS NULL OR lower(p.name) LIKE $3)
            AND NOT coalesce((SELECT v.retires FROM catalog.standing_version v WHERE v.item_id = p.id AND (v.starts_on IS NULL OR v.starts_on <= $2)

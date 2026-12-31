@@ -62,7 +62,7 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.goto("/coming?own=1&where=state:any:passed_over");
   await expect(row(page, 1)).toContainText("Will not happen");
   await page.goto("/coming?own=1&where=person_id:any:nobody");
-  await expect(page.getByText("No change fits")).toBeVisible();
+  await expect(page.getByText("No changes match")).toBeVisible();
 
   // A freeze is undone at once.
   await page.goto("/coming?view=freezes");
@@ -90,7 +90,7 @@ test("price changes stand in the same table, and one opens its page", async ({ p
   expect(await problems(page)).toEqual([]);
   await page.getByRole("link", { name: "In effect" }).click();
   await expect(row(page, 1)).toContainText("In effect");
-  await expect(page.getByRole("button", { name: "New price increase" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a price increase" })).toBeVisible();
   await row(page, 1).locator(".lead a").click();
   await expect(page).toHaveURL(/\/price-increases\/rise-\d+$/);
 });
