@@ -75,6 +75,7 @@ pub mod reports;
 pub mod routing;
 pub mod sale_find;
 pub mod sales;
+pub mod scan_screen;
 pub mod schedule;
 pub mod seal;
 pub mod sealed;

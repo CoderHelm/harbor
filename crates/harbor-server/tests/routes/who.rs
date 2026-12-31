@@ -598,6 +598,10 @@ pub const WHO: &[(&[&str], &[&str])] = &[
         &["Club manager", "Front desk"],
         &[
             "scan",
+            "scanAtScreen",
+            "readScreen",
+            "readScreenEntry",
+            "readScreenPhoto",
             "findAtDesk",
             "readDeskCard",
             "listEntries",
