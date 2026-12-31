@@ -1368,6 +1368,59 @@ async fn no_payment_provider_can_be_switched_on_for_a_team(pool: PgPool) {
     s.end().await;
 }
 
+/// A place can be billed and paid by cash. No card is stored or charged, because a team has no provider.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_team_bills_a_place_and_charges_no_card_for_it(pool: PgPool) {
+    async fn did(a: &mut Visitor, method: &str, path: &str, version: Option<&Value>, body: Value) -> Reply {
+        a.extra = vec![("idempotency-key".into(), Uuid::now_v7().to_string())];
+        a.extra.extend(version.map(|v| ("if-match".to_string(), format!("\"{v}\""))));
+        a.send(method, path, Some(body)).await
+    }
+    let s = Server::new(pool).await;
+    let mut a = s.team("tidewater", "ada@example.com").await;
+    a.at("tidewater");
+    let mut made = Vec::new();
+    let day = |n: u64| chrono::Utc::now().date_naive() + chrono::Days::new(n);
+    for (path, body) in [
+        ("/v1/clubs", json!({ "name": "Tidewater North", "time_zone": "Europe/Amsterdam", "currency": "EUR", "country": "NL" })),
+        ("/v1/people", json!({ "first_name": "June", "last_name": "Harrow", "home_club_id": "CLUB" })),
+        ("/v1/activity-groups", json!({ "name": "Water" })),
+        ("/v1/activities", json!({ "group_id": "GROUP", "kind": "class", "name": "Learn to Sail", "minutes": 60, "capacity": 10 })),
+        ("/v1/seasons", json!({ "club_id": "CLUB", "kind": "term", "name": "Winter", "starts_on": day(5), "ends_on": day(60), "state": "published" })),
+        ("/v1/programs", json!({ "season_id": "SEASON", "activity_id": "ACTIVITY", "name": "Junior Sailing", "capacity": 4, "state": "published" })),
+    ] {
+        let mut text = body.to_string();
+        for (word, n) in [("CLUB", 0), ("GROUP", 2), ("ACTIVITY", 3), ("SEASON", 4)] {
+            text = text.replace(word, made.get(n).map_or("", |m: &Value| m["id"].as_str().unwrap()));
+        }
+        let r = did(&mut a, "POST", path, None, serde_json::from_str(&text).unwrap()).await;
+        assert!(r.status.is_success(), "{path}: {} {}", r.status, r.body);
+        made.push(r.body);
+    }
+    let (person, program) = (made[1]["id"].as_str().unwrap(), format!("/v1/programs/{}", made[5]["id"].as_str().unwrap()));
+    let r = did(&mut a, "PUT", &format!("{program}/price"), Some(&made[5]["version"]), json!({ "money": "here", "amount_minor": 40_000 })).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let quote = a.get(&format!("{program}/quote?person_id={person}")).await.body;
+    let sale = json!({ "person_id": person, "payer_id": quote["payer_id"], "seen": quote["seen"], "agreed": true });
+    let sold = did(&mut a, "POST", &format!("{program}/enrolments"), None, sale).await;
+    assert_eq!((sold.status.as_u16(), &sold.body["place"]["open_minor"]), (201, &json!(40_000)), "{}", sold.body);
+    let (account, bill) = (&sold.body["place"]["account_id"], &sold.body["place"]["invoice_id"]);
+    let card = did(&mut a, "POST", &format!("/v1/billing/accounts/{}/methods", account.as_str().unwrap()), None, json!({ "kind": "card" })).await;
+    assert!(!card.status.is_success() || card.body["url"].is_null(), "{}", card.body);
+    let pay = |how: &str| json!({ "account_id": account, "amount_minor": 40_000, "how": how, "invoice_id": bill });
+    let stored = did(&mut a, "POST", "/v1/payments", None, pay("stored")).await;
+    assert!(!stored.status.is_success(), "{}", stored.body);
+    let app = s.app("tidewater").await;
+    let asked: i64 =
+        sqlx::query_scalar("SELECT (SELECT count(*) FROM billing.payment) + (SELECT count(*) FROM billing.provider_ask)").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(asked, 0);
+    let cash = did(&mut a, "POST", "/v1/payments", None, pay("cash")).await;
+    assert_eq!(cash.status, 201, "{}", cash.body);
+    let bill = a.get(&format!("/v1/invoices/{}", bill.as_str().unwrap())).await.body;
+    assert_eq!(bill["state"], "paid", "{bill}");
+    s.end().await;
+}
+
 /// The database says no by itself, also to whoever owns it.
 async fn takes_no_provider(pool: &PgPool) {
     let mut tx = pool.begin().await.unwrap();
