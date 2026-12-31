@@ -17,7 +17,7 @@ const pages: Record<string, { path: string; starts: string; says?: Record<string
   "an open invoice": { path: `/invoices/${id}`, starts: "$79.00 of $129.00 is not paid, due ", says: {
     [`invoices/${id}`]: { ...club, id, account_id: "acc-1", number: "TH-2027-000412", kind: "invoice", state: "open", currency: "USD", payer: "Maren Quill", person_id: id, issued_on: NOW, due_on: NOW, net_minor: 12900, total_minor: 12900, open_minor: 7900, credited_minor: 0, bill_from: {}, bill_to: {}, lines: [], taxes: [], settlements: [], installments: [], credit_notes: [] },
   } },
-  "the usual week": { path: "/weekly", starts: "1 class comes back every week at ", says: {
+  "the usual week": { path: "/weekly", starts: "1 class repeats every week at ", says: {
     "schedule/patterns": [{ id, club_id: club.club_id, activity_id: "a", group_id: "g", name: "Morning Flow", at_time: "07:00", minutes: 60, capacity: 20, weekdays: [1, 3], weeks_ahead: 6, starts_on: "2026-01-05", staff: [], gaps: [], makes: true, needs_coach: false, publishes: true, version: 1 }],
   } },
   "someone on the staff": { path: `/settings/staff/${id}`, starts: who.email, says: { [`staff/${id}`]: who, roles: { permissions: [], roles: [] }, "session/options": { links: false, ways: [] } } },

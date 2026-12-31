@@ -12,24 +12,21 @@ use crate::auth::Caller;
 use crate::moving_payments::history::OldPayment;
 
 const NO_ANSWER: &str = "The bank has not answered yet. Do not take this payment again. Billing is looking at it.";
-const ANOTHER_AMOUNT: &str = "Another amount was taken than was asked for. Do not take this payment again. Billing is looking at it.";
-const MISSING: &str = "The money for this payment is still missing and can come later. Do not take it again. Billing is looking at it.";
-const NOT_YET: &str = "The bank could not collect this payment yet, and still can. Do not take it again. Billing is looking at it.";
+const ANOTHER_AMOUNT: &str = "The amount taken is not the amount that was requested. Do not take this payment again. Billing is looking at it.";
+const MISSING: &str = "The money for this payment has not arrived, but it still can. Do not take it again. Billing is looking at it.";
+const NOT_YET: &str = "The bank has not been able to collect this payment, but it still can. Do not take it again. Billing is looking at it.";
 const DISPUTED: &str = "The payer's bank is looking into this payment. Do not take it again. Billing is looking at it.";
-const BOTH_WAYS: &str =
-    "This payment was refunded, and the payer's bank asks for it back or took it as well. Do not take or give back anything for it. Billing is looking at it.";
+const BOTH_WAYS: &str = "This payment was refunded, and the payer's bank has also disputed it or taken the money back. Do not take or refund anything for it. Billing is looking at it.";
 /// Said at the desk instead of taking money.
-pub const HOLD: &str =
-    "There is news about an earlier payment that somebody has to look at first. Take nothing for what they owe until then. Billing is looking at it.";
-const NEWS: &str =
-    "There is news about this payment that somebody has to look at first. Do not give anything back for it. Do not take it again. Billing is looking at it.";
-const TAKEN_BACK: &str = "This payment was taken back. What they owe now stands on their account, and they can pay it another way.";
-const NOT_TAKEN: &str = "This payment was not taken. What they owe now stands on their account, and they can pay it another way.";
+pub const HOLD: &str = "An earlier payment has to be reviewed first. Until then, do not take any payment for what they owe. Billing is looking at it.";
+const NEWS: &str = "This payment has to be reviewed first. Do not refund it, and do not take it again. Billing is looking at it.";
+const TAKEN_BACK: &str = "This payment was reversed. Their account shows what they owe now, and they can pay it another way.";
+const NOT_TAKEN: &str = "This payment was not taken. Their account shows what they owe now, and they can pay it another way.";
 const TAKEN: &str = "This payment was taken. Do not take it again. Billing is looking at it.";
-const LET_GO: &str = "Nobody knows whether this was taken. They should look at their statement before they pay again.";
+const LET_GO: &str = "We can't tell whether this payment was taken. They should check their statement before they pay again.";
 const NOT_SENT: &str = "It was not sent to the bank, so nothing was taken.";
-const REFUND_FAILED: &str = "It did not reach the payer. Billing is looking at it.";
-const REFUND_OPEN: &str = "Nobody knows yet whether it went out. Do not give it back again. Billing is looking at it.";
+const REFUND_FAILED: &str = "The refund did not reach the payer. Billing is looking at it.";
+const REFUND_OPEN: &str = "We can't tell yet whether the refund went out. Do not refund it again. Billing is looking at it.";
 
 /// At which clubs somebody works on bills, and at which they see them. None is every club.
 pub struct Sight {
@@ -149,10 +146,10 @@ fn plain(why: Cause) -> &'static str {
         Cause::NoMoney => "There was not enough money.",
         Cause::BankSaidNo | Cause::TooOften | Cause::SuspectedFraud => "The bank did not accept it.",
         Cause::Unknown => "It did not go through.",
-        Cause::NeedsPayer => "The bank wants the payer to confirm it.",
+        Cause::NeedsPayer => "The bank needs the payer to confirm it.",
         Cause::Expired => "The card has expired.",
-        Cause::WrongDetails | Cause::Closed => "The card or bank account cannot be used any more.",
+        Cause::WrongDetails | Cause::Closed => "The card or bank account can no longer be used.",
         Cause::Disputed => "The payer's bank is looking into an earlier payment.",
-        Cause::NoPermission => "The bank says that the payer did not agree to it.",
+        Cause::NoPermission => "The bank says the payer did not authorize it.",
     }
 }

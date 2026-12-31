@@ -16,7 +16,7 @@ type Lists = ReturnType<typeof useLists>;
 type Asking = { kind: "one"; s: Session; to: Place } | { kind: "many"; what: Doing; its: Session[]; by?: number };
 
 const words = (start: number, minutes: number) => `${clock(start % 1440)} to ${clock((start % 1440) + minutes)}`;
-const say = (e: unknown) => (e instanceof Error ? e.message : "It could not be changed.");
+const say = (e: unknown) => (e instanceof Error ? e.message : "Could not save the change.");
 const teaching = (staff: string[], names: Map<string, string>) => staff.map((id) => ({ instructor_id: id, name: names.get(id) ?? "The coach", role: "lead", away: false }));
 
 /** Saves what was done in the calendar. A change that touches people is looked at first, and what can be undone can be undone. */
@@ -33,14 +33,14 @@ export function useWork({ timetable, queryKey, lists, chosen, clear }: { timetab
     } catch (e) {
       putAhead(client, queryKey, s);
       fresh(client);
-      toast(`${s.name} stays where it was. ${say(e)}`);
+      toast(`${s.name} was not moved. ${say(e)}`);
     }
   };
   const drop = (s: Session, to: Place) => {
     // One of several chosen takes the others along.
     if (chosen.length > 1 && chosen.some((x) => x.id === s.id)) { setAsking({ kind: "many", what: "move", its: chosen, by: to.start - startOf(s) }); return; }
     const hit = timetable && inTheWay(timetable, [{ s, to }], lists.rooms, names).get(s.id);
-    if (hit) toast(`${s.name} stays where it was. ${hit.says}. ${hit.next}`);
+    if (hit) toast(`${s.name} was not moved. ${hit.says}. ${hit.next}`);
     else if (told(s, now)) setAsking({ kind: "one", s, to });
     else void move(s, to);
   };
@@ -63,9 +63,9 @@ function One({ s, to, rooms, names, onClose, onSave }: { s: Session; to: Place; 
     <Dialog title={`Change ${s.name}?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); onSave(); }}>
         <table className="cal-change"><thead><tr><th scope="col"><span className="hidden">What</span></th><th scope="col">Now</th><th scope="col">New</th></tr></thead><tbody>{rows.map(([what, a, b]) => <tr key={what}><th scope="row">{what}</th><td>{a}</td><td><b>{b}</b></td></tr>)}</tbody></table>
-        <p>{count(s.taken)} booked{s.waiting > 0 && ` and ${count(s.waiting)} waiting`}. They keep their places and are told.</p>
-        {s.pattern_id && <p className="quiet">Only this class changes. Its other weeks stay as they are.</p>}
-        <footer><Button onClick={onClose}>Leave it</Button><Button type="submit" kind="main" data-first>Change class</Button></footer>
+        <p>{count(s.taken)} booked{s.waiting > 0 && ` and ${count(s.waiting)} waiting`}. They keep their spots and will be told.</p>
+        {s.pattern_id && <p className="quiet">Only this class changes. Other weeks stay the same.</p>}
+        <footer><Button onClick={onClose}>Keep it as is</Button><Button type="submit" kind="main" data-first>Change class</Button></footer>
       </form>
     </Dialog>
   );
@@ -105,12 +105,12 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
     else if (what !== "cancel") for (const [id, hit] of inTheWay(t, going.filter((g) => !out.has(g.s.id) && g.s.state !== "cancelled"), lists.rooms, names)) hits.set(id, hit);
     for (const { s, to } of going) {
       const hit = hits.get(s.id);
-      if (s.state === "cancelled" && what !== "copy") stop.set(s.id, "Is cancelled already.");
-      else if (startOf(s) <= now && what !== "copy") stop.set(s.id, "Has begun or is over.");
-      else if (to.start <= now) stop.set(s.id, "Would lie in the past.");
+      if (s.state === "cancelled" && what !== "copy") stop.set(s.id, "Already cancelled.");
+      else if (startOf(s) <= now && what !== "copy") stop.set(s.id, "Already started or over.");
+      else if (to.start <= now) stop.set(s.id, "This would be in the past.");
       else if (what === "coach" && !ways.has(s.id) && coach && !qualified(coach, lists.setup?.activities.find((a) => a.id === s.activity_id), s.club_id, s.on_date)) stop.set(s.id, `${coach.name} is not qualified for it.`);
       else if (hit) stop.set(s.id, `${hit.says}.`);
-      else if (what !== "copy" && what !== "cancel" && !moved(s, to)) stop.set(s.id, "Nothing changes.");
+      else if (what !== "copy" && what !== "cancel" && !moved(s, to)) stop.set(s.id, "No change.");
     }
     return stop;
   }, [going, t, out, what, coach, lists, names, now, ways]);
@@ -142,7 +142,7 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
       let left = 0;
       for (const x of after.toReversed()) { try { await changeSession(x.now, bodyOf(x.now, placeOf(x.was))); } catch { left++; } }
       fresh(client);
-      if (left) throw new Error(`${many(left, "class", "classes")} could not be put back.`);
+      if (left) throw new Error(`${many(left, "class", "classes")} could not be undone.`);
     } : undefined);
     if (bad.size) { setFailed(bad); setOut(new Set(its.filter((s) => !bad.has(s.id)).map((s) => s.id))); } else onDone();
   };
@@ -150,15 +150,15 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
   return (
     <Dialog title={titles[what](n)} wide onClose={() => { if (!busy) onClose(); }}>
       <form onSubmit={(e) => { e.preventDefault(); if (!busy && ready && can.length) void save(); }}>
-        {(what === "copy" || (what === "move" && by === undefined)) && <div className="two"><DateField label={its.length > 1 ? "The first one on" : "Day"} value={day} onChange={setDay} /><Choose label="Time" value={later} onChange={(e) => setLater(e.target.value)}>{steps.map((m) => <option key={m} value={m}>{m === 0 ? "Same time" : `${Math.abs(m)} min ${m < 0 ? "earlier" : "later"}`}</option>)}</Choose></div>}
+        {(what === "copy" || (what === "move" && by === undefined)) && <div className="two"><DateField label={its.length > 1 ? "First class on" : "Day"} value={day} onChange={setDay} /><Choose label="Time" value={later} onChange={(e) => setLater(e.target.value)}>{steps.map((m) => <option key={m} value={m}>{m === 0 ? "Same time" : `${Math.abs(m)} min ${m < 0 ? "earlier" : "later"}`}</option>)}</Choose></div>}
         {what === "coach" && <PickerField label="New coach" empty="Choose a coach" find={whoCould} value={who ? [who] : []} onChange={(ids) => setWho(ids[0] ?? "")} />}
         {what === "room" && <PickerField label="New room" empty="Choose a room" find={rooms} value={room ? [room] : []} onChange={(ids) => setRoom(ids[0] ?? "")} />}
-        {what === "cancel" && <Field label="Reason" hint="People who are booked can read it." value={reason} onChange={(e) => setReason(e.target.value)} />}
-        {failed.size > 0 && <Failed error={new Failure(`${many(failed.size, "class was", "classes were")} not changed. Each says why.`, 409)} />}
+        {what === "cancel" && <Field label="Reason" hint="People with a booking can read this." value={reason} onChange={(e) => setReason(e.target.value)} />}
+        {failed.size > 0 && <Failed error={new Failure(`${many(failed.size, "class was", "classes were")} not changed. See the reason next to each one.`, 409)} />}
         {looks && <Effect title="Before you save">
           <p><b>{count(can.length)} of {n}</b> can be {done[what]}.{stops.size > 0 && ` ${count(stops.size)} cannot.`}</p>
-          <p>{what === "copy" ? "Copies are not published, and nobody is booked in them." : people > 0 ? `${many(people, "person is", "people are")} booked or waiting. ${what === "cancel" ? "They lose their places and are told. Sessions used from a pack come back." : "They keep their places and are told."}` : "Nobody is booked, so nobody is told."}</p>
-          {unseen && <p>Some of the new days are not on the screen. What is in the way there is checked as each class is saved.</p>}
+          <p>{what === "copy" ? "Copies are not published, and nobody is booked in them." : people > 0 ? `${many(people, "person is", "people are")} booked or waiting. ${what === "cancel" ? "They lose their spots and will be told. Sessions used from a pack are returned." : "They keep their spots and will be told."}` : "Nobody is booked, so nobody is told."}</p>
+          {unseen && <p>Some of the new days are not on the screen. Harbor checks them for conflicts as each class is saved.</p>}
         </Effect>}
         <div className="cal-many" tabIndex={0} role="region" aria-label="Classes"><table>
           <thead><tr><th scope="col">Class</th><th scope="col">Room</th><th scope="col">Now</th>{what !== "cancel" && <th scope="col">New</th>}<th scope="col">Booked</th></tr></thead>
@@ -174,7 +174,7 @@ function Many({ what, its, by, timetable: t, lists, names, now, onClose, onDone 
             );
           })}</tbody>
         </table></div>
-        <footer><Button onClick={onClose} disabled={busy}>Leave them</Button><Button type="submit" kind="main" busy={busy} disabled={!ready || !can.length}>{busy ? `${saved + 1} of ${can.length}` : `${verbs[what]} ${many(can.length, "class", "classes")}`}</Button></footer>
+        <footer><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" kind="main" busy={busy} disabled={!ready || !can.length}>{busy ? `${saved + 1} of ${can.length}` : `${verbs[what]} ${many(can.length, "class", "classes")}`}</Button></footer>
       </form>
     </Dialog>
   );

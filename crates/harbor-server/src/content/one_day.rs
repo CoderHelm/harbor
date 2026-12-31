@@ -140,11 +140,11 @@ pub async fn look(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>) ->
         };
         let cannot = |key: String, why: String| Some((key, why));
         let why = match its {
-            _ if state == "closed" => cannot("closed".into(), "Not open any more".into()),
+            _ if state == "closed" => cannot("closed".into(), "No longer open".into()),
             None => cannot("no_hours".into(), "No hours yet".into()),
-            Some(h) if h.body["other_days"].as_array().is_some_and(|d| d.contains(&line)) => cannot(ALREADY.into(), "Already so".into()),
+            Some(h) if h.body["other_days"].as_array().is_some_and(|d| d.contains(&line)) => cannot(ALREADY.into(), "No change needed".into()),
             Some(h) if h.draft => cannot("draft".into(), "Has a draft".into()),
-            Some(h) if h.later => cannot("later".into(), "Has a change that waits for its day".into()),
+            Some(h) if h.later => cannot("later".into(), "Has a scheduled change".into()),
             Some(h) => match others(h).as_slice() {
                 [] if RIGHTS.iter().any(|r| !list_kinds::covers(caller, r, Some(h.clubs.as_slice()).filter(|c| !c.is_empty()))) => {
                     cannot("gone".into(), "Not there any more, or your role does not cover it".into())
@@ -182,7 +182,7 @@ pub async fn act(tx: &mut PgConnection, caller: &Caller, choice: Choice<'_>, par
     for h in records.values() {
         let values = content::shape(kind, &with(&h.body, day.on, &line)).map_err(|w| Error::invalid(&w.field, w.message))?;
         if !insert(tx, h.item_id, &h.title, &values, false, Some(h.newest), None, &caller.actor()).await? {
-            return Err(Error::conflict("Somebody began a draft of these hours just now."));
+            return Err(Error::conflict("Someone just started a draft of these hours."));
         }
         set.extend(stored(tx, h.item_id, true).await?);
     }

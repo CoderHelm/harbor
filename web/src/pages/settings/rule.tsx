@@ -38,7 +38,7 @@ export function WhoCanSignIn({ session, directories }: { session: Session; direc
         {save.error && <Failed error={save.error} />}
         {r.directory_only && (
           <>
-            <p className="quiet">If the directory cannot be repaired, let everyone use a password again. Then sign in once more to get your own role back.</p>
+            <p className="quiet">If the directory cannot be repaired, let everyone use a password again. Then sign in again to get your own role back.</p>
             <p><Button busy={save.isPending} onClick={() => save.mutate({ directory_only: false, emergency_id: r.emergency?.id ?? null })}>Let staff use a password again</Button></p>
           </>
         )}
@@ -59,7 +59,7 @@ export function WhoCanSignIn({ session, directories }: { session: Session; direc
           <label className="tick"><input type="radio" name="who" checked={now.only} disabled={!r.has_directory && !now.only} onChange={() => change({ only: true })} /><span>With the company directory only{!r.has_directory && <small>Connect a company account and turn it on first.</small>}</span></label>
         </fieldset>
         {(needed || r.emergency) && (choices.length ? (
-          <Choose label="Emergency administrator" value={now.emergency} error={wrong} hint="Can still sign in with a password when the directory does not work, for one hour, and only to repair how staff sign in. Every administrator is told each time." onChange={(e) => change({ emergency: e.target.value })}>
+          <Choose label="Emergency administrator" value={now.emergency} error={wrong} hint="If the directory is not working, this person can still sign in with a password for one hour, only to fix how staff sign in. Every administrator is told each time." onChange={(e) => change({ emergency: e.target.value })}>
             <option value="">{needed ? "Choose an administrator" : "Nobody"}</option>
             {choices.map((p) => <option key={p.id} value={p.id}>{p.name}, {p.email}</option>)}
           </Choose>
@@ -118,7 +118,7 @@ function LeftOut({ rule: r, directories, onClose }: { rule: Rule; directories: D
     return (
       <Dialog title={`Invite ${count(can)} people to ${name}?`} onClose={() => setAsking(false)}>
         <div className="stack">
-          <p>They can then sign in with {name}. Harbor sends them no email, so tell them yourself.</p>
+          <p>They can then sign in with {name}. Harbor doesn't email them, so let them know yourself.</p>
           {invite.error && <Failed error={invite.error} />}
           <footer><Button onClick={() => setAsking(false)}>Cancel</Button><Button kind="main" busy={invite.isPending} onClick={() => invite.mutate(null)}>Invite all {count(can)}</Button></footer>
         </div>
@@ -158,8 +158,8 @@ export function DirectoryTick({ role, on, onChange }: { role?: Role; on: boolean
   return (
     <div className="ticks">
       <Tick checked={on} onChange={(e) => onChange(e.target.checked)} label={(
-        <span>Needs the company directory<small>The role counts only for someone who signed in with it. Their other roles stay.</small>
-          {on && without > 0 && <small>{without === 1 ? "One person who has this role signs in another way" : `${many(without, "person", "people")} who have this role sign in another way`}. For them it waits until they use the directory.</small>}</span>
+        <span>Needs the company directory<small>This role only works for someone who signed in with the directory. Their other roles still work.</small>
+          {on && without > 0 && <small>{without === 1 ? "One person who has this role signs in another way" : `${many(without, "person", "people")} who have this role sign in another way`}. The role won't work for them until they use the directory.</small>}</span>
       )} />
     </div>
   );
@@ -173,7 +173,7 @@ export function NeedsDirectory({ role, may }: { role: Role; may: boolean }) {
     (needs: boolean, key) => saveDirectory(role.id, role.version, needs, key),
     () => { for (const kind of touched) client.invalidateQueries({ queryKey: [kind] }); toast("Role saved."); },
   );
-  if (!may) return role.needs_directory ? <p className="quiet">This role counts only after a sign in with the company directory.</p> : null;
+  if (!may) return role.needs_directory ? <p className="quiet">This role only works after signing in with the company directory.</p> : null;
   return (
     <Section title="Signing in">
       <DirectoryTick role={role} on={on} onChange={(now) => { save.reset(); setOn(now); }} />
@@ -211,7 +211,7 @@ export function EmergencyNotices({ session }: { session: Session }) {
 /** Above every page of the emergency administrator. */
 export const EmergencyBar = ({ session }: { session: Session }) => (
   <div className="told-bar" role="region" aria-label="Emergency sign in">
-    <div className="wide"><p><b>You are the emergency administrator until {moment(session.expires_at!)}.</b> You can repair how staff sign in, sign people out and read what was done. Every administrator was told.</p></div>
+    <div className="wide"><p><b>You are the emergency administrator until {moment(session.expires_at!)}.</b> You can fix how staff sign in, sign people out and see what was done. Every administrator was told.</p></div>
   </div>
 );
 
@@ -231,7 +231,7 @@ export function RoleWaits({ session }: { session: Session }) {
       <header className="bar"><div className="wide"><Logo /></div></header>
       <main>
         <h1>Sign in with the company directory</h1>
-        <p>Your {several ? "roles" : "role"} {session.waiting_roles.join(" and ")} {several ? "count" : "counts"} only when you come in that way. You are signed in as {session.email || session.name}.</p>
+        <p>Your {several ? "roles" : "role"} {session.waiting_roles.join(" and ")} {several ? "count" : "counts"} only when you sign in that way. You are signed in as {session.email || session.name}.</p>
         {failed !== undefined && <Failed error={failed} />}
         {me.data && directories.map((d) => (has(d.id)
           ? <Button key={d.id} kind="main" onClick={() => enter(d.id)}>Continue with {d.name}</Button>

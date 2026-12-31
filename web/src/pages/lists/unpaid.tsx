@@ -27,8 +27,8 @@ const all: Col<Debt>[] = [
   { key: "invoices", name: "Invoices", width: 90, right: true, off: true, cell: (r) => r.invoices },
 ];
 const views: View[] = [
-  { id: "all", name: "All" }, { id: "refused", name: "Card declined", where: ["why:any:declined,expired,funds"] },
-  { id: "no", name: "No payment method", where: ["why:any:no_method,closed"] }, { id: "late", name: "Over 60 days", where: ["late_days:over:60"], sort: "-late_days", later: true },
+  { id: "all", name: "All" }, { id: "refused", name: "Card declined", empty: "No declined cards", where: ["why:any:declined,expired,funds"] },
+  { id: "no", name: "No payment method", empty: "No payers without a payment method", where: ["why:any:no_method,closed"] }, { id: "late", name: "Over 60 days", empty: "No bills are more than 60 days overdue", where: ["late_days:over:60"], sort: "-late_days", later: true },
   { id: "untold", name: "Not reminded", where: ["told_on:empty:yes"], later: true },
 ];
 const before: Record<string, string> = { declined: "refused", no_method: "no", all: "all" };

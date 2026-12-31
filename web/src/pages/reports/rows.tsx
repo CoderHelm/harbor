@@ -20,7 +20,7 @@ export function Rows({ number, day, from, by, its, scope, clubs, wide }: { numbe
   return (
     <>
       <table className={wide ? "report-rows roomy" : "report-rows"} aria-busy={!rows}>
-        <thead><tr><th scope="col">{classes ? "Class" : "Member"}</th>{classes ? <><th scope="col" className="right">{taught ? "Hours" : "Came"}</th><th scope="col" className="right">{taught ? "Part" : "Booked"}</th>{wide && <><th scope="col" className="right wide-only">No-shows</th><th scope="col" className="right wide-only">Late cancellations</th></>}</> : <><th scope="col">Plan</th>{wide && <><th scope="col" className="right">Price</th><th scope="col" className="wide-only">Starts</th><th scope="col" className="wide-only">Sold by</th><th scope="col" className="wide-only">Came by</th></>}{leaves && <th scope="col" className="right">Last day</th>}</>}</tr></thead>
+        <thead><tr><th scope="col">{classes ? "Class" : "Member"}</th>{classes ? <><th scope="col" className="right">{taught ? "Hours" : "Came"}</th><th scope="col" className="right">{taught ? "Part" : "Booked"}</th>{wide && <><th scope="col" className="right wide-only">No-shows</th><th scope="col" className="right wide-only">Late cancellations</th></>}</> : <><th scope="col">Plan</th>{wide && <><th scope="col" className="right">Price</th><th scope="col" className="wide-only">Starts</th><th scope="col" className="wide-only">Sold by</th><th scope="col" className="wide-only">Source</th></>}{leaves && <th scope="col" className="right">Last day</th>}</>}</tr></thead>
         <tbody>
           {rows ? rows.map((r) => classes ? <Class key={r.id} of={r} clubs={clubs} dated={from !== undefined && from !== day} wide={wide} taught={taught} /> : <Member key={r.id} of={r} clubs={clubs} last={leaves} wide={wide} />)
             : Array.from({ length: 12 }, (_, n) => <tr key={n}><th scope="row"><Bone width={`${10 + ((n * 5) % 7)}ch`} /></th><td className={classes ? "right" : undefined}><Bone width="6ch" /></td>{(classes || leaves) && <td className="right"><Bone width="4ch" /></td>}{classes && wide && <><td className="right wide-only"><Bone width="2ch" /></td><td className="right wide-only"><Bone width="2ch" /></td></>}{!classes && wide && ["8ch", "10ch", "10ch", "5ch"].map((w, i) => <td key={i} className={i ? "wide-only" : "right"}><Bone width={w} /></td>)}</tr>)}
@@ -59,12 +59,12 @@ function Member({ of: r, clubs, last, wide }: { of: Row; clubs: boolean; last: b
       <th scope="row">{r.person_id ? <Link to={`/members/${r.person_id}`}>{r.name}</Link> : r.name || "No name"}{clubs && <small>{r.club_name}</small>}</th>
       <td>{r.plan}{wide && r.came_by && <small className="only-small">{[ways[r.came_by], r.came_by === "staff" && r.sold_by].filter(Boolean).join(", ")}</small>}</td>
       {wide && <>
-        <td className="right">{r.price_minor === null || r.price_minor === undefined || !r.currency ? <span className="quiet">Not known</span> : <>{money(r.price_minor, r.currency)}{often[r.every ?? ""]}</>}</td>
+        <td className="right">{r.price_minor === null || r.price_minor === undefined || !r.currency ? <span className="quiet">Unknown</span> : <>{money(r.price_minor, r.currency)}{often[r.every ?? ""]}</>}</td>
         <td className="wide-only">{r.starts_on && date(r.starts_on)}</td>
-        <td className="wide-only">{r.sold_by ?? <span className="quiet">Not known</span>}</td>
-        <td className="wide-only">{ways[r.came_by ?? ""] ?? <span className="quiet">Not known</span>}</td>
+        <td className="wide-only">{r.sold_by ?? <span className="quiet">Unknown</span>}</td>
+        <td className="wide-only">{ways[r.came_by ?? ""] ?? <span className="quiet">Unknown</span>}</td>
       </>}
-      {last && <td className="right">{r.taken_back ? <span className="quiet">Taken back</span> : r.last_day ? date(r.last_day) : null}</td>}
+      {last && <td className="right">{r.taken_back ? <span className="quiet">Undone</span> : r.last_day ? date(r.last_day) : null}</td>}
     </tr>
   );
 }

@@ -41,7 +41,7 @@ function One({ of: c, onClose }: { of: Club; onClose: () => void }) {
       {may && <Facts rows={[["Address", q.data ? q.data.address ? <span className="their-words">{q.data.address}</span> : <span className="quiet">None yet</span> : q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Bone width="22ch" />]]} />}
       <h3>Fixed</h3>
       <Facts rows={[["Country", named.of(c.country)], ["Time zone", c.time_zone.replaceAll("_", " ")], ["Currency", c.currency]]} />
-      <p className="hint">These stay as they were when the club was added, because its bills and its days are counted by them.</p>
+      <p className="hint">These can't be changed after a club is added, because its bills and dates depend on them.</p>
       {links.length > 0 && <><h3>Go to</h3><nav className="actions" aria-label="Go to">{links.map(([name, to]) => <LinkButton key={name} small to={to!}>{name}</LinkButton>)}</nav></>}
       {editing && q.data && <Edit club={q.data} onClose={() => setEditing(false)} />}
     </Panel>
@@ -63,7 +63,7 @@ function Edit({ club, onClose }: { club: Schemas["ClubCard"]; onClose: () => voi
     <Dialog title={`Edit ${club.name}`} onClose={onClose}>
       <form noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
         <Field label="Name" value={name} error={wrong("name")} onChange={(e) => setName(e.target.value)} />
-        <Area label="Address" hint="It stands on the invoices of this club." rows={4} value={address} error={wrong("address")} onChange={(e) => setAddress(e.target.value)} />
+        <Area label="Address" hint="Shown on this club's invoices." rows={4} value={address} error={wrong("address")} onChange={(e) => setAddress(e.target.value)} />
         {save.error && !["name", "address"].some(wrong) && <Failed error={save.error} />}
         <div className="actions end"><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>Save</Button></div>
       </form>
@@ -94,7 +94,7 @@ export function NewClub() {
         <Field label="Name" autoFocus value={form.name} error={wrong("name")} onChange={(e) => set({ name: e.target.value })} />
         <Choose label="Country" value={form.country} error={wrong("country")} onChange={(e) => set({ country: e.target.value, currency: currencyOf(e.target.value) || form.currency })}><option value="">Choose</option>{lists.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
         <Choose label="Currency" value={form.currency} error={wrong("currency")} onChange={(e) => set({ currency: e.target.value })}><option value="">Choose</option>{lists.currencies.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Choose>
-        <Choose label="Time zone" hint="Days begin and end by it." value={form.time_zone} error={wrong("time_zone")} onChange={(e) => set({ time_zone: e.target.value })}>{zones.map((z) => <option key={z} value={z}>{z.replaceAll("_", " ")}</option>)}</Choose>
+        <Choose label="Time zone" hint="Sets when each day starts and ends." value={form.time_zone} error={wrong("time_zone")} onChange={(e) => set({ time_zone: e.target.value })}>{zones.map((z) => <option key={z} value={z}>{z.replaceAll("_", " ")}</option>)}</Choose>
         {add.error && !["name", "country", "currency", "time_zone"].some(wrong) && <Failed error={add.error} />}
         <div className="actions end"><LinkButton to="/settings/clubs">Cancel</LinkButton><Button type="submit" kind="main" busy={add.isPending}>Add club</Button></div>
       </form>

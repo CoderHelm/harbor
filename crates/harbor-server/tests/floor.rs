@@ -367,7 +367,7 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
 
     let held = card(0).await;
     let why = held["payers"][0]["hold"].as_str().unwrap().to_string();
-    assert!(why.contains("Take nothing for what they owe until then."), "{why}");
+    assert!(why.contains("Until then, do not take any payment for what they owe."), "{why}");
     assert_eq!(held["decision"], before["decision"], "whether they may come in is another question");
     let check = |amount: i64| json!([{ "method": "check", "amount_minor": amount, "reference": "1042" }]);
     let pays = |n: usize| json!({ "club_id": w.club, "person_id": owners[n], "payments": check(4_500), "owed_minor": 4_500 });

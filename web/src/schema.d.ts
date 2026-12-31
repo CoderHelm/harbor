@@ -20508,6 +20508,13 @@ export interface components {
         };
         Release: {
             notes?: string;
+            /**
+             * Format: int32
+             * @description How long the database answers nothing while this release goes in. Missing when it does not restart.
+             */
+            restart_seconds?: number | null;
+            /** @description The day this release was signed, such as `2030-01-31`. */
+            signed?: string | null;
             version: string;
         };
         Rental: {

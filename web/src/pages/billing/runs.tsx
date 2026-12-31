@@ -27,7 +27,7 @@ const first = (c: ClubLine) => {
 };
 const newest = {
   sort: "-waits,name",
-  views: [{ id: "all", name: "All" }, { id: "waiting", name: "Waiting for somebody", where: ["waits:empty:no"] }],
+  views: [{ id: "all", name: "All" }, { id: "waiting", name: "To decide", empty: "No clubs need a decision", where: ["waits:empty:no"] }],
   columns: [
     { key: "waits", name: "Waiting", width: 90, right: true, sort: "waits", cell: (c) => (c.waits ? count(c.waits) : null) },
     { key: "first", name: "What to look at first", width: 330, cell: (c) => first(c) ?? <span className="quiet">Nothing</span>, phone: "below" },

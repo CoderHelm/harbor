@@ -20,7 +20,7 @@ export const typing = (at: EventTarget | null) => at instanceof Element && at.cl
 export function Keys() {
   const [shown, setShown] = useState<Key[]>();
   const [on, setOn] = useState(() => localStorage.getItem(OFF) === null);
-  useKeys([{ key: "?", says: "Show these keys", run: () => setShown([...held].flatMap((k) => k.current)) }]);
+  useKeys([{ key: "?", says: "Show keyboard shortcuts", run: () => setShown([...held].flatMap((k) => k.current)) }]);
   useEffect(() => {
     const press = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector("dialog[open], [popover]:popover-open")) return;
@@ -34,12 +34,12 @@ export function Keys() {
   }, [on]);
   const turn = (next: boolean) => { if (next) localStorage.removeItem(OFF); else localStorage.setItem(OFF, "yes"); setOn(next); };
   return shown && (
-    <Dialog title="Keys on this page" onClose={() => setShown(undefined)}>
+    <Dialog title="Keyboard shortcuts" onClose={() => setShown(undefined)}>
       <dl className="keys">
         <div><dt>Search everything</dt><dd><kbd>{command} K</kbd></dd></div>
         {shown.map((k) => <div key={k.key}><dt>{k.says}</dt><dd><kbd>{k.key}</kbd></dd></div>)}
       </dl>
-      <Tick label="Use keys of one letter" checked={on} onChange={(e) => turn(e.target.checked)} />
+      <Tick label="Use one letter shortcuts" checked={on} onChange={(e) => turn(e.target.checked)} />
     </Dialog>
   );
 }
