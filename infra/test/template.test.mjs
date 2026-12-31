@@ -96,7 +96,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z-]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -310,7 +310,12 @@ test("only the reader holds the password of a club's current system, and it cann
   assert.deepEqual(can("ssm:PutParameter", "/connections"), ["ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/reading/replies"), ["CarrierRole"]);
   assert.deepEqual(can("s3:PutObject", "/reading/started"), ["CarrierRole"]);
-  assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
+  // In a demo the copies read the invented app by themselves. In any other install only the reader answers.
+  assert.deepEqual(can("s3:PutObject", "/reading/answers").toSorted(), ["ApiRole", "ReaderRole", "WorkerRole"]);
+  for (const kind of ["HoldsOne", "HoldsMany"]) for (const id of ["ApiRole", "WorkerRole"]) {
+    const usual = where(t.Resources[id].Properties.Policies, kind).flatMap((p) => p.PolicyDocument.Statement);
+    assert.ok(!usual.some((s) => s.Effect === "Allow" && text(s.Action).includes("PutObject") && text(s.Resource).includes("/reading/answers")), `${id} ${kind}`);
+  }
   const own = statements(t.Resources.ReaderRole);
   assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
   // What it handed over it cannot read again.
@@ -772,18 +777,20 @@ test("only failing requests take an update back", () => {
   assert.deepEqual(t.Outputs.FailingAlarm.Value, { "Fn::GetAtt": ["Failing", "Arn"] });
   const { Metrics: [sum, ...parts], Threshold, DatapointsToAlarm, EvaluationPeriods } = t.Resources.Failing.Properties;
   assert.deepEqual([Threshold, DatapointsToAlarm, EvaluationPeriods], [5, 2, 2]);
-  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed" });
+  assert.deepEqual(Object.fromEntries(parts.map((p) => [p.Id, p.MetricStat.Metric.MetricName])), { failed: "5xx", away: "Throttles", broke: "Errors", own: "failed", there: "not_here" });
   assert.ok(parts.every((p) => p.MetricStat.Stat === "Sum" && p.MetricStat.Period === 60 && !p.ReturnData));
   for (const id of ["away", "broke"]) assert.deepEqual(parts.find((p) => p.Id === id).MetricStat.Metric.Dimensions, [{ Name: "FunctionName", Value: { Ref: "Api" } }]);
 
   // One minute, worked out as CloudWatch does. MAX of several lines is the highest of them, and what is missing is 0.
-  const [, one, less, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
-  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
+  const [, one, less, also, other, more] = sum.Expression.match(/^MAX\(\[(\w+) - (\w+) - (\w+), (\w+) \+ (\w+)\]\)$/);
+  const minute = (n) => Math.max((n[one] ?? 0) - (n[less] ?? 0) - (n[also] ?? 0), (n[other] ?? 0) + (n[more] ?? 0));
   // Nobody has measured yet whether the gateway counts a request that Lambda turned away, so both have to be right.
   for (const counts of [true, false]) {
-    const after = ({ away = 0, broke = 0, own = 0 }) => minute({ failed: broke + own + (counts ? away : 0), ...(away && { away }), ...(broke && { broke }), ...(own && { own }) });
+    const after = ({ away = 0, broke = 0, own = 0, there = 0 }) => minute({ failed: broke + own + there + (counts ? away : 0), ...(away && { away }), ...(there && { there }), ...(broke && { broke }), ...(own && { own }) });
     assert.equal(after({}), 0, "neither");
     assert.equal(after({ away: 900 }), 0, "only requests turned away");
+    assert.equal(after({ there: 900 }), 0, "only a current system that is not there");
+    assert.equal(after({ there: 900, own: 6 }), 6, "that, and failures of its own");
     assert.equal(after({ own: 6 }), 6, "only answers of its own that say so");
     assert.equal(after({ broke: 4, own: 2 }), 6, "only failures, of both kinds");
     assert.equal(after({ away: 900, broke: 4, own: 2 }), 6, "both");
