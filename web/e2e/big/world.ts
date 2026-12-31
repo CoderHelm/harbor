@@ -264,14 +264,14 @@ function payment(i: number): Row {
 /** Three days at every door and desk, newest first. */
 const ENTRIES = 180_000, SALES = 90_000;
 const clock = (i: number, every: number) => new Date(Date.parse(`${NOW}T22:50:00Z`) - i * every * 1000).toISOString();
-const refusals = [["owes", "Overdue: 89.00 USD."], ["ended", "One Club ended on 2026-11-30."], ["frozen", "One Club is frozen until 2027-01-31."], ["unsigned", "The waiver must be signed first."], ["other_club", "One Club does not open this club."], ["outside_hours", "Off Peak opens at 10:00."]] as const;
+const refusals = [["owes", "Overdue: 89.00 USD."], ["ended", "One Club ended on 2026-11-30."], ["frozen", "One Club is frozen until 2027-01-31."], ["unsigned", "To sign first: Waiver."], ["other_club", "One Club does not open this club."], ["outside_hours", "Off Peak opens at 10:00."]] as const;
 const gates = ["Front desk", "Turnstile 1", "Turnstile 2", "Pool door"], names = ["Jo Ek", "Ola Fenn", "Sam Rowe", "Mina Toure"];
 const guest = (i: number) => person((h(i, 131) * 7) % PEOPLE);
 function entry(i: number): Row {
   const p = guest(i), club = clubs[h(i, 132) % clubs.length]!, n = h(i, 133) % 40, [reason, words] = refusals[h(i, 134) % refusals.length]!, lost = n === 7, no = n < 3, anyway = n === 3, point = gates[h(i, 135) % gates.length]!, desk = point === "Front desk";
   return {
     id: `entry-${i}`, happened_at: clock(i, 1.4), person_id: lost ? null : p.id, name: lost ? null : p.name, number: lost ? null : p.number, club_id: club.id, club: club.name, time_zone: club.time_zone, point, answer: lost ? "not_read" : no ? "refused" : anyway ? "anyway" : "in", reason: lost ? "not_read" : no || anyway ? reason : "ok",
-    words: lost ? "This card was not read completely. Scan it once more, slowly." : no || anyway ? words : "One Club", note: anyway ? of(["Pays on Friday", "Trial day", "Agreed with the manager"], i) : null, how: h(i, 136) % 3 ? "card" : "code", by: desk ? of(names, h(i, 137)) : null, offline: false,
+    words: lost ? "The card didn't scan completely. Please scan it again, slowly." : no || anyway ? words : "One Club", note: anyway ? of(["Pays on Friday", "Trial day", "Agreed with the manager"], i) : null, how: h(i, 136) % 3 ? "card" : "code", by: desk ? of(names, h(i, 137)) : null, offline: false,
   };
 }
 const goods = [["Water", "Drinks", 250], ["Cold brew", "Drinks", 450], ["Recovery shake", "Drinks", 850], ["Oat bar", "Snacks", 375], ["Towel", "Rental", 300], ["Padlock", "Accessories", 1200], ["Swim goggles", "Accessories", 2400], ["Swim cap", "Accessories", 900], ["Resistance band", "Accessories", 1500], ["Yoga mat", "Accessories", 4800], ["Racket grip", "Racket", 700], ["Tennis balls, 3", "Racket", 850], ["Club shirt", "Clothing", 3200], ["Club cap", "Clothing", 2600], ["Chalk", "Climbing", 1100], ["Climbing shoe rental", "Rental", 600]] as const;

@@ -16,7 +16,7 @@ To see whether alarms reach anybody:
 npx -y github:CoderHelm/harbor status
 ```
 
-It lists every address, says which ones have not confirmed, and names each alarm that is ringing. To add an address, open the topic `harbor-<name>-alerts` in the Amazon SNS console and choose **Create subscription**. If you change `AdminEmail` on a running install, the new address has to confirm too.
+It lists every address, shows which ones haven't confirmed, and names each alarm that is on. To add an address, open the topic `harbor-<name>-alerts` in the Amazon SNS console and choose **Create subscription**. If you change `AdminEmail` on a running install, the new address has to confirm too. An earlier address that never confirmed can stay on the list for a while. It gets no alarms.
 
 Each email has one or two sentences on what to do and a link to a part of this page. When it is over, another email says so. No alarm comes from a single request that failed, and an install that nobody uses sends none.
 
@@ -128,7 +128,7 @@ Harbor looks for work that should be done once an hour and writes down what is n
 | `stands_still` | A price increase or an export was begun three times and never came to its end. Harbor leaves it alone until somebody goes on with it | For a price increase, open **Products**, **Price changes** and press **Go on**. For an export, ask for it again. If it stops once more, search the log of `worker` for `did not come to its end` |
 | `memberships_late` | Memberships whose day has come were not changed | Search the log of `worker` for `could not be brought up to date` |
 | `zone_rules` | The program and its database do not agree on the clock of a club | [The clock of a club is not certain](updating.md#time-zones) |
-| `update_stuck` | AWS couldn't undo an update completely, and you can't install another one yet | [The stack says UPDATE_ROLLBACK_FAILED](updating.md#the-stack-says-update_rollback_failed) |
+| `update_stuck` | AWS couldn't undo an update completely, or an update that Harbor needs didn't work three times | Open **Settings**, **Updates**. It says which one it is. See [The stack says UPDATE_ROLLBACK_FAILED](updating.md#the-stack-says-update_rollback_failed) or [Automatic updates](updating.md#automatic-updates) |
 | `events_late` | Your other software has not heard of changes for two hours | Look at the log of `worker` |
 | `who_owes` | The list of who owes was not what the ledger says, and was put right. Nobody was charged by it | The line says which club and how many payers, or which invoice, what was kept and what is open. [Open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
 | `not_held` | A payment had failed, and its card or bank account was not kept from being charged. That is put right | The line says which payment. Open it, look whether the same way to pay was charged since, and [open an issue](https://github.com/CoderHelm/harbor/issues): a change was not followed |
