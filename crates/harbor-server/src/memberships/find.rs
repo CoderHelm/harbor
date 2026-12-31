@@ -137,11 +137,15 @@ pub async fn marks(State(app): State<App>, caller: Caller, ask: Ask) -> Result<J
     Ok(Json(asked.marks(&app.pool).await?))
 }
 
-/// Where a price increase stands. Once its day has come it is no longer only planned.
+/// Where a price increase stands, given the day it is at its club. Once its day has come it is no longer only planned.
 macro_rules! status {
-    () => {
-        "CASE WHEN r.state = 'done' THEN CASE WHEN r.effective_on <= platform.today(r.club_id) THEN 'in_effect' ELSE 'planned' END
+    ($today:literal) => {
+        concat!(
+            "CASE WHEN r.state = 'done' THEN CASE WHEN r.effective_on <= ",
+            $today,
+            " THEN 'in_effect' ELSE 'planned' END
          WHEN r.state = 'scheduling' AND EXISTS (SELECT 1 FROM platform.job_try WHERE kind = 'price_increase' AND job_id = r.id AND given_up_at IS NOT NULL) THEN 'stands_still' ELSE r.state END"
+        )
     };
 }
 
@@ -159,7 +163,10 @@ pub(crate) const INCREASES: List = List {
         Field::new("name", Holds::Text).sort(&["lower(p.name)"]),
         Field::new("club", Holds::Text).sort(&["coalesce(lower(c.name), '')"]),
         Field::new("effective_on", Holds::Day).is("r.effective_on").sort(&["r.effective_on"]),
-        Field::new("status", Holds::OneOf(&["draft", "scheduling", "stands_still", "planned", "in_effect"])).is(concat!(status!(), " = ANY({})")),
+        Field::new("status", Holds::OneOf(&["draft", "scheduling", "stands_still", "planned", "in_effect"]))
+            // The day is worked out once for each club, not for each row.
+            .join("LEFT JOIN (SELECT id, platform.today(id) AS today FROM platform.club OFFSET 0) d ON d.id = r.club_id")
+            .is(concat!(status!("coalesce(d.today, (SELECT platform.today(NULL)))"), " = ANY({})")),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})").empty("r.club_id IS NULL"),
         Field::new("plan_id", Holds::Id).is("r.plan_id = ANY({})"),
     ],
@@ -195,7 +202,7 @@ pub async fn increases(State(app): State<App>, caller: Caller, ask: Ask) -> Resu
 async fn increased(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<ListedIncrease>> {
     let sql = format!(
         "SELECT x.*, {} AS status FROM ({ROWS} WHERE r.id = ANY($1)) x JOIN memberships.price_increase r ON r.id = x.id ORDER BY array_position($1, r.id)",
-        status!()
+        status!("platform.today(r.club_id)")
     );
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(ids).fetch_all(db).await?)
 }

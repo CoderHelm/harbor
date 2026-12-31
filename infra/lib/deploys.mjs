@@ -20,6 +20,7 @@
 import { access } from "./access.mjs";
 import { allow, arn, iam, policy, ref, sub, when } from "./names.mjs";
 import { publisher } from "./releases.mjs";
+import { where } from "./where.mjs";
 
 export const STAGES = ["demo", "hosted"];
 const PATH = "/harbor-deploys/";
@@ -56,7 +57,7 @@ function parts({ name, id, making }) {
     // These carry the stack's name, so the name is the limit.
     named: [
       arn("lambda", `function:${name}-*`), arn("sqs", `${name}-*`), arn("sns", `${name}-*`), arn("events", `event-bus/${name}`), arn("events", `rule/${name}-*`),
-      arn("logs", `log-group:/aws/*/${name}*`), arn("cloudwatch", `alarm:${name}-*`), iam(`dashboard/${name}`).replace(":iam:", ":cloudwatch:"),
+      arn("logs", `log-group:*${name}*`), arn("cloudwatch", `alarm:${name}-*`), iam(`dashboard/${name}`).replace(":iam:", ":cloudwatch:"),
       arn("rds", `*:${name}`), arn("rds", `*:${name}-*`),
       arn("wafv2", `global/webacl/${name}/*`), cloudfront(`function/${name}-*`),
       ...(id === "Hosted" ? [arn("ses", "identity/${HostedHost}")] : []),
@@ -88,6 +89,8 @@ function parts({ name, id, making }) {
         // The delivery of the gateway's log. While the stack is made that is all five calls there are, and later never the one that deletes.
         ...["logs:CreateLogDelivery", "logs:GetLogDelivery", "logs:ListLogDeliveries", "logs:UpdateLogDelivery"].map((a) => when(making, ref("AWS::NoValue"), a)),
         ...["logs:*LogDeliver*", "logs:PutResourcePolicy", ...(id === "Hosted" ? ["cloudfront:DeleteCachePolicy"] : [])].map((a) => when(making, a))], "*"),
+      // For the firewall while its log is set up. The condition refuses a direct call, but does not say which service calls.
+      when(making, ref("AWS::NoValue"), allow(["logs:DeleteLogDelivery", "logs:PutResourcePolicy"], "*", { Condition: { Bool: { "aws:ViaAWSService": "true" } } })),
     ],
     // Only for the stack that Making names. Most of these cannot tell a thing being made from one that is there.
     making: [
@@ -128,7 +131,7 @@ function partsLimit(stage) {
   // A club sends from any address it proved to be its own. These stacks share an account, so hosted sends from its one address and the demo from none.
   const { name, id, making } = forStage(stage);
   // Some of it is only for a server with many teams.
-  const all = access().Boundary.Properties.PolicyDocument.Statement.map((s) => (!s["Fn::If"] ? s : stage === "hosted" ? s["Fn::If"][1] : null)).filter(Boolean);
+  const all = where(access().Boundary.Properties.PolicyDocument.Statement, stage === "hosted" ? "HoldsMany" : "HoldsOne");
   const own = all.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager|ses):/.test(a)) && !JSON.stringify(s.Resource).includes("role/harbor-update/"));
   const here = JSON.parse(JSON.stringify(own), (_, value) => {
     const text = value?.["Fn::Sub"];
