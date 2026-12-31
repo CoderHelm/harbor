@@ -17,7 +17,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::cover::{Candidate, ask_for};
-use super::sessions::{self, Assign, SESSION, Session, SessionChange};
+use super::sessions::{self, Assign, Heard, SESSION, Session, SessionChange};
 use super::{By, Site, begin, event, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::app::App;
 use crate::auth::Caller;
@@ -799,12 +799,15 @@ async fn settle_one(
         }
         "cancel" => {
             let reason = super::filled("reason", c.reason.as_deref().unwrap_or_default())?;
-            sessions::call_off(tx, &members, &s, &reason).await?;
+            sessions::call_off(tx, &members, &s, &reason, c.tell_coaches.then_some(Heard { part_of: Some(part.set) })).await?;
             let about: Value =
                 json!({ "name": s.name, "starts_local": s.starts_local, "reason": reason, "booked": s.taken, "waiting": s.waiting, "part_of": part.request });
             audit(tx, &members, "session.cancelled", ("session", s.id), None, None, Some(about)).await?;
             out.version = Some(s.version + 1);
             out.told_members = if c.tell_members { people } else { 0 };
+            if c.tell_coaches {
+                out.told_coaches = reached(tx, &s.staff.iter().map(|t| t.instructor_id).collect::<Vec<_>>()).await?.len() as i32;
+            }
         }
         _ => return Err(Error::invalid("action", "Choose assign, ask or cancel.")),
     }

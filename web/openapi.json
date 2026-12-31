@@ -19077,7 +19077,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "What must be signed, and by whom.",
+        "summary": "What must be signed, and by whom. A rule for several clubs or plans does not fit here and is left out: `/v1/signature-rules/page` has them all.",
         "operationId": "listRequirements",
         "responses": {
           "200": {
@@ -19127,7 +19127,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Ask for a paper to be signed.",
+        "summary": "Ask for a paper to be signed, from now on. `/v1/signature-rules` saves a rule first and publishes it later.",
         "operationId": "addRequirement",
         "requestBody": {
           "content": {
@@ -19196,7 +19196,7 @@
         "tags": [
           "Documents"
         ],
-        "summary": "Stop asking for a paper.",
+        "summary": "Stop asking for a paper. Changes to the rule that were not published go too, and what was signed stays.",
         "operationId": "endRequirement",
         "parameters": [
           {
@@ -22277,6 +22277,104 @@
         ],
         "summary": "Find a member of staff to choose.",
         "operationId": "findStaff",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. The likely ones come when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "The names of these instead, up to 100 ids with commas between them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "20 when it is left out, and 50 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoiceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/find/texts": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Find a document or form that people sign.",
+        "operationId": "findTexts",
         "parameters": [
           {
             "name": "scope",
@@ -28753,7 +28851,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "Freeze or cancel, where the plan allows it.",
+        "summary": "Make a change that was shown, where the club's rules allow it.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "changeMyMembership",
         "parameters": [
@@ -28771,7 +28869,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChangeAsk"
+                "$ref": "#/components/schemas/AgreedChange"
               }
             }
           },
@@ -28863,7 +28961,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "See what a freeze or a cancellation does. Nothing is saved.",
+        "summary": "See what a change does. Nothing is saved.",
         "operationId": "previewMyChange",
         "parameters": [
           {
@@ -28972,7 +29070,7 @@
         "tags": [
           "Me"
         ],
-        "summary": "What the member may change about a membership by themselves. The plan decides.",
+        "summary": "What the member may change about a membership by themselves. The club's rules decide.",
         "operationId": "readMembershipOptions",
         "parameters": [
           {
@@ -28982,6 +29080,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "on",
+            "in": "query",
+            "description": "The day a freeze or another plan would begin. Limits and prices are given for it. Leave out for the first possible day.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
             }
           }
         ],
@@ -51965,6 +52073,1710 @@
         ]
       }
     },
+    "/v1/signature-rules": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Write a new rule. Nobody is asked for anything until it is published.",
+        "operationId": "addSignatureRule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleSaid"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/marks": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Places spread over the signature rules, for moving through them quickly.",
+        "operationId": "markSignatureRules",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/page": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "A page of the signature rules, with how many people have to sign and have.",
+        "operationId": "pageSignatureRules",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRulePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "One signature rule.",
+        "operationId": "readSignatureRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Change a rule. What was published goes on until the change is published too.",
+        "operationId": "changeSignatureRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}/history": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Every published wording of a rule, the newest first.",
+        "operationId": "readSignatureRuleHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleVersion"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}/people": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "The people behind the numbers of a rule, by last name. They are exactly as many as the rule says.",
+        "operationId": "listSignatureRulePeople",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "who",
+            "in": "query",
+            "description": "`missing` have not signed, `must_sign` are all who have to, and `age_unknown` need a birth date first. `missing` when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words of the name. Each has to begin the first or the last name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePeople"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}/publish": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Publish what was saved. Somebody who may write rules and not publish them asks for it instead, and the rule says who\ndid. What was signed stays signed.",
+        "operationId": "publishSignatureRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Write a new rule. Nobody is asked for anything until it is published.",
+        "operationId": "addSignatureRule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleSaid"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/marks": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Places spread over the signature rules, for moving through them quickly.",
+        "operationId": "markSignatureRules",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMarks"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/page": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "A page of the signature rules, with how many people have to sign and have.",
+        "operationId": "pageSignatureRules",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words to look for. A row has to hold all of them.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "description": "`field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values\nbetween commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.\nWrite a comma inside a value as `%2C`.",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "One field or two, with a comma between them. `-` in front of a field turns it round.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The rows above this place, from `prev`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only for marks: where the part begun with `after` ends. To the end of the list without it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "starts",
+            "in": "query",
+            "description": "The rows from this value of the first field in `sort` on.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "only",
+            "in": "query",
+            "description": "`sums` for the sums and the count alone, without rows. They get more time than on the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRulePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "One signature rule.",
+        "operationId": "readSignatureRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Change a rule. What was published goes on until the change is published too.",
+        "operationId": "changeSignatureRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}/history": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Every published wording of a rule, the newest first.",
+        "operationId": "readSignatureRuleHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleVersion"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}/people": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "The people behind the numbers of a rule, by last name. They are exactly as many as the rule says.",
+        "operationId": "listSignatureRulePeople",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "who",
+            "in": "query",
+            "description": "`missing` have not signed, `must_sign` are all who have to, and `age_unknown` need a birth date first. `missing` when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`club:<id>`. Every club you may see when it is left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Words of the name. Each has to begin the first or the last name.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The rows below this place, from `next`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "50 when it is left out, and 200 at most.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePeople"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/signature-rules/{id}/publish": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Publish what was saved. Somebody who may write rules and not publish them asks for it instead, and the rule says who\ndid. What was signed stays signed.",
+        "operationId": "publishSignatureRule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/spaces": {
       "post": {
         "tags": [
@@ -56462,6 +58274,26 @@
           }
         }
       },
+      "AgreedChange": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ChangeAsk"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "seen": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The `seen` of the preview. When anything in it is no longer so, nothing is saved."
+              }
+            }
+          }
+        ],
+        "description": "What to change, as it was shown."
+      },
       "Agreement": {
         "type": "object",
         "required": [
@@ -59452,17 +61284,65 @@
         "type": "object",
         "required": [
           "first_last_day",
-          "notice_days"
+          "notice_days",
+          "offer",
+          "reasons",
+          "free_for",
+          "ask_desk"
         ],
         "properties": {
+          "ask_desk": {
+            "type": "boolean",
+            "description": "Only staff can end it."
+          },
+          "commitment_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of the minimum term, while there is one."
+          },
+          "early": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EarlyOption",
+                "description": "Leaving before the minimum term is over, for a fee."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "first_last_day": {
             "type": "string",
             "format": "date",
-            "description": "The first last day the plan allows."
+            "description": "The first last day that costs nothing."
+          },
+          "free_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasons for which leaving early can cost nothing. Staff decide that."
           },
           "notice_days": {
             "type": "integer",
             "format": "int32"
+          },
+          "offer": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the club would like the member to look at first: `freeze` and `plan`."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasonOption"
+            },
+            "description": "Why somebody leaves. Saying it is up to the member."
           }
         }
       },
@@ -59475,6 +61355,24 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you cancel several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out."
           }
         }
       },
@@ -59725,6 +61623,13 @@
               "kind"
             ],
             "properties": {
+              "freeze_kind": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "One of the kinds in the options. Leave out for the ordinary one."
+              },
               "from": {
                 "type": "string",
                 "format": "date"
@@ -59743,7 +61648,54 @@
           },
           {
             "type": "object",
-            "description": "Leave. Without `last_day` it is the first one the plan allows.",
+            "description": "Come back before the freeze is over. Without `on` it is the first day that is possible.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "unfreeze"
+                ]
+              },
+              "on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Go to another plan.",
+            "required": [
+              "plan_id",
+              "on",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "change_plan"
+                ]
+              },
+              "on": {
+                "type": "string",
+                "format": "date"
+              },
+              "plan_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave. Without `last_day` it is the first one the rules allow at no cost.",
             "required": [
               "kind"
             ],
@@ -59760,6 +61712,62 @@
                   "null"
                 ],
                 "format": "date"
+              },
+              "reason_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Leave before the minimum term is over, for the fee in the options.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "leave_early"
+                ]
+              },
+              "last_day": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "reason_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Take back what this member decided earlier.",
+            "required": [
+              "change_id",
+              "kind"
+            ],
+            "properties": {
+              "change_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "take_back"
+                ]
               }
             }
           }
@@ -59847,7 +61855,9 @@
         "description": "What a change does, before or after it is made.",
         "required": [
           "says",
-          "from"
+          "from",
+          "sign_first",
+          "seen"
         ],
         "properties": {
           "fee": {
@@ -59874,6 +61884,17 @@
               "Frozen from January 3 to January 31.",
               "Your next payment is $145.00 on February 1."
             ]
+          },
+          "seen": {
+            "type": "string",
+            "description": "Send it back to save."
+          },
+          "sign_first": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Paper"
+            },
+            "description": "What the new plan asks to be signed first. Until then it is not saved."
           }
         }
       },
@@ -59917,28 +61938,46 @@
       },
       "ChangeOptions": {
         "type": "object",
-        "description": "What a member may change about a membership by themselves.",
+        "description": "What a member may change about a membership by themselves, by the club's published rules.",
+        "required": [
+          "freezes",
+          "plans",
+          "take_back",
+          "club"
+        ],
         "properties": {
           "cancel": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/CancelOption"
+                "$ref": "#/components/schemas/CancelOption",
+                "description": "Leaving. Null when it ends already."
               },
               {
                 "type": "null"
               }
             ]
           },
+          "club": {
+            "$ref": "#/components/schemas/ClubContact",
+            "description": "Where to ask for what is not possible here."
+          },
           "freeze": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FreezeOption",
-                "description": "Null when the plan does not allow it here."
+                "description": "The ordinary freeze, when it can be made here now. It is one of `freezes`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "freezes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreezeOption"
+            },
+            "description": "The kinds of freeze there are. Empty when it is frozen, or ends already."
           },
           "note": {
             "type": [
@@ -59946,6 +61985,38 @@
               "null"
             ],
             "description": "Why something is missing, in words, when there is a reason to give."
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanOption"
+            },
+            "description": "The plans it can change to, by name."
+          },
+          "plans_note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is no plan, or not every one, in words."
+          },
+          "take_back": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TakeBackOption"
+            },
+            "description": "What this member decided earlier, that has not happened yet."
+          },
+          "unfreeze": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnfreezeOption",
+                "description": "Ending the freeze that is on now."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -60949,6 +63020,29 @@
         },
         "additionalProperties": false
       },
+      "ClubContact": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ClubDifference": {
         "type": "object",
         "description": "What one club does differently. An empty value is the same as everywhere.",
@@ -61454,7 +63548,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`cover_given`, `cover_lost`, `cover_off` or `cover_taken`."
+            "description": "`cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`."
           },
           "said_at": {
             "type": "string",
@@ -65828,6 +67922,22 @@
           }
         }
       },
+      "EarlyOption": {
+        "type": "object",
+        "required": [
+          "last_day",
+          "fee"
+        ],
+        "properties": {
+          "fee": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "last_day": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "Effect": {
         "type": "object",
         "description": "Exactly what a change would do.",
@@ -67665,6 +69775,23 @@
           }
         }
       },
+      "ForPlan": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "plan_id"
+        ],
+        "properties": {
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ForgetRequest": {
         "type": "object",
         "description": "Somebody asked for their papers to be deleted.",
@@ -67880,13 +70007,29 @@
       },
       "FreezeOption": {
         "type": "object",
+        "description": "One kind of freeze.",
         "required": [
+          "kind",
+          "name",
           "first_day",
           "least_days",
           "most_days",
-          "fee_once"
+          "fee_once",
+          "ask_desk"
         ],
         "properties": {
+          "ask_desk": {
+            "type": "boolean",
+            "description": "Only staff can make it."
+          },
+          "days_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many days are left in the year, when there is a limit."
+          },
           "fee": {
             "oneOf": [
               {
@@ -67905,6 +70048,11 @@
             "type": "string",
             "format": "date"
           },
+          "kind": {
+            "type": "string",
+            "description": "Send this as `freeze_kind`.",
+            "example": "ordinary"
+          },
           "least_days": {
             "type": "integer",
             "format": "int32"
@@ -67912,6 +70060,31 @@
           "most_days": {
             "type": "integer",
             "format": "int32"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs_document": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A document staff have to see first. Such a freeze is made at the front desk."
+          },
+          "no": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there can be none of this kind now."
+          },
+          "times_left": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many freezes are left in the year, when there is a limit."
           }
         }
       },
@@ -67932,6 +70105,7 @@
           "not_after_notice",
           "back_days",
           "extends_commitment",
+          "desk_only",
           "rule_id",
           "rule",
           "why"
@@ -67961,6 +70135,10 @@
             ],
             "format": "int64",
             "description": "The most days in a year. Missing when there is no limit."
+          },
+          "desk_only": {
+            "type": "boolean",
+            "description": "Members ask for it at the front desk and cannot do it by themselves."
           },
           "extends_commitment": {
             "type": "boolean",
@@ -71277,12 +73455,17 @@
           "ends_with_month",
           "free_for",
           "offer",
-          "cooling_days"
+          "cooling_days",
+          "desk_only"
         ],
         "properties": {
           "cooling_days": {
             "type": "integer",
             "format": "int64"
+          },
+          "desk_only": {
+            "type": "boolean",
+            "description": "Members leave at the front desk and cannot do it by themselves."
           },
           "early": {
             "type": "string",
@@ -76100,7 +78283,7 @@
           },
           "why": {
             "type": "string",
-            "description": "`never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now."
+            "description": "`never`, `ran_out`, `new_text`, `taken_back`, `grown_up` when a guardian signed for somebody who is an adult now, or\n`age_unknown` when it takes a birth date to say whether they have to sign at all. That alone stops nobody."
           }
         }
       },
@@ -79719,6 +81902,13 @@
             ],
             "format": "int32"
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out."
+          },
           "timing": {
             "type": [
               "string",
@@ -81638,7 +83828,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
           },
           "weekdays": {
             "type": [
@@ -81677,6 +83867,13 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked after it."
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out."
           }
         }
       },
@@ -83648,6 +85845,68 @@
               "null"
             ],
             "description": "Why it cannot be sold, when it has no price."
+          }
+        }
+      },
+      "PlanOption": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "name",
+          "from",
+          "price",
+          "billing_cadence",
+          "people_covered"
+        ],
+        "properties": {
+          "billing_cadence": {
+            "type": "string",
+            "description": "`monthly` or `yearly`."
+          },
+          "commitment_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "first_price": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Money",
+                "description": "A lower price at the beginning, and its last day."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_price_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "from": {
+            "type": "string",
+            "format": "date",
+            "description": "The day the prices are for: the one that was asked for, or the first one after it that the rules allow."
+          },
+          "name": {
+            "type": "string"
+          },
+          "people_covered": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "plan_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money",
+            "description": "What each period costs, once it is no longer lower for a while."
           }
         }
       },
@@ -85923,6 +88182,23 @@
           }
         ],
         "description": "Something known about a membership that rightly makes the two differ."
+      },
+      "ReasonOption": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Moving away"
+          }
+        }
       },
       "Receipt": {
         "type": "object",
@@ -88560,6 +90836,84 @@
           }
         }
       },
+      "RuleChange": {
+        "type": "object",
+        "description": "What should change. Whatever is left out stays as it is.",
+        "properties": {
+          "activity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "age_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "age_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "club_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "document_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "each_version": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "expires_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "plan_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "signer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "when": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RuleCount": {
         "type": "object",
         "required": [
@@ -88574,6 +90928,25 @@
           "rule": {
             "type": "string",
             "description": "Which rule decides what a membership is paid with: `named`, `usual` for the payer's default, `usual_instead` when the named one\ncannot be used, or why there is none: `no_method`, `no_usual`, `several_usual` or `other_payer`."
+          }
+        }
+      },
+      "RuleDifference": {
+        "type": "object",
+        "required": [
+          "name",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -88648,6 +91021,78 @@
           }
         ]
       },
+      "RulePeople": {
+        "type": "object",
+        "required": [
+          "document",
+          "rows"
+        ],
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send this as `after` for the rows below. Null at the end."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RulePerson"
+            }
+          },
+          "total": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ListTotal",
+                "description": "How many there are. Only on the first page, and not for a search."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RulePerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One of their clubs that the rule is about."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "RuleRow": {
         "type": "object",
         "required": [
@@ -88720,6 +91165,131 @@
           "where": {
             "type": "string",
             "description": "The club it is for, or how many there are."
+          }
+        }
+      },
+      "RuleSaid": {
+        "type": "object",
+        "description": "What a rule says.",
+        "required": [
+          "document_id",
+          "signer",
+          "when"
+        ],
+        "properties": {
+          "activity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for those who book this activity."
+          },
+          "age_from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "age_to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Empty is every club."
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "each_version": {
+            "type": "boolean",
+            "description": "A newer text has to be signed again."
+          },
+          "expires_months": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "After so many months it has to be signed again. Null never."
+          },
+          "plan_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Empty is everyone."
+          },
+          "signer": {
+            "type": "string",
+            "description": "`member`, with a guardian for a child, `payer`, or `guardian`: only children, and a guardian signs for them."
+          },
+          "when": {
+            "type": "string",
+            "description": "`joining`, `booking`, or `entry`: whoever has not signed is stopped at the door."
+          }
+        }
+      },
+      "RuleVersion": {
+        "type": "object",
+        "required": [
+          "version",
+          "at",
+          "by",
+          "changes"
+        ],
+        "properties": {
+          "approved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who published it, when that was somebody else."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string",
+            "description": "Who wrote it."
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleDifference"
+            },
+            "description": "Empty for the first."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RuleWaits": {
+        "type": "object",
+        "required": [
+          "by",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string"
           }
         }
       },
@@ -90664,7 +93234,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out."
           },
           "tell_members": {
             "type": [
@@ -92409,6 +94979,17 @@
       "SignAsk": {
         "type": "object",
         "properties": {
+          "for_plan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForPlan",
+                "description": "For what another plan asks to be signed first: the membership that changes, and the plan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "person_id": {
             "type": [
               "string",
@@ -92677,6 +95258,138 @@
             "description": "From the paper that was read."
           }
         }
+      },
+      "SignatureCount": {
+        "type": "object",
+        "description": "People, each counted once, of the clubs the caller may see.",
+        "required": [
+          "must_sign",
+          "signed",
+          "age_unknown"
+        ],
+        "properties": {
+          "age_unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nobody can say whether they have to sign before their birth date is known. They are in neither of the other numbers."
+          },
+          "must_sign": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "signed": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SignatureRule": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RuleSaid"
+          },
+          {
+            "$ref": "#/components/schemas/SignatureCount",
+            "description": "By what is in force. A draft says how many it would be."
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "document",
+              "kind",
+              "state",
+              "counting",
+              "changed_at",
+              "changed_by",
+              "version"
+            ],
+            "properties": {
+              "after": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SignatureCount",
+                    "description": "How many once the changes are published. Null when there are none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "changed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "changed_by": {
+                "type": "string"
+              },
+              "counting": {
+                "type": "boolean",
+                "description": "The numbers are still being counted."
+              },
+              "document": {
+                "type": "string",
+                "description": "The name of the document."
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "kind": {
+                "type": "string",
+                "description": "`document` or `form`."
+              },
+              "state": {
+                "type": "string",
+                "description": "`draft` was never published, `changed` has changes that are not published yet, `live` has none."
+              },
+              "version": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Send this back as `If-Match` to change it."
+              },
+              "waits": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RuleWaits",
+                    "description": "Somebody who may not publish it asked for that."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "where": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The clubs in words. Null for every club."
+              }
+            }
+          }
+        ]
+      },
+      "SignatureRulePage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ListPlace"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rows"
+            ],
+            "properties": {
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SignatureRule"
+                }
+              }
+            }
+          }
+        ]
       },
       "SignedIn": {
         "type": "object",
@@ -94327,6 +97040,37 @@
           }
         }
       },
+      "TakeBackOption": {
+        "type": "object",
+        "description": "A change that can still be taken back.",
+        "required": [
+          "change_id",
+          "kind",
+          "on"
+        ],
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cancel`, `change_plan`, `freeze` or `unfreeze`."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it happens. For `cancel` it is the last day."
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The other plan, for a change of plan."
+          }
+        }
+      },
       "TakeCover": {
         "type": "object",
         "required": [
@@ -95177,7 +97921,7 @@
           },
           "code": {
             "type": "string",
-            "description": "`sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain."
+            "description": "`sign`, `birth_date` when it decides what they have to sign, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain."
           },
           "currency": {
             "type": [
@@ -95910,6 +98654,32 @@
           },
           "outlook": {
             "$ref": "#/components/schemas/Outlook"
+          }
+        }
+      },
+      "UnfreezeOption": {
+        "type": "object",
+        "required": [
+          "frozen_from",
+          "first_day"
+        ],
+        "properties": {
+          "first_day": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day on which the membership can go on."
+          },
+          "frozen_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "frozen_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day. Null when it has no end yet."
           }
         }
       },
