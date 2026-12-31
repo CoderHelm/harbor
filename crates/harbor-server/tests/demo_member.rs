@@ -313,7 +313,10 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
     // Booked by the member, seen by the staff.
     let days = a.get(&format!("/classes?club_id={club}")).await;
     let mut booked = None;
-    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open") {
+    // Not one about to start, whose waitlist has closed.
+    let later =
+        |c: &Value| c["starts_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap() > chrono::Utc::now() + chrono::Duration::hours(26);
+    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c)) {
         let reply = a.mine("POST", "/bookings", json!({ "class_id": c["id"] })).await;
         if reply.status == 201 {
             booked = Some(reply.body);
