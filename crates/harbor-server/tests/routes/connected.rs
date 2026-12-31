@@ -13,7 +13,7 @@ pub fn routes() -> Vec<Route> {
         ("saveClubMatches", May("imports.run", Every), json!({ "clubs": [] })),
         ("connectClubs", person(May("imports.run", Every)), json!({ "switch_on": "2030-01-31" })),
         ("listCompared", May("imports.run", Its), none()),
-        ("lookAtDifference", May("imports.run", Its), json!({ "note": "x" })),
+        ("lookAtDifference", person(May("imports.run", Its)), json!({ "note": "x" })),
         ("listRequests", May("desk.use", Its), none()),
         ("readRequest", May("desk.use", Its), none()),
         ("toldAboutRequest", person(May("desk.use", Its)), none()),
