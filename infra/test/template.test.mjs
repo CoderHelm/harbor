@@ -367,6 +367,22 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   for (const id of ["Api", "Worker", "Keeper"]) assert.equal(t.Resources[id].DependsOn, "Migration", id);
 });
 
+test("the narrow limit of a demo counts new copies, and not what a member's pages read", () => {
+  const rule = where(t.Resources.Wall.Properties.Rules, "IsDemo").find((r) => r.Name === "new-visits");
+  const says = (s, path) => {
+    if (s.AndStatement) return s.AndStatement.Statements.every((one) => says(one, path));
+    if (s.OrStatement) return s.OrStatement.Statements.some((one) => says(one, path));
+    if (s.NotStatement) return !says(s.NotStatement.Statement, path);
+    const { PositionalConstraint: how, SearchString: word } = s.ByteMatchStatement;
+    assert.ok(["EXACTLY", "STARTS_WITH"].includes(how), how);
+    return how === "EXACTLY" ? path === word : path.startsWith(word);
+  };
+  const counts = (path) => says(rule.Statement.RateBasedStatement.ScopeDownStatement, path);
+  for (const path of ["/v1/demo", "/v1/demo/", "/v1/demo/staff", "/v1/demo/member", "/v1/demo/members", "/v1/demo/old-system.zip", "/v1/demo/picturesque"]) assert.ok(counts(path), path);
+  for (const path of ["/v1/demo/me", "/v1/demo/me/classes", "/v1/demo/me/bookings/7", "/v1/demo/pictures/pool", "/v1/session", "/"]) assert.ok(!counts(path), path);
+  assert.ok(where(t.Resources.Wall.Properties.Rules, "IsDemo").some((r) => r.Name === "one-address"));
+});
+
 test("a demo has nothing that could reach a payment provider", () => {
   const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "IsForAClub").map(([id]) => id);
   for (const id of ["PaymentKeys", "Payments", "PaymentsHolding", "PaymentsPolicy", "PaymentsStuck", "Teller", "TellerFeed", "TellerLog", "TellerRole"]) assert.ok(only.includes(id), id);

@@ -578,6 +578,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Name, Priority, OverrideAction: { None: {} }, Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group } },
     VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: Name },
   });
+  const path = (PositionalConstraint, SearchString) => ({ ByteMatchStatement: { FieldToMatch: { UriPath: {} }, PositionalConstraint, SearchString, TextTransformations: [{ Priority: 0, Type: "NONE" }] } });
   add("Wall", "AWS::WAFv2::WebACL", {
     Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "all" }, Tags: tags,
     Rules: [
@@ -590,11 +591,13 @@ export function template({ version, files, source, helper, updater, mailer }) {
         Statement: { RateBasedStatement: { Limit: 30000, AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] } },
       }),
       // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
+      // The member's pages read from under the same path all the time, so only the limit for every address counts those.
       when("IsDemo", {
         Name: "new-visits", Priority: 3, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "new-visits" },
-        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { ByteMatchStatement: {
-          FieldToMatch: { UriPath: {} }, PositionalConstraint: "STARTS_WITH", SearchString: "/v1/demo", TextTransformations: [{ Priority: 0, Type: "NONE" }],
-        } } } },
+        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { AndStatement: { Statements: [
+          path("STARTS_WITH", "/v1/demo"),
+          { NotStatement: { Statement: { OrStatement: { Statements: [path("EXACTLY", "/v1/demo/me"), path("STARTS_WITH", "/v1/demo/me/"), path("STARTS_WITH", "/v1/demo/pictures/")] } } } },
+        ] } } } },
       }),
     ],
   }, { Condition: "HasFirewall" });
