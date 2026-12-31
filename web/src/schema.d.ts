@@ -3503,10 +3503,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What must be signed, and by whom. */
+        /** What must be signed, and by whom. A rule for several clubs or plans does not fit here and is left out: `/v1/signature-rules/page` has them all. */
         get: operations["listRequirements"];
         put?: never;
-        /** Ask for a paper to be signed. */
+        /** Ask for a paper to be signed, from now on. `/v1/signature-rules` saves a rule first and publishes it later. */
         post: operations["addRequirement"];
         delete?: never;
         options?: never;
@@ -3523,7 +3523,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop asking for a paper. */
+        /** Stop asking for a paper. Changes to the rule that were not published go too, and what was signed stays. */
         post: operations["endRequirement"];
         delete?: never;
         options?: never;
@@ -4110,6 +4110,23 @@ export interface paths {
         };
         /** Find a member of staff to choose. */
         get: operations["findStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/find/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find a document or form that people sign. */
+        get: operations["findTexts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9602,6 +9619,129 @@ export interface paths {
         put?: never;
         /** Agree to sign on a screen instead of on paper. Nothing can be signed before. */
         post: operations["agreeToSignElectronically"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write a new rule. Nobody is asked for anything until it is published. */
+        post: operations["addSignatureRule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/marks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Places spread over the signature rules, for moving through them quickly. */
+        get: operations["markSignatureRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of the signature rules, with how many people have to sign and have. */
+        get: operations["pageSignatureRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One signature rule. */
+        get: operations["readSignatureRule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a rule. What was published goes on until the change is published too. */
+        patch: operations["changeSignatureRule"];
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every published wording of a rule, the newest first. */
+        get: operations["readSignatureRuleHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The people behind the numbers of a rule, by last name. They are exactly as many as the rule says. */
+        get: operations["listSignatureRulePeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/signature-rules/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish what was saved. Somebody who may write rules and not publish them asks for it instead, and the rule says who
+         *     did. What was signed stays signed.
+         */
+        post: operations["publishSignatureRule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -17310,7 +17450,10 @@ export interface components {
             /** Format: uuid */
             template_version_id: string;
             title: string;
-            /** @description `never`, `ran_out`, `new_text`, `taken_back`, or `grown_up` when a guardian signed for somebody who is an adult now. */
+            /**
+             * @description `never`, `ran_out`, `new_text`, `taken_back`, `grown_up` when a guardian signed for somebody who is an adult now, or
+             *     `age_unknown` when it takes a birth date to say whether they have to sign at all. That alone stops nobody.
+             */
             why: string;
         };
         /** @description A membership that nobody was ever billed for, by the files. */
@@ -21754,6 +21897,23 @@ export interface components {
             /** @description `members`, `everyone` or `staff`. */
             who: string;
         };
+        /** @description What should change. Whatever is left out stays as it is. */
+        RuleChange: {
+            activity?: string | null;
+            /** Format: int32 */
+            age_from?: number | null;
+            /** Format: int32 */
+            age_to?: number | null;
+            club_ids?: string[] | null;
+            /** Format: uuid */
+            document_id?: string | null;
+            each_version?: boolean | null;
+            /** Format: int32 */
+            expires_months?: number | null;
+            plan_ids?: string[] | null;
+            signer?: string | null;
+            when?: string | null;
+        };
         RuleCount: {
             /** Format: int64 */
             count: number;
@@ -21762,6 +21922,11 @@ export interface components {
              *     cannot be used, or why there is none: `no_method`, `no_usual`, `several_usual` or `other_payer`.
              */
             rule: string;
+        };
+        RuleDifference: {
+            after: string;
+            before: string;
+            name: string;
         };
         RuleForm: {
             /** Format: int32 */
@@ -21781,6 +21946,23 @@ export interface components {
         };
         RulePage: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["RuleRow"][];
+        };
+        RulePeople: {
+            document: string;
+            /** @description Send this as `after` for the rows below. Null at the end. */
+            next?: string | null;
+            rows: components["schemas"]["RulePerson"][];
+            total?: components["schemas"]["ListTotal"] | null;
+        };
+        RulePerson: {
+            /** Format: date */
+            birth_date?: string | null;
+            /** @description One of their clubs that the rule is about. */
+            club?: string | null;
+            email?: string | null;
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         RuleRow: {
             /**
@@ -21811,6 +21993,49 @@ export interface components {
             state: string;
             /** @description The club it is for, or how many there are. */
             where: string;
+        };
+        /** @description What a rule says. */
+        RuleSaid: {
+            /** @description Only for those who book this activity. */
+            activity?: string | null;
+            /** Format: int32 */
+            age_from?: number | null;
+            /** Format: int32 */
+            age_to?: number | null;
+            /** @description Empty is every club. */
+            club_ids?: string[];
+            /** Format: uuid */
+            document_id: string;
+            /** @description A newer text has to be signed again. */
+            each_version?: boolean;
+            /**
+             * Format: int32
+             * @description After so many months it has to be signed again. Null never.
+             */
+            expires_months?: number | null;
+            /** @description Empty is everyone. */
+            plan_ids?: string[];
+            /** @description `member`, with a guardian for a child, `payer`, or `guardian`: only children, and a guardian signs for them. */
+            signer: string;
+            /** @description `joining`, `booking`, or `entry`: whoever has not signed is stopped at the door. */
+            when: string;
+        };
+        RuleVersion: {
+            /** @description Who published it, when that was somebody else. */
+            approved_by?: string | null;
+            /** Format: date-time */
+            at: string;
+            /** @description Who wrote it. */
+            by: string;
+            /** @description Empty for the first. */
+            changes: components["schemas"]["RuleDifference"][];
+            /** Format: int32 */
+            version: number;
+        };
+        RuleWaits: {
+            /** Format: date-time */
+            at: string;
+            by: string;
         };
         RunAction: {
             /** @description `approve`, `start`, `pause`, `resume` or `drop`. Approving needs `billing.refund`. Only a person can approve, start or resume. */
@@ -23149,6 +23374,45 @@ export interface components {
             /** @description From the paper that was read. */
             text_sha256: string;
         };
+        /** @description People, each counted once, of the clubs the caller may see. */
+        SignatureCount: {
+            /**
+             * Format: int64
+             * @description Nobody can say whether they have to sign before their birth date is known. They are in neither of the other numbers.
+             */
+            age_unknown: number;
+            /** Format: int64 */
+            must_sign: number;
+            /** Format: int64 */
+            signed: number;
+        };
+        SignatureRule: components["schemas"]["RuleSaid"] & components["schemas"]["SignatureCount"] & {
+            after?: components["schemas"]["SignatureCount"] | null;
+            /** Format: date-time */
+            changed_at: string;
+            changed_by: string;
+            /** @description The numbers are still being counted. */
+            counting: boolean;
+            /** @description The name of the document. */
+            document: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `document` or `form`. */
+            kind: string;
+            /** @description `draft` was never published, `changed` has changes that are not published yet, `live` has none. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Send this back as `If-Match` to change it.
+             */
+            version: number;
+            waits?: components["schemas"]["RuleWaits"] | null;
+            /** @description The clubs in words. Null for every club. */
+            where?: string | null;
+        };
+        SignatureRulePage: components["schemas"]["ListPlace"] & {
+            rows: components["schemas"]["SignatureRule"][];
+        };
         /** @description When a sign-in was last used and where, for the member to look at. */
         SignedIn: {
             /** @description The website or app. */
@@ -23975,7 +24239,7 @@ export interface components {
             about_id?: string | null;
             /** Format: int64 */
             amount_minor?: number | null;
-            /** @description `sign`, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain. */
+            /** @description `sign`, `birth_date` when it decides what they have to sign, `owes`, `pay_expired`, `note`, `birthday`, `ending`, `no_guardian`, or `clock` while the clock of the club is not certain. */
             code: string;
             currency?: string | null;
             text: string;
@@ -39306,6 +39570,62 @@ export interface operations {
         };
     };
     findStaff: {
+        parameters: {
+            query?: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. The likely ones come when it is left out. */
+                search?: string;
+                /** @description The names of these instead, up to 100 ids with commas between them. */
+                ids?: string;
+                /** @description 20 when it is left out, and 50 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChoiceList"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    findTexts: {
         parameters: {
             query?: {
                 /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
@@ -58984,6 +59304,510 @@ export interface operations {
             };
             /** @description A value is not right. `field` says which one */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addSignatureRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleSaid"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    markSignatureRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListMarks"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pageSignatureRules: {
+        parameters: {
+            query: {
+                /** @description `club:<id>`, `region:<id>` or `set:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words to look for. A row has to hold all of them. */
+                search?: string;
+                /**
+                 * @description `field:operator:value`, as often as needed. All of them have to hold. Operators are `any` and `none` with values
+                 *     between commas, `is` and `empty` with `yes` or `no`, `over` and `under` with a number, `from` and `to` with a day.
+                 *     Write a comma inside a value as `%2C`.
+                 */
+                where: string[];
+                /** @description One field or two, with a comma between them. `-` in front of a field turns it round. */
+                sort?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description The rows above this place, from `prev`. */
+                before?: string;
+                /** @description Only for marks: where the part begun with `after` ends. To the end of the list without it. */
+                until?: string;
+                /** @description The rows from this value of the first field in `sort` on. */
+                starts?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+                /** @description `sums` for the sums and the count alone, without rows. They get more time than on the first page. */
+                only?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRulePage"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignatureRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSignatureRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleChange"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSignatureRuleHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleVersion"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSignatureRulePeople: {
+        parameters: {
+            query?: {
+                /** @description `missing` have not signed, `must_sign` are all who have to, and `age_unknown` need a birth date first. `missing` when it is left out. */
+                who?: string;
+                /** @description `club:<id>`. Every club you may see when it is left out. */
+                scope?: string;
+                /** @description Words of the name. Each has to begin the first or the last name. */
+                search?: string;
+                /** @description The rows below this place, from `next`. */
+                after?: string;
+                /** @description 50 when it is left out, and 200 at most. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePeople"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishSignatureRule: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody changed it since you read it. Read it again */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
