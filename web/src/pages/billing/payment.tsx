@@ -11,7 +11,7 @@ import { Beside, type Besides, comesBeside, how, lately, paymentWord, useCan, us
 type Account = Schemas["BillingAccount"];
 type Payment = Schemas["Payment"];
 
-const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Asked for by staff", installment: "A part that was due", deposit: "Matched by hand", link: "Paid by link" };
+const causes: Record<string, string> = { run: "Billing run", retry: "Tried again", staff: "Asked for by staff", member: "Asked for by the member", installment: "A part that was due", deposit: "Matched by hand", link: "Paid by link" };
 
 /** What became of a charge, in the words of the bank when it was refused. */
 export function tell(p: { state: string; amount_minor: number; currency: string; decline_text?: string | null; cause?: string }) {

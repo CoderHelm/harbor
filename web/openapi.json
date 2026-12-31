@@ -68202,18 +68202,23 @@
         "required": [
           "first_day",
           "least_days",
-          "most_days"
+          "most_days",
+          "fee_once"
         ],
         "properties": {
           "fee": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Money"
+                "$ref": "#/components/schemas/Money",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "fee_once": {
+            "type": "boolean"
           },
           "first_day": {
             "type": "string",
@@ -82815,7 +82820,7 @@
           },
           "cause": {
             "type": "string",
-            "description": "`run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took."
+            "description": "`run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took."
           },
           "club_id": {
             "type": "string",

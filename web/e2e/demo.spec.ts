@@ -1,5 +1,5 @@
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
-import { atOneClub, lasts, shown } from "./ended";
+import { atOneClub, follows, lasts, shown } from "./ended";
 import { problems } from "./readable";
 import { goTo } from "./sign-in";
 
@@ -292,11 +292,20 @@ test("the invented export is moved in, from its own headings to its members", as
 });
 
 const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
+/**
+ * A change of role ends with the page loaded again. The bar can name the new role before that, and the address can be
+ * clean already, so a test that goes on then has its next page cut off. The page itself only stands once it is over.
+ */
+const settled = async (job: string) => {
+  await expect(bar().getByRole("button", { name: `Viewing as ${job}. Change` })).toBeVisible();
+  await expect(page).not.toHaveURL((url) => url.searchParams.has("as"));
+  await expect(page.getByRole("main")).toBeVisible();
+};
 const become = async (from: string, to: string, there = true) => {
   await page.getByRole("button", { name: `Viewing as ${from}. Change` }).click();
   await page.getByRole("menuitemradio", { name: to }).click();
   if (!there) return;
-  await expect(bar().getByRole("button", { name: `Viewing as ${to}. Change` })).toBeVisible();
+  await settled(to);
   await expect(page.locator(".loading")).toHaveCount(0);
 };
 
@@ -365,7 +374,7 @@ test("the front desk opens with people in line, and a sample card is scanned lik
   await works("desk-try-this");
   await page.keyboard.press("Escape");
   await page.goto("/members?as=administrator");
-  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+  await settled("Administrator");
 });
 
 const screens = [[1440, 900], [1024, 768], [390, 844]] as const;
@@ -460,7 +469,7 @@ test("what fills the window ends where the window ends, below the bar of the dem
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/schedule?as=administrator");
-  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+  await settled("Administrator");
   for (const to of ["/schedule", "/members", "/payments"]) {
     await page.goto(to);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -533,16 +542,17 @@ test("a change of role keeps the page if the new role may see it, and a link can
   await become("Front desk", "Coach");
   await expect(page).toHaveURL("/my-day");
   await page.goto("/invoices?as=billing");
-  await expect(page.getByRole("button", { name: "Viewing as Billing. Change" })).toBeVisible();
+  await settled("Billing");
   await expect(page).toHaveURL("/invoices");
   await page.goto("/?as=administrator");
-  await expect(page.getByRole("button", { name: "Viewing as Administrator. Change" })).toBeVisible();
+  await settled("Administrator");
   await expect(page).toHaveURL("/");
 });
 
 test("a club manager marks a coach as away, and every class of that day is settled", async () => {
   type Class = { id: string; state: string; starts_local: string; staff: { name: string }[] };
   await page.goto("/?as=administrator");
+  await settled("Administrator");
   await become("Administrator", "Club manager");
   const club = await page.evaluate(async () => ((await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[]).find((c) => c.name === "Tidewater Harbour")!.id);
   const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
@@ -582,14 +592,17 @@ test("a club manager marks a coach as away, and every class of that day is settl
 
 for (const last of lasts) {
   test(`a copy is gone, and whoever ${last.name} comes to the start page`, async () => {
+    const answered = follows(page);
     await page.goto("/");
     await expect(bar()).toContainText(/Deleted at \d/);
     await atOneClub(page);
     await page.goto(last.open);
     await last.ready(page);
+    await answered();
     // Without its cookie a visitor is somebody whose copy is gone.
     const cookies = await context.cookies();
     await context.clearCookies();
+    expect(new URL(page.url()).pathname).toBe(last.open);
     await shown(page, () => last.act(page), "The demo was updated");
     expect(await page.evaluate(() => sessionStorage.getItem("harbor-after"))).toBe(last.back);
     await context.addCookies(cookies);
@@ -607,7 +620,7 @@ test("a copy is gone, and whoever changes the role is offered that role and come
   await works("gone");
   await context.addCookies(cookies);
   await page.getByRole("button", { name: "Start as front desk" }).click();
-  await expect(page.getByRole("button", { name: "Viewing as Front desk. Change" })).toBeVisible();
+  await settled("Front desk");
   await expect(page).toHaveURL("/members?view=frozen");
   await become("Front desk", "Administrator");
 });

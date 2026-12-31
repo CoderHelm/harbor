@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import api, { ask } from "../../api";
+import { phone } from "../../beside";
 import { DEMO } from "../demo";
 
 /** Whom the next press brings. Most can check in, some have something to settle, and now and then it is something from the shelf. */
@@ -20,11 +21,14 @@ async function codeOf(club: string, standing: "active" | "frozen" | "owes", n: n
   return who && (await ask(api.GET("/v1/people/{id}/entry-code", { params: { path: { id: who.id } } }))).code;
 }
 
-/** Nobody in the demo has a card in hand. This reads the code of an invented member, as their phone would show it, and gives it to the desk like a scanner. */
+/**
+ * Nobody in the demo has a card in hand. This reads the code of an invented member, as their phone would show it, and gives it to
+ * the desk like a scanner. When the phone beside the desk shows its code, it is that one.
+ */
 export function useSample(club: string, onScan: (value: string) => void, onError: (e: unknown) => void) {
   const n = useRef(0);
   if (!DEMO) return undefined;
-  return () => void code(club, n.current++).then((value) => { if (value) onScan(value); }, onError);
+  return () => { if (phone.code) onScan(phone.code); else void code(club, n.current++).then((value) => { if (value) onScan(value); }, onError); };
 }
 
 /** What a visitor of the demo can hold in front of scan mode. */
