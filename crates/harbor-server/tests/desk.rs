@@ -530,13 +530,13 @@ async fn a_card_that_was_cut_short_lets_nobody_in_and_is_counted(pool: PgPool) {
     let first = answer("55501234", json!({})).await;
     assert_eq!(
         (reason(&first).unwrap().as_str(), &first["words"]),
-        ("not_read", &json!("This card may not have been read completely. Scan it once more, slowly."))
+        ("not_read", &json!("The card may not have scanned completely. Please scan it again, slowly."))
     );
     let second = answer("55501234", json!({ "again": true })).await;
-    assert_eq!((reason(&second).unwrap().as_str(), &second["words"]), ("unknown", &json!("Nothing matches that code.")));
+    assert_eq!((reason(&second).unwrap().as_str(), &second["words"]), ("unknown", &json!("Card not recognized.")));
     // What a hand typed is no scan, and is not written down.
     let typed = answer("55501234", json!({ "by_hand": true })).await;
-    assert_eq!((&typed["entry"], &typed["words"]), (&Value::Null, &json!("Nothing matches that code.")));
+    assert_eq!((&typed["entry"], &typed["words"]), (&Value::Null, &json!("Card not recognized.")));
 
     let rule = |lengths: Value, version: i32| json!({ "club_id": p.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "card_lengths": lengths, "version": version });
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([3]), 0))).await.status, 422);
@@ -576,7 +576,7 @@ async fn codes_change_and_cards_end(pool: PgPool) {
     let cut = p.scan(&forged[..130]).await;
     assert_eq!(
         (&cut["kind"], &cut["entry"]["reason"], &cut["words"]),
-        (&json!("unknown"), &json!("not_read"), &json!("This card was not read completely. Scan it once more, slowly."))
+        (&json!("unknown"), &json!("not_read"), &json!("The card didn't scan completely. Please scan it again, slowly."))
     );
 
     let cards = format!("/v1/people/{}/cards", p.ada);
@@ -656,7 +656,7 @@ async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
     assert!(decision["words"].as_str().unwrap().contains("Took a towel"));
     // A door says no and does not say why, also without its link.
     let door = check().await;
-    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please ask at the front desk.")));
+    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please see the front desk.")));
     assert!(!on_list().await);
     // A reason at the desk does not lift it.
     let anyway = json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": "Only for today" });
@@ -1388,6 +1388,10 @@ async fn the_desk_is_told_what_to_do(pool: PgPool) {
     };
     assert_eq!((put(photo.clone()).await, put(b"<svg onload=alert(1)>".to_vec()).await), (204, 422));
     assert_eq!(p.staff.get(&format!("/v1/people/{}/photo", p.leo)).await.bytes, photo);
+    // The desk says when it was added, by the clock of the club.
+    let today: NaiveDate =
+        sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1").bind(p.club).fetch_one(&p.app.pool).await.unwrap();
+    assert_eq!((card["photo_from"].is_null(), &read().await["photo_from"]), (true, &json!(today)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

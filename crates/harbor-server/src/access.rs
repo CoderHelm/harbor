@@ -410,9 +410,9 @@ pub async fn read(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<U
         Some(Found::Person(_, "card")) if !whole && part_of_a_card(&mut *db, text).await? => Ok(Found::No(None, rules::cut_short())),
         Some(found) => Ok(found),
         None if rules::is_part(text, if sure { &[] } else { &lengths }) => Ok(Found::No(None, rules::cut_short())),
-        None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Nothing matches that code."))),
+        None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Card not recognized."))),
         None if part_of_a_card(db, text).await? => Ok(Found::No(None, rules::cut_short())),
-        None => Ok(Found::No(None, EntryDecision::no("not_read", "This card may not have been read completely. Scan it once more, slowly."))),
+        None => Ok(Found::No(None, EntryDecision::no("not_read", "The card may not have scanned completely. Please scan it again, slowly."))),
     }
 }
 
