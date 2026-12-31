@@ -39,7 +39,7 @@ function One({ m }: { m: Its }) {
           {m.price && <Fact name="Price">{sum(m.price)} {every[m.billing_cadence]}</Fact>}
           <Fact name="Covers">{m.covers.join(", ")}</Fact>
           <Fact name="Since">{date(m.starts_on)}</Fact>
-          {m.commitment_ends_on && <Fact name="Runs at least until">{date(m.commitment_ends_on)}</Fact>}
+          {m.commitment_ends_on && m.commitment_ends_on >= dayAt(new Date(), visit?.club.time_zone ?? "UTC") && <Fact name="Runs at least until">{date(m.commitment_ends_on)}</Fact>}
           {m.freeze && <Fact name="Frozen">{date(m.freeze.starts_on)}{m.freeze.ends_on ? ` to ${date(m.freeze.ends_on)}` : ", with no end yet"}</Fact>}
           {m.ends_on && <Fact name="Last day">{date(m.ends_on)}</Fact>}
         </dl>

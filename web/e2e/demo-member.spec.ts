@@ -23,6 +23,7 @@ const loaded = async () => { await expect(page.locator(".loading, .m-waits, .m-n
 /** Looks at what is there on every screen, light and dark, and keeps a picture of it. */
 async function works(name: string) {
   await loaded();
+  await expect.soft(page.locator(".failed, .problem"), `something failed on ${name}`).toHaveCount(0);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     for (const [width, height] of [[2560, 1300], [1728, 1000], [1440, 900], [1024, 768], [390, 844]] as const) {

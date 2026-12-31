@@ -11,7 +11,7 @@ use axum::extract::{MatchedPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get, post};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -80,8 +80,6 @@ pub fn router(demo: Arc<Demo>) -> Router {
         .route("/v1/demo/staff", post(switch))
         .route("/v1/demo/old-system.zip", get(old_system))
         .route("/v1/demo/member", post(as_member))
-        .route("/v1/demo/me", any(of_member))
-        .route("/v1/demo/me/{*rest}", any(of_member))
         .route("/v1/demo/pictures/{word}", get(member::picture))
         // Without a look at the database, so that asking does not wake it.
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
@@ -124,6 +122,10 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
     }
     if !path.starts_with("/v1/") {
         return Ok(web::demo_page(request.uri()));
+    }
+    // Here and not as a route: a route would add the part of the address it matched to the ids the member's own routes read.
+    if path == "/v1/demo/me" || path.starts_with("/v1/demo/me/") {
+        return of_member(&demo, request).await;
     }
     let app = if matches!(path, "/v1/openapi.json" | "/v1/reference") || path.starts_with("/v1/pages/") {
         // The same for everyone, and read from no database.
@@ -303,8 +305,8 @@ async fn as_member(State(demo): State<Arc<Demo>>, headers: HeaderMap) -> Result<
 }
 
 /// What that member reads and does. The cookie says which copy it is, and the token that it is the member who asks.
-async fn of_member(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<Response> {
-    let (app, secret) = visited(&demo, request.headers()).await?;
+async fn of_member(demo: &Demo, mut request: Request) -> Result<Response> {
+    let (app, secret) = visited(demo, request.headers()).await?;
     let me = member::known(&app, &secret, request.headers()).await?;
     request.extensions_mut().insert(app.clone());
     request.extensions_mut().insert(Invented(me));

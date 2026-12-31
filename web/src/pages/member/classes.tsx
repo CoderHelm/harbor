@@ -16,13 +16,15 @@ export function Classes() {
   const club = clubs?.find((c) => c.id === (picked ?? visit?.club.id));
   const zone = club?.time_zone ?? "UTC", today = dayAt(new Date(), zone);
   const [chosen, setDay] = useState<string>();
-  const day = chosen && chosen >= today ? chosen : today;
   const [group, setGroup] = useState<string>();
-  const from = day < next(today, 7) ? today : next(today, 7);
+  const from = !chosen || chosen < next(today, 7) ? today : next(today, 7);
   const week = useQuery({
     queryKey: ["my", "classes", club?.id, from], enabled: Boolean(club), refetchInterval: 60_000,
     queryFn: () => call<{ classes: Class[] }>(`/classes?club_id=${club!.id}&from=${from}&to=${next(from, 6)}`),
   });
+  // In the evening, when the last class of today has begun, it starts with tomorrow.
+  const over = Boolean(week.data) && !week.data!.classes.some((c) => c.date === today && Date.parse(c.starts_at) > Date.now());
+  const day = chosen && chosen >= today ? chosen : over ? next(today, 1) : today;
   const ofDay = week.data?.classes.filter((c) => c.date === day) ?? [];
   const groups = [...new Set(week.data?.classes.map((c) => c.group))].sort();
   const shown = ofDay.filter((c) => !group || c.group === group);
