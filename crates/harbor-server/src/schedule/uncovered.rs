@@ -471,7 +471,7 @@ pub struct SettleMany {
     pub set: Option<SettleSet>,
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, Deserialize, ToSchema, Clone)]
 pub struct SettleSet {
     /// Any new id, the same in every part.
     pub id: Uuid,
@@ -565,19 +565,14 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     match &body.set {
         None if done > 0 => tell_of_set(tx, &caller.actor(), part.set, done as i32).await?,
         None => {}
-        Some(set) => {
-            sqlx::query("UPDATE bookings.settling SET classes = classes + $2 WHERE id = $1").bind(part.set).bind(done as i32).execute(&mut **tx).await?;
-            if !set.more {
-                end_set(tx, part.set).await?;
-            }
-        }
+        Some(set) => add_to_set(tx, part.set, done as i32, set.more).await?,
     }
     let answer = Answer::new(StatusCode::OK, 1, &SettledClasses { done, refused: classes.len() - done, classes })?;
     change.finish(&app, answer).await
 }
 
 /// The set a part belongs to. A part that comes after its set has ended begins a new one.
-async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<Uuid> {
+pub(super) async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<Uuid> {
     Ok(sqlx::query_scalar(
         "INSERT INTO bookings.settling (id, set_id, by_id, actor) VALUES ($1, $2, $3, $4)
          ON CONFLICT (set_id, by_id) WHERE ended_at IS NULL DO UPDATE SET touched_at = now() RETURNING id",
@@ -588,6 +583,12 @@ async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<
     .bind(caller.actor())
     .fetch_one(tx)
     .await?)
+}
+
+/// Counts what one part did, and ends the set after the last.
+pub(super) async fn add_to_set(tx: &mut PgConnection, set: Uuid, done: i32, more: bool) -> Result<()> {
+    sqlx::query("UPDATE bookings.settling SET classes = classes + $2 WHERE id = $1").bind(set).bind(done).execute(&mut *tx).await?;
+    if more { Ok(()) } else { end_set(tx, set).await }
 }
 
 async fn end_set(tx: &mut PgConnection, set: Uuid) -> Result<()> {

@@ -1,4 +1,4 @@
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Page, type Request, test } from "@playwright/test";
 import { atOneClub, follows, lasts, shown } from "./ended";
 import { problems } from "./readable";
 import { goTo } from "./sign-in";
@@ -373,6 +373,47 @@ test("the front desk opens with people in line, and a sample card is scanned lik
   await expect(page.getByRole("menuitem", { name: /Scan a member/ })).toContainText("Done");
   await works("desk-try-this");
   await page.keyboard.press("Escape");
+  await page.goto("/members?as=administrator");
+  await settled("Administrator");
+});
+
+test("every sample card gives the front desk an answer", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  const reasons = new Set<string>(), main = page.getByRole("main"), card = main.getByRole("button", { name: "Scan a sample card" });
+  // One press more than there are kinds. Once somebody stands at the desk, the sample card is under More.
+  for (let press = 1; press <= 6; press++) {
+    const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"), { timeout: 15_000 });
+    if (await card.isVisible()) await card.click();
+    else {
+      await main.locator(".desk-bar").getByRole("button", { name: "More" }).click();
+      await page.getByRole("menuitem", { name: "Scan a sample card" }).click();
+    }
+    const answer = (await (await heard).json()) as { card?: { decision: { allowed: boolean; reason: string } } };
+    if (answer.card && !answer.card.decision.allowed) reasons.add(answer.card.decision.reason);
+    await expect(page.getByText("Your role does not include this"), `press ${press}`).toHaveCount(0);
+  }
+  expect([...reasons].sort()).toEqual(["ended", "frozen"]);
+
+  await page.goto("/desk/scan");
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  const says = page.locator(".scan-says"), words = { yes: /^Welcome/, no: /^Please see the front desk/, again: /^Scan again/ };
+  for (const [name, answers] of [["A member who may come in", ["yes"]], ["A member who may not", ["no"]], ["Half a code", ["again"]], ["Four people in a row", ["yes", "yes", "no", "yes"]]] as const) {
+    for (const press of [1, 2]) {
+      await expect(says).toHaveText("Scan your card or phone", { timeout: 20_000 });
+      const sent: Request[] = [], hears = (r: Request) => { if (r.url().endsWith("/v1/desk/screen/scan")) sent.push(r); };
+      page.on("request", hears);
+      await bar().getByRole("button", { name: "Try this" }).click();
+      await page.getByRole("menuitem", { name }).click();
+      await expect.poll(() => sent.length, { message: `${name}, press ${press}`, timeout: 15_000 }).toBe(answers.length);
+      page.off("request", hears);
+      const said = await Promise.all(sent.map(async (r) => ((await (await r.response())!.json()) as { answer: string }).answer));
+      expect(said, `${name}, press ${press}`).toEqual(answers);
+      // The last of them stands there for a while.
+      await expect(says).toHaveText(words[answers.at(-1)!]);
+      if (press === 2) await page.screenshot({ path: `shots/demo-scan-${name.toLowerCase().replaceAll(" ", "-")}.png` });
+    }
+  }
   await page.goto("/members?as=administrator");
   await settled("Administrator");
 });

@@ -11,6 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::uncovered::{self, SettleSet};
 use super::{
     By, Said, Site, begin, bookings, changed, changed_id, differences, event, filled, instructors, lock_instructors, lock_schedule, optional, programs, site,
     time, within,
@@ -494,6 +495,12 @@ pub struct SessionChange {
     pub tell_members: Option<bool>,
     /// Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out.
     pub tell_coaches: Option<bool>,
+    /// When you change several sessions one after another: what holds them together, so that each coach gets one message about all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<SettleSet>,
+    /// The set this change belongs to, once it is begun.
+    #[serde(skip)]
+    pub part_of: Option<Uuid>,
 }
 
 /// The club and instructors a change to this session touches, locked in the agreed order.
@@ -607,6 +614,20 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
             .execute(&mut *tx)
             .await?;
     }
+    if c.staff.is_some() {
+        // A request that was taken goes with whoever teaches now. Nothing is covered when nobody does, or who asked for it.
+        sqlx::query(
+            "UPDATE bookings.cover_request r SET state = CASE WHEN t.who IS NULL THEN 'withdrawn' ELSE 'taken' END, taken_by_id = t.who
+             FROM (SELECT x.id, CASE WHEN st.instructor_id IS DISTINCT FROM $2 THEN $2 END AS who FROM bookings.cover_request x
+               LEFT JOIN bookings.session_staff st ON st.id = x.staff_id WHERE x.session_id = $1 AND x.state = 'taken' AND x.taken_by_id <> ALL($3)) t
+             WHERE r.id = t.id",
+        )
+        .bind(id)
+        .bind(staff.iter().find(|a| a.role() != "assistant").map(|a| a.instructor_id))
+        .bind(staff.iter().map(|a| a.instructor_id).collect::<Vec<_>>())
+        .execute(&mut *tx)
+        .await?;
+    }
     if new_room {
         bookings::reseat(tx, id).await?;
     }
@@ -636,18 +657,45 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         }
     }
     if c.tell_coaches == Some(true) && after.starts_at > Utc::now() {
-        let (had, has): (Vec<Uuid>, Vec<Uuid>) = (kept.iter().map(|k| k.instructor_id).collect(), staff.iter().map(|a| a.instructor_id).collect());
-        let instead: Vec<&Uuid> = had.iter().filter(|w| !has.contains(w)).collect();
-        for who in has.iter().filter(|w| !had.contains(w)) {
-            let data = json!({ "club_id": site.id, "session_id": id, "instructor_id": who, "instead_of": instead });
-            event(tx, actor, "session.covered", ("session", id), after.version, data).await?;
-        }
+        let had: Vec<Uuid> = kept.iter().map(|k| k.instructor_id).collect();
+        let instead: Vec<Uuid> = had.iter().filter(|w| !staff.iter().any(|a| a.instructor_id == **w)).copied().collect();
+        let new: Vec<&Assign> = staff.iter().filter(|a| !had.contains(&a.instructor_id)).collect();
+        say_who_teaches(tx, actor, &after, new, &instead, c.part_of).await?;
     }
     if capacity > before.capacity {
         bookings::promote(tx, actor, id).await?;
         return one(tx, id).await;
     }
     Ok(after)
+}
+
+/// Writes down who is new on a class and who is off it, for telling them.
+pub(super) async fn say_who_teaches(
+    tx: &mut PgConnection,
+    actor: &By,
+    s: &Session,
+    mut new: Vec<&Assign>,
+    instead: &[Uuid],
+    part_of: Option<Uuid>,
+) -> Result<()> {
+    let about = |instead: &[Uuid]| {
+        let mut data = json!({ "club_id": s.club_id, "session_id": s.id, "instead_of": instead });
+        if let Some(set) = part_of {
+            data["part_of"] = json!(set);
+        }
+        data
+    };
+    // Whoever leads comes first, and is named to those it is taken from. The others say nothing of them, so they hear it once.
+    new.sort_by_key(|a| a.role() == "assistant");
+    for (n, a) in new.iter().enumerate() {
+        let mut data = about(if n == 0 { instead } else { &[] });
+        data["instructor_id"] = json!(a.instructor_id);
+        event(tx, actor, "session.covered", ("session", s.id), s.version, data).await?;
+    }
+    if new.is_empty() && !instead.is_empty() {
+        event(tx, actor, "session.covered", ("session", s.id), s.version, about(instead)).await?;
+    }
+    Ok(())
 }
 
 pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid) -> Result<()> {
@@ -668,7 +716,7 @@ pub async fn remove_staff(tx: &mut PgConnection, session: Uuid, instructor: Uuid
     responses((status = 200, body = Session), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SessionChange>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
-    let Json(body) = body?;
+    let Json(mut body) = body?;
     let expected = change::expected_version(&headers)?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PATCH /v1/schedule/sessions/{id} {expected}"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
@@ -678,7 +726,13 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if before.version != expected {
         return Err(Error::stale());
     }
+    if let Some(set) = &body.set {
+        body.part_of = Some(uncovered::begin_set(tx, &caller, set.id).await?);
+    }
     let after = alter(tx, &actor, &site, &before, &body, true).await?;
+    if let (Some(set), Some(part_of)) = (&body.set, body.part_of) {
+        uncovered::add_to_set(tx, part_of, 1, set.more).await?;
+    }
     let (old, new) = differences(&before, &after)?;
     audit(tx, &actor, "session.changed", ("session", id), None, Some(old), Some(new)).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
