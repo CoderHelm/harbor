@@ -78778,6 +78778,13 @@
               "$ref": "#/components/schemas/Assign"
             }
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out."
+          },
           "weekdays": {
             "type": [
               "array",
