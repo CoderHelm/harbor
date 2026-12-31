@@ -105,7 +105,7 @@ async fn what_the_provider_says_later_counts_once_and_is_listed(pool: PgPool) {
 /// What staff can tell the payer fits what is so at that moment.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_the_payer_is_told_changes_with_the_dispute(pool: PgPool) {
-    let open = "Your bank is looking into a payment to us at your request. We will not charge this way to pay until that is settled.";
+    let open = "Your bank is looking into a payment to us at your request. We will not charge this payment method until that is settled.";
     let stopped = "We do not charge this way to pay until we have talked.";
     let say_to = async |w: &World, payment: Uuid| w.get(&format!("/v1/billing/failures?payment_id={payment}")).await[0]["to_say"].clone();
 

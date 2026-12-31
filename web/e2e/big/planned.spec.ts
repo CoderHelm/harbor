@@ -32,11 +32,11 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.getByRole("menuitem", { name: "Undo this change" }).click();
   // Somebody who was leaving stays and pays, so that is said first.
   const sure = page.getByRole("dialog");
-  await expect(sure).toContainText("They stay, and the next bill comes on Jan 1, 2027: $129.00.");
+  await expect(sure).toContainText("They stay, and the next bill is on Jan 1, 2027: $129.00.");
   expect(await problems(page)).toEqual([]);
   expect(undone).toEqual([]);
   await sure.getByRole("button", { name: "Undo this change" }).click();
-  await expect(page.getByText(/^Leaving.* will not happen\./)).toBeVisible();
+  await expect(page.getByText(/^Leaving.* was cancelled\./)).toBeVisible();
   // The list is read again.
   await expect.poll(() => asked.length).toBeGreaterThan(before);
 
@@ -68,7 +68,7 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.goto("/coming?view=freezes");
   await row(page, 1).getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Undo this change" }).click();
-  await expect(page.getByText(/ will not happen\./)).toBeVisible();
+  await expect(page.getByText(/ was cancelled\./)).toBeVisible();
   expect(undone).toHaveLength(3);
 });
 

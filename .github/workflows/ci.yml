@@ -307,7 +307,7 @@ jobs:
         working-directory: infra
       - run: npm test
         working-directory: installer
-      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh .github/rust-tests.sh
+      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh infra/releases/last.sh infra/test/sign.sh .github/rust-tests.sh
       - name: CloudFormation accepts the template
         run: |
           pip install --quiet cfn-lint==1.64.0

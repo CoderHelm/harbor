@@ -83,7 +83,9 @@ Anything that differs between clubs sits behind a Rust trait with a fake version
 | A club that is open | The same, with a standby copy of the database in another zone |
 | Letting anyone look around | [A public demo](../demo.md), with a database for each visitor that is thrown away |
 
-Settings are the parameters of the stack. Database changes are written so that the previous release still runs against them, so an update never needs a pause and can be taken back. What the program may do in the database stands in `crates/harbor-server/src/grants.sql`. Each change gives the rights to what it makes in the same transaction, and a right is taken away only after the last change.
+Settings are the parameters of the stack. Database changes always work with the previous release too. Changing the tables needs no pause, and an update can be undone. `crates/harbor-server/src/grants.sql` lists what the program can do in the database. Each change grants the permissions for what it adds in the same transaction. Permissions are only removed after the last change.
+
+**A release that changes the settings of the database server says so in its notes.** When they change, each database server can restart, which cuts its connections for a few seconds. The release build compares them, the engine version and the server size in `infra/lib/template.mjs` with the previous release. It stops if `releases/<version>.md` doesn't say how long the restart takes. Administrators see this before they press **Update**. Automatic updates only start in the hour the club chose.
 
 ## Targets
 
