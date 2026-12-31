@@ -186,7 +186,7 @@ S2,M1,ben,,percent,,,25
 S3,M1,,quayside,rest,,,
 ```
 
-How a bill is shared: the rows that pay an amount or a percent come first, in the order of the file. A percent is taken of the whole bill before tax and rounded to the nearest cent, half a cent up. Nobody pays more than is left, so on a bill that is smaller than usual, such as a fee while frozen, a fixed amount takes what is there and the others pay nothing. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company that pays a percent next to nobody but `payer_person_id` has an agreement: its part is counted by the day and rounded down.
+How a bill is shared: the rows that pay an amount or a percent come first, in the order of the file. A percent is taken of the whole bill before tax and rounded to the nearest cent, half a cent up. Nobody pays more than is left, so on a bill that is smaller than usual, such as a fee while frozen, a fixed amount takes what is there and the others pay nothing. A fixed amount counts once for a month, or for a year of a plan paid by the year, however many bills Harbor makes for it. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company that pays a percent next to nobody but `payer_person_id` has an agreement: its part is counted by the day and rounded down.
 
 When the price changes on a day in `price_changes.csv`, the parts have to come to the new price too. In a free time nobody pays. A fixed amount is a part of the plan and is not taken again from extras. What is owed once, such as leaving early, stays with `payer_person_id`.
 

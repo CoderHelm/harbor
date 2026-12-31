@@ -17691,7 +17691,8 @@ export interface components {
             person_id?: string | null;
             /**
              * Format: int32
-             * @description A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the
+             * @description A share in millionths, for a person, or a fixed amount a month, or a year for a
+             *     plan paid by the year. It counts once, however many bills that time comes in. 1000000 is whatever the
              *     others leave. A company that pays a share does so by an agreement.
              */
             share_ppm?: number | null;
