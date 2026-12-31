@@ -378,11 +378,12 @@ async fn a_file_of_each_other_list_is_written_in_time() {
 async fn every_list_answers_in_time() {
     let pool = large().await;
     let app = app(pool.clone());
-    let everywhere = Browser::staff(&app, "large.everywhere@example.com", &[("Administrator", None)]).await;
+    let [all_clubs, own_club, own_country] = ["everywhere", "one.club", "country"].map(|who| format!("large.{who}@example.com"));
+    let everywhere = Browser::staff(&app, &all_clubs, &[("Administrator", None)]).await;
     let club: Uuid =
         sqlx::query_scalar("SELECT club_id FROM bookings.instructor_club WHERE live GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").fetch_one(&pool).await.unwrap();
-    let one = Browser::staff(&app, "large.one.club@example.com", &[("Administrator", Some(vec![club]))]).await;
-    let country = Browser::staff(&app, "large.country@example.com", &[]).await;
+    let one = Browser::staff(&app, &own_club, &[("Administrator", Some(vec![club]))]).await;
+    let country = Browser::staff(&app, &own_country, &[]).await;
     sqlx::query(
         "INSERT INTO platform.role_over (staff_user_id, role_id, region_id) SELECT u.id, r.id, g.id FROM platform.staff_user u, platform.role r, platform.region g
          WHERE u.email = 'large.country@example.com' AND r.name = 'Club manager' AND g.name = 'United States' ON CONFLICT DO NOTHING",
@@ -400,30 +401,36 @@ async fn every_list_answers_in_time() {
     let there: Vec<Uuid> =
         sqlx::query_scalar("SELECT unnest(platform.region_clubs(id)) FROM platform.region WHERE name = 'United States'").fetch_all(&pool).await.unwrap();
     let mut people = Vec::new();
-    for (who, name, clubs) in [(everywhere, "everywhere", all), (one, "one club", vec![club]), (country, "a country", there)] {
+    for (who, email, name, clubs) in
+        [(everywhere, all_clubs, "everywhere", all), (one, own_club, "one club", vec![club]), (country, own_country, "a country", there)]
+    {
         // The opening hours are not for whoever manages the clubs of a country.
         let mut asks = questions(&pool, if name == "a country" { &[] } else { &clubs }).await;
         asks.retain(|ask| (plans || !ask.starts_with("/v1/plans/")) && !(ask.starts_with("/v1/payments") && refused(ask, &clubs)));
-        people.push((who, name, asks));
+        people.push((who, email, name, asks));
     }
     if !plans {
         println!("left out: there is no list of plans here, so nothing is asked of it");
     }
     for (clubs, name) in [(vec![large], "large club"), (vec![small], "small club"), (vec![old], "old club"), (vec![small, old], "two clubs")] {
-        let who = Browser::staff(&app, &format!("{}@example.com", name.replace(' ', ".")), &[("Club manager", Some(clubs.clone()))]).await;
+        let email = format!("{}@example.com", name.replace(' ', "."));
+        let who = Browser::staff(&app, &email, &[("Club manager", Some(clubs.clone()))]).await;
         let mut asks = payments(&pool).await;
         asks.retain(|ask| !refused(ask, &clubs));
-        people.push((who, name, asks));
+        people.push((who, email, name, asks));
     }
     let mut slow = Vec::new();
-    for (who, name, mut asks) in people {
+    for (who, email, name, mut asks) in people {
+        // Whoever waited long for their turn is signed out by then.
+        who.link(&email).await;
         if name == "one club" {
             asks.retain(|ask| !ask.contains("/payments"));
         }
         // The last page is asked for from the last mark, as when somebody pulls the bar all the way down.
         if asks.iter().any(|ask| ask == "/v1/payments/page?") {
-            let marks = who.get("/v1/payments/marks?").await.body;
-            if let Some(last) = marks["marks"].as_array().unwrap().last().and_then(|m| m["after"].as_str()) {
+            let marks = who.get("/v1/payments/marks?").await;
+            assert_eq!(marks.status, 200, "{name}: {}", marks.body);
+            if let Some(last) = marks.body["marks"].as_array().unwrap().last().and_then(|m| m["after"].as_str()) {
                 asks.push(format!("/v1/payments/page?after={last}"));
             }
         }
