@@ -1,0 +1,203 @@
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { problems } from "./readable";
+
+/** `harbor serve --demo`, as in demo.spec.ts. */
+const baseURL = process.env.HARBOR_DEMO_URL ?? "http://127.0.0.1:4617";
+let context: BrowserContext, page: Page;
+const trouble: string[] = [];
+
+test.beforeAll(async ({ browser }) => {
+  context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } });
+  page = await context.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
+});
+test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); });
+test.describe.configure({ mode: "serial", timeout: 180_000 });
+
+const bar = () => page.getByRole("region", { name: "About this demo" });
+const side = (name: string) => bar().getByRole("button", { name, exact: true });
+const go = async (path: string, name: string) => { await page.goto(path); await expect(page.getByRole("heading", { level: 1, name })).toBeVisible(); };
+const loaded = async () => { await expect(page.locator(".loading, .m-waits, .m-next.waits")).toHaveCount(0); await page.waitForLoadState("networkidle"); };
+
+/** Looks at what is there on every screen, light and dark, and keeps a picture of it. */
+async function works(name: string) {
+  await loaded();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const [width, height] of [[2560, 1300], [1728, 1000], [1440, 900], [1024, 768], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      if (width !== 1728 || colorScheme === "light") await page.screenshot({ path: `shots/member-${name}-${width}-${colorScheme}.png` });
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+      expect.soft((await problems(page)).map((v) => `${width} ${colorScheme}: ${v}`)).toEqual([]);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+/** Nothing of the member is left in the browser: not in its stores, and in no cookie a page can read. */
+async function keepsNothing() {
+  const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]));
+  expect(kept).not.toMatch(/[0-9a-f]{40,}/);
+  expect(kept).not.toMatch(/token|harbor-sign/i);
+}
+
+test("a visitor starts as a member as easily as at the desk", async () => {
+  await page.goto("/");
+  const doors = [page.getByRole("button", { name: /^Run the club/ }), page.getByRole("button", { name: /^Be a member/ })];
+  await expect(doors[1]!).toBeVisible();
+  const [run, be] = await Promise.all(doors.map((d) => d.boundingBox()));
+  expect([be!.width, be!.height, be!.y]).toEqual([run!.width, run!.height, run!.y]);
+  await works("start");
+  await doors[1]!.click();
+  await expect(page).toHaveURL("/my");
+  await expect(side("Member")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: "Door code" }).first()).toBeVisible();
+  await works("home");
+  await keepsNothing();
+});
+
+test("every page of the member can be read on every screen", async () => {
+  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Your bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/account", "Account"]] as const) {
+    await go(path, name);
+    await works(path.slice(4));
+  }
+  await go("/my/nowhere", "Page not found");
+  await keepsNothing();
+});
+
+test("a class booked as the member is on the staff's side, and cancelled there it is gone here", async () => {
+  await go("/my/classes", "Classes");
+  await loaded();
+  const book = page.getByRole("button", { name: /^Book / }).first();
+  // Another day, so that nothing the member has already is at the same time.
+  const days = page.getByRole("group", { name: "Day" }).getByRole("button");
+  let made = "";
+  for (let n = 1; n < 14 && !made; n++) {
+    if (((await days.nth(n).getAttribute("class")) ?? "").includes("has")) continue;
+    await days.nth(n).click();
+    await loaded();
+    if (!(await book.isVisible())) continue;
+    await book.click();
+    const sheet = page.getByRole("dialog");
+    if (n === 1 || !made) await works("class");
+    await sheet.getByRole("button", { name: /^Book/ }).click();
+    const said = page.getByText(/ is booked\.$/).first();
+    await expect(said.or(sheet.getByRole("alert"))).toBeVisible();
+    if (await said.isVisible()) made = (await said.textContent())!.replace(/ is booked\.$/, "");
+    else await sheet.getByRole("button", { name: "Close" }).click();
+  }
+  expect(made).not.toBe("");
+
+  await page.getByRole("button", { name: "Booked", exact: true }).first().click();
+  const mine = await page.evaluate(async () => {
+    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
+    const headers = { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` };
+    const me = await (await fetch("/v1/demo/me", { headers })).json() as { id: string; last_name: string };
+    const all = await (await fetch("/v1/demo/me/bookings?limit=100", { headers })).json() as { bookings: { id: string; name: string; class_id: string; person_id: string; state: string }[] };
+    return { me, bookings: all.bookings };
+  });
+  const its = mine.bookings.find((b) => b.name === made && b.person_id === mine.me.id && b.state === "booked")!;
+  await page.keyboard.press("Escape");
+
+  await side("Run the club").click();
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await page.goto(`/members/${mine.me.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(mine.me.last_name);
+  await expect(page.getByText(made).first()).toBeVisible();
+  const status = await page.evaluate(async (id) => (await fetch(`/v1/bookings/${id}/cancel`, { method: "POST", headers: { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, body: "{}" })).status, its.id);
+  expect(status).toBeLessThan(300);
+  await side("Member").click();
+  await expect(page).toHaveURL("/my");
+  await go("/my/bookings", "Your bookings");
+  await loaded();
+  expect(await page.getByRole("listitem").filter({ hasText: made }).count()).toBe(mine.bookings.filter((b) => b.name === made).length - 1);
+});
+
+test("a booking is given up, and what it costs is said first", async () => {
+  await go("/my/bookings", "Your bookings");
+  await loaded();
+  const lines = page.locator("button.m-row"), before = await lines.count();
+  await lines.first().click();
+  await page.getByRole("dialog").getByRole("button", { name: /^(Cancel booking|Leave waitlist)$/ }).click();
+  await works("cancel");
+  await page.getByRole("dialog").getByRole("button", { name: /^(Cancel booking|Leave waitlist)$/ }).click();
+  await expect(page.getByText(/^(Booking cancelled|You left the waitlist)\.$/).first()).toBeVisible();
+  await expect(lines).toHaveCount(before - 1);
+});
+
+test("a bill is paid with an invented card", async () => {
+  await go("/my/bills", "Bills");
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await works("pay");
+  await page.getByRole("radio", { name: "Mastercard ending 4444" }).check();
+  await page.getByRole("dialog").getByRole("button", { name: /^Pay / }).click();
+  await expect(page.getByText("Everything is paid.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change Mastercard ending 4444" })).toBeVisible();
+});
+
+test("a freeze says what it does before it is saved", async () => {
+  await go("/my/membership", "Membership");
+  await page.getByRole("button", { name: /^Freeze/ }).click();
+  const dialog = page.getByRole("dialog"), save = dialog.getByRole("button", { name: /^Freeze from/ });
+  await expect(save).toBeEnabled();
+  await works("freeze");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("To change this freeze, please see the front desk.")).toBeVisible();
+  await page.getByRole("button", { name: /^End membership/ }).click();
+  await expect(dialog.getByRole("button", { name: /^End on/ })).toBeEnabled();
+  await works("end");
+  await page.keyboard.press("Escape");
+});
+
+test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {
+  await go("/my/papers", "Papers");
+  await loaded();
+  const signed = page.locator(".m-part").filter({ hasText: "Signed" }).getByRole("listitem"), before = await signed.count();
+  await page.getByRole("button", { name: /^Sign: / }).first().click();
+  await expect(page).toHaveURL("/my/sign");
+  const agree = page.getByRole("button", { name: "Agree and continue" });
+  await expect(agree.or(page.getByLabel("Your full name"))).toBeVisible();
+  await works("sign");
+  if (await agree.isVisible()) await agree.click();
+  const done = page.getByRole("heading", { level: 1, name: "Signed. Thank you." }), name = page.getByLabel("Your full name");
+  for (let n = 0; n < 6; n++) {
+    await expect(name.or(done)).toBeVisible();
+    if (await done.isVisible()) break;
+    if (n === 0) await works("sign-paper");
+    const title = await page.getByRole("heading", { level: 1 }).textContent(), at = await page.locator(".sign .quiet").first().textContent().catch(() => "");
+    for (const ways of await page.locator("fieldset.ways").all()) await ways.getByRole("radio").last().check();
+    for (const field of await page.locator(".sign form :is(textarea, input:not([type=radio], [type=checkbox], [name=name]))").all()) if (!(await field.inputValue())) await field.fill("None");
+    await name.fill("Ana Moss");
+    for (const tick of await page.getByRole("checkbox").all()) await tick.check();
+    await page.locator(".sign form").getByRole("button", { name: /^Sign/ }).click();
+    await expect.poll(async () => (await done.isVisible()) || (await page.getByRole("heading", { level: 1 }).textContent()) !== title || (await page.locator(".sign .quiet").first().textContent()) !== at).toBe(true);
+  }
+  await expect(done).toBeVisible();
+  await keepsNothing();
+  await page.getByRole("link", { name: "Back to papers" }).click();
+  await loaded();
+  expect(await signed.count()).toBeGreaterThan(before);
+});
+
+test("the bar shows the member's side at once to somebody who never chose it", async () => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/?as=front-desk");
+    await expect(side("Member")).toBeInViewport();
+    await expect(side("Member")).toHaveAttribute("aria-pressed", "false");
+    await page.screenshot({ path: `shots/member-bar-${width}.png` });
+  }
+  await page.goto("/?as=administrator");
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+});
+
+test("without a copy the pages of the member lead to the door, and back", async ({ browser }) => {
+  const other = await browser.newContext({ baseURL }), fresh = await other.newPage();
+  await fresh.goto("/my/classes");
+  await expect(fresh).toHaveURL("/sign-in");
+  await fresh.getByRole("button", { name: /^Be a member/ }).click();
+  await expect(fresh.getByRole("heading", { level: 1, name: "Classes" })).toBeVisible();
+  await other.close();
+});

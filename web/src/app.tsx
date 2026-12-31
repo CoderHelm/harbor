@@ -11,8 +11,9 @@ import { Sign } from "./pages/desk/sign";
 import { Stop } from "./pages/desk/stop";
 import { PayLink } from "./pages/pay-link";
 import { useWhoCharges, WhoCharges } from "./pages/who-charges";
-import { Asleep, DEMO, DemoBar, useTurning, Welcome } from "./pages/demo";
+import { Asleep, DEMO, DemoBar, MemberBar, useTurning, Welcome } from "./pages/demo";
 import { Front, NoTeam } from "./pages/front";
+import { MemberApp } from "./pages/member/app";
 import { Closed, Door } from "./pages/settings/door";
 import { Needs, NoRole } from "./pages/settings/entry";
 import { Profile } from "./pages/settings/profile";
@@ -50,6 +51,8 @@ function Which() {
   if (pathname === "/pay") return <PayLink />;
   if (pathname === "/sign") return <Sign />;
   if (pathname === "/stop") return <Stop />;
+  // Only the demo shows the club as a member sees it. No other server answers these pages.
+  if (DEMO && /^\/my(\/|$)/.test(pathname)) return <MemberApp above={<MemberBar />} />;
   return <SignedIn />;
 }
 

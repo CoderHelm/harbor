@@ -31,7 +31,7 @@ const WITHOUT = [
 ];
 
 /** These send to routes that are not in the published API, or a file to storage, with a fetch of their own. */
-const FETCHES = ["pages/content/images.tsx", "pages/demo.tsx", "pages/front.tsx", "pages/schedule/coach.tsx", "pages/send.ts", "pages/team.tsx"];
+const FETCHES = ["pages/content/images.tsx", "pages/demo.tsx", "pages/front.tsx", "pages/member/data.ts", "pages/schedule/coach.tsx", "pages/send.ts", "pages/team.tsx"];
 
 /** What sends a change without its key, in one file of the web app. */
 function wrongIn(name, text, used = new Set()) {
