@@ -6,10 +6,9 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{World, change, club, membership, month, world};
-use chrono::{Days, Months, NaiveDate};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use common::app;
 use harbor_core::membership::What;
-use harbor_core::tax::part;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -232,10 +231,13 @@ async fn every_day_once(w: &World, price: i64) {
             );
         }
         for (from, to, amount) in &billed {
-            let first = *from - Days::new(u64::from(chrono::Datelike::day0(from)));
+            let begins = i64::from(from.day0());
+            let first = *from - Days::new(begins as u64);
             assert!(*to <= end_of(first));
             let days = from.iter_days().take_while(|d| d <= to && here(*d)).count() as i64;
-            assert_eq!(*amount, part(price, days, (end_of(first) - first).num_days() + 1), "member {n}, {from} to {to}, the last day is {last:?}");
+            // What a month comes to up to a day, in whole cents. So its parts add up to the whole, however it is cut.
+            let up_to = |days: i64| price * days / ((end_of(first) - first).num_days() + 1);
+            assert_eq!(*amount, up_to(begins + days) - up_to(begins), "member {n}, {from} to {to}, the last day is {last:?}");
         }
         let loose: i64 =
             sqlx::query_scalar("SELECT count(*) FROM billing.invoice_line WHERE membership_id = $1 AND billed_days_id IS NULL AND correction_id IS NULL")
