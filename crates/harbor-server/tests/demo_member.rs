@@ -864,7 +864,8 @@ async fn nothing_is_paid_for_an_ended_place_until_the_club_has_decided(pool: PgP
     let paid = s.a.mine("POST", "/payments", all(before)).await;
     assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
     assert_eq!(s.owes().await, (0, open));
-    assert_eq!(s.a.mine("POST", "/payments", all(open)).await.status, 409);
+    let no = s.a.mine("POST", "/payments", all(open)).await;
+    assert!(no.status == 409 && no.body["detail"].as_str().unwrap().contains("still working out"), "{:?}", no.body);
 
     // The club keeps the bill, and then it is owed like any other.
     let ended = s.a.get("/places").await.as_array().unwrap().iter().find(|p| p["id"] == json!(id)).cloned().unwrap();

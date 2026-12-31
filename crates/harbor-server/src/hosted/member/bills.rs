@@ -343,6 +343,9 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
     let club = settings::club(tx, payer.club_id).await?;
     let owes = open(tx, &payer, bill).await?;
     if owes <= 0 {
+        if bill.is_none() && places::undecided(tx, payer.id).await? > 0 {
+            return Err(Error::conflict(NOT_DECIDED));
+        }
         return Err(Error::conflict(if bill.is_some() { "Nothing is open on this bill. Nothing was taken." } else { "Everything is paid already." }));
     }
     // Whoever presses twice pays once: what was paid is not owed any more, and while a charge is on its way no other begins.
