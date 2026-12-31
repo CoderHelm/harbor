@@ -362,3 +362,25 @@ async fn only_a_person_decides_and_only_where_harbor_charges(pool: PgPool) {
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert_eq!(w.number("SELECT count(*) FROM billing.missed_days WHERE club_id = $1 AND settled_at IS NOT NULL").await, 0);
 }
+
+/// They cost nothing in the file, which had no last billed day for them, and got a price in Harbor.
+async fn priced_since(w: &World, n: usize, from: NaiveDate) {
+    through(w, n, None).await;
+    let id = membership(w, n).await;
+    sqlx::query("UPDATE memberships.membership_price_line SET amount_minor = 0 WHERE membership_id = $1").bind(id).execute(&w.pool).await.unwrap();
+    let plan_id = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    change(w, n, from, What::Price { plan_id, amount_minor: PRICE, reason: "list_price".into(), note: None, approved_by: None, until: None }).await;
+}
+
+/// Two runs left somebody out who was free in the file. The first bill has the month before, and the one ahead of it has to be decided.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_was_free_in_the_file_keeps_the_days_before_the_first_bill(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    priced_since(&w, 0, ago(2)).await;
+    left_out(&w, 0, 2).await;
+    left_out(&w, 0, 1).await;
+    w.billed().await;
+    assert_eq!(w.provider_took().await, 2 * PRICE);
+    assert_eq!(listed(&w).await, [(ago(2), w.accounts[0], PRICE)]);
+    w.sound().await;
+}
