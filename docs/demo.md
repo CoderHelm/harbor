@@ -46,7 +46,11 @@ The same can be done in the CloudFormation console with `Demo` set to `on`, and 
 
 ## What visitors can and cannot do
 
-A visitor chooses a role on the first page and can change it at any time in the bar at the top. Each role is one invented person with a sign-in of their own, so what a visitor does stands in **Activity** under that name.
+A visitor starts with **Run the club** or **Be a member**, and can go from one side to the other at any time in the bar at the top.
+
+### Run the club
+
+This is the back office, seen as an administrator at first. The first page and the bar have the other roles as well. Each role is one invented person with a sign-in of their own, so what a visitor does stands in **Activity** under that name.
 
 | Role | In the address | Person | Clubs |
 | --- | --- | --- | --- |
@@ -59,7 +63,26 @@ A visitor chooses a role on the first page and can change it at any time in the 
 
 Whoever chooses **Front desk** starts on that page. At any hour some members came in within the last half hour and one waits whose plan is frozen. Nobody has a card in hand there, so **Scan a sample card** reads the code of an invented member, the way a scanner would. Most may come in, some may not, and one press in five brings something from the shelf. **Try this** in the bar at the top lists what else there is to do, and says **Done** beside what was tried.
 
-They can do what that person can, except these:
+### Be a member
+
+This shows the same clubs to one invented member, who has a family membership at Tidewater Harbour. The address is `/my`.
+
+| Page | What a visitor can do |
+| --- | --- |
+| Classes | Find and book a class, for the member or for a child, and join a waitlist |
+| Bookings | Cancel a booking or leave a waitlist |
+| Door code | Show the member's code for the door |
+| Family | See the children and what they have booked |
+| Membership | See the plan, freeze it or end it, with what that costs before it is saved |
+| Bills | See the bills, pay with an invented card and change the card on file |
+| Papers | Read and sign what is open, and download what was signed |
+| Messages | Read what the club wrote |
+
+What is done on one side is there on the other. Nobody signs in for this: the page gets a pass for that one member of that one copy and keeps it in memory only. The pass opens nothing of the back office, and a sign-in to the back office opens nothing of the member's. A Harbor that is not a demo has none of these pages.
+
+### What is closed
+
+On the staff's side, visitors can do what that person can, except these:
 
 - Change who comes in. Users, roles, sign-in, API keys and updates can be looked at. Harbor refuses every change to them, and so does the database of the copy.
 - Sign in as anyone who is not invented.
@@ -93,7 +116,7 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 
 | When nobody is there | A month |
 | --- | --- |
-| [Firewall](https://aws.amazon.com/waf/pricing/): $5 and four rules at $1. AWS changes this price in February 2027 | $9.00 |
+| [Firewall](https://aws.amazon.com/waf/pricing/): $5 and seven rules at $1. From February 1, 2027 it is $7.30 | $12.00 |
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
 | [33 alarms](https://aws.amazon.com/cloudwatch/pricing/), which look at 39 numbers for $0.10 each. The first ten in an account are free | $3.90 |

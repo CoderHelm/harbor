@@ -164,6 +164,25 @@ class Helper(unittest.TestCase):
         self.it.act({**event, "RequestType": "Delete"})
         logs.delete_log_group.assert_called_once()
 
+    def test_the_database_is_protected_last_and_let_go_first(self):
+        def refused(why):
+            error = Exception(why)
+            error.response = {"Error": {"Code": why}}
+            return error
+        rds, event = self.it.boto3.client("rds"), {"RequestType": "Create", "ResourceProperties": {"Kind": "protected"}}
+        rds.modify_db_cluster.side_effect = [refused("InvalidDBClusterStateFault"), refused("AccessDenied"), None]
+        with mock.patch.object(self.it.time, "sleep") as slept:
+            self.it.act(event)
+        self.assertEqual(slept.call_count, 2)
+        rds.modify_db_cluster.assert_called_with(DBClusterIdentifier=self.it.os.environ["NAME"], DeletionProtection=True, ApplyImmediately=True)
+        # A failure is not hidden: an install that says it is protected is.
+        rds.modify_db_cluster.side_effect = refused("InvalidParameterValue")
+        with self.assertRaises(Exception):
+            self.it.act(event)
+        rds.modify_db_cluster.side_effect = refused("DBClusterNotFoundFault")
+        self.it.act({**event, "RequestType": "Delete"})
+        self.assertIs(rds.modify_db_cluster.call_args.kwargs["DeletionProtection"], False)
+
     def test_a_server_with_many_teams_is_not_begun_without_room(self):
         class Gone(Exception):
             response = {"Error": {"Code": "ResourceNotFoundException"}}

@@ -59624,6 +59624,24 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you cancel several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out."
           }
         }
       },
@@ -61603,7 +61621,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+            "description": "`cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`."
           },
           "said_at": {
             "type": "string",
@@ -68060,18 +68078,23 @@
         "required": [
           "first_day",
           "least_days",
-          "most_days"
+          "most_days",
+          "fee_once"
         ],
         "properties": {
           "fee": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Money"
+                "$ref": "#/components/schemas/Money",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "fee_once": {
+            "type": "boolean"
           },
           "first_day": {
             "type": "string",
@@ -79907,6 +79930,13 @@
             ],
             "format": "int32"
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out."
+          },
           "timing": {
             "type": [
               "string",
@@ -81821,6 +81851,13 @@
               "$ref": "#/components/schemas/Assign"
             }
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
+          },
           "weekdays": {
             "type": [
               "array",
@@ -81858,6 +81895,13 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked after it."
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out."
           }
         }
       },
@@ -90818,6 +90862,17 @@
               "null"
             ]
           },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you change several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "space_id": {
             "type": [
               "string",
@@ -90845,7 +90900,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out."
           },
           "tell_members": {
             "type": [

@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import api, { Failure, type Schemas } from "../../api";
+import api, { Failure, onceFor, type Schemas } from "../../api";
 import { count, many } from "../../format";
 import { useKeptEach } from "../../kept";
 import { among, type Find } from "../../lists";
+import { partly } from "../../ui";
 import { qualified } from "./calendar/plans";
 import { ask, changeSession, fresh, type Instructor, type Key, type Setup } from "./data";
 import { minutesOf } from "./plan";
@@ -44,9 +45,31 @@ export async function give(r: Row, to: { id: string; name: string }, tell: boole
   if (!made.done) throw new Failure(made.why ?? "It could not be changed.", 409);
   return { says: `${to.name} teaches ${r.name}.`, undo: undoOf(r, made.version, tell) };
 }
-/** Coaches who were told of the change are told that it is taken back. */
+/** Coaches who were told of the change are told that it is taken back. Each version is put back once, however often it is sent. */
 const undoOf = (r: Row, version: number | null | undefined, tell: boolean) => (r.cover_id || version == null ? undefined
-  : async () => { await changeSession({ id: r.session_id, version }, { staff: [...r.present, ...r.absent].map((x) => ({ instructor_id: x.id, role: x.role })), tell_coaches: tell }); });
+  : async (set?: Schemas["SettleSet"]) => { await changeSession({ id: r.session_id, version }, { staff: [...r.present, ...r.absent].map((x) => ({ instructor_id: x.id, role: x.role })), tell_coaches: tell, set }, onceFor(r.session_id, version)); });
+
+/** Puts many classes back, one after another and as one set, so that each coach gets one message. What was refused is named. What got no answer can be sent again. */
+export function undoAll(its: { name: string; undo: NonNullable<ReturnType<typeof undoOf>> }[], then: () => void) {
+  const id = crypto.randomUUID(), refused: string[] = [];
+  let left = its.map(({ name, undo }, n) => ({ name, undo: () => undo(its.length > 1 ? { id, more: n < its.length - 1 } : undefined) }));
+  const go = async () => {
+    try {
+      for (let one = left[0]; one; one = left[0]) {
+        try { await one.undo(); } catch (e) {
+          if (!(e instanceof Failure && [403, 404, 409, 412, 422].includes(e.status))) throw e;
+          refused.push(one.name);
+        }
+        left = left.slice(1);
+      }
+    } catch (e) {
+      partly(`${count(its.length - left.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. ${e instanceof Error ? e.message : ""}`, go);
+      return;
+    } finally { then(); }
+    if (refused.length) partly(`${count(its.length - refused.length)} of ${many(its.length, "class is", "classes are")} undone. Something has changed since for ${refused.slice(0, 3).join(", ")}${refused.length > 3 ? ` and ${count(refused.length - 3)} more` : ""}.`);
+  };
+  return go;
+}
 
 /** Many classes that need somebody else: what is to happen with each, and saving them in parts. */
 export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tells = true) {
@@ -62,19 +85,19 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
     return c.do === "assign" ? its.find((x) => { const y = choice(x), at = minutesOf(x.starts_local); return x !== r && y.do === "assign" && y.id === c.id && at < from + r.minutes && at + x.minutes > from; }) : undefined;
   };
   const going = (its: Row[]) => its.filter((r) => choice(r).do !== "leave" && !twice(r, its));
-  /** The coaches who hear of it: those who get a class and those who could not teach it. A cancelled class tells none. */
+  /** The coaches who hear of it: those who get a class, those who could not teach it, and everyone on a class that is cancelled. */
   const heard = (its: Row[]): Heard => {
     const all = new Map<string, { name: string; signs: boolean }>(), chosen = going(its).map((r) => ({ r, c: choice(r) }));
     for (const { r, c } of chosen) {
+      if (c.do === "assign" || c.do === "cancel") for (const x of [...r.absent, ...(c.do === "cancel" ? r.present : [])]) all.set(x.id, { name: x.name, signs: x.signs_in });
       if (c.do !== "assign") continue;
-      for (const x of r.absent) all.set(x.id, { name: x.name, signs: x.signs_in });
       all.set(c.id, { name: c.name, signs: r.coaches.find((x) => x.id === c.id)?.signs_in ?? Boolean(coaches.find((x) => x.id === c.id)?.staff_user_id) });
     }
     const who = [...all.values()];
     return { told: who.filter((x) => x.signs).map((x) => x.name), not: who.filter((x) => !x.signs).map((x) => x.name), asked: chosen.some(({ c }) => c.do === "ask") };
   };
   const body = (r: Row): Schemas["SettleClass"] => {
-    const c = choice(r), one = { session_id: r.session_id, version: r.version, action: c.do, tell_coaches: c.do !== "cancel" && tellCoaches };
+    const c = choice(r), one = { session_id: r.session_id, version: r.version, action: c.do, tell_coaches: tellCoaches };
     return c.do === "assign" ? { ...one, instructor_id: c.id, tell_members: tell } : c.do === "cancel" ? { ...one, reason, tell_members: tell } : one;
   };
   /** Gives back the classes that are settled. What was refused, or never got an answer, stays with its reason. */
@@ -86,7 +109,7 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
       const id = crypto.randomUUID(), parts = Array.from({ length: Math.ceil(all.length / PART) }, (_, n) => all.slice(n * PART, (n + 1) * PART));
       waits.current = parts.map((part, n) => ({ its: part, classes: part.map(body), set: parts.length > 1 ? { id, more: n < parts.length - 1 } : undefined }));
     }
-    const done: Row[] = [], back: (() => Promise<void>)[] = [], bad = new Map(again ? failed : []);
+    const done: Row[] = [], back: Parameters<typeof undoAll>[0] = [], bad = new Map(again ? failed : []);
     let whole = true, sure = true;
     setError(undefined); setSaved({ n: 0, of: total });
     try {
@@ -97,7 +120,7 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
           if (!m?.done) { bad.set(r.session_id, m?.why ?? "It could not be changed."); continue; }
           done.push(r);
           const undo = part.classes[n]!.action === "assign" ? undoOf(r, m.version, tellCoaches) : undefined;
-          if (undo) back.push(undo); else whole = false;
+          if (undo) back.push({ name: r.name, undo }); else whole = false;
         }
         waits.current.shift();
         setSaved({ n: total - waits.current.reduce((n, p) => n + p.its.length, 0), of: total });
@@ -110,7 +133,7 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
     setSaved(undefined);
     setFailed(bad);
     fresh(client);
-    return { done, all: sure && !bad.size, undo: whole && done.length ? async () => { for (const undo of back) await undo(); fresh(client); } : undefined };
+    return { done, all: sure && !bad.size, undo: whole && done.length ? undoAll(back, () => fresh(client)) : undefined };
   };
   const words = saved && `${count(saved.n)} of ${count(saved.of)} done`;
   return { choice, choose, twice, going, save, tell, setTell, tellCoaches, setTellCoaches, heard, reason, setReason, words, busy: saved !== undefined, error, failed, /** Something was sent and has no answer, so nothing else can be chosen before that. */ stuck };
