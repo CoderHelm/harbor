@@ -1078,7 +1078,7 @@ pub struct NewDeskEntry {
 async fn says_no_to_a_photo(tx: &mut PgConnection, actor: &Value, person: Uuid) -> Result<()> {
     let has: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = $1)").bind(person).fetch_one(&mut *tx).await?;
     if has {
-        return Err(Error::conflict("Harbor has a photo of them already."));
+        return Err(Error::conflict("There is already a photo of this member."));
     }
     // What a parent said ends at 18, and then the person says it anew.
     let new = sqlx::query(
