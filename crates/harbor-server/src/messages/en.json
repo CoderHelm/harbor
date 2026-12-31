@@ -867,10 +867,10 @@
       "Hello {{first_name}},",
       "You were taken off the schedule for:",
       "{{classes}}",
-      "You do not need to do anything.",
+      "You don't need to do anything.",
       "[See your day](cover)"
     ],
-    "sms": "{{club}}: you are no longer teaching {{what}}. You do not need to do anything."
+    "sms": "{{club}}: you are no longer teaching {{what}}. You don't need to do anything."
   },
   "taught_moved": {
     "subject": "New time or room: {{what}}",
@@ -889,11 +889,11 @@
     "preview": "You do not need to come for this.",
     "body": [
       "Hello {{first_name}},",
-      "What you were going to teach is cancelled. You do not need to do anything.",
+      "What you were going to teach is cancelled. You don't need to do anything.",
       "{{classes}}",
       "[See your day](cover)"
     ],
-    "sms": "{{club}}: cancelled: {{what}}. You do not need to do anything."
+    "sms": "{{club}}: cancelled: {{what}}. You don't need to do anything."
   },
   "cover_taken": {
     "subject": "{{coach}} teaches {{what}} now",
