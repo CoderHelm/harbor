@@ -13,6 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::online::{self, SpaceBooking};
 use super::rules::{self, Cover};
 use super::sessions::{self, Assign, Make, Session};
 use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
@@ -769,6 +770,8 @@ pub struct LevelPassed {
 #[derive(Serialize, ToSchema)]
 pub struct PersonBookings {
     pub upcoming: Vec<PersonBooking>,
+    /// Courts and fields they have booked by themselves and that are ahead.
+    pub spaces: Vec<SpaceBooking>,
     /// The last twenty, newest first.
     pub past: Vec<PersonBooking>,
     pub packs: Vec<PackLeft>,
@@ -821,7 +824,9 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    Ok(Json(PersonBookings { upcoming, past, packs, levels }))
+    let mut spaces = online::of(&mut db, &[id], false, 50).await?;
+    spaces.retain(|b| clubs.as_ref().is_none_or(|c| c.contains(&b.club_id)));
+    Ok(Json(PersonBookings { upcoming, spaces, past, packs, levels }))
 }
 
 #[derive(Deserialize, IntoParams)]

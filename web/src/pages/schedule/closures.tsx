@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useToday } from "../../club";
 import { many } from "../../format";
-import { useMay } from "../../session";
+import { useHas, useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading, Page, PersonField, Problem, type Someone, Views } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
 import { HoldForm, NewHold } from "./hold-form";
@@ -23,11 +23,11 @@ export function Closures() {
   const today = useToday(id);
   const [adding, setAdding] = useState(false);
   const waiting = rentals.data?.filter((r) => r.state === "asked").length;
-  const asks = view === "requests", members = view === "members";
+  const asks = view === "requests", members = view === "members", online = useHas("members");
   const writes = useMay("schedule.write"), books = useMay("bookings.write");
   return (
     <Page title={asks ? "Requests to rent" : members ? "Booked by members" : "Closures"} about={asks ? undefined : members ? club && `Rooms at ${club.name} that members have booked in the next six weeks.` : club && `Rooms at ${club.name} that are closed or reserved in the next six weeks.`} actions={!members && (asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
-      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/members", name: "Booked by members" }, { to: "/closures/requests", name: "Requests to rent", waits: { count: waiting ?? 0, words: "to answer" } }]} />
+      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, ...(online ? [{ to: "/closures/members", name: "Booked by members" }] : []), { to: "/closures/requests", name: "Requests to rent", waits: { count: waiting ?? 0, words: "to answer" } }]} />
       {asks ? (rentals.error ? <Failed error={rentals.error} again={() => rentals.refetch()} /> : !rentals.data ? <Loading rows={5} /> : <Rentals rows={rentals.data} />) : <Closed key={view} club={id} from={today} members={members} onAdd={writes ? () => setAdding(true) : undefined} />}
       {adding && (asks ? <AskForm club={id} day={shift(today, 7)} onClose={() => setAdding(false)} /> : <NewHold club={id} local={`${today}T09:00`} onClose={() => setAdding(false)} />)}
     </Page>

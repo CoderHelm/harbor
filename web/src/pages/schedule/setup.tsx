@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { count, length, many } from "../../format";
+import { useHas } from "../../session";
 import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
 import { OnlineForm, OnlineLine } from "./online";
@@ -172,7 +173,7 @@ function SpaceForm({ s, r, club, onParts, onOnline, onClose }: { s: Lists; r?: S
   const [name, setName] = useState(r?.name ?? "");
   const [kind, setKind] = useState(r?.kind ?? s.space_kinds[0]?.code ?? "");
   const [holds, setHolds] = useState(String(r?.holds ?? ""));
-  const [closed, setClosed] = useState(r?.state === "closed");
+  const [closed, setClosed] = useState(r?.state === "closed"), online = useHas("members");
   const [rows, setRows] = useState(String(Math.max(0, ...(r?.spots ?? []).map((x) => x.row_no)) || ""));
   const [across, setAcross] = useState(String(Math.max(0, ...(r?.spots ?? []).map((x) => x.col_no)) || ""));
   const [touched, setTouched] = useState(false);
@@ -190,7 +191,7 @@ function SpaceForm({ s, r, club, onParts, onOnline, onClose }: { s: Lists; r?: S
         </div>
         <fieldset className="which"><legend>Spots people can choose, such as bikes</legend><div className="two"><Field label="Rows" optional inputMode="numeric" value={rows} onChange={(e) => { setRows(digits(e.target.value).slice(0, 2)); setTouched(true); }} /><Field label="In each row" optional inputMode="numeric" value={across} onChange={(e) => { setAcross(digits(e.target.value).slice(0, 2)); setTouched(true); }} /></div></fieldset>
         {r?.state === "open" && <PartsLine r={r} spaces={s.spaces} onOpen={onParts} />}
-        {r?.state === "open" && <OnlineLine r={r} onOpen={onOnline} />}
+        {online && r?.state === "open" && <OnlineLine r={r} onOpen={onOnline} />}
         {r && <Tick label="Closed for good" checked={closed} onChange={(e) => setClosed(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>{r ? "Save changes" : "Add room"}</Button></footer>
       </form>

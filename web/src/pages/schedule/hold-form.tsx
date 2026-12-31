@@ -11,7 +11,7 @@ import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
 export const HoldForm = ({ hold, onClose }: { hold: Schemas["Hold"]; onClose: () => void }) => (hold.booking_id ? <Booked h={hold} id={hold.booking_id} onClose={onClose} /> : <Closed hold={hold} onClose={onClose} />);
 
 /** A room that a member has booked. */
-function Booked({ h, id, onClose }: { h: Schemas["Hold"]; id: string; onClose: () => void }) {
+export function Booked({ h, id, onClose }: { h: Pick<Schemas["Hold"], "title" | "space" | "starts_local" | "minutes" | "person" | "person_id">; id: string; onClose: () => void }) {
   const [reason, setReason] = useState(""), [cancels, setCancels] = useState(false), books = useMay("bookings.write");
   const cancel = useChange((_: void, key) => ask(api.POST("/v1/space-bookings/{id}/cancel", { params: { path: { id } }, headers: key, body: { reason } })), () => { onClose(); return `Booking cancelled. ${h.space} is free again.`; });
   return (
@@ -19,7 +19,7 @@ function Booked({ h, id, onClose }: { h: Schemas["Hold"]; id: string; onClose: (
       <form onSubmit={(e) => { e.preventDefault(); if (!cancel.isPending) cancel.mutate(); }} noValidate>
         {loose(cancel.error, "reason") && <Failed error={cancel.error} />}
         <p>{h.space}, {longDay(dayOf(h.starts_local))}, {span(h)}.</p>
-        <p>Booked by {h.person && h.person_id ? <Link to={`/members/${h.person_id}`}>{h.person}</Link> : "a member"}.</p>
+        <p>Booked by {h.person && h.person_id ? <Link to={`/members/${h.person_id}`}>{h.person}</Link> : h.person ?? "a member"}.</p>
         {cancels && <Field label="Reason" hint="The member can read it." value={reason} error={wrong(cancel.error, "reason")} onChange={(e) => setReason(e.target.value)} autoFocus />}
         <footer>{cancels ? <Button onClick={() => setCancels(false)}>Keep booking</Button> : <Button onClick={onClose}>Close</Button>}{books && (cancels ? <Button key="yes" type="submit" kind="main" busy={cancel.isPending} disabled={!reason.trim()}>Cancel booking</Button> : <Button key="asks" onClick={() => setCancels(true)}>Cancel booking</Button>)}</footer>
       </form>

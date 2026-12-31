@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::fixed;
+use crate::developer::open;
 use crate::error::{Error, Problem, Result, Sent};
 
 /// The kind of hold that keeps the time. Nobody else can choose it.
@@ -426,11 +427,17 @@ async fn settings(db: &mut PgConnection, space: Uuid) -> Result<SpaceOnline> {
     Ok(SpaceOnline { space_id: space, online, ahead })
 }
 
+/// Where members cannot come in, nobody can say how they book.
+fn offered(app: &App) -> Result<()> {
+    if open::members(app) { Ok(()) } else { Err(Error::not_found("page")) }
+}
+
 /// How members may book a space.
 #[utoipa::path(get, path = "/v1/spaces/{id}/online", operation_id = "readSpaceOnline", tag = "Schedule", params(("id" = Uuid, Path)),
     responses((status = 200, body = SpaceOnline), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<SpaceOnline>> {
     caller.need_any(&["schedule.read"])?;
+    offered(&app)?;
     let mut db = app.pool.acquire().await?;
     caller.need_of("schedule.read", super::setup::space(&mut db, id).await?.club_id, "space")?;
     Ok(Json(settings(&mut db, id).await?))
@@ -441,6 +448,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     responses((status = 200, body = SpaceOnline), (status = 404, body = Problem), (status = 422, body = Problem)))]
 pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<Online>) -> Result<Answer> {
     caller.need_any(&["schedule.write"])?;
+    offered(&app)?;
     let Json(body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("PUT /v1/spaces/{id}/online"));
     let (tx, actor) = (&mut change.tx, By::of(&caller));

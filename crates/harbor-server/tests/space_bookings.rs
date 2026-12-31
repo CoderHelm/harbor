@@ -4,9 +4,12 @@
 mod common;
 mod town;
 
-use chrono::Duration;
+use std::sync::Arc;
+
+use chrono::{Duration, Utc};
 use common::with_key;
 use harbor::error::Error;
+use harbor::hosted::Place;
 use harbor::schedule::By;
 use harbor::schedule::online::{self, FreeDay, NewSpaceBooking, SpaceBooking};
 use serde_json::{Value, json};
@@ -59,7 +62,11 @@ async fn cancel(pool: &PgPool, booking: &SpaceBooking) -> Result<SpaceBooking, (
 impl Courts {
     /// A field in halves. Members may book all three.
     async fn new(pool: PgPool, with: Value) -> Self {
-        let t = Town::new(pool).await;
+        let mut t = Town::new(pool).await;
+        // Members come in there, as in the demo.
+        let place = Arc::new(Place { name: "tests".into(), ends_at: Utc::now() + Duration::days(1), staff: vec![] });
+        t.app.place = Some(place.clone());
+        t.staff.app.place = Some(place);
         let whole = t.space("Field 1").await;
         let parts = json!({ "rows": 1, "across": 2, "parts": [{ "name": "Half field A", "cells": [1] }, { "name": "Half field B", "cells": [2] }] });
         let r = t.change("PUT", &format!("/v1/spaces/{whole}/parts"), &json!(1), parts).await;
@@ -225,6 +232,10 @@ async fn after_the_hour_only_the_club_can_cancel_and_the_member_is_told(pool: Pg
     drop(db);
     c.t.refused(&format!("/v1/space-bookings/{}/cancel", made.id), json!({ "reason": "Again" }), 409).await;
 
+    // On the page of the person, for whoever may see that club.
+    let its = c.t.get(&format!("/v1/people/{}/bookings", c.people[0])).await["spaces"].clone();
+    assert_eq!((its.as_array().unwrap().len(), &its[0]["space"], &its[0]["state"]), (1, &json!("Half field A"), &json!("cancelled_by_club")));
+
     // Opening the room again in the calendar is the same, and so is what the program from before does.
     let second = c.books(0, &c.halves[0], "18:00").await.unwrap();
     let hold = c.t.get(&path).await["holds"][0].clone();
@@ -239,4 +250,21 @@ async fn after_the_hour_only_the_club_can_cancel_and_the_member_is_told(pool: Pg
     }
     let kind = json!({ "space_id": c.whole, "kind": "member", "title": "x", "starts_local": at(3, "12:00"), "minutes": 60 });
     c.t.refused("/v1/schedule/holds", kind, 422).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn where_members_cannot_come_in_nothing_of_it_is_offered(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let path = format!("/v1/spaces/{}/online", t.room);
+    let nowhere = t.staff.get("/v1/nothing-here").await;
+    for r in [t.staff.get(&path).await, t.staff.send("PUT", &path, Some(open(json!({})))).await] {
+        assert_eq!((r.status, &r.body), (nowhere.status, &nowhere.body));
+    }
+    assert_eq!(t.number("SELECT count(*) FROM spaces.online").await, 0);
+    assert!(!t.staff.get("/v1/session").await.body["has"].as_array().unwrap().contains(&json!("members")));
+    let told = t.staff.get("/v1/openapi.json").await.body["paths"].clone();
+    let paths = told.as_object().unwrap();
+    assert!(paths.contains_key("/v1/spaces/{id}/parts") && !paths.keys().any(|p| p.contains("space-bookings") || p.ends_with("/online")));
+    let kinds = with_key(&t.app, &["messages.send"]).await.get("/v1/message-kinds").await.body;
+    assert!(kinds.as_array().unwrap().iter().all(|k| k["kind"] != "space_cancelled"));
 }

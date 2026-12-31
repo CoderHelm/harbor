@@ -1,6 +1,6 @@
 ---
 menu: Close a room or rent it out
-description: Block off a room for maintenance or your own use, cancel what a member booked, and answer requests to rent one.
+description: Block off a room for maintenance or your own use, and answer requests to rent one.
 order: 70
 who: Any role that can change the schedule
 also: closure maintenance upkeep rental hire court pool booked out
@@ -20,12 +20,6 @@ While a room is closed, you can't schedule a class in it.
 ![Closed rooms in the next weeks, with what for, the room and the time](../images/closures-wide-light.webp)
 
 To undo this, open it and press **Open the room again**.
-
-## Cancel a member's booking
-
-1. Open the tab **Booked by members**, or press the booking in the calendar.
-2. Press **Cancel booking** and enter a reason. The member can read it.
-3. Press **Cancel booking** again, and the room is free.
 
 ## Answer a rental request
 

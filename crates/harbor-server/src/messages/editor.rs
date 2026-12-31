@@ -22,6 +22,7 @@ use crate::access::need_for;
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
+use crate::developer::open;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::events;
 use crate::texts;
@@ -109,7 +110,11 @@ async fn all(db: &mut PgConnection, clubs: Option<Vec<Uuid>>) -> Result<Vec<Mess
 #[utoipa::path(get, path = "/v1/message-kinds", operation_id = "listMessageKinds", tag = "Messages", responses((status = 200, body = Vec<MessageKind>)))]
 pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<MessageKind>>> {
     let clubs = caller.clubs("messages.send")?;
-    Ok(Json(all(&mut *app.pool.acquire().await?, clubs).await?))
+    let mut kinds = all(&mut *app.pool.acquire().await?, clubs).await?;
+    if !open::members(&app) {
+        kinds.retain(|k| k.kind != "space_cancelled");
+    }
+    Ok(Json(kinds))
 }
 
 async fn row(db: &mut PgConnection, key: &str) -> Result<MessageKind> {
