@@ -27,6 +27,12 @@ const ONLY_ADA: &str = "INSERT INTO platform.run_by (id, club_id, area, runner) 
   INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at) VALUES (NEW, NEW, 'people', 'Ada', 'switched', 'a', '{}', now());
   INSERT INTO platform.person_here (turn_id, person_id, club_id, since, charge_from) VALUES (NEW, ADA, CLUB, now(), now());
   SET LOCAL session_replication_role = origin";
+/// Harbor charges, and nobody knows yet how Ada's last payment in the other system ended.
+const LAST_OPEN: &str = "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) VALUES (gen_random_uuid(), CLUB, 'payments', 'here', now());
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at) VALUES (NEW, NEW, 'club', 'Tidewater North', 'switched', 'a', '{}', now());
+  INSERT INTO platform.last_charge (id, turn_id, account_id, settled, reason, said_by) VALUES (NEW, NEW, ADA, false, 'The bank has not answered', '{}');
+  SET LOCAL session_replication_role = origin";
 /// The club only tries the switch, and goes back.
 const REHEARSAL: &str = "INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), CLUB, 'payments', 'here');
   SET LOCAL session_replication_role = replica;
@@ -101,14 +107,22 @@ const RULES: &[(&str, Write, Option<&str>)] = &[
     (NOT_SAID, Payment("card", "sent", "run"), Some("HB014")),
     (ONLY_ADA, Bill("invoice", true), None),
     (ONLY_ADA, Payment("card", "sent", "run"), None),
-    // A single sale, a correction, money in the hand and what has happened already.
+    // A single sale, a correction and what has happened already.
     (THERE, Bill("invoice", false), None),
     (THERE, Bill("credit_note", true), None),
-    (THERE, Payment("cash", "paid", "staff"), None),
-    (THERE, Payment("check", "paid", "deposit"), None),
-    (THERE, Payment("card", "paid", "desk"), None),
     (THERE, Payment("card", "paid", "history"), None),
     (THERE, Payment("card", "paid", "link"), None),
+    // Money in the hand for what the other system charges would be taken twice.
+    (THERE, Payment("cash", "paid", "staff"), Some("HB020")),
+    (THERE, Payment("check", "paid", "deposit"), Some("HB020")),
+    (THERE, Payment("card", "paid", "desk"), Some("HB020")),
+    (NOT_SAID, Payment("cash", "paid", "staff"), Some("HB020")),
+    (HERE, Payment("cash", "paid", "staff"), None),
+    (ONLY_ADA, Payment("cash", "paid", "staff"), None),
+    (LAST_OPEN, Bill("invoice", true), Some("HB014")),
+    (LAST_OPEN, Payment("card", "sent", "run"), Some("HB014")),
+    (LAST_OPEN, Payment("cash", "paid", "staff"), Some("HB020")),
+    (LAST_OPEN, Payment("card", "paid", "history"), None),
     (REHEARSAL, Bill("invoice", true), Some("HB014")),
     (REHEARSAL, Payment("card", "sent", "run"), Some("HB014")),
     // Bills wait for the end of an import. A bill that was there before may still be paid.
@@ -147,6 +161,7 @@ const QUESTIONS: &[(&str, (bool, bool, bool))] = &[
     (NOT_SAID, (true, false, false)),
     (HERE, (true, true, true)),
     (ONLY_ADA, (true, true, true)),
+    (LAST_OPEN, (true, true, false)),
     (CREDIT, (true, true, false)),
     (CREDIT_NOT_ASKED, (true, true, false)),
     (CREDIT_NOT_SAID, (true, false, false)),
@@ -224,7 +239,7 @@ async fn an_install_from_before_charges_whom_it_may(pool: PgPool) {
 /// One that had the switch and the payments, and nothing yet of the connections, the prices and the wait for credit.
 #[sqlx::test(migrations = false)]
 async fn an_install_without_the_connections_charges_whom_it_may(pool: PgPool) {
-    let new = [14, 27, 32, 33, 34, 47];
+    let new = [14, 27, 32, 33, 34, 47, 112];
     let others: Vec<_> = MIGRATIONS.iter().filter(|m| !new.contains(&m.version)).cloned().collect();
     assert_eq!(others.len() + new.len(), MIGRATIONS.iter().count());
     Migrator::with_migrations(others).run(&pool).await.unwrap();

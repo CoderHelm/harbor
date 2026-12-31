@@ -985,6 +985,35 @@ async fn a_lost_answer_from_the_reader_is_asked_for_and_not_charged_again(pool: 
     assert_eq!((owes(&m, 1).await, owes(&m, 2).await), (4_000, 0));
 }
 
+/// Whoever charges a debt takes the money for it. That is the old system until the switch, and Harbor from then on.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_old_debt_is_refused_until_the_switch_and_then_taken_once(pool: PgPool) {
+    let mut f = files(1);
+    f.push(("balances", format!("id,person_id,club_id,amount,currency,as_of\nB1,P1,C1,40.00,USD,{}\n", month().0)));
+    let m = moved(app(pool), f, 1).await;
+    let reader = m.done("POST", &m.at("terminals"), json!({ "provider_account_id": m.provider, "device": "V400m-324688179", "name": "Front desk" })).await;
+    let at = format!("/v1/terminals/{}/payments", reader["id"].as_str().unwrap());
+    let debt = json!({ "account_id": m.account(1).await, "amount_minor": 4_000 });
+    let with = |how: &str| json!({ "account_id": debt["account_id"], "amount_minor": 4_000, "how": how });
+    for (path, body) in [(at.as_str(), debt.clone()), ("/v1/payments", with("cash"))] {
+        let no = m.ask("POST", path, body).await;
+        assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
+    }
+    assert_eq!(m.ask("POST", "/v1/payments", with("stored")).await.status, StatusCode::CONFLICT);
+    assert_eq!((m.fake.taken().len(), m.fake.books.lock().unwrap().terminal.len(), owes(&m, 1).await), (0, 0, 4_000));
+
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    assert_eq!(m.done("POST", &at, debt.clone()).await["state"], "paid");
+    assert_eq!(owes(&m, 1).await, 0);
+    let again = m.ask("POST", "/v1/payments", with("cash")).await;
+    assert_eq!((again.status, &again.body["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("amount_minor")), "{}", again.body);
+    // The first run takes the dues of the month, and the old debt is not in it.
+    m.first_run().await;
+    assert_eq!(m.fake.taken().iter().map(|t| t.amount).collect::<Vec<_>>(), [PRICE]);
+    assert_eq!((m.fake.books.lock().unwrap().terminal.len(), owes(&m, 1).await), (1, 0));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_brought_over_goes_out_and_in_again_the_same(pool: PgPool) {
     let mut f = files(3);

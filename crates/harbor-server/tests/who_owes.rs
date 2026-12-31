@@ -323,18 +323,67 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
     assert_eq!(without, known);
 }
 
-/// Until somebody has read why a payment was taken back, its card is not charged, and the row says so at once.
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_failure_nobody_has_read_yet_shows_in_the_row(pool: PgPool) {
-    let (app, _) = filled(&pool).await;
+/// Opens the debts of everybody who brought one along.
+async fn old_debts(app: &App) {
     // What was brought along is owed for longer than the days of grace.
     let long_ago = "SET session_replication_role = replica;
         UPDATE billing.ledger_entry SET entry_date = entry_date - 40 WHERE account_id IN (SELECT account_id FROM billing.owing WHERE open_minor > 0 AND billing.without_bill(account_id) > 0);
         SET session_replication_role = origin;";
-    sqlx::raw_sql(long_ago).execute(&pool).await.unwrap();
-    for club in sqlx::query_scalar::<_, Uuid>("SELECT id FROM platform.club ORDER BY id").fetch_all(&pool).await.unwrap() {
-        debts::daily(&app, club).await.unwrap();
+    sqlx::raw_sql(long_ago).execute(&app.pool).await.unwrap();
+    for club in sqlx::query_scalar::<_, Uuid>("SELECT id FROM platform.club ORDER BY id").fetch_all(&app.pool).await.unwrap() {
+        debts::daily(app, club).await.unwrap();
     }
+}
+
+/// Whether the old system took money beside Harbor hangs on its last payment and on the switch. Neither renews the row, so
+/// the regular work does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_old_system_took_shows_after_the_regular_work(pool: PgPool) {
+    let (app, _) = filled(&pool).await;
+    old_debts(&app).await;
+    let (account, club): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT o.account_id, o.club_id FROM billing.owing o JOIN billing.debt_case d ON d.account_id = o.account_id AND d.state = 'open' AND d.promised_on IS NULL
+           JOIN billing.payment_method m ON m.account_id = o.account_id AND m.is_default AND m.ended_at IS NULL
+         WHERE NOT o.needs_person AND o.person_id IS NOT NULL ORDER BY o.account_id LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let turn = Uuid::now_v7();
+    // The club has switched, and the last payment of this payer in the old system is still open.
+    for sql in [
+        "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) SELECT gen_random_uuid(), club_id, 'payments', 'here', now() - interval '1 hour' FROM billing.account WHERE id = $2 AND $1 IS NOT NULL",
+        "INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) SELECT $1, 'Tidewater', club_id, 'small', current_date, 1 FROM billing.account WHERE id = $2",
+        "INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at) SELECT $1, $1, 'club', 'All', 'switched', 'x', '{}', now() FROM billing.account WHERE id = $2",
+        "INSERT INTO platform.last_charge (id, turn_id, account_id, settled, reason, said_by) VALUES (gen_random_uuid(), $1, $2, false, 'The bank has not answered', '{}')",
+        "INSERT INTO billing.old_payment (id, account_id, paid_on, kind, cause, result, amount_minor, provider, payment_ref, heard_by, taken_at)
+         SELECT $1, $2, current_date, 'card', 'recurring', 'paid', 12900, 'demo', 'old-1', 'notice', now()",
+    ] {
+        sqlx::query(sql).bind(turn).bind(account).execute(&pool).await.unwrap();
+    }
+    let kept =
+        async || sqlx::query_scalar::<_, bool>("SELECT needs_person FROM billing.owing WHERE account_id = $1").bind(account).fetch_one(&pool).await.unwrap();
+    let works = async || debts::refresh(&app).await.unwrap();
+    works().await;
+    assert!(!kept().await, "Harbor does not charge this payer yet, so nothing was taken beside it");
+    for (change, taken_beside) in [
+        ("UPDATE platform.last_charge SET settled = true WHERE account_id = $1", true),
+        ("UPDATE platform.last_charge SET settled = false WHERE account_id = $1", false),
+        ("UPDATE platform.move_turn SET returned_at = now() WHERE id IN (SELECT turn_id FROM platform.last_charge WHERE account_id = $1)", true),
+    ] {
+        sqlx::query(change).bind(account).execute(&pool).await.unwrap();
+        works().await;
+        assert_eq!(kept().await, taken_beside, "{change}");
+        let off: Vec<Uuid> = sqlx::query_scalar("SELECT billing.owing_off($1)").bind(club).fetch_all(&pool).await.unwrap();
+        assert_eq!(off, [Uuid::nil(); 0], "{change}");
+    }
+}
+
+/// Until somebody has read why a payment was taken back, its card is not charged, and the row says so at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_failure_nobody_has_read_yet_shows_in_the_row(pool: PgPool) {
+    let (app, _) = filled(&pool).await;
+    old_debts(&app).await;
     let taken_back = "INSERT INTO billing.dispute (id, payment_id, provider_ref, amount_minor, state)
         SELECT DISTINCT ON (o.account_id) gen_random_uuid(), p.id, 'dp_' || p.id, p.taken_minor, 'lost'
         FROM billing.owing o JOIN billing.debt_case d ON d.account_id = o.account_id AND d.state = 'open' AND d.promised_on IS NULL

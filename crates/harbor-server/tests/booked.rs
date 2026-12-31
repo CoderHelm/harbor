@@ -7,6 +7,7 @@ mod town;
 use chrono::{DateTime, Duration, Utc};
 use harbor::access::may_enter;
 use harbor::demo;
+use harbor::schedule::time;
 use harbor_core::access::{SignedList, decide_offline, open_list};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -125,14 +126,22 @@ async fn a_place_ends_with_the_membership_that_paid_for_it(pool: PgPool) {
     assert_eq!(door(&t, t.club, p, &class, -8).await, "ended");
 }
 
+/// The first of these times on the club's clock that a door's list still covers, which is good for a day.
+fn soon(clocks: [&str; 2]) -> String {
+    let zone = time::zone("America/New_York").unwrap();
+    let covered = Utc::now() + Duration::minutes(45)..Utc::now() + Duration::hours(23);
+    let mut times = [0, 1].iter().flat_map(|day| clocks.map(|c| at(*day, c)));
+    times.find(|t| covered.contains(&time::moment(zone, time::read("at", t).unwrap()))).unwrap()
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_door_without_its_link_says_the_same(pool: PgPool) {
     let t = Town::new(pool).await;
     from_ten_to_four(&t).await;
     let (p, packed) = (t.members(1).await[0], t.people(1, "1990-01-01", false).await[0]);
     ten_classes(&t, packed).await;
-    let class = t.add(&at(1, "07:15"), json!({ "capacity": 5 })).await;
-    let (far, open) = (t.add(&at(5, "07:15"), json!({})).await, t.add(&at(1, "12:00"), json!({})).await);
+    let class = t.add(&soon(["07:15", "17:30"]), json!({ "capacity": 5 })).await;
+    let (far, open) = (t.add(&at(5, "07:15"), json!({})).await, t.add(&soon(["12:00", "14:30"]), json!({})).await);
     assert_eq!(as_staff(&t, "one", "/v1/bookings", anyway(&class, p)).await.status, 201);
     for s in [&class, &far] {
         t.made("/v1/bookings", wants(s, packed)).await;
@@ -158,7 +167,7 @@ async fn a_door_without_its_link_says_the_same(pool: PgPool) {
     let signed: SignedList = serde_json::from_value(list.body).unwrap();
     let public = hex::decode(paired["public_key"].as_str().unwrap()).unwrap();
     let list = open_list(&public, t.club, &signed).unwrap();
-    assert!(list.people.iter().flat_map(|l| &l.places).all(|c| c.starts.date() == town::today() + Duration::days(1)), "nothing past its time");
+    assert!(list.people.iter().flat_map(|l| &l.places).all(|c| c.starts.date() <= town::today() + Duration::days(1)), "nothing past its time");
     for (who, card) in [(p, "CARD-1"), (packed, "CARD-2")] {
         for (class, minutes) in [(&class, -31), (&class, -30), (&class, 59), (&class, 60), (&open, 0)] {
             let alone = decide_offline(&list, &public, &mut Default::default(), card, begins(class) + Duration::minutes(minutes)).1;
