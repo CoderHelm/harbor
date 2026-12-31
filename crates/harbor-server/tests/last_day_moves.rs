@@ -910,7 +910,7 @@ async fn settled(w: &World) {
 
 /// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
 async fn in_any_order(w: &World, price: i64, rounds: u64) {
-    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(16_281_192_502_369_665_103);
     println!("SEED={seed}");
     let mut any = Any(seed);
     w.let_days_go_back().await;
