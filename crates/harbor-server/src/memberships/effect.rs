@@ -105,6 +105,8 @@ pub struct Effect {
     pub set_aside: Vec<Set>,
     /// The published price it takes, when it takes one. Send it back as `shown` to save.
     pub plan_price: Option<PlanPrice>,
+    /// Who pays for it and has no way to pay at the club it moves to, and that their bill waits.
+    pub no_way_to_pay: Option<String>,
 }
 
 fn moment(life: &Life, on: NaiveDate) -> Moment {
