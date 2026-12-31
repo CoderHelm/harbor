@@ -1,9 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import api, { ask, provesWith } from "../../api";
+import { moment } from "../../format";
 import { keepSession, type Session } from "../../session";
 import { unused } from "../../use";
 import { Button, Dialog, Failed } from "../../ui";
+import { hasPasskeys, showPasskey, useAddPasskey } from "./passkeys";
 
 const channel = "harbor-sign-in";
 
@@ -30,6 +32,32 @@ function Again({ session }: { session?: Session }) {
   if (!session) return <Button kind="main" onClick={() => openTrip("again")}>Continue</Button>;
   if (!session.way) return <p>You signed in with a link. Make a new one where Harbor is running and open it in this browser.</p>;
   return <Button kind="main" onClick={() => openTrip("again")}>{session.way.kind === "password" ? "Enter your password" : `Continue with ${session.way.name}`}</Button>;
+}
+
+/** The same in front of a serious action, where only a real proof helps. A directory may not say when it last asked somebody. */
+function Prove({ session, onDone, onClose }: { session: Session; onDone: () => void; onClose: () => void }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>(), add = useAddPasskey();
+  const use = () => { setBusy(true); setError(undefined); showPasskey().then(onDone, setError).finally(() => setBusy(false)); };
+  // What this browser kept of an older session may lack it.
+  const by = session.proves_by ?? ["sign_in"], here = hasPasskeys();
+  const none = !by.length && session.way, wait = session.passkey_from, name = session.way?.name;
+  return (
+    <Dialog title={none ? (wait ? "You can't use your passkey yet" : "Add a passkey to continue") : by.includes("sign_in") ? "Sign in again to continue" : "Confirm it's you"} onClose={onClose}>
+      <div className="stack">
+        {!none ? <p>{by.includes("sign_in") ? "This needs a sign in from the last ten minutes." : "Use your passkey. You won't be asked again for 10 minutes."}</p>
+          : wait ? <p>You can use your passkey from {moment(wait)}. Another administrator can allow it sooner in Settings, Staff.</p>
+            : <p>{name} doesn't tell Harbor when you last signed in, so you need a passkey for this. You use your finger, your face or this device's PIN. You can use your first passkey after a day, or as soon as another administrator allows it.</p>}
+        {by.includes("passkey") && !here && <p>This browser can't use passkeys. Open Harbor on the device where you added yours.</p>}
+        {(error ?? add.error) != null && <Failed error={error ?? add.error} />}
+        <footer>
+          <Button onClick={onClose}>{none && wait ? "Close" : "Cancel"}</Button>
+          {none && !wait && here && <Button kind="main" busy={add.isPending} onClick={() => add.mutate()}>Add a passkey</Button>}
+          {by.includes("passkey") && here && <Button kind={by.includes("sign_in") ? undefined : "main"} busy={busy} onClick={use}>Use a passkey</Button>}
+          {(by.includes("sign_in") || !session.way) && <Again session={session} />}
+        </footer>
+      </div>
+    </Dialog>
+  );
 }
 
 /** Asks for a fresh sign in, locks a screen nobody uses, and opens it again. */
@@ -60,8 +88,9 @@ export function Door({ session }: { session: Session }) {
   useArrival((purpose) => {
     if (purpose !== "again" && purpose !== "sign_in") return;
     setShut(undefined);
-    answer(true);
     client.invalidateQueries();
+    // The directory may have let them through without saying when it asked them. Then the question stays, with what helps instead.
+    void ask(api.GET("/v1/session")).then((now) => { if (!now.way || !now.proves_by || now.proves_by.includes("sign_in")) answer(true); }, () => answer(true));
   });
   const idle = session.idle_minutes ?? 0;
   useEffect(() => {
@@ -93,12 +122,7 @@ export function Door({ session }: { session: Session }) {
   if (shut) return <Shut why={shut} session={session} />;
   if (!asking) return null;
   return (
-    <Dialog title="Sign in again to continue" onClose={() => answer(false)}>
-      <div className="stack">
-        <p>This needs a sign in from the last ten minutes.</p>
-        <footer><Button onClick={() => answer(false)}>Cancel</Button><Again session={session} /></footer>
-      </div>
-    </Dialog>
+    <Prove session={session} onDone={() => { answer(true); client.invalidateQueries({ queryKey: ["session"] }); }} onClose={() => answer(false)} />
   );
 }
 

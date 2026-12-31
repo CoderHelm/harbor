@@ -368,6 +368,8 @@ pub struct PatternChange {
     pub weeks_ahead: Option<i32>,
     pub publishes: Option<bool>,
     pub staff: Option<Vec<Assign>>,
+    /// Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -435,6 +437,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         set_staff(tx, id, staff).await?;
     }
     let from = body.from.max(time::today(site.zone));
+    let part_of = (body.tell_coaches == Some(true) && body.staff.is_some()).then(Uuid::now_v7);
     let mut out = PatternResult::default();
     for (session, date) in upcoming(tx, id, from).await? {
         let s = sessions::held(tx, &actor, session).await?;
@@ -450,6 +453,8 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             space_id: body.space_id.clone(),
             capacity: body.capacity.is_some().then_some(capacity),
             staff: body.staff.clone(),
+            tell_coaches: body.tell_coaches,
+            part_of,
             ..Default::default()
         };
         // Said with its date, so it is clear which week is in the way.
@@ -462,6 +467,9 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
+    if let Some(part_of) = part_of {
+        tell_coaches(tx, &actor, &before, &after, &out.made, part_of).await?;
+    }
     let (old, new) = super::differences(&before, &after)?;
     audit(tx, &actor, "pattern.changed", ("pattern", id), None, Some(old), Some(new)).await?;
     event(tx, &actor, "pattern.updated", ("pattern", id), after.version, json!({ "club_id": site.id, "from": from })).await?;
@@ -469,6 +477,33 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     out.pattern = Some(after);
     let answer = Answer::new(StatusCode::OK, version, &out)?;
     change.finish(&app, answer).await
+}
+
+/// Ends the set of a change to a whole pattern. On another day of the week its sessions are new ones, which go with those that changed.
+async fn tell_coaches(tx: &mut PgConnection, actor: &By, before: &Pattern, after: &Pattern, made: &[NaiveDate], part_of: Uuid) -> Result<()> {
+    let on = |p: &Pattern, who: Uuid| p.staff.iter().any(|t| t.instructor_id == who);
+    let instead: Vec<Uuid> = before.staff.iter().map(|t| t.instructor_id).filter(|w| !on(after, *w)).collect();
+    let made: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM bookings.session WHERE pattern_id = $1 AND pattern_date = ANY($2) ORDER BY id")
+        .bind(after.id)
+        .bind(made)
+        .fetch_all(&mut *tx)
+        .await?;
+    for id in made {
+        let s = sessions::one(tx, id).await?;
+        let staff: Vec<Assign> = s.staff.iter().map(|t| Assign { instructor_id: t.instructor_id, role: Some(t.role.clone()), reason: None }).collect();
+        let new = staff.iter().filter(|a| !on(before, a.instructor_id)).collect();
+        sessions::say_who_teaches(tx, actor, &s, new, &instead, Some(part_of)).await?;
+    }
+    let classes: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT subject_id) FROM platform.outbox_event WHERE type IN ('cover.asked', 'session.covered') AND data ->> 'part_of' = $1",
+    )
+    .bind(part_of.to_string())
+    .fetch_one(&mut *tx)
+    .await?;
+    if classes > 0 {
+        event(tx, actor, "cover.settled", ("settling", part_of), 1, json!({ "part_of": part_of, "count": classes, "pattern_id": after.id })).await?;
+    }
+    Ok(())
 }
 
 /// Sessions of a pattern still to come from a day on, that nobody changed on their own.

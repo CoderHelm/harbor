@@ -160,7 +160,7 @@ async fn day(db: &mut PgConnection, club: Option<&Club>) -> Result<NaiveDate> {
 }
 
 /// Whether a paper for this child waits until staff write down how they know who may sign.
-async fn proof_missing(db: &mut PgConnection, needs_proof: bool, signed_as: &str, signer: Uuid, person: Uuid, today: NaiveDate) -> Result<bool> {
+pub(crate) async fn proof_missing(db: &mut PgConnection, needs_proof: bool, signed_as: &str, signer: Uuid, person: Uuid, today: NaiveDate) -> Result<bool> {
     if !needs_proof || signed_as != "guardian" {
         return Ok(false);
     }
@@ -175,16 +175,17 @@ async fn proof_missing(db: &mut PgConnection, needs_proof: bool, signed_as: &str
     .await?)
 }
 
-struct Covered {
-    person: Uuid,
-    version: Uuid,
-    renew_months: Option<i32>,
-    signed_as: &'static str,
+pub(crate) struct Covered {
+    pub person: Uuid,
+    pub version: Uuid,
+    pub title: String,
+    pub renew_months: Option<i32>,
+    pub signed_as: &'static str,
     says: String,
 }
 
 /// Everything one signer has to sign: for themselves, and for everyone they may sign or pay for.
-async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -> Result<Vec<Covered>> {
+pub(crate) async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -> Result<Vec<Covered>> {
     let today = club.today();
     let mut people: Vec<Uuid> = sqlx::query_scalar(
         "SELECT x.id FROM (SELECT $1::uuid AS id UNION SELECT $2::uuid UNION SELECT to_person_id FROM people.relationship WHERE from_person_id = $1 AND 'sign_for' = ANY(rights)
@@ -203,11 +204,58 @@ async fn covers(db: &mut PgConnection, signer: Uuid, first: Uuid, club: &Club) -
             if let Some(signed_as) = standing(&mut *db, signer, person, &n.signer, today).await? {
                 let name: String =
                     sqlx::query_scalar("SELECT first_name || ' ' || last_name FROM people.person WHERE id = $1").bind(person).fetch_one(&mut *db).await?;
-                out.push(Covered { person, version: n.template_version_id, renew_months: n.renew_months, signed_as, says: format!("{} for {name}", n.title) });
+                out.push(Covered {
+                    person,
+                    version: n.template_version_id,
+                    renew_months: n.renew_months,
+                    signed_as,
+                    says: format!("{} for {name}", n.title),
+                    title: n.title,
+                });
             }
         }
     }
     Ok(out)
+}
+
+/// A link as it is kept. Its code is only ever kept hashed.
+pub(crate) struct Made<'a> {
+    pub id: Uuid,
+    pub token_hash: String,
+    pub signer: Uuid,
+    pub actor: &'a Value,
+    pub handed: &'a str,
+    pub sent_to: Option<&'a str>,
+    pub expires_at: DateTime<Utc>,
+    pub asks_code: bool,
+}
+
+pub(crate) async fn keep(tx: &mut PgConnection, made: &Made<'_>, papers: &[Covered], club: Uuid) -> Result<()> {
+    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, expires_at, asks_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
+        .bind(made.id)
+        .bind(&made.token_hash)
+        .bind(made.signer)
+        .bind(made.actor)
+        .bind(made.handed)
+        .bind(made.sent_to)
+        .bind(made.expires_at)
+        .bind(made.asks_code)
+        .execute(&mut *tx)
+        .await?;
+    for p in papers {
+        sqlx::query(
+            "INSERT INTO documents.link_item (link_id, person_id, template_version_id, signed_as, club_id, renew_months) VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(made.id)
+        .bind(p.person)
+        .bind(p.version)
+        .bind(p.signed_as)
+        .bind(club)
+        .bind(p.renew_months)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Make a link for everything a person, or whoever signs for them, still has to sign.
@@ -291,31 +339,18 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     } else {
         None
     };
-    sqlx::query("INSERT INTO documents.sign_link (id, token_hash, signer_person_id, made_by, handed, sent_to, expires_at, asks_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
-        .bind(link)
-        .bind(auth::hash(&token))
-        .bind(signer)
-        .bind(&actor)
-        .bind(handed)
-        .bind(&sent_to)
-        .bind(expires_at)
+    let made = Made {
+        id: link,
+        token_hash: auth::hash(&token),
+        signer,
+        actor: &actor,
+        handed,
+        sent_to: sent_to.as_deref(),
+        expires_at,
         // At the desk staff see who signs.
-        .bind(club_rule.asks_code && handed != "desk")
-        .execute(&mut **tx)
-        .await?;
-    for p in &papers {
-        sqlx::query(
-            "INSERT INTO documents.link_item (link_id, person_id, template_version_id, signed_as, club_id, renew_months) VALUES ($1, $2, $3, $4, $5, $6)",
-        )
-        .bind(link)
-        .bind(p.person)
-        .bind(p.version)
-        .bind(p.signed_as)
-        .bind(club.id)
-        .bind(p.renew_months)
-        .execute(&mut **tx)
-        .await?;
-    }
+        asks_code: club_rule.asks_code && handed != "desk",
+    };
+    keep(tx, &made, &papers, club.id).await?;
     let sent = sent_to.is_some();
     let action = if sent { "document.sent" } else { "sign_link.made" };
     audit(
@@ -656,6 +691,7 @@ impl LinkRow {
     fn how(&self) -> String {
         let by = self.made_by["name"].as_str().unwrap_or("staff");
         match (self.handed.as_str(), &self.sent_to) {
+            _ if self.made_by["kind"] == "member" => format!("From their own account, after {by} signed in there"),
             ("desk", _) => format!("On a screen at the desk, with {by}"),
             ("email", Some(to)) => format!("With a link that Harbor sent to {to}, asked for by {by}"),
             _ => format!("With a link that {by} shared. Harbor did not send it and cannot confirm who received it"),

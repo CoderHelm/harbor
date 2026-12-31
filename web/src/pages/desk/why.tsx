@@ -5,7 +5,7 @@ import { inWords } from "../schedule/data";
 /** Why somebody does not come in at once, in two or three words. A guest at the desk can read them. */
 const short: Record<string, string> = {
   ok: "Can check in", booked: "Booked for a class",
-  photo: "Photo needed", owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
+  photo: "Photo needed", owes: "Payment overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
   not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Restricted", closed: "Record closed", card_ended: "Card turned off", code_old: "Code expired", not_on_list: "Not on the door’s list", turned_away: "Declined at the desk", unknown: "Not recognized", not_read: "Card not read",
 };
 export const shortWhy = (reason: string) => short[reason] ?? "Not checked in";
