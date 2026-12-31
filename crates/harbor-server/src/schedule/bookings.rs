@@ -658,14 +658,16 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
 
 /// One event for each person booked or waiting.
 pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, data: Value) -> Result<()> {
-    let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-        "UPDATE bookings.booking SET version = version + 1, updated_at = now() WHERE session_id = $1 AND state IN ('booked', 'waiting') RETURNING id, person_id, version",
+    let all: Vec<(Uuid, Uuid, i32, bool)> = sqlx::query_as(
+        "UPDATE bookings.booking SET version = version + 1, updated_at = now() WHERE session_id = $1 AND state IN ('booked', 'waiting')
+         RETURNING id, person_id, version, state = 'waiting'",
     )
     .bind(session)
     .fetch_all(&mut *tx)
     .await?;
-    for (id, person, version) in all {
+    for (id, person, version, waiting) in all {
         let mut data = data.clone();
+        data["waiting"] = json!(waiting);
         data["session_id"] = json!(session);
         data["person_id"] = json!(person);
         event(tx, actor, kind, ("booking", id), version, data).await?;

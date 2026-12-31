@@ -85,19 +85,19 @@ export function useSettle(start: (r: Row) => Choice, coaches: Instructor[], tell
     return c.do === "assign" ? its.find((x) => { const y = choice(x), at = minutesOf(x.starts_local); return x !== r && y.do === "assign" && y.id === c.id && at < from + r.minutes && at + x.minutes > from; }) : undefined;
   };
   const going = (its: Row[]) => its.filter((r) => choice(r).do !== "leave" && !twice(r, its));
-  /** The coaches who hear of it: those who get a class and those who could not teach it. A cancelled class tells none. */
+  /** The coaches who hear of it: those who get a class, those who could not teach it, and everyone on a class that is cancelled. */
   const heard = (its: Row[]): Heard => {
     const all = new Map<string, { name: string; signs: boolean }>(), chosen = going(its).map((r) => ({ r, c: choice(r) }));
     for (const { r, c } of chosen) {
+      if (c.do === "assign" || c.do === "cancel") for (const x of [...r.absent, ...(c.do === "cancel" ? r.present : [])]) all.set(x.id, { name: x.name, signs: x.signs_in });
       if (c.do !== "assign") continue;
-      for (const x of r.absent) all.set(x.id, { name: x.name, signs: x.signs_in });
       all.set(c.id, { name: c.name, signs: r.coaches.find((x) => x.id === c.id)?.signs_in ?? Boolean(coaches.find((x) => x.id === c.id)?.staff_user_id) });
     }
     const who = [...all.values()];
     return { told: who.filter((x) => x.signs).map((x) => x.name), not: who.filter((x) => !x.signs).map((x) => x.name), asked: chosen.some(({ c }) => c.do === "ask") };
   };
   const body = (r: Row): Schemas["SettleClass"] => {
-    const c = choice(r), one = { session_id: r.session_id, version: r.version, action: c.do, tell_coaches: c.do !== "cancel" && tellCoaches };
+    const c = choice(r), one = { session_id: r.session_id, version: r.version, action: c.do, tell_coaches: tellCoaches };
     return c.do === "assign" ? { ...one, instructor_id: c.id, tell_members: tell } : c.do === "cancel" ? { ...one, reason, tell_members: tell } : one;
   };
   /** Gives back the classes that are settled. What was refused, or never got an answer, stays with its reason. */

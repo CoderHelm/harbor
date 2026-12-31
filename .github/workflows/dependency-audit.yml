@@ -33,6 +33,9 @@ jobs:
           package-manager-cache: false
       - run: npm audit --audit-level=high
         working-directory: web
+      # What a club puts into its own website.
+      - run: npm audit --audit-level=high
+        working-directory: packages
 
   cargo:
     name: Audit (Rust)
