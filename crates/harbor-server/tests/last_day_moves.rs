@@ -896,6 +896,7 @@ async fn open_days_are_listed(w: &World, n: usize, price: i64) {
 /// Whoever is listed gets a bill, and the next runs put the rest right.
 async fn settled(w: &World) {
     w.billed().await;
+    at_night(w).await;
     for n in 0..w.accounts.len() {
         for m in [3, 2, 1, 0] {
             let left = waits(w, n, ago(m)).await;
@@ -908,7 +909,53 @@ async fn settled(w: &World) {
     w.billed().await;
 }
 
-/// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
+/// The look at night finds what no run took. Two months had none, since the first run was for the month before them.
+async fn at_night(w: &World) {
+    let left = harbor::billing::daily(&common::program(&w.app).await).await;
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// How many rows the look at every day adds. It has nothing to add when each way of making a day open lists it.
+async fn every_day(w: &World) -> u64 {
+    harbor::billing::missed::look_at_every_day(&common::program(&w.app).await, w.club).await.unwrap()
+}
+
+/// A month between two bills that no list has any more is found by asking for the days themselves. Nobody is billed for it by that.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_hole_between_two_bills_is_listed_whatever_made_it(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    w.let_days_go_back().await;
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(ago(3) - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    for n in 0..3 {
+        left_out(&w, n, 3).await;
+        decide(&w, n, ago(3), "bill", PRICE).await;
+        left_out(&w, n, 2).await;
+    }
+    w.billed().await;
+    decide(&w, 2, ago(2), "let-go", PRICE).await;
+    assert_eq!(every_day(&w).await, 0, "all of it is listed or decided");
+
+    let gone = sqlx::query("DELETE FROM billing.missed_days WHERE club_id = $1 AND settled_at IS NULL").bind(w.club).execute(&w.pool).await.unwrap();
+    assert_eq!(gone.rows_affected(), 2);
+    assert_eq!((waits(&w, 0, ago(2)).await, waits(&w, 1, ago(2)).await), (0, 0));
+    let owes = (w.owes(0).await, w.owes(1).await);
+    assert_eq!(every_day(&w).await, 2);
+    assert_eq!((waits(&w, 0, ago(2)).await, waits(&w, 1, ago(2)).await, waits(&w, 2, ago(2)).await), (PRICE, PRICE, 0));
+    assert_eq!((w.owes(0).await, w.owes(1).await), owes, "it lists and bills nobody");
+    assert_eq!(every_day(&w).await, 0, "once");
+    decide(&w, 0, ago(2), "bill", PRICE).await;
+    decide(&w, 1, ago(2), "let-go", PRICE).await;
+    at_night(&w).await;
+    assert_eq!((waits(&w, 0, ago(2)).await, waits(&w, 1, ago(2)).await), (0, 0));
+    w.sound().await;
+}
+
+/// The last day moves, runs and nights come, and a person bills or lets go what is listed, in any order.
 async fn in_any_order(w: &World, price: i64, rounds: u64) {
     let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
     println!("SEED={seed}");
@@ -922,15 +969,29 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
         .unwrap();
     // One of them has another payer for a fixed amount.
     shared(w, json!({ "amount_minor": 5_000 })).await;
-    for n in 0..w.accounts.len() {
-        for months in [3, 2, 1] {
-            left_out(w, n, months).await;
+    // Either the runs left everybody out, or there were none for two months.
+    if any.below(2) == 0 {
+        for n in 0..w.accounts.len() {
+            for months in [3, 2, 1] {
+                left_out(w, n, months).await;
+            }
         }
+    } else {
+        sqlx::query(
+            "INSERT INTO billing.run (id, club_id, period_start, period_end, state, created_by, started_at, finished_at, created_at) VALUES (gen_random_uuid(), $1, $2, $3, 'done', '{}', $2, $2, $2)",
+        )
+        .bind(w.club)
+        .bind(ago(4))
+        .bind(end_of(ago(4)))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+        w.billed().await;
     }
     let days = (month().1 - ago(3)).num_days() as u64 + 1;
     for round in 1..=rounds {
         let n = any.below(w.accounts.len() as u64) as usize;
-        match any.below(11) {
+        match any.below(12) {
             0 => {
                 println!("{round}: {n} stays");
                 ends(w, n, None).await;
@@ -943,6 +1004,10 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
             4 | 5 => {
                 println!("{round}: a run");
                 w.billed().await;
+            }
+            11 => {
+                println!("{round}: a night");
+                at_night(w).await;
             }
             6 | 7 => {
                 let month = ago(any.below(4) as u32);
@@ -980,6 +1045,7 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
             }
         }
         open_days_are_listed(w, n, price).await;
+        assert_eq!(every_day(w).await, 0, "round {round}: days were open and on no list");
         for month in [3, 2, 1, 0].map(ago) {
             let (own, other) = paid_by(w, month).await;
             assert!(own >= 0 && (0..=5_000).contains(&other), "{month}: {own} and {other} of a fixed 5000");
