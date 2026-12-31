@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import api, { Failure, once, type Schemas } from "../../api";
+import api, { Failure, onceFor, type Schemas } from "../../api";
 import { count, many } from "../../format";
 import { useKeptEach } from "../../kept";
 import { among, type Find } from "../../lists";
@@ -45,14 +45,14 @@ export async function give(r: Row, to: { id: string; name: string }, tell: boole
   if (!made.done) throw new Failure(made.why ?? "It could not be changed.", 409);
   return { says: `${to.name} teaches ${r.name}.`, undo: undoOf(r, made.version, tell) };
 }
-/** Coaches who were told of the change are told that it is taken back. */
+/** Coaches who were told of the change are told that it is taken back. Each version is put back once, however often it is sent. */
 const undoOf = (r: Row, version: number | null | undefined, tell: boolean) => (r.cover_id || version == null ? undefined
-  : async (key?: Key, set?: Schemas["SettleSet"]) => { await changeSession({ id: r.session_id, version }, { staff: [...r.present, ...r.absent].map((x) => ({ instructor_id: x.id, role: x.role })), tell_coaches: tell, set }, key); });
+  : async (set?: Schemas["SettleSet"]) => { await changeSession({ id: r.session_id, version }, { staff: [...r.present, ...r.absent].map((x) => ({ instructor_id: x.id, role: x.role })), tell_coaches: tell, set }, onceFor(r.session_id, version)); });
 
 /** Puts many classes back, one after another and as one set, so that each coach gets one message. What was refused is named. What got no answer can be sent again. */
 export function undoAll(its: { name: string; undo: NonNullable<ReturnType<typeof undoOf>> }[], then: () => void) {
   const id = crypto.randomUUID(), refused: string[] = [];
-  let left = its.map(({ name, undo }, n) => { const key = once(); return { name, undo: () => undo(key, its.length > 1 ? { id, more: n < its.length - 1 } : undefined) }; });
+  let left = its.map(({ name, undo }, n) => ({ name, undo: () => undo(its.length > 1 ? { id, more: n < its.length - 1 } : undefined) }));
   const go = async () => {
     try {
       for (let one = left[0]; one; one = left[0]) {
