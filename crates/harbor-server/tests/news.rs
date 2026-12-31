@@ -390,3 +390,35 @@ async fn a_club_that_bills_once_a_month_is_quiet_and_not_silent(pool: PgPool) {
     assert_eq!(silent(&s).await, [false, false]);
     s.look().await.unwrap();
 }
+
+/// Adyen says nothing while a bank debit is under way. Everything else is heard of within three days.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bank_debit_under_way_at_adyen_has_two_weeks(pool: PgPool) {
+    let w = club(app(pool), "a", &["good"]).await;
+    w.billed().await;
+    let paid = "SELECT count(*) FROM billing.payment WHERE club_id = $1 AND provider_ref IS NOT NULL";
+    assert_eq!(w.number(paid).await, 1);
+    for (provider, how, state, days, says) in [
+        ("adyen", "bank", "pending", 4, false),
+        ("adyen", "bank", "pending", 13, false),
+        ("adyen", "bank", "pending", 15, true),
+        ("adyen", "bank", "paid", 4, true),
+        ("adyen", "card", "pending", 4, true),
+        ("adyen", "card", "paid", 4, true),
+        ("stripe", "bank", "pending", 2, false),
+        ("stripe", "bank", "pending", 4, true),
+    ] {
+        sqlx::query("UPDATE billing.provider_account SET provider = $2 WHERE club_id = $1").bind(w.club).bind(provider).execute(&w.pool).await.unwrap();
+        sqlx::query("UPDATE billing.payment SET how = $2, state = $3, taken_minor = CASE WHEN $3 = 'paid' THEN amount_minor END, created_at = now() - $4 * interval '1 day' WHERE club_id = $1")
+            .bind(w.club)
+            .bind(how)
+            .bind(state)
+            .bind(days)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let silent: bool =
+            sqlx::query_scalar("SELECT billing.silent(id) FROM billing.provider_account WHERE club_id = $1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+        assert_eq!(silent, says, "{how} at {provider}, {state} for {days} days");
+    }
+}

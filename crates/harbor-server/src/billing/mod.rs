@@ -30,6 +30,7 @@ pub mod provider;
 pub mod refusals;
 pub mod runs;
 pub mod settings;
+pub mod shared_payouts;
 pub mod shares;
 pub mod slips;
 pub mod stops;

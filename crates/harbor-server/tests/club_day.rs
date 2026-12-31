@@ -423,8 +423,76 @@ async fn money_goes_by_its_own_club_and_never_by_the_earliest(pool: PgPool) {
     assert!(harbor::schedule::rules::books_for(&mut db, ADA.parse().unwrap(), DOT.parse().unwrap()).await.unwrap());
 }
 
+/// The day each increase was made on, in the file of price increases: one for every club, then one for North.
+async fn increases_made(c: &Club, at: &str) -> Vec<String> {
+    let boss = common::Browser::staff(&c.app, "boss@example.com", &[("Administrator", None)]).await;
+    for club in [None, Some(NORTH)] {
+        let rise = json!({ "plan_id": FAMILY, "club_id": club, "effective_on": Utc::now().date_naive() + Days::new(40), "how": "to", "amount": 14900, "reason": "Costs" });
+        let made = boss.post("/v1/price-increases", rise).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+    }
+    sql(c, format!("UPDATE memberships.price_increase SET created_at = '{at}'")).await;
+    let file = common::list_file(&c.app, &boss, json!({ "list": "price-increases", "sort": "club", "columns": ["club", "created"] })).await;
+    assert_eq!((file[0][1].as_str(), file[1][0].as_str(), file[2][0].as_str()), ("Made on", "Every club", "Tidewater North"));
+    file[1..].iter().map(|line| line[1].clone()).collect()
+}
+
+/// Two people in a course that begins in four days, which is when it is spoken of: one since eight yesterday evening, one since nine this morning.
+async fn who_is_told_of_a_course(pool: PgPool, zone: &str) {
+    let (t, day) = town(pool, zone).await;
+    let first = day + Days::new(4);
+    let season = json!({ "club_id": t.club, "kind": "term", "name": "Term", "starts_on": first, "ends_on": first + Days::new(27), "state": "published" });
+    let season = t.made("/v1/seasons", season).await;
+    let program = json!({ "season_id": season["id"], "activity_id": t.class, "name": "Splash", "capacity": 5, "waitlist_size": 2, "state": "published" });
+    let program = t.made("/v1/programs", program).await;
+    let people = t.people(2, "1990-05-06", false).await;
+    let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
+    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "version": 0 });
+    assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
+    t.sql("UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await.unwrap();
+    for (who, since) in people.iter().zip([format!("{} 20:00", day - Days::new(1)), format!("{day} 09:00")]) {
+        t.sql(&format!(
+            "INSERT INTO bookings.enrolment (id, offering_id, person_id, state, created_at)
+             SELECT gen_random_uuid(), '{}', '{who}', 'enrolled', platform.moment('{since}', zone_moments, zone_offsets) FROM platform.club WHERE id = '{}'",
+            id(&program),
+            t.club
+        ))
+        .await
+        .unwrap();
+    }
+    for _ in 0..2 {
+        t.app.run(harbor::app::Job::Remind, None).await.unwrap();
+    }
+    let told: Vec<Value> = t.events("enrolment.starts_soon").await.into_iter().map(|e| e["person_id"].clone()).collect();
+    assert_eq!(told, [json!(people[0])], "once, and not on the day somebody joins");
+}
+
+#[sqlx::test]
+async fn whoever_joined_a_course_yesterday_evening_is_told_when_it_begins(pool: PgPool) {
+    who_is_told_of_a_course(pool, "America/New_York").await;
+}
+
+#[sqlx::test]
+async fn whoever_joined_a_course_this_morning_is_not_told_the_same_day(pool: PgPool) {
+    who_is_told_of_a_course(pool, "Pacific/Auckland").await;
+}
+
+#[sqlx::test]
+async fn an_increase_made_in_the_evening_is_of_that_day(pool: PgPool) {
+    let (c, _) = there(pool, "America/New_York").await;
+    // Where it is already the next day, an increase for every club stays on the earlier one.
+    sqlx::query("UPDATE platform.club SET time_zone = $1 WHERE id = $2::uuid").bind(AHEAD).bind(SOUTH).execute(&c.pool).await.unwrap();
+    assert_eq!(increases_made(&c, "2025-03-05T01:00:00Z").await, ["2025-03-04", "2025-03-04"], "8 PM on March 4 in New York");
+}
+
+#[sqlx::test]
+async fn an_increase_made_in_the_morning_ahead_of_utc_is_of_the_new_day(pool: PgPool) {
+    let (c, _) = there(pool, "Pacific/Auckland").await;
+    assert_eq!(increases_made(&c, "2025-03-04T20:00:00Z").await, ["2025-03-05", "2025-03-05"], "9 AM on March 5 in Auckland");
+}
+
 /// Where the day in UTC is right, and words of the line: what only counts, lists or warns ahead,
-/// pretend data and the days of a provider. No words means the whole file.
+/// pretend data and the days of a provider. No words means the whole file. On the pages it is a time that already is the club's own, or the first ten of a list.
 const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/billing/matching.rs", &["let since = to.map_or("]),
     ("src/billing/provider/demo.rs", &[]),
@@ -445,6 +513,11 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/reports/sums.rs", &["let today = now.date_naive();", "Duration::days(OVER + now.timestamp()", "(now.date_naive() - once_more(now))"]),
     ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
+    ("web/src/pages/desk/front.tsx", &["all.slice(0, 10).map("]),
+    ("web/src/pages/schedule/calendar/time-grid.tsx", &["now.slice(0, 10)"]),
+    ("web/src/pages/schedule/calendar/work.tsx", &["localOf("]),
+    ("web/src/pages/schedule/plan.ts", &["local.slice(0, 10)"]),
+    ("web/src/pages/schedule/programs.tsx", &["at?.slice(0, 10)"]),
     ("migrations/0026_club_day.sql", &["platform.club c WHERE at_club IS NULL"]),
     ("migrations/0028_one_home.sql", &["current_date) FROM platform.club c"]),
 ];
@@ -456,31 +529,60 @@ fn files(folder: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A moment is made a day without asking where. On a page that is its text cut to the first ten letters.
+fn in_utc(name: &str, line: &str) -> bool {
+    if name.starts_with("web/") {
+        let cut = |(at, _): (usize, &str)| !line[..at].ends_with("_local") && !line[..at].ends_with(".toISOString()");
+        return line.contains("new Date().toISOString().slice(0, 10)") || line.match_indices(".slice(0, 10)").any(cut);
+    }
+    let a_time = ["current_date", "_at::date", "_at)::date", "now()::date"].iter().any(|w| line.to_lowercase().contains(w));
+    a_time || line.contains(".date_naive()") && !line.contains(".with_timezone(")
+}
+
+#[test]
+fn a_day_in_utc_is_seen_in_every_form() {
+    for (name, line, seen) in [
+        ("src/a.rs", "x.created_at::date < x.first", true),
+        ("src/a.rs", "min(x.created_at)::date", true),
+        ("src/a.rs", "platform.local(x.created_at, c.zone_moments, c.zone_offsets)::date", false),
+        ("src/a.rs", "a.created_at.date_naive()", true),
+        ("src/a.rs", "now.with_timezone(&zone).date_naive()", false),
+        ("web/src/a.tsx", "date(r.created_at.slice(0, 10))", true),
+        ("web/src/a.tsx", "date((r.finished_at ?? r.created_at).slice(0, 10))", true),
+        ("web/src/a.tsx", "new Date().toISOString().slice(0, 10)", true),
+        ("web/src/a.tsx", "[s.starts_local.slice(0, 10), s.created_at.slice(0, 10)]", true),
+        ("web/src/a.tsx", "date(s.starts_local.slice(0, 10))", false),
+        ("web/src/a.tsx", "new Date(+d + 864e5).toISOString().slice(0, 10)", false),
+    ] {
+        assert_eq!(in_utc(name, line), seen, "{line}");
+    }
+}
+
 #[test]
 fn nothing_new_goes_by_the_day_in_utc() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut all = Vec::new();
     files(&here.join("src"), &mut all);
     files(&here.join("migrations"), &mut all);
+    files(&here.join("../../web/src"), &mut all);
     all.sort();
     let mut new = Vec::new();
     for path in all {
-        let name = path.strip_prefix(here).unwrap().display().to_string();
+        let name = path.strip_prefix(here).unwrap().display().to_string().replace("../", "");
         // A migration that was applied is never changed.
         if name.strip_prefix("migrations/").is_some_and(|n| n < "0026") {
             continue;
         }
         let fine = UTC_IS_FINE.iter().find(|f| f.0 == name).map(|f| f.1);
         for (n, line) in read_to_string(&path).unwrap_or_default().lines().enumerate() {
-            let in_utc = line.to_lowercase().contains("current_date") || (line.contains(".date_naive()") && !line.contains(".with_timezone("));
-            if in_utc && !fine.is_some_and(|words| words.is_empty() || words.iter().any(|w| line.contains(w))) {
+            if in_utc(&name, line) && !fine.is_some_and(|words| words.is_empty() || words.iter().any(|w| line.contains(w))) {
                 new.push(format!("{name}:{}: {}", n + 1, line.trim()));
             }
         }
     }
     assert!(
         new.is_empty(),
-        "These go by the day in UTC, which is another day than the club's for some hours of every day:\n{}\nIn SQL write platform.today(club_id), in Rust crate::db::today(db, Some(club)). About no club in particular: NULL or None, the earliest day at any club, and never for money. Where UTC is right, add the line to UTC_IS_FINE in tests/club_day.rs.",
+        "These go by the day in UTC, which is another day than the club's for some hours of every day:\n{}\nIn SQL write platform.today(club_id), in Rust crate::db::today(db, Some(club)). About no club in particular: NULL or None, the earliest day at any club, and never for money. On a page useDay or dayAt of web/src/club.ts. Where UTC is right, add the line to UTC_IS_FINE in tests/club_day.rs.",
         new.join("\n")
     );
 }

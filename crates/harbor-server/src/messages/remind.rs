@@ -79,8 +79,9 @@ const COMING: &[Coming] = &[
            FROM (SELECT e.id, e.offering_id, e.person_id, e.created_at, n.club_id, coalesce(greatest(e.starts_on, p.first), p.first, e.starts_on, n.starts_on) AS first
              FROM bookings.enrolment e JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.season n ON n.id = o.season_id
              LEFT JOIN LATERAL (SELECT min(op.starts_on) AS first FROM bookings.enrolment_part ep JOIN bookings.offering_part op ON op.id = ep.part_id WHERE ep.enrolment_id = e.id) p ON true
-             WHERE e.state = 'enrolled' AND o.state = 'published') x JOIN sending s ON s.club_id = x.club_id
-           WHERE s.today BETWEEN x.first - $2::int AND x.first AND x.first - $2::int >= s.since AND x.created_at::date < x.first - $2::int",
+             WHERE e.state = 'enrolled' AND o.state = 'published') x JOIN sending s ON s.club_id = x.club_id JOIN platform.club c ON c.id = x.club_id
+           WHERE s.today BETWEEN x.first - $2::int AND x.first AND x.first - $2::int >= s.since
+             AND platform.local(x.created_at, c.zone_moments, c.zone_offsets)::date < x.first - $2::int",
     },
     Coming {
         kind: "payment_differs",
@@ -102,13 +103,15 @@ const COMING: &[Coming] = &[
            WHERE p.is_default AND s.today BETWEEN p.expires_on - $2::int AND p.expires_on AND p.expires_on - $2::int >= s.since
              AND EXISTS (SELECT 1 FROM memberships.membership m WHERE m.account_id = a.id AND m.state <> 'ended')",
     },
+    // One reminder for each link, also when the time zone of the club was put right in between.
     Coming {
         kind: "paper_reminder",
         event: "sign_link.waiting",
         subject: "sign_link",
-        find: "SELECT l.id, l.created_at::date::text AS due, jsonb_build_object('club_id', i.club_id, 'signer_id', l.signer_person_id) AS data
-           FROM documents.sign_link l CROSS JOIN LATERAL (SELECT club_id FROM documents.link_item WHERE link_id = l.id AND document_id IS NULL LIMIT 1) i JOIN sending s ON s.club_id = i.club_id
-           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.made_by->>'kind' <> 'harbor' AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()",
+        find: "SELECT l.id, platform.local(l.created_at, c.zone_moments, c.zone_offsets)::date::text AS due, jsonb_build_object('club_id', i.club_id, 'signer_id', l.signer_person_id) AS data
+           FROM documents.sign_link l CROSS JOIN LATERAL (SELECT club_id FROM documents.link_item WHERE link_id = l.id AND document_id IS NULL LIMIT 1) i JOIN sending s ON s.club_id = i.club_id JOIN platform.club c ON c.id = i.club_id
+           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.made_by->>'kind' <> 'harbor' AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()
+             AND NOT EXISTS (SELECT 1 FROM messages.reminded m WHERE m.kind = 'paper_reminder' AND m.subject_id = l.id)",
     },
     // Somebody born on 29 February has theirs on the 28th in the years between.
     Coming {

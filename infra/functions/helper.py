@@ -1,5 +1,7 @@
 """Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
+import concurrent.futures
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -14,25 +16,38 @@ data = boto3.client("rds-data")
 functions = boto3.client("lambda", config=Config(read_timeout=895, retries={"max_attempts": 0}))
 
 
+def is_there(key, expected):
+    """A file in the release bucket is taken only when it is exactly the right one, whoever put it there."""
+    try:
+        return hashlib.sha256(s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()).hexdigest() == expected
+    except s3.exceptions.ClientError:
+        return False
+
+
 def release(props):
     """Fetches the release's files and refuses any that is not exactly the one this template names."""
+    # An account that cannot reach the release has this long to put the file there by hand. CloudFormation waits 890 seconds.
+    end, told = time.monotonic() + 600, False
     for file in props["Files"]:
         name, expected = file["name"], file["sha256"]
         if not re.fullmatch(r"[a-z0-9.-]+", name) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("The template names a file it should not.")
         key = f"{props['Version']}/{name}"
-        try:
-            # Put there by hand for an account that cannot reach the release. Checked all the same.
-            body = s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()
-        except s3.exceptions.ClientError:
-            body = b""
-        if hashlib.sha256(body).hexdigest() == expected:
-            continue
-        with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=120) as reply:
-            body = reply.read()
-        if hashlib.sha256(body).hexdigest() != expected:
-            raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
-        s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
+        while not is_there(key, expected):
+            try:
+                with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=30) as reply:
+                    body = reply.read()
+            except OSError as error:
+                if not told:
+                    print(json.dumps({"waits": f"{name} could not be downloaded: {error}. Put it in the bucket {os.environ['RELEASE']} as {key} within ten minutes."}))
+                    told = True
+                if time.monotonic() > end:
+                    raise RuntimeError(f"{name} could not be downloaded: {error}. It was not put in the release bucket by hand either.") from error
+                time.sleep(10)
+                continue
+            if hashlib.sha256(body).hexdigest() != expected:
+                raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
+            s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
 
 
 USERS = """
@@ -100,10 +115,23 @@ def migrate(_props):
         time.sleep(15)
 
 
+def delete_page(bucket, page):
+    keys = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+    kept = s3.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True}).get("Errors", []) if keys else []
+    if kept:
+        raise RuntimeError(f"S3 kept {len(kept)} files in {bucket}, such as {kept[0]['Key']}: {kept[0].get('Code')}")
+
+
 def empty(bucket):
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket):
-        for item in page.get("Contents", []):
-            s3.delete_object(Bucket=bucket, Key=item["Key"])
+    """Deletes everything in a bucket, a thousand at a time and eight times at once."""
+    # CloudFormation waits 890 seconds for an answer, so this ends before.
+    end = time.monotonic() + 780
+    pages = iter(s3.get_paginator("list_objects_v2").paginate(Bucket=bucket))
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        while some := list(itertools.islice(pages, 8)):
+            list(pool.map(lambda page: delete_page(bucket, page), some))
+            if time.monotonic() > end:
+                raise RuntimeError(f"There was not enough time for all of {bucket}, so not all of it is deleted. Empty and delete it by hand.")
 
 
 def forget_secrets(path):
@@ -209,6 +237,8 @@ def enough():
 
 # What names or fills the database and the files. AWS would make new, empty ones for another value.
 MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
+
+
 
 
 def going_back(event):

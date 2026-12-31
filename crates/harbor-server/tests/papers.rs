@@ -230,6 +230,10 @@ async fn files_are_kept_and_taken_off(pool: PgPool) {
     assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({ "why": " " })).await.status, 422);
     assert_eq!(p.post(&format!("/v1/attachments/{file}/remove"), json!({ "why": "Added to the wrong person" })).await.status, 204);
     assert_eq!((papers().await, p.staff.get(&format!("/v1/attachments/{file}/file")).await.status.as_u16()), (json!([]), 404));
+    // A month later the file itself goes. Eight in the evening of March 4 at the club is already the next day in UTC.
+    sqlx::query("UPDATE documents.attachment SET removed_at = '2025-03-05T01:00:00Z'").execute(&p.app.pool).await.unwrap();
+    p.app.run(Job::Keep, None).await.unwrap();
+    assert_eq!(p.one::<String>("SELECT after ->> 'taken_off_on' FROM platform.audit_log WHERE action = 'attachment.cleared'").await, "2025-03-04");
 }
 
 /// A contract everybody signs, at the club memberships are changed in.

@@ -83,9 +83,10 @@ A notice Harbor does not know is kept. It is listed under **Billing**, **Unpaid*
 | **Refund** | Adyen first says only that it has the request. The refund counts once the `REFUND` notice arrives |
 | **Notices** | The signature is checked over Adyen's eight fields before anything is read. A copy counts once, and any order works |
 | **Payments that fail** | [What follows from each reason](when-a-payment-fails.md) is the same for every provider |
-| **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final. The last day to answer is read from `defensePeriodEndsAt`, in the chargeback or in the announcement before it. When neither has it, Harbor says that the day was not reported |
+| **Disputes** | A chargeback on a card opens a dispute. A bank debit that the bank takes back is final. The last day to answer is read from `defensePeriodEndsAt`, in the chargeback or in the announcement before it. When neither has it, Harbor says that the day was not reported. When Adyen says that it was answered, Harbor keeps that day |
 | **Disputes nobody told of** | The [dispute report](https://docs.adyen.com/reporting/disputed-transactions) is fetched when its notice arrives. Each row counts like the notice of the same dispute, and only once. Rows about payments that neither Harbor nor your old system took for this club are counted and left out. The settings page shows when the last report came and what was found in it |
 | **Replaced cards** | When a card network sends new details, Harbor reads the stored card at Adyen again and keeps it as the same card. When it says that the card was closed, Harbor charges it no more |
+| **No notice at all** | When nothing arrives for three days after Harbor took a payment, the settings page says so and the alarm for billing work goes off. A bank debit that Adyen has not decided about yet has 14 days, because Adyen may only know after days what became of it. Look in Adyen whether the webhook is on and answers |
 | **New bank details** | Harbor asks for the account to be added again. The new number in the notice is not kept |
 | **Payouts** | The settlement details report is fetched when its notice arrives, from Adyen's report address and for your account only. Each batch is one payout |
 

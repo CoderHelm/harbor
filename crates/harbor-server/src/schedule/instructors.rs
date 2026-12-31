@@ -20,6 +20,7 @@ use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::documents::{PICTURES, download, kind_of};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::coaches::CoachNews;
 
 const MAX_PHOTO: usize = 1_000_000;
 
@@ -830,6 +831,8 @@ pub struct MyDay {
     pub covers: Vec<super::cover::Cover>,
     /// When they are away, from now on.
     pub away: Vec<Away>,
+    /// What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day.
+    pub news: Vec<CoachNews>,
 }
 
 /// An instructor's own day.
@@ -857,7 +860,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new() }));
+        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new(), news: Vec::new() }));
     };
     let zone = site(&mut db, club).await?.zone;
     let date = q.date.unwrap_or_else(|| time::today(zone));
@@ -873,7 +876,8 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
         Some(i) => away_of(&mut db, who, reads_why(&caller, i)).await?,
         None => Vec::new(),
     };
-    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers, away }))
+    let news = if Some(who) == own { crate::messages::coaches::news(&mut db, caller.id()).await? } else { Vec::new() };
+    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers, away, news }))
 }
 
 /// A session given to someone without a current qualification, and why.
