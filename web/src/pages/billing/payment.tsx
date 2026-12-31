@@ -84,7 +84,7 @@ function usePayment(id: string, first?: Payment) {
   const q = useQuery({ queryKey: ["billing", "payment", id], initialData: first, queryFn: () => ask(api.GET("/v1/payments/{id}", { params: { path: { id } } })), refetchInterval: (it) => (waits(it.state.data) ? 1500 : false) });
   const open = waits(q.data);
   useEffect(() => {
-    if (waited.current && !open) for (const k of ["billing", "person", "people", "list"]) client.invalidateQueries({ queryKey: [k] });
+    if (waited.current && !open) for (const k of ["billing", "person", "people", "schedule", "list"]) client.invalidateQueries({ queryKey: [k] });
     waited.current = open;
   }, [client, open]);
   return q;

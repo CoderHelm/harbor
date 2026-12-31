@@ -8,7 +8,7 @@ import { Button, Choose, Dialog, Failed, Field, Loading, MoneyField, PersonField
 import { TakePayment } from "../billing/payment";
 import { useCan, useSettings } from "../billing/shared";
 import { DeskPayment } from "../desk/pay";
-import { ask, loose, match, useChange, wrong } from "./data";
+import { ask, fresh, loose, match, useChange, wrong } from "./data";
 
 type Offering = Schemas["Offering"];
 type Detail = Schemas["OfferingDetail"];
@@ -54,13 +54,13 @@ export function BillStays({ place, only }: { place?: Sold | null; /** The progra
 
 /** Takes the payment for the bill of a new place: with the rights of the billing, or with those of the desk. */
 function PayNow({ place, club, onClose }: { place: Sold; club: Schemas["Club"]; onClose: () => void }) {
-  const bills = useCan(club.id)("billing.write");
+  const client = useQueryClient(), bills = useCan(club.id)("billing.write"), paid = () => { fresh(client); onClose(); };
   const account = useQuery({ queryKey: ["billing", "account", place.account_id], enabled: bills, queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: place.account_id! } } })) });
   const card = useQuery({ queryKey: ["person", "at-desk", place.payer_id, club.id], enabled: !bills, queryFn: () => ask(api.GET("/v1/desk/people/{id}", { params: { path: { id: place.payer_id! }, query: { club_id: club.id } } })) });
   const payer = card.data?.payers.find((p) => p.person_id === place.payer_id), error = account.error ?? card.error;
   const bill = { id: place.invoice_id!, number: place.invoice!, open_minor: place.open_minor };
   if (account.data) return <TakePayment account={account.data} invoice={bill} amount={place.open_minor} onClose={onClose} />;
-  if (payer) return <DeskPayment club={club} atDesk={() => Promise.resolve(undefined)} payer={payer} bill={bill} onClose={onClose} onPaid={onClose} />;
+  if (payer) return <DeskPayment club={club} atDesk={() => Promise.resolve(undefined)} payer={payer} bill={bill} onClose={paid} onPaid={paid} />;
   return (
     <Dialog title="Take payment" onClose={onClose}>
       {error ? <Failed error={error} again={() => { void account.refetch(); void card.refetch(); }} /> : card.data ? <p>The bill is made. Take the payment at the front desk.</p> : <Loading rows={3} />}
