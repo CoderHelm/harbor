@@ -328,7 +328,7 @@ function ComingUp() {
                 </div>
                 <div {...p("cell")}>
                   {b.room}
-                  {b.state === "waiting" && <span {...p("quiet")}>{b.in_line ? words.waiting(b.in_line) : words.onWaitlist}</span>}
+                  {b.state === "waiting" && <span {...p("quiet")}>{!b.in_line ? words.onWaitlist : b.in_line_at ? words.waitingThen(b.in_line, write.dayAndTime(b.in_line_at, b.time_zone)) : words.waiting(b.in_line)}</span>}
                   {b.state === "cancelled" && <span {...p("quiet")}>{words.cancelledByClub}</span>}
                 </div>
                 <div {...p("cell", "action")}>

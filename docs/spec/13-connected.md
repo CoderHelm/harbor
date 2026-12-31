@@ -110,7 +110,7 @@ On an own server Harbor calls the other system itself. On AWS the API and the wo
 | 202 with a request | Not confirmed yet. `GET /v1/requests/{id}` gives the result, and so does the same request with the same key |
 
 - **Harbor's own booking rules do not count there,** so it shows none beforehand. The time when booking opens is the exception, where the club chose that.
-- **The waitlist is decided there,** and shows here with the next update.
+- **The waitlist is decided there,** and shows here with the next update. "Number 2 on the waitlist" is shown only when the other system said the number, with the time it said so, and for a day. Otherwise staff and members read "On the waitlist", since Harbor may not know everybody who waits there.
 - **A booking cancelled there is cancelled here.** Some systems remove it from their lists, so an update only shows that it is missing. That counts when the update has read the whole class and says so with [`all_bookings`](../import-format-v1.md), and never when an answer is missing or a row was refused. The place is free here before anybody who moved up is written.
 - **A class that is not open for booking yet** is refused there as `booking_not_open`. Harbor remembers it for the class until the next full hour on the club's clock, and does not ask again before.
 - **The club can type in when booking opens.** With `opens_by_rules` in the connection, the booking rule of the class says so, in days and hours before the start. Staff and members then read the day and the time, and nothing is sent before. After that the current system can still refuse.

@@ -107,8 +107,8 @@ function People({ s, own, guest, over, zone }: { s: Detail; own?: boolean; guest
       </div>
       {s.waitlist.length > 0 && (
         <Section title={`${count(s.waitlist.length)} waiting`}>
-          <ol className="roster">{s.waitlist.map((p, n) => <li key={p.id}><div>{who(p)}<small>Number {n + 1}{p.booked_by && `, booked by ${p.booked_by}`}</small></div>{books && !over && s.taken < s.capacity && <GiveBack p={p} />}{books && <BookingMenu s={s} p={p} over={over} />}</li>)}</ol>
-          {!over && zone && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
+          <ol className="roster">{s.waitlist.map((p) => <li key={p.id}><div>{who(p)}<small>{[p.waitlist_position && (!p.waitlist_told_at || zone) && `Number ${p.waitlist_position}${p.waitlist_told_at ? ` as of ${clubMoment(p.waitlist_told_at, zone!)}` : ""}`, p.booked_by && `Booked by ${p.booked_by}`].filter(Boolean).join(", ")}</small></div>{books && !over && !s.line_there && s.taken < s.capacity && <GiveBack p={p} />}{books && <BookingMenu s={s} p={p} over={over} />}</li>)}</ol>
+          {!over && zone && !s.line_there && <p className="hint">Places that come free go to the first in line until {clubMoment(s.waitlist_until, zone)}.</p>}
         </Section>
       )}
       {adding && <BookForm s={s} onClose={() => setAdding(false)} />}

@@ -109,6 +109,7 @@ export const english = {
   onWaitlist: "On the waitlist",
   cancelledByClub: "Cancelled by the club",
   waiting: (n: number) => `Number ${n} on the waitlist`,
+  waitingThen: (n: number, when: string) => `Number ${n} on the waitlist as of ${when}`,
   withCoach: (coach: string) => `With ${coach}`,
   cancel: "Cancel",
   cancelNamed: (name: string, when: string) => `Cancel ${name}, ${when}`,

@@ -859,6 +859,8 @@ pub struct SessionDetail {
     pub picks_spot: bool,
     pub roster: Vec<bookings::Place>,
     pub waitlist: Vec<bookings::Place>,
+    /// Another system keeps the waitlist and gives out the places that come free.
+    pub line_there: bool,
     pub spots: Vec<Spot>,
     /// When cancelling begins to cost, and when the waitlist stops moving by itself.
     pub free_until: DateTime<Utc>,
@@ -874,8 +876,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
     let session = one(&mut db, id).await?;
     super::need_session(&mut db, &caller, "schedule.read", session.club_id, id).await?;
     let terms = super::rules::terms(&mut db, session.activity_id, session.club_id).await?;
-    let (picks_spot, club): (bool, String) =
-        sqlx::query_as("SELECT a.picks_spot, c.name FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")
+    let (picks_spot, club, line_there): (bool, String, bool) =
+        sqlx::query_as("SELECT a.picks_spot, c.name, coalesce(platform.runner(c.id, 'classes', NULL, a.id) = 'there', false) FROM bookings.activity a, platform.club c WHERE a.id = $1 AND c.id = $2")
             .bind(session.activity_id)
             .bind(session.club_id)
             .fetch_one(&mut *db)
@@ -899,6 +901,7 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
         picks_spot,
         roster,
         waitlist,
+        line_there,
         spots,
     };
     Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())

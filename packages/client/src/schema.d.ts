@@ -16985,6 +16985,11 @@ export interface components {
              */
             in_line?: number | null;
             /**
+             * Format: date-time
+             * @description When another system said that place. Null when Harbor keeps the line.
+             */
+            in_line_at?: string | null;
+            /**
              * @description What cancelling after that costs, in words. Null when it costs nothing.
              * @example You lose the session.
              */

@@ -125,10 +125,11 @@ test("the account says when a place in line has no number, and when a cancellati
     { ...one, id: "b1", class_id: "c1", name: "Ride 45", state: "booked", in_line: null, can_cancel: true },
     { ...one, id: "b2", class_id: "c2", name: "Yoga flow", state: "waiting", in_line: null, can_cancel: false },
     { ...one, id: "b3", class_id: "c5", name: "Swim", state: "waiting", in_line: 2, can_cancel: false },
+    { ...one, id: "b5", class_id: "c6", name: "Mat", state: "waiting", in_line: 3, in_line_at: "2030-01-31T17:14:00Z", can_cancel: false },
     { ...one, id: "b4", class_id: "c4", name: "Row 45", state: "cancelled", in_line: null, can_cancel: false },
   );
   render(<w.Wrap hour12={false}><Account /></w.Wrap>);
-  for (const text of ["On the waitlist", "Number 2 on the waitlist", "Cancelled by the club"]) expect(await screen.findByText(text)).toBeTruthy();
+  for (const text of ["On the waitlist", "Number 2 on the waitlist", "Number 3 on the waitlist as of Thu, Jan 31, 12:14", "Cancelled by the club"]) expect(await screen.findByText(text)).toBeTruthy();
   w.state.slow = {};
   press(/^Cancel Ride 45/);
   press("Cancel the booking");

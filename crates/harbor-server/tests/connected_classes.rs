@@ -146,6 +146,21 @@ async fn the_other_system_gives_the_last_place(pool: PgPool) {
     assert_eq!((ada.status.as_u16(), &ada.body["state"]), (201, &json!("booked")), "{}", ada.body);
     let ben = c.book(c.ben).await;
     assert_eq!((ben.status.as_u16(), &ben.body["state"]), (201, &json!("waiting")), "{}", ben.body);
+    // Harbor may not know everybody who waits there. Only the other system says at which place Ben stands, and for a day.
+    for (told, hours, shown) in [("'3'", 1, json!(3)), ("'3'", 25, json!(null)), ("'0'", 1, json!(null)), ("'null'", 1, json!(null))] {
+        let sql = format!(
+            "ALTER TABLE platform.command DISABLE TRIGGER USER; UPDATE platform.command SET made = jsonb_set(made, '{{in_line}}', {told}), decided_at = now() - interval '{hours} hours' WHERE state = 'done'; ALTER TABLE platform.command ENABLE TRIGGER USER"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&c.f.pool).await.unwrap();
+        let his = c.staff.get(&format!("/v1/people/{}/bookings", c.ben)).await.body["upcoming"][0].clone();
+        let class = c.staff.get(&format!("/v1/schedule/sessions/{}", c.id)).await.body;
+        assert_eq!((&his["waitlist_position"], &class["waitlist"][0]["waitlist_position"], &class["line_there"]), (&shown, &shown, &json!(true)), "{told}");
+        assert_eq!(
+            (his["waitlist_told_at"].is_null(), class["waitlist"][0]["waitlist_told_at"].is_null()),
+            (shown.is_null(), shown.is_null()),
+            "a number comes with its time"
+        );
+    }
     let twice = c.book(c.f.ada).await;
     assert_eq!(twice.status, 409, "{}", twice.body);
     assert_eq!((c.here().await, c.there().await), (vec!["Ada booked".into(), "Ben waiting".into()], vec!["P1 booked".into(), "P2 waiting".into()]));

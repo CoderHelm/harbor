@@ -51,14 +51,18 @@ pub struct Place {
     pub fee_minor: Option<i64>,
     pub reason: Option<String>,
     pub promoted_at: Option<DateTime<Utc>>,
+    /// Their place in the waitlist, from 1. Empty when another system keeps the line and did not say it in the last day.
+    pub waitlist_position: Option<i64>,
+    /// When another system said that place. Empty when Harbor keeps the line.
+    pub waitlist_told_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub version: i32,
 }
 
 const PLACE: &str = "SELECT b.id, b.session_id, b.person_id, p.first_name, p.last_name, p.birth_date,
      (SELECT first_name || ' ' || last_name FROM people.person WHERE id = b.booked_by_id) AS booked_by, b.enrolment_id, b.state, b.spot_id,
-     (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.covered_by, b.late, b.penalty, b.fee_minor, b.reason, b.promoted_at, b.created_at, b.version
-   FROM bookings.booking b JOIN people.person p ON p.id = b.person_id";
+     (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.covered_by, b.late, b.penalty, b.fee_minor, b.reason, b.promoted_at, l.waitlist_position, l.waitlist_told_at, b.created_at, b.version
+   FROM bookings.booking b JOIN people.person p ON p.id = b.person_id LEFT JOIN LATERAL bookings.place_in_line(b.id) l ON true";
 
 pub async fn place(db: &mut PgConnection, id: Uuid) -> Result<Place> {
     sqlx::query_as(fixed(format!("{PLACE} WHERE b.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("booking"))
@@ -829,8 +833,10 @@ pub struct PersonBooking {
     pub state: String,
     pub spot: Option<String>,
     pub enrolment_id: Option<Uuid>,
-    /// Their place in the waitlist, from 1.
+    /// Their place in the waitlist, from 1. Empty when another system keeps the line and did not say it in the last day.
     pub waitlist_position: Option<i64>,
+    /// When another system said that place. Empty when Harbor keeps the line.
+    pub waitlist_told_at: Option<DateTime<Utc>>,
     pub late: bool,
     pub penalty: Option<String>,
     /// Cancelling after this has a cost.
@@ -878,12 +884,13 @@ pub async fn of_person(State(app): State<App>, caller: Caller, Path(id): Path<Uu
           WHERE st.session_id = s.id AND st.removed_at IS NULL ORDER BY st.role = 'assistant', st.created_at LIMIT 1) AS instructor,
          s.starts_at, to_char(s.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM s.ends_at - s.starts_at) / 60)::int AS minutes,
          b.state, (SELECT label FROM bookings.spot WHERE id = b.spot_id) AS spot, b.enrolment_id,
-         CASE WHEN b.state = 'waiting' THEN (SELECT count(*) FROM bookings.booking w WHERE w.session_id = s.id AND w.state = 'waiting' AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END AS waitlist_position,
+         l.waitlist_position, l.waitlist_told_at,
          b.late, b.penalty, s.starts_at - make_interval(mins => r.cancel_minutes) AS free_until
        FROM few JOIN bookings.booking b ON b.id = few.id JOIN bookings.session s ON s.id = b.session_id
        JOIN bookings.activity_at a ON a.id = s.activity_id AND a.club_id = s.club_id
        JOIN bookings.booking_rule r ON r.id = a.rule_id JOIN platform.club c ON c.id = s.club_id
        LEFT JOIN bookings.space sp ON sp.id = s.space_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+       LEFT JOIN LATERAL bookings.place_in_line(b.id) l ON true
        ORDER BY {order}"
         ))
     };

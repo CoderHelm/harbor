@@ -216,6 +216,22 @@ CREATE TRIGGER nothing_on_its_way BEFORE INSERT OR UPDATE OF since ON platform.p
 
 -- What the current system last said about somebody at a door. It is an answer for a few minutes and no record of a visit,
 -- so it does not point at the person: nothing here may be in the way when two records become one.
+-- Somebody's place on a waitlist, from 1. Where another system keeps the line it is what that system said when it made the
+-- booking, with the time it said so and for a day. After that, and when it said nothing, there is no number: people ahead may
+-- have left, and Harbor may not know everybody who waits there.
+CREATE FUNCTION bookings.place_in_line(booking uuid, OUT waitlist_position bigint, OUT waitlist_told_at timestamptz) RETURNS SETOF record LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN there THEN told.place ELSE (SELECT count(*) FROM bookings.booking w
+      WHERE w.session_id = s.id AND w.state = 'waiting' AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END,
+    CASE WHEN there AND told.place IS NOT NULL THEN told.decided_at END
+  FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
+  CROSS JOIN LATERAL (SELECT coalesce(platform.runner(s.club_id, 'classes', NULL, s.activity_id) = 'there', false) AS there) r
+  LEFT JOIN LATERAL (SELECT CASE WHEN c.decided_at > now() - interval '1 day' AND (c.made ->> 'in_line')::bigint > 0 THEN (c.made ->> 'in_line')::bigint END AS place, c.decided_at
+    FROM platform.command c
+    WHERE there AND c.kind = 'book' AND c.asked ->> 'session_id' = s.id::text AND c.person_id = b.person_id AND c.state = 'done'
+    ORDER BY c.decided_at DESC LIMIT 1) told ON true
+  WHERE b.id = booking AND b.state = 'waiting'
+$$;
+
 CREATE TABLE access.asked (
   club_id    uuid NOT NULL REFERENCES platform.club (id),
   person_id  uuid NOT NULL,

@@ -140,6 +140,7 @@ impl Sample {
             room: c.room,
             state: if h.state == "booked" && !ahead { "attended".into() } else { h.state.into() },
             in_line: (h.state == "waiting").then_some(1),
+            in_line_at: None,
             free_until: Some(c.starts_at - Duration::hours(12)),
             late_cost: Some("You lose the session.".into()),
             can_cancel: ahead && h.state != "cancelled",
