@@ -49,8 +49,11 @@ fn files(more: &[(&str, &str)]) -> Folder {
         ("plans", "id,name,billing_cadence\nsolo,Solo,monthly\n"),
         (
             "memberships",
-            "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency\nm1,solo,N,ada,active,2020-01-01,80.00,USD\nm2,solo,S,di,active,2020-01-01,80.00,USD\n",
+            "id,plan_id,club_id,payer_person_id,state,starts_on,amount,currency,billed_through\nm1,solo,N,ada,active,2020-01-01,80.00,USD,2030-01-31\nm2,solo,S,di,active,2020-01-01,80.00,USD,2030-01-31\n",
         ),
+        ("companies", "id,name\nco,Tidewater Foods\n"),
+        ("membership_payers", "id,membership_id,person_id,company_id,pays,amount,currency,percent\n"),
+        ("payment_methods", "id,payer_person_id,payer_company_id,club_id,provider,token_ref,kind\n"),
         ("membership_people", "id,membership_id,person_id\nmp1,m1,ada\nmp2,m2,di\n"),
         ("freezes", "id,membership_id,starts_on,ends_on\n"),
         ("invoices", "id,payer_person_id,club_id,membership_id,issued_on,amount,open,currency\n"),
@@ -88,6 +91,15 @@ impl World {
         assert_eq!(r.status, 201, "{}", r.body);
     }
 
+    /// Memberships that are answered one by one under Switch, and hold up the club there.
+    async fn one_by_one(&self, club: &str) -> Vec<String> {
+        let all = self.boss.get(&format!("/v1/moves/{club}/who-pays")).await.body;
+        let open = all["memberships"].as_array().unwrap().iter().filter(|m| m["reason"].is_null());
+        let mut numbers: Vec<String> = open.map(|m| m["old_id"].as_str().unwrap().to_string()).collect();
+        numbers.sort();
+        numbers
+    }
+
     async fn held(&self) -> (bool, bool) {
         (!self.free(&self.north).await, !self.free(&self.south).await)
     }
@@ -100,14 +112,17 @@ async fn a_refused_row_holds_up_its_own_club_only(pool: PgPool) {
     assert_eq!(w.held().await, (false, false));
     for (what, more) in [
         ("a person", ("people", "eve,Eve,Lane,1985-02-31,N")),
-        ("a membership", ("memberships", "m3,solo,N,ada,active,2020-02-31,80.00,USD")),
+        ("a membership", ("memberships", "m3,solo,N,ada,active,2020-02-31,80.00,USD,2030-01-31")),
         ("a balance", ("balances", "b2,ada,N,ten,USD,2030-01-31")),
         ("a phone number", ("contacts", "k2,ada,phone,none")),
         ("a freeze", ("freezes", "f1,m1,2030-02-31,2030-03-01")),
+        ("a membership with no last billed day", ("memberships", "m3,solo,N,ada,active,2020-01-01,80.00,USD,")),
+        ("a way to pay of a company", ("payment_methods", "w1,,co,N,demo,,card")),
     ] {
         w.load(&[more]).await;
         assert_eq!(w.held().await, (true, false), "{what}");
-        assert_eq!((w.groups(&w.north).await.len(), w.groups(&w.south).await.len()), (1, 0), "{what}");
+        let by_itself = ["memberships", "balances"].contains(&more.0);
+        assert_eq!((w.groups(&w.north).await.len(), w.groups(&w.south).await.len()), (usize::from(!by_itself), 0), "{what}");
     }
 }
 
@@ -116,15 +131,19 @@ async fn a_row_whose_club_cannot_be_told_holds_up_every_club(pool: PgPool) {
     let w = world(&pool).await;
     for (what, more) in [
         ("a person of no club", ("people", "eve,Eve,Lane,1985-02-31,")),
-        ("a club that is not in the files", ("memberships", "m3,solo,X,ada,active,2020-01-01,80.00,USD")),
-        ("a membership without a club", ("memberships", "m3,solo,,ada,active,2020-01-01,80.00,USD")),
+        ("a club that is not in the files", ("memberships", "m3,solo,X,ada,active,2020-01-01,80.00,USD,2030-01-31")),
+        ("a membership without a club", ("memberships", "m3,solo,,ada,active,2020-01-01,80.00,USD,2030-01-31")),
         ("a phone number of nobody", ("contacts", "k2,zoe,phone,+12025550109")),
         ("a freeze of no membership", ("freezes", "f1,m9,2030-02-01,2030-03-01")),
         ("a plan", ("plans", "duo,Duo,sometimes")),
         ("a line that is cut off", ("balances", "b2,ada,N")),
+        ("a phone number of somebody else", ("contacts", "k3,zed,phone,+12025550108")),
     ] {
         w.load(&[more]).await;
         assert_eq!(w.held().await, (true, true), "{what}");
+        if ["memberships", "balances"].contains(&more.0) {
+            continue;
+        }
         let (n, s) = (w.groups(&w.north).await, w.groups(&w.south).await);
         assert_eq!((&n[0]["everywhere"], &s[0]["everywhere"]), (&json!(1), &json!(1)), "{what}: {n:?}");
     }
@@ -136,9 +155,9 @@ async fn a_row_whose_club_cannot_be_told_holds_up_every_club(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_shared_bill_and_a_payer_of_two_clubs_hold_up_both(pool: PgPool) {
     let w = world(&pool).await;
-    let second = ("memberships", "m3,solo,S,ada,active,2020-01-01,50.00,USD");
+    let second = ("memberships", "m3,solo,S,ada,active,2020-01-01,50.00,USD,2030-01-31");
     for (what, more) in [
-        ("a membership of a payer of two", vec![second, ("memberships", "m4,solo,N,ada,active,2020-02-31,80.00,USD")]),
+        ("a membership of a payer of two", vec![second, ("memberships", "m4,solo,N,ada,active,2020-02-31,80.00,USD,2030-01-31")]),
         ("a balance of a payer of two", vec![second, ("balances", "b2,ada,N,ten,USD,2030-01-31")]),
         ("a person who pays at two", vec![second, ("contacts", "k2,ada,phone,none")]),
         ("a family of two clubs", vec![("households", "h1,Moss,ada"), ("household_members", "hm1,h1,di,sister")]),
@@ -146,6 +165,9 @@ async fn a_shared_bill_and_a_payer_of_two_clubs_hold_up_both(pool: PgPool) {
     ] {
         w.load(&more).await;
         assert_eq!(w.held().await, (true, true), "{what}");
+        if more.iter().any(|m| m.1.contains("ten,USD,2030") || m.1.contains("2020-02-31")) {
+            continue;
+        }
         assert_eq!(w.groups(&w.north).await[0]["everywhere"], 0, "{what}");
         // What was accepted for one club is not accepted for the other one.
         w.say(&w.north, 0).await;
@@ -157,15 +179,17 @@ async fn a_shared_bill_and_a_payer_of_two_clubs_hold_up_both(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_membership_that_moved_holds_up_the_old_club_and_the_new_one(pool: PgPool) {
     let w = world(&pool).await;
-    w.load(&[("memberships", "m3,solo,S,di,active,2020-01-01,80.00,USD")]).await;
-    w.load(&[("memberships", "m3,solo,N,di,active,2020-02-31,80.00,USD")]).await;
-    assert_eq!(w.held().await, (true, true));
+    w.load(&[("memberships", "m3,solo,S,di,active,2020-01-01,80.00,USD,2030-01-31")]).await;
+    w.load(&[("memberships", "m3,solo,N,di,active,2020-02-31,80.00,USD,2030-01-31")]).await;
+    // The new club has a row to correct. At the old one Harbor would go on billing it.
+    assert_eq!(w.held().await, (true, false));
+    assert_eq!((w.one_by_one(&w.north).await.len(), w.one_by_one(&w.south).await), (0, vec!["m3".to_string()]));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn rows_with_one_mistake_are_one_group_and_a_reason_covers_only_what_was_shown(pool: PgPool) {
     let w = world(&pool).await;
-    let of = |club: &str, n: u32| ("memberships", format!("x{n},solo,{club},p{n},active,2020-01-01,80.00,USD"));
+    let of = |club: &str, n: u32| ("payment_methods", format!("x{n},p{n},,{club},demo,tok_{n},card"));
     let load = async |rows: Vec<(&'static str, String)>| w.load(&rows.iter().map(|r| (r.0, r.1.as_str())).collect::<Vec<_>>()).await;
     load(vec![of("N", 1), of("N", 2), of("N", 3), of("S", 4)]).await;
     let n = w.groups(&w.north).await;
@@ -200,7 +224,7 @@ async fn rows_with_one_mistake_are_one_group_and_a_reason_covers_only_what_was_s
 async fn an_older_reason_still_counts_for_its_sentence_and_for_no_other(pool: PgPool) {
     use sha2::{Digest, Sha256};
     let w = world(&pool).await;
-    let (n1, s1) = (("memberships", "x1,solo,N,p1,active,2020-01-01,80.00,USD"), ("memberships", "x2,solo,S,p1,active,2020-01-01,80.00,USD"));
+    let (n1, s1) = (("payment_methods", "x1,p1,,N,demo,tok_1,card"), ("payment_methods", "x2,p1,,S,demo,tok_2,card"));
     let sentence = "payer_person_id\npayer_person_id points at \"p1\", which is not in people.csv or was refused there.";
     let key = hex::encode(&Sha256::digest(sentence)[..12]);
     sqlx::query("INSERT INTO platform.move_reason (id, move_id, about, key, reason, actor) VALUES (gen_random_uuid(), $1::uuid, 'refused', $2, 'Test account.', '{\"name\": \"Rosa\"}')")
@@ -215,7 +239,7 @@ async fn an_older_reason_still_counts_for_its_sentence_and_for_no_other(pool: Pg
     // Other words for it count as far as the first ones did.
     w.say(&w.north, 0).await;
     assert_eq!(w.held().await, (false, false));
-    w.load(&[n1, s1, ("memberships", "x3,solo,S,p7,active,2020-01-01,80.00,USD")]).await;
+    w.load(&[n1, s1, ("payment_methods", "x3,p7,,S,demo,tok_3,card")]).await;
     assert_eq!(w.held().await, (false, true));
 }
 
@@ -232,6 +256,22 @@ async fn what_harbor_does_not_know_about_a_load_holds_up_every_club(pool: PgPool
     // More were refused than are listed.
     sqlx::query("UPDATE platform.import_batch SET more_refused = true").execute(&pool).await.unwrap();
     assert_eq!(w.held().await, (true, true));
+}
+
+/// A part of a bill is about the club of the membership and about the clubs of whoever pays it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_refused_part_of_a_bill_holds_up_the_club_of_its_membership(pool: PgPool) {
+    let w = world(&pool).await;
+    let part = |of: &'static str| ("membership_payers", of);
+    for (what, part, held) in [
+        ("Ada at her club", part("s1,m1,ada,,half,40.00,USD,"), (true, false)),
+        ("Di for a membership at the other club", part("s1,m1,di,,half,40.00,USD,"), (true, true)),
+        ("a company", part("s1,m1,,co,half,40.00,USD,"), (true, false)),
+        ("for no membership", part("s1,m9,ada,,half,40.00,USD,"), (true, true)),
+    ] {
+        w.load(&[part]).await;
+        assert_eq!(w.held().await, held, "{what}");
+    }
 }
 
 /// Where Harbor charges already, what the files change of a membership waits for somebody.
@@ -257,12 +297,10 @@ async fn a_change_that_waits_for_an_answer_holds_up_its_own_club_only(pool: PgPo
     assert_eq!(w.held().await, (false, false));
     sqlx::query("UPDATE platform.run_by SET runner = 'here', charge_from = now() WHERE area = 'payments'").execute(&pool).await.unwrap();
 
-    // Two dearer ones are one group, whoever they belong to.
+    // Two dearer ones are answered one by one, and are in no group beside that.
     load([90, 80, 65], &both).await;
-    let n = w.groups(&w.north).await;
-    assert_eq!((n.len(), &n[0]["rows"], &n[0]["everywhere"], &n[0]["values"]), (1, &json!(2), &json!(0), &json!(["m1", "m3"])), "{n:?}");
-    assert!(!n[0]["message"].as_str().unwrap().contains("Ada"), "{n:?}");
-    assert_eq!(w.held().await, (true, false));
+    assert_eq!((w.one_by_one(&w.north).await, w.one_by_one(&w.south).await), (vec!["m1".to_string(), "m3".to_string()], vec![]));
+    assert_eq!((w.groups(&w.north).await.len(), w.groups(&w.south).await.len()), (0, 0));
 
     // A price that the files no longer have is on no line of them, and still about one club.
     load([80, 80, 60], &both[1..]).await;

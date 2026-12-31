@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router";
-import { ago, count, date, every, local, money } from "../../format";
+import { ago, count, date, dayOrTime, every, local, money } from "../../format";
 import { useScope } from "../../scope";
 import { useMay } from "../../session";
 import { Button, type Col, Empty, Failed, type FilterField, LinkButton, ListPage, Loading, Menu, Page, Panel, type View } from "../../ui";
@@ -24,14 +24,14 @@ const cost: Col<Its> = { key: "price", name: "Price", width: 165, right: true, s
 const changing: Col<Its> = { key: "changes_on", name: "Next price", width: 220, sort: "changes_on", cell: next };
 const said: Col<Its> = { key: "summary", name: "In short", width: 230, cell: (r) => r.summary.map(local).join(", ") };
 const ends: Col<Its>[] = [
-  { key: "state", name: "Status", width: 230, sort: "state", cell: status, phone: "below", small: (r) => (r.state === "live" && !r.draft ? null : <b>{status(r)}</b>) },
-  { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => ago(r.changed_at) },
+  { key: "state", name: "Status", width: 230, sort: "state", cell: (r) => <span className={r.state === "gone" || (r.state === "live" && !r.draft) ? "quiet" : "stands"}>{status(r)}</span>, phone: "below", small: (r) => (r.state === "live" && !r.draft ? null : <b>{status(r)}</b>) },
+  { key: "changed_at", name: "Last change", width: 130, sort: "changed_at", cell: (r) => dayOrTime(r.changed_at) },
   { key: "changed_by", name: "Changed by", width: 150, off: true, cell: (r) => r.changed_by },
 ];
 
 /** A column can belong to one kind. */
 type Told = Col<Its> & { only?: string };
-type Asks = { page: string; title: string; noun: [string, string]; /** What the first column holds. */ first?: string; /** The kind the page opens on. Its other kinds follow, and all of them come last. */ opens?: string; ahead?: { name: string; to: string }[]; /** The button, where the word for one is not enough. */ add?: string; columns: Told[]; /** Views beside those of its kinds. */ views?: View[]; /** The kinds of the first view. All of them when it is left out. */ usual?: (k: Kind) => boolean; empty?: string };
+type Asks = { page: string; title: string; noun: [string, string]; /** What the first column holds. */ first?: string; /** Also shows what can only be read. */ kept?: boolean; /** The kind the page opens on. Its other kinds follow, and all of them come last. */ opens?: string; ahead?: { name: string; to: string }[]; /** The button, where the word for one is not enough. */ add?: string; columns: Told[]; /** Views beside those of its kinds. */ views?: View[]; /** The kinds of the first view. All of them when it is left out. */ usual?: (k: Kind) => boolean; empty?: string };
 
 /** What the rows of one kind are called: 400 plans, 30 cancellation rules. */
 const called = (k: Kind, noun: [string, string]): [string, string] => { const one = k.name.toLowerCase(); return /^what|[ys]$/.test(one) ? noun : [one, `${one}s`]; };
@@ -42,14 +42,15 @@ function Records(its: Asks) {
   if (kinds.error) return <Page title={its.title}><Failed error={kinds.error} again={() => kinds.refetch()} /></Page>;
   if (!kinds.data) return <Page title={its.title}><Loading rows={12} /></Page>;
   // Everything of the only kind of a page.
-  if (code === "all") return <Rows {...its} here={kinds.data.filter((k) => pageOf(k) === its.page)} />;
-  const here = kinds.data.filter((k) => pageOf(k) === its.page), kind = kinds.data.find((k) => k.code === code);
+  const here = kinds.data.filter((k) => pageOf(k) === its.page && (its.kept || !k.ended));
+  if (code === "all") return <Rows {...its} here={here} />;
+  const kind = kinds.data.find((k) => k.code === code);
   if (code && !kind) return <Page title="Not found"><Empty title="There is nothing at this address" /></Page>;
   if (kind) return <Navigate to={here.length > 1 && here.includes(kind) ? `${its.page}?view=${kind.code}` : pageOf(kind)} replace />;
   return <Rows {...its} here={here} />;
 }
 
-function Rows({ page, title, noun, first = "Name", add: button = `New ${noun[0]}`, columns, views = [], usual = () => true, opens, ahead, empty, here }: Asks & { here: Kind[] }) {
+function Rows({ page, title, noun, first = "Name", add: button = `Add a ${noun[0]}`, columns, views = [], usual = () => true, opens, ahead, empty, here }: Asks & { here: Kind[] }) {
   const [params] = useSearchParams(), address = useAddress(), scope = useScope(), writes = useMay("content.write"), currency = useCurrency();
   const [adding, setAdding] = useState<Kind>();
   const several = here.length > 1, seen = params.get("view"), kind = several ? here.find((k) => k.code === seen) ?? here.find((k) => k.code === opens && seen !== "all") : here[0];
@@ -70,7 +71,7 @@ function Rows({ page, title, noun, first = "Name", add: button = `New ${noun[0]}
   return (
     <>
       <ListPage<Its>
-        key={page} list="content" title={title} noun={several && kind ? called(kind, noun) : noun} hint={first} sort="name,club" ahead={ahead} always={always} views={line} fields={fields} actions={add} first={{ name: first, width: 250, sort: "name", cell: (r) => r.name || `Unnamed ${words.get(r.kind)?.toLowerCase() ?? ""}` }}
+        key={page} list="content" title={title} noun={several && kind ? called(kind, noun) : noun} hint={first} sort="name,club" ahead={ahead} always={always} kinds={here.map((k) => k.code)} views={line} fields={fields} actions={add} first={{ name: first, width: 250, sort: "name", cell: (r) => r.name || `Unnamed ${words.get(r.kind)?.toLowerCase() ?? ""}` }}
         columns={all} to={(r) => address(r.kind, r.id)} empty={{ title: `No ${noun[1]} yet`, children: empty ?? kind?.about, action: add }}
         panel={(r, close) => <Panel key={r.id} title={r.name} about={words.get(r.kind)} to={address(r.kind, r.id)} follows onClose={close} foot={<LinkButton to={address(r.kind, r.id)}>{writes && !here.find((k) => k.code === r.kind)?.ended ? "Edit" : "Open"}</LinkButton>}><dl className="sheet-facts">{facts(r).filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl></Panel>}
       />
@@ -89,7 +90,7 @@ export const AllPrices = () => <Records page="/prices" title="Prices" noun={["pr
   cost, where, { key: "starts_on", name: "From", width: 120, sort: "starts_on", cell: (r) => r.starts_on && date(r.starts_on) }, { key: "ends_on", name: "Until", width: 120, sort: "ends_on", cell: (r) => r.ends_on && date(r.ends_on) }, { ...changing, off: true }, ...ends,
 ]} />;
 export const Discounts = () => <Records page="/discounts" title="Discounts" noun={["discount", "discounts"]} views={[later, drafts]} columns={[said, where, ...ends]} />;
-export const TaxCodes = () => <Records page="/settings/tax-codes" title="Tax and account codes" noun={["code", "codes"]} columns={[said, ...ends]} />;
-export const Rules = () => <Records page="/rules" title="Policies" noun={["policy", "policies"]} columns={[{ ...said, width: 290 }, where, ...ends]} empty="What a freeze, a cancellation, a booking and an unpaid balance follow." />;
+/** They are set with the rest of billing now. A record from before can still be read. */
+export const TaxCodes = () => <Navigate to="/billing-setup/accounts" replace />;
 /** Papers and messages have pages of their own. What was written here before can be read, and nobody changes it. */
-export const Kept = () => <Records page="/kept" title="Kept to read" noun={["record", "records"]} columns={[where, ...ends, { ...said, off: true }]} empty="Papers are written under Signatures, and messages under Messages." />;
+export const Kept = () => <Records kept page="/kept" title="Kept to read" noun={["record", "records"]} columns={[where, ...ends, { ...said, off: true }]} empty="Papers are written under Signatures, and messages under Messages." />;

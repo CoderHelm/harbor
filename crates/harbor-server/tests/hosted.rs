@@ -487,6 +487,46 @@ async fn a_visitor_cannot_do_more_than_a_demo_needs(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_copy_connects_to_no_database_and_calls_no_address(pool: PgPool) {
+    let main = App { reads_from: Some("192.0.2.10".into()), ..app(pool) };
+    let small = Limits { ready: 1, ..limits() };
+    keep(&main, &small, true).await.unwrap();
+    let demo = Demo::new(main.clone(), small, 2, 4);
+    let mut a = Visitor::new(&demo, "192.0.2.1");
+    a.enter().await;
+    let there = "/v1/feeds/old-system/connection";
+    let typed = json!({ "engine": "postgres", "host": "localhost", "port": 5432, "database": "desk", "user": "reader", "password": Uuid::new_v4() });
+    let acts = ["try", "keep", "read", "stop"].map(|act| ("POST", there, json!({ "do": act })));
+    let rest = [("PUT", there, typed), ("DELETE", there, json!({})), ("PUT", "/v1/connections/address", json!({ "on": true }))];
+    for (method, path, body) in acts.into_iter().chain(rest) {
+        let said = a.send(method, path, body.clone()).await;
+        assert_eq!(said.status, 409, "{method} {path} {body}: {}", said.body);
+        assert!(said.body.to_string().contains("The demo reads no other system."), "{}", said.body);
+    }
+    assert_eq!(a.get("/v1/connections/address").await.body, json!({ "can": false, "address": null, "changing": false, "problem": null }));
+
+    // Not from its own clock either, whatever is written in its database.
+    let place = a.place(&main).await;
+    sqlx::raw_sql(
+        "DELETE FROM platform.connection;
+         INSERT INTO platform.feed (id, source, every_minutes, full_every_days, shrink_percent) VALUES (gen_random_uuid(), 'other-desk', 15, 1, 10);
+         INSERT INTO platform.connection (id, feed_id, engine, host, port, database_name, user_name, recipe, keeps)
+         SELECT gen_random_uuid(), id, 'postgres', 'localhost', 5432, 'desk', 'reader', 'version = 1', true FROM platform.feed WHERE source = 'other-desk'",
+    )
+    .execute(&place.pool)
+    .await
+    .unwrap();
+    job(&demo, &place, Job::Follow).await;
+    let asked: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.connection WHERE asked IS NOT NULL").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(asked, 0);
+    for folder in ["reading/", "updates/requests/"] {
+        assert_eq!(main.files.list(folder).await.unwrap(), Vec::<String>::new(), "{folder}");
+        assert!(place.files.list(&format!("{folder}1")).await.is_err(), "a copy may not even look there: {folder}");
+    }
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_made_up_address_gets_nobody_more_copies(pool: PgPool) {
     let main = app(pool);
     let small = Limits { ready: 3, from_one_address: 1, ..limits() };
@@ -863,9 +903,12 @@ async fn who_comes_in_can_be_seen_and_never_changed(pool: PgPool) {
         let asks = if let PersonOnly(inside) = asks { &**inside } else { asks };
         let (_, method, path) = routes.iter().find(|r| r.0 == *name).unwrap();
         // What a club decides about its billing and its move asks for the same, and can be tried in a copy. So can a
-        // new club, a set of clubs, card readers and the test of a connection. Websites are closed on every server.
+        // new club, a set of clubs, card readers and the test of a connection. Websites are closed on every server. The address
+        // databases are read from is refused in words of its own, which `a_copy_connects_to_no_database_and_calls_no_address` looks at.
         if !matches!(asks, May("staff.manage" | "settings.manage", _) | Both("staff.manage" | "settings.manage", _))
-            || ["/v1/clubs/", "/v1/club-sets", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps"].iter().any(|of| path.starts_with(of))
+            || ["/v1/clubs/", "/v1/club-sets", "/v1/moves/", "/v1/terminals/", "/v1/billing/", "/v1/apps", "/v1/connections/"]
+                .iter()
+                .any(|of| path.starts_with(of))
             || *name == "addClub"
         {
             continue;
@@ -1087,7 +1130,9 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
         let reply = a.raw(method, &path, "application/octet-stream", png.clone()).await;
         assert!(reply.status == 409 && reply.body["detail"].as_str().unwrap().contains("takes no photos or papers"), "{path}: {}", reply.body);
     }
-    assert_eq!(count(&of_a, "documents.attachment").await + count(&of_a, "people.person_photo").await, 0);
+    assert_eq!(count(&of_a, "documents.attachment").await, 0);
+    let own: i64 = sqlx::query_scalar("SELECT count(*) FROM people.person_photo WHERE object_key NOT LIKE 'demo/faces/%'").fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(own, 0);
 
     for (table, was) in TOUCHED.iter().zip(before) {
         assert!(count(&of_a, table).await > was, "{table}");

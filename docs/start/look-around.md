@@ -18,7 +18,7 @@ Your copy is deleted after three hours. The bar at the top says when. Do not typ
 
 ## 2. Open the overview
 
-**Overview** shows how yesterday went at each club. Below the numbers it says what needs somebody, such as people who owe money. Press a line to see who is behind it.
+**Overview** shows how yesterday went at each club. Below the numbers you see what needs attention, such as payers who owe money. Press a line to see who it is.
 
 ![The overview with the numbers of a day, what needs attention and the four clubs](../images/today-wide-light.webp)
 
@@ -32,22 +32,22 @@ The page of a member has the membership, the family, how they pay and what is ow
 
 ## 4. Try a freeze
 
-1. Choose somebody whose status is Active, and press **Freeze** above the membership.
+1. Choose someone whose status is Active, and press **Freeze** above the membership.
 2. Write a reason, such as "Away for work".
 3. Read **What changes**. It says what the member pays while it is frozen, and what the next payment is.
-4. Press the black button to save it. This is only a copy, and **Undo** is there afterwards.
+4. Press the black button to save. This is only the demo, and you can still press **Undo**.
 
 Every change to a membership works like this. You see what it does before you save it.
 
 ## 5. Open a class
 
-Open **Calendar** and press a class. The panel shows the coach, the room and everybody who is booked. **Book someone** says at once whether a person may come.
+Open **Calendar** and press a class. The panel shows the coach, the room and everyone who is booked. **Book someone** shows right away whether a person can come.
 
 ## 6. Switch to another role
 
 Press **Administrator** in the black bar at the top and choose another role, such as **Front desk** or **Coach**. You are signed in as another invented person, and the menu gets shorter, because each role sees only its own work.
 
-To send somebody straight to a role, add it to the address: `https://demo.harborforclubs.com/?as=coach`.
+To link directly to a role, add it to the address: `https://demo.harborforclubs.com/?as=coach`.
 
 ## Troubleshooting
 
@@ -57,7 +57,7 @@ To send somebody straight to a role, add it to the address: `https://demo.harbor
 | Too many copies are open | Your connection has several copies open already. Use one of those. |
 | Your copy has ended | Three hours have passed. Choose a role to start a new copy. |
 
-Staff, roles, keys, sign-in and updates are only for looking at in the demo. They work in your own Harbor.
+Staff, roles, keys, sign-in and updates are view only in the demo. They work in your own Harbor.
 
 ## Next steps
 

@@ -160,7 +160,7 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
     let spf = match spf.map(|all| all.iter().map(|t| t.to_ascii_lowercase()).filter(|t| t == "v=spf1" || t.starts_with("v=spf1 ")).collect::<Vec<_>>()) {
         None => unread("SPF"),
         Some(all) => match all.as_slice() {
-            [] => say("SPF", "missing", "The domain does not say who may send for it. Add a TXT record that starts with v=spf1."),
+            [] => say("SPF", "missing", "The domain doesn't say who can send email for it. Add a TXT record that starts with v=spf1."),
             [one] if one.split_whitespace().any(|w| w == "+all" || w == "all") => {
                 say("SPF", "weak", "It lets anyone send for this domain. End it with ~all or -all.")
             }
@@ -174,14 +174,14 @@ fn judge(spf: Option<&[String]>, dmarc: Option<&[String]>, dkim: Option<Option<&
         Some(None) => unread("DKIM"),
         Some(Some(all)) => match all.iter().find_map(|t| part(t, "p")) {
             Some(key) if !key.is_empty() => say("DKIM", "good", "The key that signs your mail is there."),
-            Some(_) => say("DKIM", "missing", "This key was taken back. Add the one your sender uses now."),
+            Some(_) => say("DKIM", "missing", "This key was revoked. Add the one your sender uses now."),
             None => say("DKIM", "missing", "There is no key with that name. Add the records your sender gave you."),
         },
     };
     let dmarc = match dmarc.map(|all| all.iter().find(|t| is_dmarc(t)).map(|t| part(t, "p").unwrap_or_default())) {
         None => unread("DMARC"),
-        Some(None) => say("DMARC", "missing", "The domain does not say what happens to email that only pretends to be yours. Add a TXT record at _dmarc."),
-        Some(Some(p)) if p == "reject" || p == "quarantine" => say("DMARC", "good", "Email that only pretends to be yours is stopped."),
+        Some(None) => say("DMARC", "missing", "The domain doesn't say what to do with fake email in your name. Add a TXT record at _dmarc."),
+        Some(Some(p)) if p == "reject" || p == "quarantine" => say("DMARC", "good", "Fake email in your name is stopped."),
         Some(Some(_)) => say("DMARC", "weak", "It only watches. Once SPF and DKIM are good, change it to p=quarantine."),
     };
     vec![spf, dkim, dmarc]

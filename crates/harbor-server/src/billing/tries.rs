@@ -260,7 +260,9 @@ pub(super) async fn held(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Op
          WHERE i.state = 'held' AND (i.tries > 0 OR i.note IS DISTINCT FROM '{NOT_OURS}') AND r.kind = 'bill' AND r.state = 'done' AND ($1::uuid[] IS NULL OR r.club_id = ANY($1)) AND ($2::uuid IS NULL OR $2 = ANY(i.memberships))
            AND (EXISTS (SELECT 1 FROM memberships.membership m WHERE m.id = ANY(i.memberships) AND (m.billed_through IS NULL OR m.billed_through + 1 < r.period_start + interval '1 month'
                OR EXISTS (SELECT 1 FROM memberships.membership_addon WHERE membership_id = m.id)
-               OR EXISTS (SELECT 1 FROM memberships.membership_change WHERE membership_id = m.id AND kind IN ('buy_out', 'add_addon'))))
+               OR EXISTS (SELECT 1 FROM memberships.membership_change WHERE membership_id = m.id AND kind IN ('buy_out', 'add_addon'))
+               OR EXISTS (SELECT 1 FROM memberships.membership_start s WHERE s.membership_id = m.id AND s.life -> 'charges' <> '[]'
+                 AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = 'once:' || m.id))))
              OR EXISTS (SELECT 1 FROM jsonb_array_elements(i.lines) l WHERE l ->> 'booking_id' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM billing.invoice_line WHERE once_key = '{KEY}' || (l ->> 'booking_id'))))
          ORDER BY r.club_id, r.period_start DESC, r.finished_at DESC, r.id"
     );

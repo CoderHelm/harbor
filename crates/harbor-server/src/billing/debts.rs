@@ -106,10 +106,15 @@ pub async fn look(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<(
     Ok(())
 }
 
+/// Nobody is reminded or asked again for a membership while an import is half written. The next day looks again.
+async fn import_open(db: &mut PgConnection, club: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT platform.import_open($1)").bind(club).fetch_one(db).await?)
+}
+
 /// Opens a debt now, unless there is one.
 pub async fn open(tx: &mut PgConnection, club: &Club, account: Uuid) -> Result<()> {
     let unclear: bool = sqlx::query_scalar("SELECT billing.is_unclear($1)").bind(account).fetch_one(&mut *tx).await?;
-    if unclear || !may_charge(tx, account).await? {
+    if unclear || !may_charge(tx, account).await? || import_open(tx, club.id).await? {
         return Ok(());
     }
     let id = Uuid::now_v7();
@@ -152,7 +157,7 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     let mut went = super::runs::held_back(app, &c).await;
     // Not while a run is still working on them, or the provider refuses the club.
     let late: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND platform.may_charge(a.club_id, a.person_id) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')
+        "SELECT a.id FROM billing.account a WHERE a.club_id = $1 AND NOT platform.import_open($1) AND platform.may_charge(a.club_id, a.person_id) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open')
            AND (EXISTS (SELECT 1 FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'receivable' GROUP BY account_id HAVING sum(amount_minor) > 0))
            AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending'))
            AND NOT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE i.account_id = a.id AND r.state IN ('running', 'paused') AND i.state IN ('new', 'invoiced', 'charging'))
@@ -175,7 +180,8 @@ pub async fn daily(app: &App, club: Uuid) -> Result<()> {
     }
     let cases: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT d.id, d.account_id FROM billing.debt_case d JOIN billing.account a ON a.id = d.account_id
-         WHERE d.club_id = $1 AND d.state = 'open' AND platform.may_charge(a.club_id, a.person_id) AND NOT billing.is_refused(a.id) ORDER BY d.id",
+         WHERE d.club_id = $1 AND d.state = 'open' AND NOT platform.import_open($1) AND platform.may_charge(a.club_id, a.person_id)
+           AND NOT billing.is_refused(a.id) ORDER BY d.id",
     )
     .bind(club)
     .fetch_all(&app.pool)
@@ -314,7 +320,7 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
     let tomorrow = c.today + Days::new(1);
     let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT i.account_id, i.id FROM billing.installment_plan p JOIN billing.invoice i ON i.id = p.invoice_id JOIN billing.account a ON a.id = i.account_id
-         WHERE i.club_id = $1 AND a.collect = 'charge' AND platform.may_charge(a.club_id, a.person_id) AND billing.late(i.id, $2) > 0 AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') ORDER BY i.id",
+         WHERE i.club_id = $1 AND a.collect = 'charge' AND NOT platform.import_open($1) AND platform.may_charge(a.club_id, a.person_id) AND billing.late(i.id, $2) > 0 AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id AND state = 'open') ORDER BY i.id",
     )
     .bind(club)
     .bind(tomorrow)
@@ -418,8 +424,11 @@ pub struct Debt {
 
 impl Debt {
     fn say(&mut self) {
-        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
         self.cannot_charge = self.not_tried.as_deref().map(|why| failures::says(why).into());
+        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| match c {
+            Cause::Disputed if self.last_state.as_deref() == Some("returned") => failures::given_back(Some("it is owed".into()), self.cannot_charge.is_some()),
+            _ => c.told(self.kind == "bank").into(),
+        });
     }
 }
 

@@ -46,7 +46,7 @@ function Group({ label, hint, error, optional, children }: { label: string; hint
 function OneField(one: One) {
   const { field: f, value, set, error, currency, epoch } = one;
   const text = typeof value === "string" ? value : "";
-  const optional = !f.required && !f.help?.startsWith("Leave");
+  const optional = !f.required && !/leave it empty/i.test(f.help ?? "");
   const around = { label: f.label, hint: f.help ?? undefined, error, optional };
   const typed = useRef<HTMLSpanElement>(null);
   switch (f.type) {
@@ -79,7 +79,7 @@ function OneField(one: One) {
       return <Input {...around} className="few" type="time" value={text} onChange={(e) => set(e.target.value)} />;
     case "choice":
       return f.options!.length <= 4
-        ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={value === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
+        ? <Group {...around} optional={false}>{({ labelledBy }) => <div className="tick-list">{f.options!.map((o) => <label key={o.value} className="tick"><input type="radio" name={labelledBy} checked={(value ?? f.start) === o.value} onChange={() => set(o.value)} />{o.label}</label>)}</div>}</Group>
         : <Choose {...around} value={text} onChange={(e) => set(e.target.value)}><option value="">Choose one</option>{f.options!.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Choose>;
     case "choices": {
       const chosen = (value as string[] | undefined) ?? [];
@@ -175,7 +175,7 @@ function Clubs({ value, set, field, name }: One & { name: string }) {
     <div className="tick-list">
       {!field.required && (
         <>
-          <label className="tick"><input type="radio" name={name} checked={!some} onChange={() => { setSome(false); set(undefined); }} />Every club</label>
+          <label className="tick"><input type="radio" name={name} checked={!some} onChange={() => { setSome(false); set(undefined); }} />All clubs</label>
           <label className="tick"><input type="radio" name={name} checked={some} onChange={() => { setSome(true); if (clubs.length === 1) set([clubs[0]!.id]); }} />Only some</label>
         </>
       )}

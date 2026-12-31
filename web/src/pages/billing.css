@@ -24,6 +24,7 @@
 .paper .paper-title { font-size: 1.75rem; line-height: 2.125rem; letter-spacing: -.02em; }
 .method { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; } .steps > div { grid-template-columns: 90px 200px minmax(0, 1fr) auto; } .steps .link { min-height: 44px; }
 @media (max-width: 820px) { .method .link { margin-block: -9px; } }
+.choices { display: grid; gap: 4px; margin: 0; } .choices legend { margin-bottom: 6px; }
 fieldset { min-width: 0; padding: 0; border: 0; } legend { padding: 0; color: var(--ink); font-weight: 600; }
 @media (max-width: 820px) { .steps > div { grid-template-columns: 90px minmax(0, 1fr); padding-bottom: 12px; border-bottom: 1px solid var(--line); } }
 .payers .facts dt { color: var(--ink); } .payers .facts dd { color: var(--mute); }
@@ -35,5 +36,13 @@ fieldset { min-width: 0; padding: 0; border: 0; } legend { padding: 0; color: va
 .next-run dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 20px 32px; margin-top: 24px; } .next-run dt { color: var(--mute); } .next-run dd { margin-top: 2px; font-size: 1.25rem; line-height: 1.75rem; font-variant-numeric: tabular-nums; } .next-run dd .quiet { font-size: .9375rem; }
 @media (max-width: 820px) { .next-run > header { flex-direction: column; } .next-run dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-.settles { margin: 14px 0 12px; }
+.settles { margin: 14px 0 12px; } .part > .facts + p { margin-top: 14px; }
 .top + .unbilled-sum { margin: 12px 0; }
+/* One decision for many clubs: the choice, and beside it what it changes */
+.billing-days { display: grid; gap: 28px; } .billing-days .choice { display: grid; align-content: start; gap: 20px; } .billing-days .old { opacity: .5; } .billing-days .actions { margin-top: 24px; }
+.billing-days .left-out { max-height: none; margin-top: 24px; } .billing-days .left-out > li { border-bottom: 1px solid var(--line); } .billing-days .left-out > li > button { border: 0; } .billing-days .left-out .tick { padding-left: 20px; } .billing-days .left-out .who-of { margin: 0 0 12px 20px; }
+.billing-days .scroll.long { max-height: 56vh; overflow-y: auto; border: 1px solid var(--hair); border-radius: var(--radius); }
+.club-days { width: 100%; font-size: .8125rem; line-height: 1.25rem; } .club-days :is(th, td) { padding: 7px 16px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; } .club-days thead th { color: var(--mute); font-weight: 500; } .club-days tbody th { color: var(--ink); font-size: inherit; font-weight: 500; } .club-days td:not([data-name="Now"]) { color: var(--ink); } .club-days td[data-name="Now"] { color: var(--mute); } .club-days small { display: block; color: var(--mute); font-size: .75rem; font-weight: 400; }
+.scroll.long :is(th, td):first-child { padding-left: 12px; } .scroll.long thead th { position: sticky; top: 0; background: var(--page); } .club-days + .link, .scroll + .link { margin-top: 12px; }
+@media (min-width: 1101px) { .billing-days { grid-template-columns: 340px minmax(0, 1fr); gap: 56px; } .billing-days > .section { margin: 0; } }
+@media (max-width: 820px) { .club-days thead { display: none; } .club-days tbody tr { display: grid; padding: 10px 0; border-bottom: 1px solid var(--line); } .club-days tbody :is(th, td) { display: block; padding: 1px 0; border: 0; } .club-days td::before { content: attr(data-name) ": "; color: var(--mute); } .scroll.long tbody tr { padding-inline: 12px; } .scroll.long tbody th:first-child { padding-left: 0; } }

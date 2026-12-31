@@ -8,6 +8,7 @@ import { type Action, Menu, Pop } from "./pop";
 
 export type Col<T> = {
   key: string; name: string; width: number; cell: (row: T) => ReactNode;
+  /** Never narrower than its width, which has room for the longest word it can say. */ whole?: boolean;
   /** Numbers and money stand at the right. */ right?: boolean;
   /** What the server sorts it by. */ sort?: string;
   /** What stands in its head while it is sorted by, when the rows do not all follow one after the other. */ first?: { up: string; down: string };
@@ -190,7 +191,7 @@ export function Table<T extends { id: string }>({ label, list, first, columns: e
   useKeys([{ key: "j", says: "Next row", run: () => { box.current?.focus({ preventScroll: true }); go(at + 1); } }, { key: "k", says: "Row before", run: () => { box.current?.focus({ preventScroll: true }); go(at - 1); } }]);
 
   const natural = useNatural(label, box, `${list.answers} ${columns.map((c) => c.key).join()}`, phone || !list.ready ? 0 : Math.min(30, Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => list.row(view.first + i)).filter(Boolean).length), { "*first": first.width, ...Object.fromEntries(columns.map((c) => [c.key, c.width])) });
-  const wide = (c: Col<T>) => layout.widths[c.key] ?? natural[c.key] ?? c.width;
+  const wide = (c: Col<T>) => layout.widths[c.key] ?? Math.max(natural[c.key] ?? c.width, c.whole ? c.width : 0);
   const lead = layout.widths["*first"] ?? natural["*first"] ?? first.width, choose = Boolean(selected && onSelected && !phone);
   // A width somebody pulled stays as it is, and so does the place of the buttons.
   const fixed = (c: Col<T>) => c.key === "do" || layout.widths[c.key] !== undefined;

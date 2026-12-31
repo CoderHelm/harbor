@@ -31,7 +31,7 @@ const single = active.find((p) => p.plan === "One Club" && !p.owes_minor);
 const gone = await (async () => { for (const p of await people("ended")) if (!(await get(`/v1/people/${p.id}/memberships`)).some((m) => ["active", "frozen", "pending"].includes(m.state ?? m.standing))) return p; })();
 /** Somebody whose last payment did not work and is tried again. */
 const today = new Date().toLocaleDateString("en-CA", { timeZone: looks.timezoneId }), debts = (await get("/v1/billing/debts")).debts.filter((d) => d.club_id === club && d.person_id && !d.in_flight);
-const owing = debts.find((d) => d.cause === "no_money" && d.next_on > today) ?? debts.find((d) => d.cause === "expired");
+const owing = debts.find((d) => d.cause === "no_money" && d.next_action === "retry" && d.next_on > today) ?? debts.find((d) => d.cause === "expired");
 if (!family || !single || !gone || !owing) throw new Error("The demo has nobody for one of the pictures.");
 /** A public class in the days ahead with people in it and places left. */
 const open = (await get(`/v1/schedule?club_id=${club}&from=${day(0)}&to=${day(4)}`)).sessions.find((s) => s.state === "published" && s.taken > 3 && s.taken < s.capacity - 2 && s.staff.every((x) => !x.cover_id));
@@ -82,7 +82,7 @@ const work = async (p) => {
   helped = `/members/${second.id}/history`;
   await p.goto(`/members/${second.id}`);
   await button(p, "Freeze").click();
-  await box(p).getByLabel("Reason").fill("Away for work");
+  await box(p).getByLabel("Reason").selectOption("Not using it");
   await worked(p);
   await button(box(p), /^Freeze until/).click();
   await gone();
@@ -92,7 +92,7 @@ const work = async (p) => {
   await button(p, "Save note").click();
   await p.getByText("Asked about swimming lessons for the children.").waitFor();
   await p.goto(opened);
-  await button(p.locator(".drawer"), "Book someone").click();
+  await button(p.locator(".panel"), "Book someone").click();
   await pick(p, "Person", free[1]);
   await button(box(p), /^Book$/).click();
   await gone();
@@ -116,14 +116,14 @@ const SHOTS = {
   desk: { at: "/desk", go: async (p) => { await p.getByRole("combobox").first().fill(`${single.first_name} ${single.last_name}`); await p.locator(".desk [role=option]").first().waitFor(); await p.keyboard.press("Enter"); await p.locator(".desk-person").waitFor(); }, show: (p) => p.locator(".desk"), wide: 1180, tall: 832, small: 842 },
   edit: { at: `/members/${single.id}`, go: (p) => button(p, "Edit details").click(), show: box },
   sell: { at: `/members/join?person=${gone.id}`, go: async (p) => { await p.getByRole("radio", { name: /^One Club/ }).check(); await p.getByLabel(/^Why they join/).fill("Came for a visit"); }, high: 740, phone: 740 },
-  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").fill("Away for work"); await worked(p); }, show: box, tall: 1300 },
-  "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption({ index: 2 }); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); await worked(p); }, show: box, tall: 1000 },
-  end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").fill("Moves to another town"); await worked(p); }, show: box, tall: 1000 },
-  share: { at: `/billing/share/${membership}`, go: async (p) => { await button(p, "Add a payer").click(); await pick(p, "Person", gone.last_name); await box(p).getByLabel("How much").selectOption({ label: "A percent of the price" }); await box(p).getByLabel("Percent").fill("25"); await box(p).getByText("Together").waitFor(); }, show: box, tall: 1100 },
+  freeze: { at: `/members/${single.id}`, go: async (p) => { await button(p, "Freeze").click(); await box(p).getByLabel("Reason").selectOption("Not using it"); await worked(p); }, show: box, tall: 1300 },
+  "change-plan": { at: `/members/${single.id}`, go: async (p) => { await button(p, "Change plan").click(); await box(p).getByRole("combobox").first().selectOption(await box(p).getByRole("option", { name: /^All Clubs/ }).getAttribute("value")); await box(p).getByLabel("Reason").fill("Wants to swim at the Lakeside club"); await worked(p); }, show: box, tall: 1000 },
+  end: { at: `/members/${single.id}`, go: async (p) => { await button(p, /^End$/).click(); await box(p).getByLabel("Reason").selectOption("Moved away"); await worked(p); }, show: box, tall: 1000 },
+  share: { at: `/billing/share/${membership}`, go: async (p) => { await button(p, "Add a payer").click(); await pick(p, "Person", gone.last_name); await box(p).getByLabel("How much").selectOption({ label: "A percent of the price" }); await box(p).getByLabel("Percent").fill("25"); await box(p).getByText("Together", { exact: true }).first().waitFor(); }, show: box, tall: 1100 },
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
   company: { at: `/companies/${firm.id}`, high: 640, phone: 640 },
   coming: { at: "/coming", high: 560, phone: 560 },
-  increase: { at: "/price-increases", go: async (p) => { await button(p, "New price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
+  increase: { at: "/price-increases", go: async (p) => { await button(p, "Add a price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
   prices: { at: "/prices", every: true, high: 560, phone: 560 },
   unpaid: { at: "/owed", high: 620, phone: 620 },
   schedule: { at: `/schedule?view=day&day=${day(0)}`, go: evening, high: 700, phone: 760 },

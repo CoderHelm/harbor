@@ -4,7 +4,7 @@ import { count, many } from "../../../format";
 import { useMay } from "../../../session";
 import { Button, Choose, DateField, Dialog, Empty, Failed, Icon, IconButton, Menu, Page, Segments, useKeys } from "../../../ui";
 import { AwayPanel } from "../away";
-import { useScope } from "../../../scope";
+import { useByRegion, useScope } from "../../../scope";
 import { ColumnsButton } from "../../../ui/table";
 import { ClassForm, type Start } from "../class-form";
 import { dayName, daySpan, longDay, shortDay, spanKey, useLists, useNarrow, useOneClub, useSpan } from "../data";
@@ -67,6 +67,7 @@ export function Calendar() {
   const inWeek = view === "week" || (view === "list" && !phone), before = view === "month" ? "Month before" : inWeek ? "Week before" : "Day before", after = view === "month" ? "Next month" : inWeek ? "Next week" : "Next day";
   const scope = useScope(), toClub = (x: string) => { choose(x); set({ by: "room", q: undefined }); };
   useEvery(view === "day" && v.by === "club", toClub);
+  useByRegion(view === "day" && v.by === "club");
   // Beside an open panel the tools stay in one row.
   useEffect(() => { const el = root.current!, watch = new ResizeObserver(() => setSlim(el.clientWidth < 1000)); watch.observe(el); return () => watch.disconnect(); }, []);
   const byId = useCallback((x: string) => table.get(x), [table]);

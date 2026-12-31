@@ -11,7 +11,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 
 ## Front desk
 
-- **Coming in.** Scan a card or a phone, and the screen says **Come in** or what to settle first. Sales and the cash drawer are on the same screen.
+- **Coming in.** Scan a card or a phone, and the screen says **Checked in** or what to settle first. Sales and the cash drawer are on the same screen.
 - **Members and families.** One record for each person at all your clubs, with who pays for whom.
 - **Memberships.** Sell, freeze, change and end. You see what each change does to the next bill before you save it.
 - **Classes.** Book people, check them in, and keep a waitlist.
@@ -28,7 +28,7 @@ Harbor is where a club keeps its members, sells and changes memberships, plans c
 
 ## Costs
 
-Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $56 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
+Harbor is free, and there is no charge for each member. You pay for the servers it runs on. In your own AWS account the fixed parts come to about $57 a month, and use comes on top. [AWS costs](../costs.md) has the sums.
 
 ## Requirements
 

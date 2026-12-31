@@ -53,6 +53,10 @@ pub(crate) const TEAM_KINDS: &[&str] = &[
     "directory/requests",
     "directory/answers",
     "directory/public",
+    "reading/requests",
+    "reading/answers",
+    "reading/public",
+    "incoming",
     KEPT,
 ];
 pub(crate) const KEPT: &str = "kept";
@@ -65,6 +69,33 @@ pub enum Upload {
     Url(String),
     /// Through this program.
     Here,
+}
+
+/// What became of a file that is stored to be sent on.
+pub enum Put {
+    Stored,
+    /// It is certain that nothing was stored.
+    Refused(anyhow::Error),
+    /// It may be there.
+    Unclear(anyhow::Error),
+}
+
+/// The file has its name, and only the folder could not be saved.
+#[derive(Debug)]
+struct Placed(std::io::Error);
+
+impl std::fmt::Display for Placed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Placed {}
+
+/// Whether a file may be there although storing it ended in this error.
+fn may_be_there(e: &anyhow::Error) -> bool {
+    let placed = |e: &std::io::Error| e.get_ref().is_some_and(|e| e.is::<Placed>());
+    e.chain().any(|e| e.is::<tokio::task::JoinError>() || e.downcast_ref().is_some_and(placed))
 }
 
 /// What is kept where the storage itself refuses a change.
@@ -114,7 +145,7 @@ async fn store(folder: &Path, key: &str, bytes: Vec<u8>, how: How) -> anyhow::Re
             std::fs::remove_file(&whole).ok();
         }
         if matches!(stored, Ok(true)) {
-            save_names(path.parent())?;
+            save_names(path.parent()).map_err(|e| std::io::Error::new(e.kind(), Placed(e)))?;
         }
         stored
     })
@@ -160,6 +191,20 @@ fn save_names(folder: Option<&Path>) -> std::io::Result<()> {
     }
     let _ = folder;
     Ok(())
+}
+
+#[cfg(feature = "aws")]
+async fn listed(client: &aws_sdk_s3::Client, bucket: &str, prefix: &str, most: usize) -> anyhow::Result<Vec<String>> {
+    let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
+    let mut out = Vec::new();
+    while out.len() < most
+        && let Some(page) = pages.next().await
+    {
+        // Some programs make an empty file for a folder.
+        out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key()).filter(|k| !k.ends_with('/')).map(String::from));
+    }
+    out.truncate(most);
+    Ok(out)
 }
 
 impl Files {
@@ -300,6 +345,75 @@ impl Files {
         }
     }
 
+    /// Stores a file that somebody else sends on, and says whether it is certain when it could not.
+    pub async fn put_to_send(&self, key: &str, bytes: Vec<u8>) -> Put {
+        match self {
+            Files::Within { files, place, kinds } => match Self::within(place, kinds, key) {
+                Ok(key) => Box::pin(files.put_to_send(&key, bytes)).await,
+                Err(e) => Put::Refused(e),
+            },
+            Files::Folder(folder) => match store(folder, key, bytes, How::Instead).await {
+                Ok(_) => Put::Stored,
+                Err(e) if may_be_there(&e) => Put::Unclear(e),
+                Err(e) => Put::Refused(e),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => {
+                // The client's own tries would hide an answer that never came behind a later refusal.
+                let once = aws_sdk_s3::config::Builder::new().retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled());
+                let mut unclear = false;
+                let mut pauses = [100, 400].into_iter();
+                loop {
+                    let sent = client.put_object().bucket(bucket).key(key).body(bytes.clone().into()).customize().config_override(once.clone()).send().await;
+                    let Err(e) = sent else { return Put::Stored };
+                    let refused = e.raw_response().is_some_and(|r| r.status().is_client_error());
+                    unclear |= !refused;
+                    let pause = pauses.next().filter(|_| !refused);
+                    if let Some(pause) = pause {
+                        tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
+                        continue;
+                    }
+                    let e = anyhow::Error::from(e).context("could not store a file");
+                    return if unclear { Put::Unclear(e) } else { Put::Refused(e) };
+                }
+            }
+        }
+    }
+
+    /// The same for one that is on this machine already, however large it is.
+    pub async fn put_file(&self, key: &str, from: &Path) -> anyhow::Result<()> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.put_file(&Self::within(place, kinds, key)?, from)).await,
+            Files::Folder(folder) => {
+                let path = Self::path(folder, key)?;
+                if let Some(parent) = path.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                tokio::fs::copy(from, &path).await.map(drop).context("could not store a file")
+            }
+            #[cfg(feature = "aws")]
+            Files::Bucket { client, bucket, .. } => {
+                let body = aws_sdk_s3::primitives::ByteStream::from_path(from).await.context("could not read a file")?;
+                client.put_object().bucket(bucket).key(key).body(body).send().await.context("could not store a file")?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Opens a file on this machine, to be sent a piece at a time. Nothing for one that was never stored, or that lies in a bucket.
+    pub async fn open(&self, key: &str) -> anyhow::Result<Option<tokio::fs::File>> {
+        match self {
+            Files::Within { files, place, kinds } => Box::pin(files.open(&Self::within(place, kinds, key)?)).await,
+            Files::Folder(folder) => match tokio::fs::File::open(Self::path(folder, key)?).await {
+                Ok(file) => Ok(Some(file)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e).context("could not read a file"),
+            },
+            #[cfg(feature = "aws")]
+            Files::Bucket { .. } => Ok(None),
+        }
+    }
+
     /// Stores a file unless there is one already, and says whether it did. Of several at once, one does.
     pub async fn put_new(&self, key: &str, bytes: Vec<u8>) -> anyhow::Result<bool> {
         match self {
@@ -383,17 +497,19 @@ impl Files {
                 Ok(out)
             }
             #[cfg(feature = "aws")]
-            Files::Bucket { client, bucket, .. } => {
-                let mut pages = client.list_objects_v2().bucket(bucket).prefix(format!("{}/", prefix.trim_end_matches('/'))).into_paginator().send();
-                let mut out = Vec::new();
-                while let Some(page) = pages.next().await {
-                    out.extend(page.context("could not list files")?.contents().iter().filter_map(|o| o.key().map(String::from)));
-                }
-                // Some programs make an empty file for a folder.
-                out.retain(|k| !k.ends_with('/'));
-                Ok(out)
-            }
+            Files::Bucket { client, bucket, .. } => listed(client, bucket, prefix, usize::MAX).await,
         }
+    }
+
+    /// The first so many of them, for a folder that others can fill.
+    pub async fn list_up_to(&self, prefix: &str, most: usize) -> anyhow::Result<Vec<String>> {
+        #[cfg(feature = "aws")]
+        if let Files::Bucket { client, bucket, .. } = self {
+            return listed(client, bucket, prefix, most).await;
+        }
+        let mut all = self.list(prefix).await?;
+        all.truncate(most);
+        Ok(all)
     }
 
     /// Clears away what programs that died left unfinished. After a day nobody is at it any more.
@@ -489,7 +605,7 @@ impl Files {
             }
             #[cfg(feature = "aws")]
             Files::Bucket { client, bucket, .. } => {
-                let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(300))?;
+                let good_for = aws_sdk_s3::presigning::PresigningConfig::expires_in(std::time::Duration::from_secs(60))?;
                 let named = format!("attachment; filename=\"{name}\"");
                 let request = client.get_object().bucket(bucket).key(key).response_content_disposition(named).presigned(good_for).await?;
                 Ok(Some(request.uri().to_string()))
@@ -644,9 +760,13 @@ mod tests {
         assert!(b.get("imports/../a/1/0").await.is_err());
         assert!(b.get("exports./../a/1").await.is_err());
         let team = Files::Within { files: Box::new(whole.clone()), place: "t".into(), kinds: TEAM_KINDS };
-        for (its, whole_key) in
-            [("directory/public.json", "directory/public/t.json"), ("directory/requests/1.json", "directory/requests/t/1.json"), ("events/2/1", "events/t/2/1")]
-        {
+        for (its, whole_key) in [
+            ("directory/public.json", "directory/public/t.json"),
+            ("directory/requests/1.json", "directory/requests/t/1.json"),
+            ("events/2/1", "events/t/2/1"),
+            ("reading/public.json", "reading/public/t.json"),
+            ("incoming/old/1/ready.json", "incoming/t/old/1/ready.json"),
+        ] {
             team.put(its, vec![1]).await.unwrap();
             assert_eq!(whole.get(whole_key).await.unwrap(), Some(vec![1]), "{its}");
         }

@@ -9,7 +9,10 @@ name: Release
 #   latest.json                 what running installs read to find a newer release
 #   SHA256SUMS                  the hash of each file, signed by this workflow
 #
-# The build job runs the project's code and holds no permission. The publish job runs none of it.
+# The build and check jobs run the project's code and may change nothing. The others run none of it.
+#
+# Only a pushed tag may start this. A signature names this file, so whoever could call it from elsewhere could sign as Harbor.
+# Each job with "id-token: write" can sign as Harbor, whatever it has it for: sign and publish.
 on:
   push:
     tags: ["v*"]
@@ -17,7 +20,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One release at a time, so that each one is compared with the one before it.
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -36,7 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$GITHUB_REF_NAME is not a version like v1.2.3"; exit 1; }
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]] || { echo "::error::$GITHUB_REF_NAME is not a version like v1.2.3"; exit 1; }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::The tag is not on main"; exit 1; }
           object=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | select(.type == "tag") | .sha')
           [ -n "$object" ] || { echo "::error::The tag is not an annotated tag"; exit 1; }
@@ -45,6 +49,13 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The notes, compared with the release before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          infra/releases/last.sh "$RUNNER_TEMP/last"
+          node infra/releases/notes.mjs --version "$GITHUB_REF_NAME" --last "$RUNNER_TEMP/last" --out "$RUNNER_TEMP/notes.json"
       - run: npm ci && npm run build
         working-directory: web
       # The program carries harbor.js, for club sites without React.
@@ -58,22 +69,20 @@ jobs:
         with:
           tool: cargo-zigbuild@0.25.1
       - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-musl && rustup default stable
-      - run: infra/package.sh "$GITHUB_REF_NAME" dist
+      - run: infra/package.sh "$GITHUB_REF_NAME" dist "$RUNNER_TEMP/notes.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist
           retention-days: 7
 
-  publish:
-    name: Publish
+  sign:
+    name: Sign
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write # the release
       id-token: write # the signature's certificate
-      attestations: write # the build record
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -83,31 +92,20 @@ jobs:
         working-directory: dist
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          subject-path: dist/*
-      # Every file is there before the release can be seen, so an install never finds half of one.
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Harbor $GITHUB_REF_NAME" --generate-notes dist/*
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          name: signature
+          path: dist/SHA256SUMS.sigstore.json
+          retention-days: 7
 
-  # CloudFormation only takes a template from S3, so this is what the install page needs. See infra/releases/README.md.
-  template:
-    name: The template for CloudFormation
-    needs: publish
-    if: contains(vars.DEPLOYS, 'releases')
+  # If Sigstore changed its key, running installs would refuse this release. Then it stops here, before anybody sees it.
+  check:
+    name: Installs accept the signature
+    needs: sign
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: releases
-    concurrency:
-      group: releases-bucket
-      cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write # the role in AWS
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,13 +115,83 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: The release, signed by its own workflow
-        run: infra/fetch-release.sh "$GITHUB_REF_NAME" dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          infra/releases/last.sh "$RUNNER_TEMP/last"
+          node infra/releases/accepted.mjs --dist dist --last "$RUNNER_TEMP/last"
+
+  publish:
+    name: Publish
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release
+      id-token: write # the build record's certificate
+      attestations: write # the build record
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: dist
+      - run: sha256sum --check --strict SHA256SUMS
+        working-directory: dist
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # The job before ran the project's code. So the files are looked at again here, and nothing goes out that the list doesn't name.
+      - name: The files are the signed ones, and no others
+        working-directory: dist
+        run: |
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$GITHUB_REF_NAME" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" --certificate-github-workflow-ref "refs/tags/$GITHUB_REF_NAME" --certificate-github-workflow-trigger push SHA256SUMS
+          find . -mindepth 1 | sed 's|^\./||' | grep -vxE 'SHA256SUMS(\.sigstore\.json)?' | sort > "$RUNNER_TEMP/there"
+          cut -c67- SHA256SUMS | sort | diff - "$RUNNER_TEMP/there" || { echo "::error::The files are not those on the signed list"; exit 1; }
+      - name: No newer release came out meanwhile
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        run: |
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>&1); then
+            [ "$out" != "$GITHUB_REF_NAME" ] && [ "$(printf '%s\n' "$out" "$GITHUB_REF_NAME" | sort -V | tail -n 1)" = "$GITHUB_REF_NAME" ] \
+              || { echo "::error::$GITHUB_REF_NAME is not newer than $out, which is out"; exit 1; }
+          else
+            [[ "$out" == *"HTTP 404"* ]] || { echo "::error::$out"; exit 1; }
+          fi
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          role-to-assume: ${{ secrets.AWS_ROLE }}
-          aws-region: us-east-1
-          mask-aws-account-id: true
-      - run: node infra/releases/publish.mjs --dist dist
+          subject-path: dist/*
+      # Every file is there before the release can be seen, so an install never finds half of one.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Harbor $GITHUB_REF_NAME" --notes "$(jq -r .notes dist/latest.json)" --generate-notes dist/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  # In a workflow of its own, so that no release waits for it, and it can't sign as this one.
+  template:
+    name: The template for CloudFormation
+    needs: publish
+    if: contains(vars.DEPLOYS, 'releases')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts the other workflow
+    steps:
+      - run: gh workflow run install-page.yml --ref "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

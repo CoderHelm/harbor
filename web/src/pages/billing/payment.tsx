@@ -156,7 +156,7 @@ function KeepCredit({ payment: p, twice, onClose }: { payment: Payment; twice: n
   return (
     <Dialog title={`Keep ${sum} as credit`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!keep.isPending && reason.trim()) keep.mutate(); }}>
-        <p>{p.payer ?? "The payer"} does not get this back. The credit pays their next bills.</p>
+        <p>{p.payer ?? "The payer"} does not get this back. The credit pays what they owe first, and then their next bills.</p>
         <Area label="Reason" rows={2} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} error={wrong(keep.error, "reason")} />
         <Wrong error={keep.error} fields={["reason"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="blue" busy={keep.isPending} disabled={!reason.trim()}>Keep as credit</Button></footer>

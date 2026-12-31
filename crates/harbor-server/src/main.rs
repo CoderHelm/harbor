@@ -16,10 +16,12 @@ use harbor::hosted::teams::operator::Ask;
 use harbor::hosted::teams::{self, Login, Parts, Teams};
 use harbor::hosted::{Limits, keeper};
 use harbor::imports::{self, Counts};
+use harbor::reader::outside::Outside;
 use harbor::signin::Install;
 use harbor::{auth, db, demo, export, seal};
 use harbor_core::check::{self, Checked, Folder, Known, Severity};
 use harbor_core::format;
+use harbor_core::shares::billed;
 use serde_json::json;
 
 #[derive(Parser)]
@@ -126,6 +128,10 @@ enum Command {
     /// Move data in from another system.
     #[command(subcommand)]
     Import(Import),
+    /// Read another system's database and hand what is there to Harbor. Reads only.
+    Bring(Box<harbor::reader::bring::Bring>),
+    /// Look at the tables of another system's database and write a first recipe for it.
+    Recipe(Box<harbor::reader::bring::Look>),
     /// Write everything out to a new folder, in the import format.
     Export {
         #[command(flatten)]
@@ -208,7 +214,7 @@ enum Import {
         /// The folder holds only what changed since the delivery before.
         #[arg(long)]
         changes: bool,
-        /// When the export was made, such as 2030-01-15T14:00:00Z. Now when left out.
+        /// When the export was made, such as 2030-01-15T14:00:00Z. Leave it out when you do not know.
         #[arg(long)]
         taken_at: Option<chrono::DateTime<chrono::Utc>>,
     },
@@ -218,6 +224,11 @@ enum Import {
         store: Store,
         folder: PathBuf,
     },
+}
+
+/// Reads other systems. `local` lets it reach a database on this machine or in its network.
+fn reader_of(store: &Store, local: bool) -> Outside {
+    Outside::new(Keep::Folder(store.files.join("secrets/connections")), store.files.join("reading/work"), local)
 }
 
 async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
@@ -232,6 +243,8 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         secure_cookie: false,
         sign_in: Arc::new(sign_in),
         directory: Some(Arc::new(directory)),
+        reader: Some(Arc::new(reader_of(store, true))),
+        reads_from: None,
         may_call: Arc::default(),
         address: None,
         asking: Asking::default(),
@@ -284,16 +297,11 @@ async fn run(command: Command) -> anyhow::Result<()> {
                 return serve_teams(app, &store, &base, sign_up, &listen).await;
             }
             // A load cut off by a stop carries on where it was.
-            let left: Vec<(uuid::Uuid, String)> =
-                sqlx::query_as("SELECT id, state FROM platform.import_batch WHERE state IN ('checking', 'loading')").fetch_all(&app.pool).await?;
-            for (id, state) in left {
-                app.start(if state == "loading" { Job::Load(id) } else { Job::Check(id) }).await?;
-            }
+            harbor::imports::take_up(&app, std::time::Duration::ZERO).await?;
+            harbor::moves::again::take_up(&app, true).await?;
             tokio::spawn(app.clone().keep_sending());
-            let turns: Vec<uuid::Uuid> =
-                sqlx::query_scalar("SELECT id FROM platform.move_turn WHERE state IN ('switching', 'returning')").fetch_all(&app.pool).await?;
-            for id in turns {
-                app.start(Job::Turn(id)).await?;
+            if let Some(reader) = &app.reader {
+                reader.clean()?;
             }
             let follow = app.clone();
             tokio::spawn(async move {
@@ -305,7 +313,6 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            harbor::moving_payments::proving::carry_on(&app).await?;
             // A version published for a later day starts at midnight at its club, whether or not anybody is working then.
             let clock = app.clone();
             tokio::spawn(async move {
@@ -326,24 +333,11 @@ async fn run(command: Command) -> anyhow::Result<()> {
                     }
                 }
             });
-            let increases: Vec<(uuid::Uuid,)> =
-                sqlx::query_as("SELECT id FROM memberships.price_increase WHERE state = 'scheduling'").fetch_all(&app.pool).await?;
-            for (id,) in increases {
-                app.start(Job::PriceIncrease(id)).await?;
-            }
-            // Weekly patterns keep making their sessions for as long as Harbor runs.
+            harbor::jobs::take_up(&app, true).await?;
+            app.start(Job::Schedule).await?;
+            app.start(Job::Remind).await?;
             let keep = app.clone();
-            tokio::spawn(async move {
-                loop {
-                    if let Err(e) = keep.start(Job::Schedule).await {
-                        tracing::error!(error = %e, "the schedule could not be carried on");
-                    }
-                    if let Err(e) = keep.start(Job::Remind).await {
-                        tracing::error!(error = %e, "nobody was reminded");
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-                }
-            });
+            tokio::spawn(async move { keep.every_hour().await });
             let listener = tokio::net::TcpListener::bind(&listen).await.with_context(|| format!("could not listen on {listen}"))?;
             tracing::info!("Harbor is running at http://{}", listener.local_addr()?);
             let asking = app.asking.clone();
@@ -405,6 +399,16 @@ async fn run(command: Command) -> anyhow::Result<()> {
             println!("Keep this key somewhere safe. It is not shown again.\n{}", auth::create_key(&app.pool, &name, &permissions).await?);
         }
         Command::Import(import) => run_import(import).await?,
+        Command::Bring(args) => {
+            if !harbor::reader::bring::run(*args).await {
+                std::process::exit(1);
+            }
+        }
+        Command::Recipe(args) => {
+            if !harbor::reader::bring::look(*args).await {
+                std::process::exit(1);
+            }
+        }
         Command::Export { store, folder } => {
             let app = open(&store, Work::Caller).await?;
             let (files, rows) = export::folder(&app.pool).await?;
@@ -450,7 +454,7 @@ async fn end(asking: Asking) {
     }
     tokio::select! {
         left = asking.end(ENDS_WITHIN) => if left > 0 {
-            tracing::warn!(left, "stopped before a payment provider had answered. The next hourly work asks what became of it. Without a clock for that, run harbor tidy");
+            tracing::warn!(left, "stopped before a payment provider had answered. The next hourly work asks what became of it.");
         },
         () = told_to_stop() => (),
     }
@@ -477,7 +481,9 @@ async fn serve_demo(app: App, listen: &str, past: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+fn teams_of(mut app: App, store: &Store, base: &str, terms: Option<String>) -> anyhow::Result<Arc<Teams>> {
+    // Whoever makes a team may not reach what is on this machine or in its network.
+    app.reader = Some(Arc::new(reader_of(store, false)));
     // What the passwords of the teams' database users are worked out from. Only this server can read it.
     let (folder, kept) = (store.files.join("secrets"), store.files.join("secrets/team-logins"));
     if !kept.exists() {
@@ -507,6 +513,7 @@ fn teams_of(app: App, store: &Store, base: &str, terms: Option<String>) -> anyho
 }
 
 async fn serve_teams(app: App, store: &Store, base: &str, terms: Option<String>, listen: &str) -> anyhow::Result<()> {
+    reader_of(store, false).clean()?;
     let asking = app.asking.clone();
     let teams = teams_of(app, store, base, terms)?;
     teams.update_all(&db::MIGRATIONS, None, true).await?;
@@ -561,7 +568,9 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Check { folder } => {
             let (files, told) = imports::read_own(&folder)?;
-            let checked = check::check(&files, &Known::new())?;
+            let mut known = Known::new();
+            billed::made_on(&mut known, chrono::Local::now().date_naive());
+            let checked = check::check(&files, &known)?;
             show_problems(&checked, &told);
             println!("{:<20}{:>10}{:>10}{:>10}{:>10}", "File", "Rows", "Good", "Refused", "Warnings");
             for f in checked.summary() {
@@ -586,7 +595,6 @@ async fn run_import(import: Import) -> anyhow::Result<()> {
         }
         Import::Deliver { store, folder, source, changes, taken_at } => {
             let app = open(&store, Work::Caller).await?;
-            let taken_at = taken_at.unwrap_or_else(chrono::Utc::now);
             let name = harbor::moves::feeds::put(&app, &source, &imports::read_folder(&folder)?, !changes, taken_at).await?;
             println!("Delivered as {name}. Move data shows what became of it.");
         }
@@ -646,12 +654,17 @@ fn show_proof(proof: &imports::Reconcile) -> anyhow::Result<()> {
     for m in &proof.money {
         let write = |n| harbor_core::money::format(n, &m.currency);
         let agrees = if m.files_minor == m.harbor_minor { "agrees" } else { "DIFFERS" };
-        println!("{:<14}{:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, m.club, write(m.files_minor), write(m.harbor_minor), m.currency);
+        let whose = m.payer.as_ref().unwrap_or(&m.club);
+        println!("{:<18}{whose:<24}files {:>14}  Harbor {:>14} {}  {agrees}", m.file, write(m.files_minor), write(m.harbor_minor), m.currency);
     }
     if !proof.agrees {
         bail!("Harbor does not agree with the files");
     }
-    println!("Every row is accounted for and all money agrees.");
+    if proof.files.iter().any(|f| f.refused > 0) {
+        println!("Every row that came in is accounted for, and its money agrees. The refused rows are in no sum.");
+    } else {
+        println!("Every row is accounted for and all money agrees.");
+    }
     Ok(())
 }
 

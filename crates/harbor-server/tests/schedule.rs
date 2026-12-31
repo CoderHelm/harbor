@@ -7,7 +7,7 @@ mod town;
 use std::time::{Duration as Time, Instant};
 
 use chrono::Datelike;
-use common::with_key;
+use common::{with_key, with_person};
 use harbor::app::Job;
 use harbor::schedule::outside::{self, Blocked, OutsideBooking, Ref};
 use harbor::schedule::patterns::NewPattern;
@@ -372,12 +372,25 @@ async fn pay_stays_as_it_was_on_the_day(pool: PgPool) {
     let rows = t.get(&format!("/v1/payroll?{span}")).await;
     assert_eq!(rows.as_array().unwrap().len(), 1, "only what was taught");
     assert_eq!((rows[0]["minutes"].clone(), rows[0]["amount_minor"].clone()), (json!(90), json!(4_500)));
+    // The same numbers are open to the program that pays the coaches, and the file only to a person who just signed in.
+    let path = format!("/v1/payroll.csv?{span}");
+    assert_eq!(t.staff.get(&path).await.status, 403);
+    let person = with_person(&t.app, &["schedule.write"]).await;
+    t.sql("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").await.unwrap();
+    let old = person.get(&path).await;
+    assert_eq!((old.status.as_u16(), &old.body["type"]), (403, &json!("prove_again")));
+    let kept = "SELECT actor ->> 'kind', after FROM platform.audit_log WHERE action = 'payroll.fetched' AND subject_id = $1";
+    let downloads = async || sqlx::query_as::<_, (String, Value)>(kept).bind(t.club).fetch_all(&t.app.pool).await.unwrap();
+    assert!(downloads().await.is_empty());
+    t.sql("UPDATE platform.staff_session SET proved_at = now()").await.unwrap();
     // A name that a spreadsheet would run is written as text.
     t.sql(&format!("UPDATE bookings.instructor SET name = '=cmd()' WHERE id = '{maya}'")).await.unwrap();
-    let file = t.staff.get(&format!("/v1/payroll.csv?{span}")).await;
+    let file = person.get(&path).await;
     let text = String::from_utf8(file.bytes).unwrap();
     assert!(text.starts_with("instructor_id,instructor,date"), "{text}");
     assert!(text.contains(",'=cmd(),") && text.contains(",90,1.50,0,hour,30.00,45.00,USD"), "{text}");
+    let (from, to) = (today() - chrono::Duration::days(3), today() + chrono::Duration::days(10));
+    assert_eq!(downloads().await, [("staff".to_string(), json!({ "name": "Tidewater Harbour", "from": from, "to": to, "count": 1 }))]);
     // Pay is not for everyone who can see the schedule.
     let reader = with_key(&t.app, &["schedule.read"]).await;
     assert_eq!(reader.get(&format!("/v1/instructors/{maya}")).await.body["rates"], Value::Null);

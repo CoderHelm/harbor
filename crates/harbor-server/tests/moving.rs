@@ -98,6 +98,8 @@ async fn a_row_the_database_refuses_does_not_hold_back_the_rest(pool: PgPool) {
     run_folder(&app, &folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT1,P1,C1,demo,tok_1,card\n")]), "one", false, &actor())
         .await
         .unwrap();
+    // Files say how payers pay only while another system charges them.
+    common::charged_elsewhere(&pool, true).await;
     // T2 repeats a reference that is only known to the database.
     let next = folder(&[("payment_methods", "id,payer_person_id,club_id,provider,token_ref,kind\nT2,P1,C1,demo,tok_1,card\nT3,P1,C1,demo,tok_3,card\n")]);
     let done = run_folder(&app, &next, "two", false, &actor()).await.unwrap();
@@ -227,6 +229,97 @@ async fn a_load_held_up_by_another_is_handed_back_and_never_called_done(pool: Pg
     assert_eq!(sqlx::query_scalar::<_, String>(state).fetch_one(&pool).await.unwrap(), "done");
 }
 
+/// Somebody holds this load before it can save its first rows, or before it can say that it is done.
+async fn held_up(pool: &PgPool, when: &str) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let sql = format!(
+        "CREATE FUNCTION public.held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1, 1); RETURN NEW; END $$;
+         CREATE TRIGGER held BEFORE UPDATE ON platform.import_batch FOR EACH ROW WHEN ({when}) EXECUTE FUNCTION public.held()"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(pool).await.unwrap();
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1, 1)").execute(&mut *gate).await.unwrap();
+    gate
+}
+
+/// Waits until the load is held up, and gives the connection that holds the lock of its source.
+async fn who_holds(pool: &PgPool, source: &str) -> i32 {
+    let waits = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    for _ in 0..1_000 {
+        if number(pool, waits).await > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let holds = "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1 AND (classid::bigint << 32 | objid::bigint) = $1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    sqlx::query_scalar(holds).bind(harbor::db::lock_key(&format!("import {source}"))).fetch_one(pool).await.unwrap()
+}
+
+/// An import that is checked and about to be loaded.
+async fn about_to_load(app: &harbor::app::App) -> (uuid::Uuid, String) {
+    let done = run_folder(app, &demo::tidewater(5, false, day()), "one", false, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    sqlx::query_as("UPDATE platform.import_batch SET state = 'loading', rows_done = 0, counts = '[]', finished_at = NULL WHERE id = $1 RETURNING id, source")
+        .bind(done.id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap()
+}
+
+const HOW: &str = "SELECT concat_ws(' ', state, failure) FROM platform.import_batch";
+
+/// The database closes quiet connections of a team, here after a second.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_that_takes_long_keeps_its_lock(pool: PgPool) {
+    let app = app(pool.clone());
+    let (id, source) = about_to_load(&app).await;
+    let gate = held_up(&pool, "NEW.rows_done > OLD.rows_done").await;
+    let quiet = pool.connect_options().as_ref().clone().options([("idle_session_timeout", "1s")]);
+    let quiet = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(quiet).await.unwrap();
+    let theirs = crate::common::program(&harbor::app::App { pool: quiet.clone(), ..app }).await;
+    let others = async {
+        let first = who_holds(&pool, &source).await;
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        assert_eq!(who_holds(&pool, &source).await, first, "the lock was lost");
+        gate.commit().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(harbor::imports::load(&theirs, id, None), others);
+    assert!(done.unwrap());
+    assert_eq!(sqlx::query_scalar::<_, String>(HOW).fetch_one(&pool).await.unwrap(), "done");
+    quiet.close().await;
+}
+
+async fn a_load_that_loses_its_lock(pool: PgPool, when: &str, to_its_end: bool) {
+    let app = app(pool.clone());
+    let (id, source) = about_to_load(&app).await;
+    let gate = held_up(&pool, when).await;
+    let program = crate::common::program(&app).await;
+    let others = async {
+        let holder = who_holds(&pool, &source).await;
+        sqlx::query("SELECT pg_terminate_backend($1)").bind(holder).execute(&pool).await.unwrap();
+        gate.commit().await.unwrap();
+    };
+    let (done, ()) = tokio::join!(harbor::imports::load(&program, id, None), others);
+    assert_eq!(done.unwrap(), to_its_end);
+    let how = async || sqlx::query_scalar::<_, String>(HOW).fetch_one(&pool).await.unwrap();
+    assert_eq!(how().await, if to_its_end { "done" } else { "loading" });
+    let saved = number(&pool, "SELECT rows_done::bigint FROM platform.import_batch").await;
+    assert!(saved > 0);
+    // Whoever takes it up again carries on from there.
+    assert!(harbor::imports::load(&program, id, None).await.unwrap());
+    assert_eq!(how().await, "done");
+    assert!(reconcile_folder(&app, &demo::tidewater(5, false, day())).await.unwrap().agrees);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_load_that_loses_its_lock_stops_and_is_taken_up_again(pool: PgPool) {
+    a_load_that_loses_its_lock(pool, "NEW.rows_done > OLD.rows_done", false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lock_that_is_lost_at_the_very_end_fails_no_load(pool: PgPool) {
+    a_load_that_loses_its_lock(pool, "NEW.state = 'done'", true).await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_new_primary_takes_over_and_events_go_out_once(pool: PgPool) {
     let app = app(pool.clone());
@@ -263,7 +356,7 @@ async fn uploaded_files_go_after_a_week(pool: PgPool) {
 async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: PgPool) {
     let app = app(pool.clone());
     let boss = with_key(&app, &["imports.run", "people.read"]).await;
-    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active\n2,Ben,Reed,,Swim,02/01/2030,free,Active\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial\n";
+    let text = "Member ID,First Name,Last Name,Email,Membership Type,Start Date,Dues,Membership Status,Paid Through\n1,Ada,Moss,ada@example.com,Swim,01/15/2030,$80.00,Active,02/14/2030\n2,Ben,Reed,,Swim,02/01/2030,free,Active,\n3,Cy,Ito,,Swim,02/01/2030,$80.00,Trial,\n";
     let bring = async |name: &str| {
         let made = boss.send("POST", "/v1/imports", Some(json!({ "files": [{ "name": name, "size": text.len() }] }))).await;
         assert_eq!(made.status, 201, "{}", made.body);
@@ -285,7 +378,9 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     assert_eq!((early.status.as_u16(), early.body["detail"].as_str().unwrap()), (422, "What is your club called?"));
     recipe["defaults"] = json!({ "club": "Tidewater", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
     recipe["source"] = json!("tidewater-old");
-    let tried = boss.send("POST", &format!("{path}/try"), Some(recipe.clone())).await.body;
+    // Names and values are for a person to look at.
+    let person = with_person(&app, &["imports.run"]).await;
+    let tried = person.send("POST", &format!("{path}/try"), Some(recipe.clone())).await.body;
     assert_eq!((&tried["needs"], &tried["unknown"][0]["value"], &tried["examples"][0]["name"]), (&json!([]), &json!("Trial"), &json!("Ada Moss")));
     recipe["values"] = json!({ "state": { "trial": "skip" } });
     let mut twice = recipe.clone();
@@ -304,7 +399,6 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     let load = format!("/v1/imports/{id}/load");
     assert_eq!(boss.send("POST", &load, Some(json!({}))).await.status, 403);
     let sum = boss.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
-    let person = with_person(&app, &["imports.run"]).await;
     assert_eq!(person.send("POST", &load, Some(json!({ "files_sum": sum }))).await.status, 202);
     crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
     let done = boss.get(&format!("/v1/imports/{id}")).await.body;

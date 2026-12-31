@@ -19,6 +19,12 @@ pub struct Release {
     pub version: String,
     #[serde(default)]
     pub notes: String,
+    /// How long the database answers nothing while this release goes in. Missing when it does not restart.
+    #[serde(default)]
+    pub restart_seconds: Option<i32>,
+    /// The day this release was signed, such as `2030-01-31`.
+    #[serde(default)]
+    pub signed: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize, ToSchema)]
@@ -29,13 +35,16 @@ pub struct Updates {
     /// Whether Harbor can update itself here. Only an install on AWS can.
     #[serde(default)]
     pub can_update: bool,
-    /// `current`, `available`, `updating`, `taken_back`, `busy` or `problem`.
+    /// `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`.
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub detail: String,
     #[serde(default)]
     pub latest: Option<Release>,
+    /// The last look for a new release went wrong, and `detail` says why.
+    #[serde(default)]
+    pub look_failed: bool,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]

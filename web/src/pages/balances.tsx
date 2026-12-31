@@ -19,7 +19,7 @@ const elsewhere = (c: Club) => { const says = billsElsewhere[c.billed_by ?? ""];
 const overdue = (c: Club) => (c.overdue_minor == null ? elsewhere(c) : c.billed_by === "some_members" ? <span className="worded" title={billsSome.more}>{whole(c.overdue_minor, c.currency)}<small>{billsSome.says}</small></span> : whole(c.overdue_minor, c.currency));
 const waits: Col<Club>[] = [
   { key: "overdue", name: "Overdue", width: 180, right: true, sort: "overdue", cell: overdue, phone: "right", small: (c) => (c.overdue_minor ? overdue(c) : null) },
-  { key: "owing", name: "People who owe", width: 130, right: true, sort: "owing", cell: (c) => list(c, c.owing, owing(c), "people owe"), phone: "below", small: (c) => { const owe = c.owing ? `${count(c.owing)} owe` : null, says = billsElsewhere[c.billed_by ?? ""]; return says ? (owe ? `${owe}. ${says}` : says) : owe; } },
+  { key: "owing", name: "Payers who owe", width: 130, right: true, sort: "owing", cell: (c) => list(c, c.owing, owing(c), "payers owe"), phone: "below", small: (c) => { const owe = c.owing ? `${count(c.owing)} owe` : null, says = billsElsewhere[c.billed_by ?? ""]; return says ? (owe ? `${owe}. ${says}` : says) : owe; } },
   { key: "no_way_to_pay", name: "No payment method", width: 150, right: true, sort: "no_way_to_pay", cell: (c) => list(c, c.no_way_to_pay, noWay(c), "people have no payment method") },
 ];
 const members: Col<Club>[] = [
@@ -44,7 +44,7 @@ export function ClubBalances({ scope }: { scope?: string }) {
   return (
     <ul className="report-numbers of-club" aria-label="Balances" aria-busy={q.isPending}>
       {tile("Overdue", full(c?.overdue_minor), undefined, c?.billed_by === "some_members" ? billsSome.says : undefined)}
-      {tile("People who owe", count(c?.owing ?? 0), c && owing(c))}
+      {tile("Payers who owe", count(c?.owing ?? 0), c && owing(c))}
       {tile("No payment method", count(c?.no_way_to_pay ?? 0), c && noWay(c))}
       {tile("Active", count(c?.active ?? 0), c && standing(c, "active"))}
       {tile("Frozen", count(c?.frozen ?? 0), c && standing(c, "frozen"))}
@@ -60,7 +60,7 @@ export function Balances({ all, clubs, scope }: { all: Paid; /** Those of `scope
   return (
     <>
       <ListPart<Club> list="clubs" scope={scope} title="Clubs" noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 300, sort: "name", cell: (c) => c.name }} columns={its} always={open} sort="-overdue" to={(c) => `/?club=${c.id}&view=balances`} />
-      <p className="hint">{hint}</p>
+      <p className="hint">{hint} "No payment method" counts members whose home club this is.</p>
     </>
   );
 }

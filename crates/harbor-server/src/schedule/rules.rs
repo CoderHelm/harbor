@@ -5,6 +5,9 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
+use super::sessions::Session;
+use super::time;
+use crate::access::plan_opens;
 use crate::error::Result;
 
 /// The booking rule of one activity at one club.
@@ -61,26 +64,33 @@ pub enum Cover {
     },
 }
 
-/// The membership or pack that covers this, or nothing.
-pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, date: NaiveDate) -> Result<Option<Cover>> {
-    let Some(needs) = needs else { return Ok(Some(Cover::Open)) };
-    let plan: Option<(String,)> = sqlx::query_as(
-        "SELECT p.name FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id
+/// The membership or pack that covers a session, or nothing. A plan covers it only when it opens the club as the session begins, and
+/// the sentence says why the plan somebody has does not.
+pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<Cover>, Option<String>)> {
+    let Some(needs) = needs else { return Ok((Some(Cover::Open), None)) };
+    let date = s.on_date;
+    let plans: Vec<(String, Uuid, bool, String)> = sqlx::query_as(
+        "SELECT p.name, p.id, m.club_id = $4, c.time_zone FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.club c ON c.id = $4
          WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $3) AND m.state IN ('active', 'pending', 'frozen')
            AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $3)
            -- a freeze counts on the date of the session and not on the day of booking
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND (f.ends_on IS NULL OR f.ends_on >= $3))
            AND (EXISTS (SELECT 1 FROM bookings.entitlement WHERE code = $2 AND every_plan)
-             OR EXISTS (SELECT 1 FROM bookings.plan_entitlement WHERE plan_id = m.plan_id AND entitlement = $2))
-         ORDER BY m.starts_on LIMIT 1",
+             OR $2 = 'coaching' AND p.coaching)
+         ORDER BY m.starts_on",
     )
     .bind(person)
     .bind(needs)
     .bind(date)
-    .fetch_optional(&mut *db)
+    .bind(s.club_id)
+    .fetch_all(&mut *db)
     .await?;
-    if let Some((name,)) = plan {
-        return Ok(Some(Cover::Membership(name)));
+    let mut closed = None;
+    for (name, plan, own, zone) in plans {
+        match plan_opens(db, &name, plan, own, time::local(time::zone(&zone)?, s.starts_at)).await? {
+            None => return Ok((Some(Cover::Membership(name)), None)),
+            Some(why) => closed = closed.or(Some(why)),
+        }
     }
     // The pack that runs out first is used first.
     let pack: Option<(Uuid, String, i32)> = sqlx::query_as(
@@ -92,7 +102,7 @@ pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, dat
     .bind(date)
     .fetch_optional(db)
     .await?;
-    Ok(pack.map(|(id, name, left)| Cover::Pack { id, name, left }))
+    Ok((pack.map(|(id, name, left)| Cover::Pack { id, name, left }), closed))
 }
 
 /// Takes one session from a pack. Answers whether there was one left.

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog, Empty, Failed, Loading } from "../../ui";
 import { useCan } from "../billing/shared";
+import { ByTheRules } from "../memberships/ask";
 import { ChangePlan, End, FreeDays } from "../memberships/changes";
 import { covered, type Held, price, useHeld } from "../memberships/data";
 
@@ -14,7 +15,7 @@ export function ChangeNow({ what, person, club, onClose }: { what: What; person:
   const [title, Form] = changes[what];
   const theirs = held.data?.filter((m) => m.state !== "ended" && !m.void && m.club_id === club && (m.payer_id === person.id || covered(m).some((p) => p.person_id === person.id))) ?? [];
   const m = picked ?? (theirs.length === 1 ? theirs[0] : undefined);
-  if (m && can("memberships.write")) return <Form held={m} onClose={onClose} />;
+  if (m && can("memberships.write")) return <ByTheRules><Form held={m} onClose={onClose} /></ByTheRules>;
   return (
     <Dialog title={`${title} for ${person.first_name}`} onClose={onClose}>
       {held.error ? <Failed error={held.error} again={() => held.refetch()} /> : !held.data ? <Loading rows={3} />

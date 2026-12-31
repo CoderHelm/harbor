@@ -32,7 +32,7 @@ pub struct DeskPlan {
     pub cadence: String,
     pub commitment_months: Option<i32>,
     pub people_covered: i32,
-    /// What it costs somebody who joins at this club today.
+    /// The price published at this club today. An offer may make it less, which the preview of the sale says. None cannot be sold.
     #[sqlx(skip)]
     pub price_minor: Option<i64>,
     #[sqlx(skip)]
@@ -61,7 +61,7 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<DeskPl
     let today = store::club_today(&mut db, q.club_id).await?;
     let mut plans: Vec<DeskPlan> = sqlx::query_as(
         "WITH sold AS (SELECT plan_id, count(*) AS n FROM memberships.membership WHERE club_id = $1 AND starts_on BETWEEN $2::date - 90 AND $2::date + 90 GROUP BY plan_id)
-         SELECT p.id, p.name, p.billing_cadence AS cadence, p.commitment_months, p.people_covered, coalesce(s.n, 0)::bigint AS sold_lately, count(*) OVER () AS total
+         SELECT p.id, p.name, p.billing_cadence AS cadence, nullif(catalog.term_at(p, $1, 'commitment_months'), 0) AS commitment_months, p.people_covered, coalesce(s.n, 0)::bigint AS sold_lately, count(*) OVER () AS total
          FROM catalog.plan p LEFT JOIN sold s ON s.plan_id = p.id
          WHERE ($3::text IS NULL OR lower(p.name) LIKE $3)
            AND NOT coalesce((SELECT v.retires FROM catalog.standing_version v WHERE v.item_id = p.id AND (v.starts_on IS NULL OR v.starts_on <= $2)
@@ -74,9 +74,10 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<DeskPl
     .bind(SHOWN)
     .fetch_all(&mut *db)
     .await?;
-    for p in &mut plans {
-        let terms = terms::of(&mut db, p.id, q.club_id, today).await?;
-        (p.price_minor, p.currency) = (terms.price_minor, terms.currency);
+    let ids: Vec<Uuid> = plans.iter().map(|p| p.id).collect();
+    let (currency, prices) = terms::listed(&mut db, q.club_id, today, &ids).await?;
+    for (p, price) in plans.iter_mut().zip(prices) {
+        (p.price_minor, p.currency) = (price, currency.clone());
     }
     let total = plans.first().map_or(0, |p| p.total);
     Ok(Json(DeskPlans { plans, total }))

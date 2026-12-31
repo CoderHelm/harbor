@@ -73,7 +73,7 @@ const ROW: &str = "SELECT p.id, p.kind, p.name, p.issuer, p.client_id, p.address
     p.problem, p.tried_at, p.trial, p.on_at, (SELECT count(DISTINCT staff_user_id) FROM platform.staff_identity WHERE provider_id = p.id) AS people, p.version
     FROM platform.sign_in_provider p WHERE p.removed_at IS NULL";
 
-async fn whole(db: &mut PgConnection, row: ProviderRow) -> Result<Provider> {
+async fn whole(app: &App, db: &mut PgConnection, row: ProviderRow) -> Result<Provider> {
     let groups = sqlx::query_as(
         "SELECT g.id, g.group_value, g.label, g.role_id, r.name AS role, g.clubs, g.region_id FROM (
            SELECT id, provider_id, group_value, label, role_id, clubs, NULL::uuid AS region_id FROM platform.group_rule
@@ -83,12 +83,12 @@ async fn whole(db: &mut PgConnection, row: ProviderRow) -> Result<Provider> {
     .bind(row.id)
     .fetch_all(db)
     .await?;
-    Ok(Provider { return_address: format!("{}/sign-in", row.address), groups, row })
+    Ok(Provider { return_address: format!("{}/sign-in", signin::back_at(app, &row.address)), groups, row })
 }
 
-async fn one(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
+async fn one(app: &App, db: &mut PgConnection, id: Uuid) -> Result<Provider> {
     let row = sqlx::query_as(crate::db::fixed(format!("{ROW} AND p.id = $1"))).bind(id).fetch_optional(&mut *db).await?;
-    whole(db, row.ok_or_else(|| Error::not_found("provider"))?).await
+    whole(app, db, row.ok_or_else(|| Error::not_found("provider"))?).await
 }
 
 /// Reads the answers that have come in since.
@@ -137,7 +137,7 @@ pub async fn list(State(app): State<App>, caller: Caller) -> Result<Json<Vec<Pro
     let rows: Vec<ProviderRow> = sqlx::query_as(crate::db::fixed(format!("{ROW} ORDER BY p.created_at, p.id"))).fetch_all(&mut *db).await?;
     let mut all = Vec::with_capacity(rows.len());
     for row in rows {
-        all.push(whole(&mut db, row).await?);
+        all.push(whole(&app, &mut db, row).await?);
     }
     Ok(Json(all))
 }
@@ -239,12 +239,21 @@ fn unique(e: sqlx::Error) -> Error {
 /// Seals a secret, making the install's key first when this is the first one ever.
 async fn seal(app: &App, provider: Uuid, secret: &str) -> Result<String> {
     let secret = clean("client_secret", secret, "Paste the client secret.")?;
+    when_ready(|| directory::seal(&app.files, app.team_id(), provider, &secret), || app.ask(Uuid::now_v7(), Question::Ready)).await
+}
+
+/// Seals something, and wakes whoever makes the key for it when there is none yet.
+pub(crate) async fn when_ready<S, W>(seal: impl Fn() -> S, wake: impl Fn() -> W) -> Result<String>
+where
+    S: Future<Output = anyhow::Result<Option<String>>>,
+    W: Future<Output = Result<()>>,
+{
     for tries in 0..25 {
-        if let Some(sealed) = directory::seal(&app.files, app.team_id(), provider, &secret).await? {
+        if let Some(sealed) = seal().await? {
             return Ok(sealed);
         }
         if tries == 0 {
-            app.ask(Uuid::now_v7(), Question::Ready).await?;
+            wake().await?;
         } else {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
@@ -296,7 +305,7 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, bod
     let after = json!({ "name": name, "kind": body.kind, "issuer": issuer, "client_id": client_id, "domains": domains });
     audit(&mut c.tx, &caller.actor(), "provider.added", ("sign_in_provider", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.provider_added", ("sign_in_provider", id), 1, json!({})).await?;
-    let made = one(&mut c.tx, id).await?;
+    let made = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, 1, &made)?;
     let answer = c.finish(&app, answer).await?;
     app.ask(asked, Question::Check { provider: id, kind: body.kind, issuer, client_id, secret: Some(sealed) }).await?;
@@ -326,7 +335,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     };
     auth::knows_regions(&mut c.tx).await?;
     sqlx::query("SELECT 1 FROM platform.sign_in_provider WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *c.tx).await?;
-    let was = one(&mut c.tx, id).await?.row;
+    let was = one(&app, &mut c.tx, id).await?.row;
     if was.version != expected {
         return Err(Error::stale());
     }
@@ -386,7 +395,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let after = json!({ "name": name, "client_id": client_id, "address": address, "domains": new_domains, "groups_claim": groups_claim, "proof": proof_values, "new_secret": sealed.is_some() });
     audit(&mut c.tx, &caller.actor(), "provider.changed", ("sign_in_provider", id), None, Some(before), Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.provider_changed", ("sign_in_provider", id), expected + 1, json!({})).await?;
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::OK, expected + 1, &now)?;
     let answer = c.finish(&app, answer).await?;
     if let Some(asked) = asked {
@@ -431,7 +440,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
         Begin::Repeat(a) => return Ok(a),
     };
     sqlx::query("SELECT 1 FROM platform.sign_in_provider WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *c.tx).await?;
-    let was = one(&mut c.tx, id).await?;
+    let was = one(&app, &mut c.tx, id).await?;
     let sql = match action {
         "provider.on" => {
             if was.row.on_at.is_some() {
@@ -463,7 +472,7 @@ async fn switch(app: App, caller: Caller, id: Uuid, headers: HeaderMap, action: 
         app.ask(Uuid::now_v7(), Question::Forget { provider: id }).await?;
         return Ok(answer);
     }
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::OK, now.row.version, &now)?;
     c.finish(&app, answer).await
 }
@@ -515,7 +524,7 @@ pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         Begin::New(c) => c,
         Begin::Repeat(a) => return Ok(a),
     };
-    let was = one(&mut c.tx, id).await?;
+    let was = one(&app, &mut c.tx, id).await?;
     if was.row.kind == "google" {
         return Err(Error::conflict("Google does not send groups. Give roles to people one by one under Staff."));
     }
@@ -552,7 +561,7 @@ pub async fn add_group(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         json!({ "group": group, "label": body.label.trim(), "role": role, "clubs": body.clubs, "region": regions::name(&mut c.tx, body.region_id).await? });
     audit(&mut c.tx, &caller.actor(), "group_rule.added", ("sign_in_provider", id), None, None, Some(after)).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_added", ("sign_in_provider", id), was.row.version, json!({ "role_id": body.role_id })).await?;
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     let answer = Answer::new(StatusCode::CREATED, now.row.version, &now)?;
     c.finish(&app, answer).await
 }
@@ -592,7 +601,7 @@ pub async fn remove_group(State(app): State<App>, caller: Caller, Path((id, rule
         None,
     )
     .await?;
-    let now = one(&mut c.tx, id).await?;
+    let now = one(&app, &mut c.tx, id).await?;
     event(&mut c.tx, &caller.actor(), "sign_in.group_rule_removed", ("sign_in_provider", id), now.row.version, json!({ "role_id": role_id })).await?;
     let answer = Answer::new(StatusCode::OK, now.row.version, &now)?;
     c.finish(&app, answer).await

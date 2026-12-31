@@ -5,8 +5,9 @@
 mod common;
 
 use common::desk::{Place, agrees, email, id, member, person, place};
-use common::{Client, Reply};
-use harbor::app::Job;
+use common::{Browser, Client, Reply};
+use harbor::app::{App, Job, Work};
+use harbor::files::Files;
 use harbor::seal;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -453,7 +454,7 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
     safe(p.staff.get(&format!("/v1/attachments/{}/file", id(&made))).await, "application/pdf", "evil.html.pdf");
     safe(p.staff.get(&photo).await, "image/png", "photo.png");
     // Somebody who changes what is stored gets nothing out of it either.
-    let key: String = p.one("SELECT object_key FROM people.person_photo").await;
+    let key: String = p.one("SELECT object_key FROM people.person_photo ORDER BY updated_at DESC LIMIT 1").await;
     p.app.files.put(&key, b"<svg onload=alert(1)>".to_vec()).await.unwrap();
     assert_eq!(p.staff.get(&photo).await.status, 404);
 }
@@ -545,9 +546,31 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     assert_eq!(p.staff.get(&file).await.status, 200);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.opened'").await, 1);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM platform.audit_log WHERE action = 'attachment.refused'").await, 1);
-    let r = p.post(&export, json!({})).await;
+    // What is about one person is only for a person, also when a key holds both permissions.
+    let key = common::with_key(&p.app, &["health.read", "export.read"]).await;
+    assert_eq!(key.send("POST", &export, Some(json!({}))).await.status, 403);
+    let boss = Browser::staff(&p.app, "boss@example.com", &[("Administrator", None)]).await;
+    let proved = async |minutes: i32| {
+        sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(db).await.unwrap();
+    };
+    proved(11).await;
+    let r = boss.post(&export, json!({})).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")));
+    proved(0).await;
+    let r = boss.post(&export, json!({})).await;
     assert_eq!(r.status, 202, "{}", r.body);
-    p.app.run(Job::Export(id(&r.body)), None).await.unwrap();
+    let copy = id(&r.body);
+    p.app.run(Job::Export(copy), None).await.unwrap();
+    for what in ["file", "link"] {
+        let path = format!("/v1/exports/{copy}/{what}");
+        assert_eq!(key.get(&path).await.status, 403, "{what} with a key");
+        proved(11).await;
+        assert_eq!(boss.get(&path).await.body["type"], "prove_again", "{what}");
+        proved(0).await;
+        assert_eq!(boss.get(&path).await.status, 200, "{what}");
+    }
+    let fetched = "SELECT count(*) FROM platform.audit_log WHERE action = 'export.fetched' AND actor ->> 'name' = 'boss' AND person_id IS NOT NULL";
+    assert_eq!(p.one::<i64>(fetched).await, 1);
     let key: String = p.one("SELECT object_key FROM platform.export").await;
     let bytes = p.app.files.get(&key).await.unwrap().unwrap();
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -569,6 +592,60 @@ async fn a_person_gets_everything_and_private_files_stay_private(pool: PgPool) {
     }
     assert_eq!((names.iter().filter(|n| n.starts_with("papers/")).count(), names.iter().filter(|n| n.starts_with("files/")).count()), (1, 1));
     assert!(all.contains("An inhaler") && !all.contains("Zoltan") && !all.contains("token_hash"));
+}
+
+/// An export of one person that a stop cut off goes on. One that never came leaves its day to the next.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_export_that_was_cut_off_goes_on_and_keeps_its_day(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    sqlx::query("UPDATE platform.role SET permissions = permissions || ARRAY['health.read', 'export.read'] WHERE name LIKE 'person-%'")
+        .execute(db)
+        .await
+        .unwrap();
+    let ask = async || {
+        let r = p.post(&format!("/v1/people/{}/export", p.ada), json!({})).await;
+        assert_eq!(r.status, 202, "{}", r.body);
+        id(&r.body)
+    };
+    let read = async |of: Uuid| p.staff.get(&format!("/v1/exports/{of}")).await.body;
+    let server = App { work: Work::Here, ..crate::common::program(&p.app).await };
+    let first = ask().await;
+    // As a server from before the update makes one: without the day it was asked for.
+    sqlx::query("UPDATE platform.export SET created_at = now() - interval '9 days'").execute(db).await.unwrap();
+    let asked = read(first).await["asked_at"].clone();
+    assert_eq!(asked, read(first).await["created_at"]);
+
+    // A file lies where the folder should be, so nothing can be written.
+    let file = std::env::temp_dir().join(format!("harbor-no-folder-{first}"));
+    std::fs::write(&file, "x").unwrap();
+    let broken = App { files: Files::Folder(file), work: Work::Caller, ..server.clone() };
+    for tries in 1..=3 {
+        assert_eq!(read(first).await["state"], "writing", "before try {tries}");
+        broken.run(Job::Export(first), None).await.unwrap();
+    }
+    let failed = read(first).await;
+    assert_eq!(failed["state"], "failed");
+    assert!(failed["reason"].as_str().unwrap().starts_with("Harbor began this copy three times"));
+    assert!(harbor::watch::overdue(&server).await.unwrap().contains(&("stands_still", 1)));
+
+    let second = ask().await;
+    assert_eq!(read(second).await["asked_at"], asked);
+    sqlx::query("UPDATE platform.export SET created_at = now() - interval '2 days' WHERE id = $1").bind(second).execute(db).await.unwrap();
+    // One round of the regular work leaves whatever finds no room, and all tests here share the few places of one program.
+    for _ in 0..150 {
+        server.run(Job::Follow, None).await.unwrap();
+        if read(second).await["state"] != "writing" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    // The file stays for a day from when it was there, however long ago it was asked for.
+    server.run(Job::Tidy, None).await.unwrap();
+    let done = read(second).await;
+    assert_eq!((&done["state"], &done["asked_at"], done["url"].is_string()), (&json!("done"), &asked, true));
+    let third = ask().await;
+    assert_ne!(read(third).await["asked_at"], asked, "that one came, so the next has a day of its own");
 }
 
 const AHEAD: &str = "Pacific/Kiritimati";
@@ -624,5 +701,14 @@ async fn a_guardian_signs_from_the_first_day_at_the_club_to_the_last(pool: PgPoo
             let r = ask(&p, p.leo).await;
             assert_eq!(r.status.as_u16(), if may { 201 } else { 409 }, "{zone} from {from} to {to}: {}", r.body);
         }
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_harbors_own_pages_may_use_the_camera(pool: PgPool) {
+    let app = common::app(pool);
+    for path in ["/", "/desk", "/v1/health", "/v1/session"] {
+        let r = Client::new(&app).get(path).await;
+        assert_eq!(r.headers["permissions-policy"], "camera=(self), geolocation=(), microphone=(), usb=()", "{path}");
     }
 }

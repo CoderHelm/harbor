@@ -100,6 +100,10 @@ impl Place {
         self.allow_another(tx, "SELECT count(*) FROM platform.export").await
     }
 
+    pub async fn allow_list_export(&self, tx: &mut PgConnection) -> Result<()> {
+        self.allow_another(tx, "SELECT count(*) FROM platform.long_job").await
+    }
+
     pub async fn allow_image(&self, tx: &mut PgConnection) -> Result<()> {
         // The invented ones are part of the program and take no room.
         self.allow_another(tx, "SELECT count(*) FROM catalog.image WHERE id::text NOT LIKE '71de0000-%'").await
@@ -168,7 +172,7 @@ impl Places {
     pub fn app(&self, place: Place) -> App {
         let pool = self.pool(&place.name);
         let files = Files::Within { files: Box::new(self.main.files.clone()), place: place.name.clone(), kinds: KINDS };
-        App { pool, files, sign_in: Arc::new(shown()), directory: None, place: Some(Arc::new(place)), ..self.main.clone() }
+        App { pool, files, sign_in: Arc::new(shown()), directory: None, reader: None, reads_from: None, place: Some(Arc::new(place)), ..self.main.clone() }
     }
 
     fn pool(&self, name: &str) -> PgPool {

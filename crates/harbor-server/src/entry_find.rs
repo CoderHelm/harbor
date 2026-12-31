@@ -1,10 +1,13 @@
 //! Finding who came in, and who did not.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::FromRow;
+use serde_json::Value;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -16,6 +19,8 @@ use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
 const ANSWERS: &[&str] = &["in", "anyway", "refused", "not_read", "undone"];
 const REASONS: &[&str] = &[
     "ok",
+    "booked",
+    "photo",
     "owes",
     "unsigned",
     "frozen",
@@ -39,7 +44,7 @@ const HOW: &[&str] = &["code", "card", "no_card", "guest"];
 /// The desks and doors, for sorting by their name.
 const POINT: &str = "LEFT JOIN access.point pt ON pt.id = r.point_id";
 
-const ENTRIES: List = List {
+pub(crate) static ENTRIES: List = List {
     name: "desk/entries",
     from: "access.entry r {sample}",
     mine: "r.club_id = ANY({})",
@@ -113,7 +118,12 @@ pub struct ListedEntries {
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedEntries>> {
     let asked = ENTRIES.read(&mut *app.pool.acquire().await?, &ask, caller.clubs("desk.use")?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let rows = sqlx::query_as(
+    let rows = rows(&mut *app.pool.acquire().await?, &ids).await?;
+    Ok(Json(ListedEntries { rows, place }))
+}
+
+pub(crate) async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<ListedEntry>> {
+    Ok(sqlx::query_as(
         "SELECT e.id, e.happened_at, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, l.number, e.club_id, c.name AS club, c.time_zone, pt.name AS point,
            CASE WHEN u.entry_id IS NOT NULL THEN 'undone' WHEN e.overruled THEN 'anyway' WHEN e.let_in THEN 'in' WHEN e.reason = 'not_read' THEN 'not_read' ELSE 'refused' END AS answer,
            e.reason, e.words, e.note, e.how, CASE WHEN e.actor ->> 'kind' = 'staff' THEN e.actor ->> 'name' END AS by, e.offline
@@ -122,9 +132,32 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
          LEFT JOIN access.point pt ON pt.id = e.point_id LEFT JOIN access.entry_undone u ON u.entry_id = e.id ORDER BY x.n",
     )
     .bind(ids)
-    .fetch_all(&app.pool)
-    .await?;
-    Ok(Json(ListedEntries { rows, place }))
+    .fetch_all(db)
+    .await?)
+}
+
+/// The same for a file, where a time stands as the clock of the club showed it.
+pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let at: HashMap<Uuid, String> = sqlx::query_as(
+        "SELECT e.id, to_char(platform.local(e.happened_at, c.zone_moments, c.zone_offsets), 'YYYY-MM-DD HH24:MI')
+         FROM access.entry e JOIN platform.club c ON c.id = e.club_id WHERE e.id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?
+    .into_iter()
+    .collect();
+    let rows = rows(db, ids).await?.into_iter().map(|e| {
+        let at = at.get(&e.id).cloned();
+        let point = e.point.clone().unwrap_or_else(|| "Front desk".into());
+        let name = e.name.clone().unwrap_or_else(|| if e.answer == "not_read" { "Card not read" } else { "Unknown card" }.into());
+        let mut row = serde_json::to_value(e)?;
+        row["happened_at"] = at.into();
+        row["point"] = point.into();
+        row["name"] = name.into();
+        Ok(row)
+    });
+    rows.collect()
 }
 
 /// Places spread over the list of who came in, for moving through it quickly.

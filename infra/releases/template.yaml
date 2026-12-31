@@ -24,22 +24,18 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - { Sid: AnybodyReads, Effect: Allow, Principal: "*", Action: "s3:GetObject", Resource: !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/*" }
-          - Sid: OnlyEncrypted
-            Effect: Deny
-            Principal: "*"
-            Action: "s3:*"
-            Resource: [!Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases", !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/*"]
-            Condition: { Bool: { "aws:SecureTransport": "false" } }
-          - Sid: AReleaseIsWrittenOnce
-            Effect: Deny
-            Principal: "*"
-            Action: "s3:PutObject"
-            Resource: !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/v*/*"
-            Condition: { "Null": { "s3:if-none-match": "true" } }
-          - Sid: AReleaseStays
-            Effect: Deny
-            Principal: "*"
-            Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"]
-            Resource: !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/v*/*"
+        - { Sid: AnybodyReads, Effect: Allow, Principal: "*", Action: "s3:GetObject", Resource: !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/*" }
+        - Sid: OnlyEncrypted
+          Effect: Deny
+          Principal: "*"
+          Action: "s3:*"
+          Resource: [!Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases", !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/*"]
+          Condition: { Bool: { "aws:SecureTransport": "false" } }
+        - Sid: AReleaseIsWrittenOnce
+          Effect: Deny
+          Principal: "*"
+          Action: "s3:PutObject"
+          Resource: !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/v*/*"
+          Condition: { "Null": { "s3:if-none-match": "true" } }
+        - { Sid: AReleaseStays, Effect: Deny, Principal: "*", Action: ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource: !Sub "arn:${AWS::Partition}:s3:::harborforclubs-releases/v*/*" }
 Outputs: { Address: { Value: "https://harborforclubs-releases.s3.us-east-1.amazonaws.com" } }

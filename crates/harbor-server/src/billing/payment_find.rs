@@ -1,18 +1,21 @@
 //! Every payment in one long list, found by whatever somebody has in hand: a sum, a day, the last four digits of a card, the
 //! number of an invoice, a number of the provider or of a payout, a name. Several words narrow it down.
 
+use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::extract::State;
 use chrono::{Datelike, Months, NaiveDate, Utc};
+use futures_util::future::BoxFuture;
 use serde::Serialize;
-use sqlx::{Postgres, QueryBuilder};
+use serde_json::Value;
+use sqlx::{PgConnection, Postgres, QueryBuilder};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::desk::Sight;
-use super::payments::{PaymentRow, rows, standing, to_look_at};
+use super::payments::{PaymentRow, rows, standing, to_look_at, twice};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
@@ -65,6 +68,8 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         format!("('look' = ANY({{}}) AND r.id = ANY(ARRAY({})))", to_look_at("({at}::uuid[] IS NULL OR p.club_id = ANY({at}))")),
     ]
     .join(" OR ");
+    // The same as `twice_minor` of the row, so that what waits for a decision can stand first.
+    let first: &str = String::leak(format!("(SELECT CASE WHEN {} IS NULL THEN '' ELSE 'twice' END FROM billing.payment p WHERE p.id = r.id)", twice()));
     List {
         name: "payments",
         from: "billing.payment r {sample}",
@@ -76,6 +81,7 @@ static PAYMENTS: LazyLock<List> = LazyLock::new(|| {
         short: "",
         fields: Vec::leak(vec![
             Field::new("on", Holds::Moment).is("r.created_at").local(on!()).sort(&["r.created_at"]),
+            Field::new("paid_twice", Holds::Text).sort(Vec::leak(vec![first])),
             Field::new("status", Holds::OneOf(STATES)).is(String::leak(states)).alone(ALONE),
             Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
             Field::new("how", Holds::OneOf(WAYS)).is("r.how = ANY({})"),
@@ -141,15 +147,50 @@ impl Means {
                     .push_bind(text.clone())
                     .push("))");
             }
-            Means::Name(text) => {
-                sql.push("r.account_id = ANY(ARRAY(SELECT a.id FROM people.listed n JOIN billing.account a ON a.person_id = n.id WHERE n.words LIKE ")
-                    .push_bind(like(text));
-                sql.push(" UNION SELECT a.id FROM people.company n JOIN billing.account a ON a.company_id = n.id WHERE lower(n.name) LIKE ")
-                    .push_bind(like(text))
-                    .push("))");
-            }
+            Means::Name(text) => names(sql, &[text]),
         }
     }
+}
+
+/// The payments of whoever has all these words.
+fn names(sql: &mut QueryBuilder<Postgres>, words: &[&String]) {
+    let all = |sql: &mut QueryBuilder<Postgres>, what: &str| {
+        for (n, word) in words.iter().enumerate() {
+            sql.push(if n > 0 { " AND " } else { "" }).push(what).push(" LIKE ").push_bind(like(word));
+        }
+    };
+    sql.push("r.account_id = ANY(ARRAY(SELECT a.id FROM people.listed n JOIN billing.account a ON a.person_id = n.id WHERE ");
+    all(sql, "n.words");
+    sql.push(" UNION SELECT a.id FROM people.company n JOIN billing.account a ON a.company_id = n.id WHERE ");
+    all(sql, "lower(n.name)");
+    sql.push("))");
+}
+
+/// Several words that can be names are looked for in one payer, because each by itself can fit many thousands. One of them can
+/// also be a reference, and then the others have to fit that payment.
+fn named(words: Vec<Vec<Means>>, clubs: Option<Vec<Uuid>>) -> Own {
+    Arc::new(move |sql| {
+        let name = |means: &[Means]| means.iter().find_map(|m| if let Means::Name(text) = m { Some(text.clone()) } else { None }).unwrap_or_default();
+        let all: Vec<String> = words.iter().map(|w| name(w)).collect();
+        names(sql, &all.iter().collect::<Vec<_>>());
+        for (n, one) in words.iter().enumerate() {
+            for means in one.iter().filter(|m| !matches!(m, Means::Name(_))) {
+                sql.push(" OR (");
+                means.push(sql, &clubs);
+                for (_, other) in words.iter().enumerate().filter(|(i, _)| *i != n) {
+                    sql.push(" AND (EXISTS (SELECT 1 FROM billing.account a LEFT JOIN people.listed n ON n.id = a.person_id LEFT JOIN people.company c ON c.id = a.company_id WHERE a.id = r.account_id AND (n.words LIKE ")
+                        .push_bind(like(&name(other)));
+                    sql.push(" OR lower(c.name) LIKE ").push_bind(like(&name(other))).push("))");
+                    for means in other.iter().filter(|m| !matches!(m, Means::Name(_))) {
+                        sql.push(" OR ");
+                        means.push(sql, &clubs);
+                    }
+                    sql.push(")");
+                }
+                sql.push(")");
+            }
+        }
+    })
 }
 
 /// A payment fits a word when it fits one of the things the word can be.
@@ -253,15 +294,74 @@ pub struct ListedPayments {
 async fn asked(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
     let mine = caller.clubs("billing.read")?;
     let mut db = app.pool.acquire().await?;
-    let own = match ask.search.as_deref() {
+    let words = match ask.search.as_deref() {
         None => None,
-        Some(text) => {
-            let today = sqlx::query_scalar("SELECT coalesce(max(platform.today(id)), platform.today(NULL)) FROM platform.club").fetch_one(&mut *db).await?;
-            let text: Vec<&str> = text.split_whitespace().take(9).collect();
-            Some(understand(&text.join(" "), today).into_iter().map(|(_, means)| word(means, mine.clone())).collect())
-        }
+        Some(text) => Some(own(&mut db, text, &mine).await?),
     };
-    PAYMENTS.read_with(&mut db, ask, mine, own).await
+    PAYMENTS.read_with(&mut db, ask, mine, words).await
+}
+
+pub(crate) fn list() -> &'static List {
+    &PAYMENTS
+}
+
+/// What each word of a search can be, for the clubs somebody sees.
+pub(crate) fn own<'a>(db: &'a mut PgConnection, text: &'a str, mine: &'a Option<Vec<Uuid>>) -> BoxFuture<'a, Result<Vec<Own>>> {
+    Box::pin(async move {
+        let today = sqlx::query_scalar("SELECT coalesce(max(platform.today(id)), platform.today(NULL)) FROM platform.club").fetch_one(db).await?;
+        let text: Vec<&str> = text.split_whitespace().take(9).collect();
+        let words = understand(&text.join(" "), today).into_iter().map(|(_, means)| means);
+        let (mut names, others): (Vec<_>, Vec<_>) = words.partition(|means| means.iter().any(|m| matches!(m, Means::Name(_))));
+        let mut own: Vec<Own> = others.into_iter().map(|means| word(means, mine.clone())).collect();
+        match names.len() {
+            0 => {}
+            1 => own.extend(names.pop().map(|means| word(means, mine.clone()))),
+            _ => own.push(named(names, mine.clone())),
+        }
+        Ok(own)
+    })
+}
+
+async fn listed(db: &mut PgConnection, caller: &Caller, ids: &[Uuid]) -> Result<Vec<PaymentRow>> {
+    let found: Vec<PaymentRow> =
+        sqlx::query_as(fixed(format!("{} WHERE p.id = ANY($1) ORDER BY array_position($1, p.id)", rows()))).bind(ids).fetch_all(db).await?;
+    let (now, sight) = (Utc::now(), Sight::of(caller));
+    Ok(found.into_iter().map(|p| sight.row(p.told_at(now))).collect())
+}
+
+/// The same for a file, with the day on the clock of the club.
+pub(crate) async fn rows_in_words(db: &mut PgConnection, caller: &Caller, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let more: Vec<(Uuid, String, String)> = sqlx::query_as(concat!(
+        "SELECT r.id, to_char(",
+        on!(),
+        ", 'YYYY-MM-DD'), c.name FROM billing.payment r JOIN platform.club c ON c.id = r.club_id WHERE r.id = ANY($1)"
+    ))
+    .bind(ids)
+    .fetch_all(&mut *db)
+    .await?;
+    let more: HashMap<Uuid, (String, String)> = more.into_iter().map(|(id, on, club)| (id, (on, club))).collect();
+    let rows = listed(db, caller, ids).await?.into_iter().map(|p| {
+        let (on, club) = more.get(&p.id).cloned().unwrap_or_default();
+        let how = match p.how.as_str() {
+            "card" => "Card",
+            "bank" => "Bank account",
+            "cash" => "Cash",
+            "check" => "Check",
+            _ => "Wire",
+        };
+        let how = p.label.clone().unwrap_or_else(|| how.into());
+        let payer = p.payer.clone().unwrap_or_else(|| "Unknown".into());
+        let reference = p.reference.clone().or_else(|| p.provider_ref.clone());
+        let amount = p.taken_minor.unwrap_or(p.amount_minor);
+        let mut row = serde_json::to_value(p)?;
+        for (field, value) in [("on", on), ("club", club), ("how", how), ("payer", payer)] {
+            row[field] = value.into();
+        }
+        row["reference"] = reference.into();
+        row["amount_minor"] = amount.into();
+        Ok(row)
+    });
+    rows.collect()
 }
 
 /// A page of the payments, the newest first. Search takes a sum, a day, the last four digits of a card, the number of an invoice or of a payout, a reference and a name.
@@ -269,10 +369,8 @@ async fn asked(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
     responses((status = 200, body = ListedPayments), (status = 422, body = Problem)))]
 pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Json<ListedPayments>> {
     let (ids, place) = asked(&app, &caller, &ask).await?.page(&app.pool).await?;
-    let found: Vec<PaymentRow> =
-        sqlx::query_as(fixed(format!("{} WHERE p.id = ANY($1) ORDER BY array_position($1, p.id)", rows()))).bind(ids).fetch_all(&app.pool).await?;
-    let (now, sight) = (Utc::now(), Sight::of(&caller));
-    Ok(Json(ListedPayments { rows: found.into_iter().map(|p| sight.row(p.told_at(now))).collect(), place }))
+    let rows = listed(&mut *app.pool.acquire().await?, &caller, &ids).await?;
+    Ok(Json(ListedPayments { rows, place }))
 }
 
 /// Places spread over the list of payments, for moving through it quickly.

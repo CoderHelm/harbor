@@ -438,3 +438,47 @@ async fn a_club_reads_and_changes_its_own_messages(pool: PgPool) {
     assert_eq!(here.send("PUT", "/v1/message-rules", None, Some(rule)).await.status, 403);
     assert_eq!(here.get(&format!("/v1/message-rules?club_id={north}")).await.status, 200);
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn more_rights_for_somebody_take_knowing_both(pool: PgPool) {
+    let (p, _) = two(pool).await;
+    let child = person(&p.app.pool, p.other_club, "Mia", "2018-01-02").await;
+    let here = works(&p, "grace", &[("people.read", Some(vec![p.club])), ("people.write", Some(vec![p.club]))]).await;
+    let both = works(&p, "lin", &[("people.read", None), ("people.write", None)]).await;
+    let made = both
+        .post(
+            "/v1/relationships",
+            json!({ "from_person_id": p.ada, "to_person_id": child, "kind": "guardian", "rights": ["book_for", "pick_up"], "ends_on": "2099-06-30" }),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let path = format!("/v1/relationships/{}", id(&made.body));
+    let change = async |who: &Browser, version: i64, rights: Value, until: Value| {
+        who.send("PATCH", &path, Some(version), Some(json!({ "rights": rights, "ends_on": until }))).await
+    };
+
+    // One more right, a later day or no end at all is for somebody who knows them both.
+    for (rights, until) in [
+        (json!(["book_for", "pick_up", "sign_for"]), json!("2099-06-30")),
+        (json!(["sign_for"]), json!("2099-06-30")),
+        (json!(["book_for", "pick_up"]), json!("2099-07-01")),
+        (json!(["book_for", "pick_up"]), Value::Null),
+    ] {
+        let r = change(&here, 1, rights, until).await;
+        assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("forbidden")), "{}", r.body);
+    }
+    // Fewer rights and an earlier day are not. Nor is saving it as it stands.
+    assert_eq!(change(&here, 1, json!(["book_for", "pick_up"]), json!("2099-06-30")).await.status, 200);
+    let less = change(&here, 2, json!(["book_for"]), json!("2099-05-31")).await;
+    assert_eq!((less.status.as_u16(), &less.body["rights"]), (200, &json!(["book_for"])), "{}", less.body);
+    assert_eq!(here.send("POST", &format!("{path}/end"), Some(3), None).await.status, 200);
+
+    // What has ended does not come back from here either.
+    assert_eq!(change(&here, 4, json!(["book_for"]), Value::Null).await.status, 403);
+    let back = change(&both, 4, json!(["book_for", "sign_for"]), Value::Null).await;
+    assert_eq!((back.status.as_u16(), &back.body["ends_on"]), (200, &Value::Null), "{}", back.body);
+
+    // A tie that ran out by its day keeps its rights in the record, and is brought back by a later day only.
+    sqlx::query("UPDATE people.relationship SET starts_on = '2020-01-01', ends_on = '2020-02-01'").execute(&p.app.pool).await.unwrap();
+    assert_eq!(change(&here, 5, json!(["book_for"]), json!("2099-01-01")).await.status, 403);
+}

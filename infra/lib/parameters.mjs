@@ -4,11 +4,11 @@ import { ref } from "./names.mjs";
 export const parameters = {
   AdminEmail: {
     Type: "String", MaxLength: 128, AllowedPattern: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", ConstraintDescription: "an email address",
-    Description: "You become the first admin. AWS emails you a first password when the stack is complete. Alarms go here too.",
+    Description: "You become the first admin. AWS emails you a first password when the stack is complete. Alarms go here too. You can change it later: alarms then go to the new address, and the first sign-in stays.",
   },
   Stage: {
     Type: "String", Default: "prod", AllowedPattern: "^[a-z][a-z0-9]{0,14}$", ConstraintDescription: "up to 15 lower case letters and digits, starting with a letter",
-    Description: "A short name for this install. Everything it makes is named harbor-<name>-. Name the stack harbor-<name> too.",
+    Description: "A short name for this install. Everything it makes is named harbor-<name>-. Name the stack harbor-<name> too. It cannot be changed later.",
   },
   Hostname: {
     Type: "String", Default: "", AllowedPattern: "^$|^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
@@ -44,7 +44,7 @@ export const parameters = {
   },
   RestoreFromSnapshot: {
     Type: "String", Default: "", MaxLength: 300,
-    Description: "Start from a database snapshot, such as the one kept when an install was deleted. Never change it on a running install: that replaces the database.",
+    Description: "Start from a database snapshot, such as the one kept when an install was deleted. Choose it when you install. It cannot be changed later, because that would replace the database.",
   },
   KeepFilesOnDelete: {
     Type: "String", Default: "true", AllowedValues: ["true", "false"],
@@ -54,13 +54,17 @@ export const parameters = {
     Type: "String", Default: "off", AllowedValues: ["off", "on"],
     Description: "off: an admin presses Update in Harbor. on: Harbor also updates itself in the hour below.",
   },
+  ReaderAddress: {
+    Type: "String", Default: "off", AllowedValues: ["off", "on"],
+    Description: "on gives Harbor one address that never changes when it reads your current system's database, for a firewall that lets in known addresses only. About 37 dollars a month. Leave this alone: Harbor turns it on and off itself.",
+  },
   AccountInNames: {
     Type: "String", Default: "on", AllowedValues: ["on", "off"],
-    Description: "off leaves your AWS account number out of the addresses people see. Choose it when you install. Never change it on a running install: that replaces the bucket of files.",
+    Description: "off leaves your AWS account number out of the addresses people see. Choose it when you install. It cannot be changed later, because that would replace the bucket of files.",
   },
   Hosting: {
     Type: "String", Default: "one", AllowedValues: ["one", "many"],
-    Description: "one: this Harbor is for one organization and its clubs. many: it holds many teams, each with its own address under Hostname, its own staff and its own database. Choose it when you install, and never change it after.",
+    Description: "one: this Harbor is for one organization and its clubs. many: it holds many teams, each with its own address under Hostname, its own staff and its own database. Choose it when you install. It cannot be changed later.",
   },
   MailFrom: {
     Type: "String", Default: "", AllowedPattern: "^$|^[^\\s@<>\"]+@[a-z0-9.-]+\\.[a-z]{2,63}$", ConstraintDescription: "an email address, or empty",
@@ -92,6 +96,7 @@ const groups = [
   ["Address", ["Hostname", "HostedZone", "DomainCertificateArn", "AccountInNames", "Firewall"]],
   ["Database", ["DatabaseMin", "DatabaseMax", "RequestsAtOnce", "Standby", "RestoreFromSnapshot"]],
   ["Updates", ["AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone", "RolesBoundary"]],
+  ["Reading your current system", ["ReaderAddress"]],
   ["Deleting", ["KeepFilesOnDelete"]],
   ["Many teams", ["Hosting", "MailFrom", "SignUp", "Terms"]],
   ["Public demo", ["Demo"]],
@@ -110,6 +115,7 @@ export const conditions = {
   PointsItself: { "Fn::And": [{ Condition: "HasHostname" }, is("HostedZone", "")] },
   AccountInNames: is("AccountInNames", "on"),
   IsDemo: is("Demo", "on"),
+  HasReaderAddress: is("ReaderAddress", "on"),
   RunsByTheClock: is("Demo", "off"),
   UpdatesItself: is("RolesBoundary", ""),
   HoldsMany: is("Hosting", "many"),
@@ -120,6 +126,7 @@ export const conditions = {
   Sleeps: is("DatabaseMin", "0"),
   LimitsRequests: { "Fn::And": [is("Hosting", "many"), not(is("RequestsAtOnce", "auto")), not(is("RequestsAtOnce", "0"))] },
   HasStandby: is("Standby", "on"),
+  AwayFromEdge: { "Fn::Not": [is("AWS::Region", "us-east-1")] },
   HasFirewall: { "Fn::And": [is("Firewall", "on"), is("AWS::Region", "us-east-1")] },
   FromSnapshot: not(is("RestoreFromSnapshot", "")),
 };

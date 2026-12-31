@@ -22,7 +22,7 @@ const { page, get, as, base } = await copy(browser, { ...looks, viewport: { widt
 const settled = async (p) => { await p.waitForLoadState("networkidle"); await p.waitForTimeout(500); };
 const open = async (p, at) => { await p.goto(at); await settled(p); };
 
-const clubs = await get("/v1/clubs"), clubOf = (name) => clubs.find((c) => c.name === `Tidewater ${name}`).id, harbour = clubOf("Harbour");
+const clubs = await get("/v1/clubs"), clubOf = (name) => clubs.find((c) => c.name === `Tidewater ${name}`).id, harbour = clubOf("Harbour"), foundry = clubOf("Foundry");
 const people = async (club) => (await get(`/v1/people?standing=active&club_id=${club}&limit=100`)).people;
 const box = (p) => p.locator("dialog[open]").last();
 
@@ -76,10 +76,10 @@ const fitting = async (p) => {
   await p.keyboard.press("Escape");
 };
 
-/** Somebody who owes money and is not let in for it stands at the desk. Whoever has a photo is taken first. */
+/** Somebody who owes money and is not let in for it stands at the desk, in the club that asks about it from the first day. Whoever has a photo is taken first. */
 const turnedAway = async (p) => {
-  const owe = (await get(`/v1/people?standing=owes&club_id=${harbour}&limit=100`)).people;
-  const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${harbour}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
+  const owe = (await get(`/v1/people?standing=owes&club_id=${foundry}&limit=100`)).people;
+  const cards = (await Promise.all(owe.map((x) => get(`/v1/desk/people/${x.id}?club_id=${foundry}`)))).filter((c) => !c.decision.allowed && c.decision.reason === "owes");
   const who = cards.find((c) => c.photo) ?? cards[0];
   await p.getByRole("combobox").first().fill(`${who.first_name} ${who.last_name}`);
   await p.locator(".desk [role=option]").first().waitFor();
@@ -89,26 +89,26 @@ const turnedAway = async (p) => {
 
 /**
  * The page to open, what to do there, and what to show: the screen from its top to a height, or the part `show` gives.
- * `every` shows all clubs and not one, and `folded` folds the menu. A `phone` is a picture of the same page on a phone, to that height.
+ * It shows one club, `club` when it is another one. `every` shows all clubs, and `folded` folds the menu. A `phone` is a picture of the same page on a phone, to that height.
  */
 const SHOTS = {
-  desk: { at: "/desk", go: turnedAway, wide: 1344, high: 860, phone: 860 },
+  desk: { at: "/desk", club: foundry, go: turnedAway, wide: 1344, high: 860, phone: 860 },
   week: { at: `/schedule?view=week&day=${monday}`, wide: 1344, high: 860, phone: 860 },
   members: { at: "/members", every: true, go: fitting, wide: 1344, high: 800, phone: 700 },
   member: { at: `/members/${family.id}`, show: (p) => downTo(main(p).getByText("Commitment", { exact: true }).first().locator("xpath=.."), 904, 1), wide: 904, tall: 1200, phone: 700 },
-  freeze: { at: `/members/${family.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").fill("Working abroad"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
+  freeze: { at: `/members/${family.id}`, go: async (p) => { await p.getByRole("button", { name: "Freeze" }).first().click(); await box(p).getByLabel("Reason").selectOption("Not using it"); }, show: (p) => between(heading(p, "What changes"), box(p).getByText("Terms", { exact: true }).locator("xpath=.."), 20, 10), wide: 600, tall: 1300, phone: 1300 },
   run: { at: "/billing", show: (p) => downTo(main(p).getByRole("table", { name: "Needs attention" }).or(main(p).getByRole("list", { name: "Needs attention" })).first(), 860), wide: 860, tall: 1400, phone: 700 },
   day: { at: `/schedule?view=day&day=${monday}&class=${smallest.id}`, folded: true, wide: 1344, high: 860 },
   "day-list": { at: `/schedule?view=day&day=${monday}`, phone: 700 },
-  steps: { at: moves, show: (p) => between(heading(p, "The ten steps"), main(p).getByText("10. Close", { exact: true }).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1400, phone: 610 },
+  steps: { at: moves, show: (p) => between(heading(p, "The steps"), main(p).getByText(/^\d+\. Close$/).last().locator("xpath=ancestor::*[self::tr or self::li or @role='row'][1]"), 18), wide: 1490, tall: 1700, phone: 610 },
 };
 
 const webp = await encoder(browser, 0.86);
 
 let failed = 0;
-for (const [name, { at, go, show, tall, wide, high = tall, phone, every, folded }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
+for (const [name, { at, go, show, tall, wide, high = tall, phone, every, club = harbour, folded }] of Object.entries(SHOTS).filter(([n]) => !only.length || only.includes(n))) for (const [cls, width, height] of [...(wide ? [["", wide, high]] : []), ...(phone ? [["-phone", 390, phone]] : [])]) {
   const context = await browser.newContext({ ...looks, baseURL: base, storageState, viewport: { width, height: tall ?? height } }), p = await context.newPage();
-  await context.addInitScript(([id, fold]) => { localStorage.setItem("harbor-club", id); localStorage.setItem("harbor-menu-folded", fold); }, [every ? "" : harbour, folded ? "yes" : "no"]);
+  await context.addInitScript(([id, fold]) => { localStorage.setItem("harbor-club", id); localStorage.setItem("harbor-menu-folded", fold); }, [every ? "" : club, folded ? "yes" : "no"]);
   p.setDefaultTimeout(9000);
   try {
     await open(p, at);

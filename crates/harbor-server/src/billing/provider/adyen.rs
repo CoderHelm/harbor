@@ -358,6 +358,13 @@ fn about(item: &Value) -> About {
         "PREARBITRATION_ISSUER_WITHDRAWN" if status.as_deref() == Some("Won") => dispute(item, false, "won"),
         // Only the time to answer is over. No money moves with it.
         "DISPUTE_DEFENSE_PERIOD_ENDED" => dispute(item, false, "ended"),
+        // It comes for a question of the bank too, so no dispute is opened by it.
+        "INFORMATION_SUPPLIED" => match dispute(item, false, "answered") {
+            About::Dispute { payment_ref, provider_ref, state, reason, code, answer_by, .. } => {
+                About::Dispute { payment_ref, provider_ref, amount_minor: 0, state, reason, code, answer_by }
+            }
+            other => other,
+        },
         "PREARBITRATION_LOST" | "SCHEME_ARBITRATION_LOST" => dispute(item, false, "lost_again"),
         "NOTIFICATION_OF_CHARGEBACK" | "NOTIFICATION_OF_FRAUD" | "REQUEST_FOR_INFORMATION" => {
             let (kind, code) = match kind.as_str() {
@@ -374,7 +381,6 @@ fn about(item: &Value) -> About {
         | "ORDER_OPENED"
         | "ORDER_CLOSED"
         | "EXPIRE"
-        | "INFORMATION_SUPPLIED"
         | "ISSUER_COMMENTS"
         | "PREARBITRATION_OPEN"
         | "SCHEME_ARBITRATION" => About::Other,
@@ -400,7 +406,8 @@ fn event_of(record: &str) -> Option<&str> {
         "ChargebackReversed" => "CHARGEBACK_REVERSED",
         "PreArbitrationWon" => "PREARBITRATION_WON",
         "PreArbitrationLost" => "PREARBITRATION_LOST",
-        "InformationSupplied" | "AcquirerPreArbitrationUploaded" => return None,
+        "InformationSupplied" => "INFORMATION_SUPPLIED",
+        "AcquirerPreArbitrationUploaded" => return None,
         other => other,
     })
 }
@@ -491,6 +498,7 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
             continue;
         }
         let gross = if gross_in == net_in { amount("Gross Credit (GC)", "Gross Debit (GC)", &gross_in)? } else { net };
+        let word = kind.clone();
         let (kind, provider_ref) = match kind.as_str() {
             "Settled" | "SettledBulk" => ("payment", get("Psp Reference")),
             "CaptureFailed" | "SettledReversed" => ("dispute", format!("{NOT_COLLECTED}{}", get("Psp Reference"))),
@@ -505,6 +513,7 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
         p.lines.push(PayoutLine {
             line_ref: (n + 2).to_string(),
             kind: kind.into(),
+            what: (kind == "fee").then_some(word),
             provider_ref: Some(provider_ref).filter(|r| !r.is_empty()),
             payment_ref: Some(get("Psp Reference")).filter(|r| !r.is_empty()),
             gross_minor,
@@ -1119,7 +1128,17 @@ mod tests {
         )
         .unwrap();
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, ["CHARGEBACK:D1:true", "CHARGEBACK:D2:true", "CHARGEBACK_REVERSED:D1:true", "SECOND_CHARGEBACK:D1:true", "SomethingNew:D1:true"]);
+        assert_eq!(
+            ids,
+            [
+                "CHARGEBACK:D1:true",
+                "CHARGEBACK:D2:true",
+                "CHARGEBACK_REVERSED:D1:true",
+                "SECOND_CHARGEBACK:D1:true",
+                "INFORMATION_SUPPLIED:D1:true",
+                "SomethingNew:D1:true"
+            ]
+        );
         let said: Vec<(&str, i64)> = rows
             .iter()
             .filter_map(|r| match &r.about {
@@ -1127,8 +1146,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(said, [("open", 12_900), ("lost", 4_000), ("won", 12_900), ("lost", 0)], "no amount in another currency");
-        assert_eq!((&rows[4].about, rows[4].seen.payment_ref.as_deref()), (&About::Unknown, Some("P1")));
+        assert_eq!(said, [("open", 12_900), ("lost", 4_000), ("won", 12_900), ("lost", 0), ("answered", 0)], "no amount in another currency");
+        assert_eq!((&rows[5].about, rows[5].seen.payment_ref.as_deref()), (&About::Unknown, Some("P1")));
         assert!(read("AnotherAccount,Chargeback,P1,D1,USD,129.00,USD,visa,,\n").is_err());
         assert!(disputes(b"Merchant Account,Record Type\n", "TidewaterCards").is_err());
     }

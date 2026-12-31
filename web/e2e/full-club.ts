@@ -52,7 +52,7 @@ const each = Math.floor(size.coaches / kinds.length), teaches = (n: number) => M
 const hoursOf = (n: number): S["Hours"][] => [1, 2, 3, 4, 5, 6, 7].filter((d) => (d + n) % 7 > 1).map((weekday) => ({ club_id: club, weekday, from: n % 2 ? "06:00" : "12:00", to: n % 2 ? "15:00" : "21:00" }));
 const coaches: S["Instructor"][] = Array.from({ length: size.coaches }, (_, n) => ({
   id: uid(6, n), name: `${firsts[(n * 7) % firsts.length]} ${lasts[(n * 5 + Math.floor(n / 24)) % lasts.length]}`, club_ids: [club], has_photo: false, hours: hoursOf(n), next_week: 5,
-  qualifications: [teaches(n), ...(n % 3 ? [] : [(teaches(n) + 1) % kinds.length])].map((g) => ({ id: uid(13, n * 10 + g), qualification_id: uid(12, g), name: kinds[g]![0], level: 1 })), state: "active", version: 1,
+  qualifications: [teaches(n), ...(n % 3 ? [] : [(teaches(n) + 1) % kinds.length])].map((g) => ({ id: uid(13, n * 10 + g), qualification_id: uid(12, g), name: kinds[g]![0], level: 1 })), state: "active", staff_user_id: n % 17 === 9 ? null : uid(7, n), version: 1,
 }));
 
 const weeks = new Map<string, S["ClassSession"][]>();
@@ -109,7 +109,7 @@ function of(id: string, from: string, to: string): S["Timetable"] {
 
 const detail = { roster: Array.from({ length: 9 }, (_, n) => ({ id: uid(15, n), person_id: uid(16, n), first_name: firsts[n * 2]!, last_name: lasts[n * 2 + 1]!, state: "booked", version: 1 })), waitlist: [], spots: [], picks_spot: false, club: "Tidewater Harbour", free_until: `${now}:00-05:00`, waitlist_until: `${now}:00-05:00` };
 const session = {
-  id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], waiting_roles: [],
+  id: uid(11, 1), name: "Grace Lin", email: "grace@example.com", kind: "staff", coach: false, emergency: false, notices: [], waiting_roles: [], has: [], lists: [],
   permissions: Object.fromEntries(["people.read", "schedule.read", "schedule.write", "schedule.own", "bookings.write", "memberships.read", "billing.read", "settings.manage", "staff.manage"].map((p) => [p, null])),
 } satisfies S["Session"];
 const setup: S["ScheduleSetup"] = {
@@ -163,6 +163,10 @@ function change(method: string, path: string, body: Record<string, unknown>): un
     if (!b.dry_run) for (const x of its) x.state = "published";
     return { items: its.map((x) => ({ session: { ...x }, concerns: x.staff.length ? [] : ["Nobody teaches it yet"] })), seen: String(its.length), published: !b.dry_run } satisfies S["PublishReview"];
   }
+  if (s && method === "POST" && path.endsWith("/cover")) {
+    for (const x of s.staff) if (x.instructor_id === body.instructor_id) x.cover_id = uid(8, 990);
+    return { ...s, candidates: coaches.slice(0, 4).map((c) => ({ id: c.id, name: c.name })) };
+  }
   const gone = coaches.find((c) => path === `/v1/instructors/${c.id}/away`);
   if (gone) {
     const b = body as S["NewAway"], its = theirs(gone.id, b);
@@ -187,6 +191,14 @@ function change(method: string, path: string, body: Record<string, unknown>): un
   return undefined;
 }
 
+/** Coaches to choose from, those with nothing on that day first. */
+function found(q: URLSearchParams): { rows: { id: string; name: string }[] } {
+  const ids = q.get("ids")?.split(","), day = q.get("starts_local")?.slice(0, 10), search = (q.get("search") ?? "").toLowerCase();
+  const on = new Set(all().filter((s) => s.on_date === day).flatMap((s) => s.staff.map((x) => x.instructor_id)));
+  const its = coaches.filter((c, n) => (ids ? ids.includes(c.id) : c.name.toLowerCase().includes(search) && n % 17 !== 3 && n % 19 !== 5));
+  return { rows: its.toSorted((a, b) => Number(on.has(a.id)) - Number(on.has(b.id))).slice(0, 30).map((c) => ({ id: c.id, name: c.name })) };
+}
+
 /** Answers the app from here. Anything not invented is refused, so a page that asks for more is seen at once. */
 export async function openClub(page: Page, clubs = 1) {
   await page.clock.setFixedTime(new Date(`${now}:00-05:00`));
@@ -200,6 +212,7 @@ export async function openClub(page: Page, clubs = 1) {
       : path === "/v1/clubs" ? [{ id: club, name: "Tidewater Harbour", currency: "USD", state: "open", time_zone: zone }, ...Array.from({ length: clubs - 1 }, (_, n) => ({ id: uid(20, n), name: `Tidewater ${places[n % places.length]}${n < places.length ? "" : ` ${Math.floor(n / places.length) + 1}`}`, currency: "USD", state: "open", time_zone: zone }))] satisfies S["Club"][]
         : path === "/v1/schedule/setup" ? setup
           : path === "/v1/instructors" ? coaches
+            : path === "/v1/find/coaches" ? found(q)
             : path === "/v1/schedule" ? of(q.get("club_id")!, q.get("from")!, q.get("to")!)
               : path === "/v1/schedule/uncovered" ? { classes: uncovered(all().filter((s) => needs(s) && s.on_date >= q.get("from")! && s.on_date <= q.get("to")!).toSorted((a, b) => a.starts_local.localeCompare(b.starts_local))), total: 0 } satisfies S["UncoveredClasses"]
               : absent ? { instructor_id: absent.id, name: absent.name, elsewhere: 0, time_zone: zone, starts_at: "", ends_at: "", starts_local: "", ends_local: "", classes: uncovered(theirs(absent.id, { first_day: q.get("first_day")!, last_day: q.get("last_day")!, from_time: q.get("from_time"), to_time: q.get("to_time") }), absent) } satisfies S["AwayPreview"]

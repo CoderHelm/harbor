@@ -11,14 +11,17 @@ use crate::error::Result;
 
 pub mod changes;
 pub mod effect;
+pub mod exceptions;
 pub mod find;
+pub mod freezing;
 pub mod increases;
 pub mod join;
 pub mod on_offer;
 pub mod reading;
+mod rules;
 pub mod settle;
 mod store;
-mod terms;
+pub mod terms;
 pub(crate) mod words;
 
 pub(crate) use store::{run_here, today_in};

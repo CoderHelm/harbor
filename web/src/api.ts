@@ -31,7 +31,7 @@ export const unknown = (e: unknown) => e instanceof Failure && (e.status === 405
 /** Too much at once, in Harbor or in front of it. */
 const crowded = (status: number) => status === 429 || status === 502 || status === 503 || status === 504;
 
-type Reply<T> = { data?: T; error?: unknown; response: Response };
+export type Reply<T> = { data?: T; error?: unknown; response: Response };
 
 /** The answer, or a Failure. */
 export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
@@ -53,16 +53,18 @@ let prove: (() => Promise<boolean>) | undefined;
 /** The part of the page that asks someone to show who they are. */
 export const provesWith = (way: typeof prove) => { prove = way; };
 
-/** The same for the most serious actions. Harbor may want a fresh sign in first, and then does it. */
-export async function sure<T>(request: () => Promise<Reply<T>>): Promise<T> {
+/** For the most serious actions. Harbor may want a fresh sign in first, and then the same is sent once more. */
+export async function proved<T>(send: () => Promise<T>): Promise<T> {
   try {
-    return await ask(request());
+    return await send();
   } catch (e) {
     if (!(e instanceof Failure && e.kind === "prove_again" && prove)) throw e;
     if (!(await prove())) throw new Failure("Nothing was changed. This needs a fresh sign in.", 403);
-    return ask(request());
+    return send();
   }
 }
+/** The same for a request to an address of the schema. */
+export const sure = <T>(request: () => Promise<Reply<T>>): Promise<T> => proved(() => ask(request()));
 
 /** One key for one intention, so pressing twice or a retry never does it twice. */
 export const once = (): Key => ({ "idempotency-key": crypto.randomUUID() });
