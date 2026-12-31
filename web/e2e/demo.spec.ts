@@ -213,9 +213,9 @@ test("what the invented clubs sell and say is there with its pictures", async ()
 
 test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
   await page.goto("/payments");
-  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor charges none of them.");
+  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor doesn't charge them.");
   await expect(said).toBeVisible();
-  await expect(page.getByText(/^Nobody has said who charges/)).toHaveCount(0);
+  await expect(page.getByText(/^Who charges members at/)).toHaveCount(0);
   await page.locator(".who-charges").filter({ has: said }).getByRole("link", { name: "Go to the move" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Tidewater North Shore" })).toBeVisible();
   await works("not-moved");
@@ -229,6 +229,22 @@ test("a club that has not moved yet says so, and refuses a change with the reaso
   });
   expect(refused.status, refused.body).toBe(409);
   expect(refused.body).toContain("still run by your current system");
+});
+
+test("the page about updates says on which day the newest release was signed", async () => {
+  const says = { running: "v1.2.0", can_update: true, state: "current", detail: "", look_failed: false, time_zones: { release: "2026f", unsure: [] } };
+  const newest = page.getByText("v1.2.0, signed on Dec 3, 2026", { exact: true });
+  await page.route("**/v1/updates", (route) => route.fulfill({ json: { ...says, latest: { version: "v1.2.0", notes: "", signed: "2026-12-03" } } }));
+  await page.goto("/updates");
+  await expect(newest).toBeVisible();
+  await works("updates-signed");
+  // An updater from before this wrote no day.
+  await page.unroute("**/v1/updates");
+  await page.route("**/v1/updates", (route) => route.fulfill({ json: { ...says, latest: { version: "v1.2.0", notes: "" } } }));
+  await page.reload();
+  await expect(page.getByText("Harbor is up to date.")).toBeVisible();
+  await expect(page.getByText("Newest release")).toHaveCount(0);
+  await page.unroute("**/v1/updates");
 });
 
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {

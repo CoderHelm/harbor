@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::{By, bookings, event, programs, sessions};
 use crate::error::Result;
 
-const REASON: &str = "Two records of one person were made one.";
+const REASON: &str = "Two records of the same person were merged.";
 
 /// What there is to know before two records become one.
 #[derive(Default)]
@@ -91,9 +91,7 @@ pub async fn look(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Twice
     for e in enrolled(db, keep, gone).await? {
         let name = e.name;
         if e.differ && (e.clash || !e.both_in) {
-            found
-                .stops
-                .push((format!("Both are in {name}, with choices that cannot both be kept. End one of the two enrollments there first."), e.offering_id));
+            found.stops.push((format!("Both are enrolled in {name}, with choices that conflict. End one of the two enrollments first."), e.offering_id));
         } else if e.differ {
             found.settles.push(format!("Both are in {name}. It becomes one enrollment with the parts of both."));
         } else {
@@ -113,7 +111,7 @@ pub async fn look(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Twice
         if same {
             found.settles.push(format!("Both play for {one}. It becomes one place in the team."));
         } else {
-            found.stops.push((format!("In {league} one plays for {one} and the other for {two}. Take one of them off the team there first."), program));
+            found.stops.push((format!("In {league} one plays for {one} and the other for {two}. Remove one of them from their team first."), program));
         }
     }
 
@@ -121,7 +119,7 @@ pub async fn look(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Twice
     for b in booked(db, keep, gone).await? {
         let (name, on) = (b.name, b.on_date);
         if (b.kept_state.as_str(), b.given_state.as_str()) == ("attended", "attended") {
-            came.push(format!("Both came to {name} on {on}."));
+            came.push(format!("Both attended {name} on {on}."));
         }
         if b.in_program {
             continue;
@@ -129,10 +127,10 @@ pub async fn look(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Twice
         let mut says = match (b.kept_state.as_str(), b.given_state.as_str()) {
             ("waiting", _) => format!("Both are on the waitlist of {name} on {on}. The earlier place in line is kept."),
             (_, "waiting") => format!("One has a place in {name} on {on} and the other is on its waitlist. The place is kept."),
-            _ => format!("Both are booked into {name} on {on}. One place is given up."),
+            _ => format!("Both are booked into {name} on {on}. One spot is released."),
         };
         if b.pack_used {
-            says.push_str(" The session goes back to the pack.");
+            says.push_str(" The session is returned to the pack.");
         }
         classes.push(says);
     }

@@ -59,12 +59,12 @@ export function PublishChosen({ club, its, sessions, now, onClose, onDone }: { c
   return (
     <Dialog title={`Publish ${many(its.length, "class", "classes")}`} wide onClose={() => { if (!busy) onClose(); }}>
       <form onSubmit={(e) => { e.preventDefault(); if (!busy && can && same && look.data && !look.isPlaceholderData) void save(); }}>
-        {error || look.error ? <Failed error={error ?? look.error} again={() => { setError(undefined); void look.refetch(); }} /> : !same && !look.isPlaceholderData ? <Failed error={new Failure("The timetable has changed since. Close this and look again.", 412)} /> : null}
-        <Effect title="Before you save"><p><b>{count(can)} of {many(its.length, "class", "classes")}</b> can be published. Members can see and book them at once.</p>{its.length > could.length && <p>{many(its.length - could.length, "class is", "classes are")} public already, cancelled or over.</p>}</Effect>
+        {error || look.error ? <Failed error={error ?? look.error} again={() => { setError(undefined); void look.refetch(); }} /> : !same && !look.isPlaceholderData ? <Failed error={new Failure("The schedule has changed. Close this and check it again.", 412)} /> : null}
+        <Effect title="Before you save"><p><b>{count(can)} of {many(its.length, "class", "classes")}</b> can be published. Members can see and book them right away.</p>{its.length > could.length && <p>{many(its.length - could.length, "class is", "classes are")} public already, cancelled or over.</p>}</Effect>
         {could.length > 0 && !look.data && !look.error ? <Loading rows={4} /> : could.length > 0 && <div className="cal-many" tabIndex={0} role="region" aria-label="Classes"><table>
-          <thead><tr><th scope="col">Class</th><th scope="col">When</th><th scope="col">Room</th><th scope="col">Look at this first</th></tr></thead>
+          <thead><tr><th scope="col">Class</th><th scope="col">When</th><th scope="col">Room</th><th scope="col">Check first</th></tr></thead>
           <tbody>{could.toSorted((a, b) => Number(Boolean(about.get(b.id)?.length)) - Number(Boolean(about.get(a.id)?.length))).map((s) => {
-            const near = alone.get(s.id), says = near ? [`Goes only together with ${near.name}, ${clockOf(near.starts_local)}`] : (about.get(s.id) ?? []).map(inWords);
+            const near = alone.get(s.id), says = near ? [`Can only be published together with ${near.name}, ${clockOf(near.starts_local)}`] : (about.get(s.id) ?? []).map(inWords);
             return (
               <tr key={s.id}>
                 <td><Tick label={s.name} checked={!out.has(s.id)} disabled={busy} onChange={(e) => { const on = e.target.checked; setOut((was) => { const next = new Set(was); if (on) next.delete(s.id); else next.add(s.id); return next; }); }} /></td>
@@ -73,7 +73,7 @@ export function PublishChosen({ club, its, sessions, now, onClose, onDone }: { c
             );
           })}</tbody>
         </table></div>}
-        <footer><Button onClick={onClose} disabled={busy}>Leave them</Button><Button type="submit" kind="main" busy={busy} disabled={!can || !same || !look.data || look.isPlaceholderData}>{busy ? `${count(saved!)} of ${count(can)}` : `Publish ${many(can, "class", "classes")}`}</Button></footer>
+        <footer><Button onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" kind="main" busy={busy} disabled={!can || !same || !look.data || look.isPlaceholderData}>{busy ? `${count(saved!)} of ${count(can)}` : `Publish ${many(can, "class", "classes")}`}</Button></footer>
       </form>
     </Dialog>
   );

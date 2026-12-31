@@ -48,9 +48,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
         onChange={(e) => { setText(e.target.value); setAt(0); }} onKeyDown={press}
       />
       <ul id={list} role="listbox" aria-label="Results">{all.map(option)}</ul>
-      {failed && <div className="none not-found" role="alert"><p><b className="problem">Members could not be searched.</b> Whoever you look for may be there.</p><Button small onClick={() => { void people.refetch(); document.getElementById(field)?.focus(); }}>Try again</Button></div>}
+      {failed && <div className="none not-found" role="alert"><p><b className="problem">Members could not be searched.</b> The person you want may still be in Harbor.</p><Button small onClick={() => { void people.refetch(); document.getElementById(field)?.focus(); }}>Try again</Button></div>}
       {!all.length && !failed && <p className="none" role="status">{people.isFetching ? "Looking..." : `Nothing matches "${text.trim()}".`}</p>}
-      {found.length === 8 && <p className="none">There are more. Keep typing.</p>}
+      {found.length === 8 && <p className="none">More results. Keep typing.</p>}
     </dialog>
   );
 }

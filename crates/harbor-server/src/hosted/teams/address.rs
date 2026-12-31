@@ -166,7 +166,7 @@ pub fn allowed(name: &str) -> Result<String> {
         return no("Use from 3 to 40 characters.");
     }
     if name.starts_with('-') || name.ends_with('-') || name.contains("--") {
-        return no("Put a hyphen only between two letters or numbers.");
+        return no("Only use a hyphen between two letters or numbers.");
     }
     if !name.bytes().any(|b| b.is_ascii_lowercase()) {
         return no("Use at least one letter.");
@@ -177,7 +177,7 @@ pub fn allowed(name: &str) -> Result<String> {
     // harbor-support, support-harbor and the like would look as if they came from Harbor.
     let posing = [plain.strip_prefix(&ours), plain.strip_suffix(&ours)].into_iter().flatten().any(kept);
     if kept(&plain) || posing {
-        return no("Harbor keeps that one for itself. Choose another.");
+        return no("That address is reserved. Choose another one.");
     }
     Ok(name)
 }
