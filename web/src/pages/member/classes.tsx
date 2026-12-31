@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useKeptEach } from "../../kept";
 import { Button, Dialog, Failed } from "../../ui";
-import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, nth, renew, said, say, useBookings, useChildren, useClubs, useMe, useNames, useVisit, weekday } from "./data";
+import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, nth, renew, said, say, useBookings, useClubs, useNames, useVisit, weekday } from "./data";
 import { BookingSheet } from "./booking";
 import { Fact, Nothing, Waits } from "./parts";
+import { usePeople, Who } from "./who";
 
 const AHEAD = 14;
 
@@ -76,11 +77,11 @@ function Line({ c, zone, own, picture, onOpen, onBooking }: { c: Class; zone: st
 
 /** A class, and for whom. Only children the member may book for are offered. */
 function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; club: Club; own: Booking[]; picture?: string; onBooking: (b: Booking) => void; onClose: () => void }) {
-  const client = useQueryClient(), me = useMe().data, children = useChildren().data ?? [];
-  const people = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name, born: me.birth_date }] : []), ...children.filter((k) => k.rights.includes("book_for")).map((k) => ({ id: k.id, name: k.first_name, born: k.birth_date }))];
-  // Nobody is offered a class that is for other ages.
+  const client = useQueryClient(), people = usePeople("book_for");
+  const ages = c.min_age && c.max_age ? `${c.min_age} to ${c.max_age}` : c.min_age ? `${c.min_age} and older` : c.max_age ? `Up to ${c.max_age}` : undefined;
   const fits = (born?: string | null) => { const age = ageOn(c.date, born); return age === undefined || ((c.min_age ?? 0) <= age && age <= (c.max_age ?? 200)); };
-  const free = people.filter((p) => fits(p.born) && !own.some((b) => b.person_id === p.id));
+  const rest = people.filter((p) => !own.some((b) => b.person_id === p.id)).map((p) => (fits(p.born) ? p : { ...p, why: `Ages ${ages?.replace("Up", "up")}` }));
+  const free = rest.filter((p) => !p.why);
   const [picked, setWho] = useState<string>();
   const who = free.find((p) => p.id === picked) ?? free[0];
   const wait = c.state === "waitlist", each = useKeptEach(), zone = club.time_zone;
@@ -100,7 +101,6 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
       void renew(client);
     }
   };
-  const ages = c.min_age && c.max_age ? `${c.min_age} to ${c.max_age}` : c.min_age ? `${c.min_age} and older` : c.max_age ? `Up to ${c.max_age}` : undefined;
   return (
     <Dialog title={c.name} onClose={onClose}>
       {picture ? <img className="m-sheet-shot" src={picture} alt="" /> : <i className="m-sheet-shot" aria-hidden="true">{c.group}</i>}
@@ -113,11 +113,7 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
       </dl>
       {c.description && <p className="m-about">{c.description}</p>}
       {own.length > 0 && <ul className="m-own">{own.map((b) => <li key={b.id}><span>{people.find((p) => p.id === b.person_id)?.name}: {b.state === "waiting" ? "on the waitlist" : "booked"}</span><button type="button" className="link" onClick={() => onBooking(b)}>Change</button></li>)}</ul>}
-      {["open", "waitlist"].includes(c.state) && free.length > 1 && (
-        <fieldset className="m-who"><legend>Who is coming</legend>
-          {free.map((p) => <label key={p.id}><input type="radio" name="who" checked={who?.id === p.id} onChange={() => { setWho(p.id); setError(undefined); }} />{p.name}</label>)}
-        </fieldset>
-      )}
+      {["open", "waitlist"].includes(c.state) && people.length > 1 && rest.length > 0 && <Who legend="Who is coming" people={rest} value={who?.id} onChange={(id) => { setWho(id); setError(undefined); }} />}
       {error !== undefined && <Failed error={error} />}
       {["open", "waitlist"].includes(c.state) && who && <div className="m-foot"><Button kind="main" busy={busy} onClick={() => book(who.id)}>{wait ? (people.length > 1 ? `Join waitlist for ${who.name}` : "Join waitlist") : people.length > 1 ? `Book for ${who.name}` : "Book"}</Button></div>}
     </Dialog>

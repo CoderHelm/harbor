@@ -105,6 +105,7 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
             .collect();
     all.push(("GET", format!("/classes?club_id={some}")));
     all.push(("GET", format!("/documents/{some}/file")));
+    all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
     for path in ["/bookings", "/sign-links", "/payments", "/card"] {
@@ -240,6 +241,12 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
     .await
     .unwrap();
     let person = other("SELECT id FROM people.person WHERE id <> ALL($1) AND status = 'active' LIMIT 1").await.unwrap();
+    let bill = other(
+        "SELECT i.id FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id <> ALL($1) AND i.open_minor > 0 LIMIT 1",
+    )
+    .await
+    .unwrap();
+    let at: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.invoice WHERE id = $1").bind(bill).fetch_one(&place.pool).await.unwrap();
     let class = a.get("/bookings").await["bookings"][0]["class_id"].clone();
     for (method, path, body) in [
         ("DELETE", format!("/bookings/{booking}"), Value::Null),
@@ -250,6 +257,8 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
         ("POST", format!("/memberships/{membership}/changes"), json!({ "kind": "cancel", "last_day": null })),
         ("POST", "/sign-links".into(), json!({ "person_id": person })),
         ("GET", format!("/documents/{}/file", Uuid::now_v7()), Value::Null),
+        ("GET", format!("/receipts/{bill}"), Value::Null),
+        ("POST", "/payments".into(), json!({ "club_id": at, "invoice_id": bill, "amount_minor": 100 })),
     ] {
         let reply = a.mine(method, &path, body).await;
         assert_eq!(reply.status, 404, "{method} {path}: {:?}", reply.body);
@@ -401,6 +410,35 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(usual, 1);
+
+    // Of two bills one is paid, and the other stays open.
+    let account: Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 ORDER BY created_at, id LIMIT 1")
+        .bind(uuid(&a.get("").await["id"]))
+        .bind(uuid(&club))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    let mut made = Vec::new();
+    for (what, minor) in [("Towel", 1_100), ("Swim camp", 4_300)] {
+        let bill = a.staff("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": what, "amount_minor": minor }] })).await;
+        assert_eq!(bill.status, 201, "{:?}", bill.body);
+        made.push((bill.body["id"].clone(), bill.body["open_minor"].as_i64().unwrap()));
+    }
+    let ((towel, small), (camp, large)) = (made[0].clone(), made[1].clone());
+    let one = |bill: &Value, minor: i64| json!({ "club_id": club, "invoice_id": bill, "amount_minor": minor });
+    let shown = a.get(&format!("/receipts/{}", camp.as_str().unwrap())).await;
+    assert_eq!((shown["open_minor"].as_i64(), shown["lines"][0]["what"].as_str(), shown["put"].as_array().unwrap().len()), (Some(large), Some("Swim camp"), 0));
+    assert_eq!(a.mine("POST", "/payments", one(&camp, small + large)).await.status, 409, "the whole balance is another sum than this bill");
+    let paid = a.mine("POST", "/payments", one(&camp, large)).await;
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    assert_eq!(a.mine("POST", "/payments", one(&camp, large)).await.status, 409);
+    let receipt = a.get(&format!("/receipts/{}", camp.as_str().unwrap())).await;
+    assert_eq!(
+        (receipt["open_minor"].as_i64(), receipt["put"][0]["kind"].as_str(), receipt["put"][0]["label"].as_str()),
+        (Some(0), Some("payment"), Some("Mastercard ending 4444"))
+    );
+    assert_eq!(receipt["put"][0]["amount_minor"].as_i64(), Some(large));
+    assert_eq!(a.get(&format!("/receipts/{}", towel.as_str().unwrap())).await["open_minor"].as_i64(), Some(small));
 
     // A freeze is shown first and saved as it was shown. Longer than the terms allow is refused.
     let plan = a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["pays"] == json!(true) && m["state"] == "active").cloned().unwrap();

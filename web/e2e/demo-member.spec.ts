@@ -314,6 +314,14 @@ test("five busy minutes on both sides ask for less than half of what one address
 
 test("a bill is paid with an invented card", async () => {
   await go("/my/bills", "Bills");
+  // The bill itself says what it is for, before and after it is paid.
+  const bill = page.getByRole("button", { name: /To pay/ }).first();
+  await bill.click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Bill \S/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Still to pay" })).toBeVisible();
+  await works("bill");
+  const address = new URL(page.url()).pathname;
+  await page.getByRole("link", { name: "All bills" }).click();
   await page.getByRole("button", { name: /^Pay / }).click();
   await works("pay");
   await page.keyboard.press("Escape");
@@ -350,6 +358,10 @@ test("a bill is paid with an invented card", async () => {
   await side("Member").click();
   await expect(page).toHaveURL("/my/bills");
   await expect(page.getByRole("button", { name: "Change Mastercard ending 4444" })).toBeVisible();
+  await page.goto(address);
+  await expect(page.getByText("Nothing to pay.")).toBeVisible();
+  await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
+  await works("receipt");
 });
 
 test("a freeze says what it does before it is saved", async () => {
