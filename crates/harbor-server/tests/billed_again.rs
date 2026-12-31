@@ -1595,7 +1595,7 @@ async fn never_in_a_circle(pool: PgPool, answered: bool) {
     sqlx::query("UPDATE billing.said_paid SET gone_at = now() WHERE membership_id = $1").bind(m).execute(&w.pool).await.unwrap();
     let mut files_first = w.pool.begin().await.unwrap();
     sqlx::query("SELECT 1 FROM memberships.membership WHERE id = $1 FOR UPDATE").bind(m).execute(&mut *files_first).await.unwrap();
-    sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) VALUES (gen_random_uuid(), $1, 'again', $2)")
+    sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) SELECT gen_random_uuid(), membership_id, source, $2 FROM billing.said_paid WHERE membership_id = $1")
         .bind(m)
         .bind(next().1 + Days::new(1))
         .execute(&mut *files_first)

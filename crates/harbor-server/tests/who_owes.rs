@@ -450,5 +450,6 @@ async fn only_lists_read_the_kept_rows(pool: PgPool) {
         .filter(|f| f.contains("billing.owing"))
         .map(|f| f.split('(').next().unwrap())
         .collect();
-    assert_eq!(inside, ["refresh", "compare", "find"]);
+    // `refresh` is `refresh_some` with a minute. A payer it doesn't reach stays due, and the next round begins there.
+    assert_eq!(inside, ["refresh_some", "compare", "find"]);
 }

@@ -1530,13 +1530,16 @@ async fn whoever_is_not_asked_about_any_more_is_billed_by_one_run(pool: PgPool) 
                 let program = program(&w.app).await;
                 by_itself::look(&program).await.unwrap();
                 let id = all(&w).await[1]["id"].as_str().unwrap().to_owned();
-                program.run(Job::Preview(id.parse().unwrap()), None).await.unwrap();
+                // Harbor starts it as soon as it is worked out, so a person can only be faster in between.
+                let rest_id: Uuid = id.parse().unwrap();
+                runs::preview(&program, rest_id).await.unwrap();
                 let path = format!("/v1/billing/runs/{id}");
                 let rest = w.get(&path).await;
                 assert_eq!((rest["state"].as_str(), rest["payers"].as_i64()), (Some("ready"), Some(1)), "{rest}");
                 let r = send(&w.desk, "POST", &path, json!({ "action": "drop" }), rest["version"].as_i64()).await;
                 assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-                // Harbor does not charge them after all a moment later, and they stay in the list.
+                // Neither the job that goes on nor the regular work charges them after all, and they stay in the list.
+                program.run(Job::Preview(rest_id), None).await.unwrap();
                 said_paid::take_up(&w.app).await.unwrap();
                 work(&w).await;
                 assert_eq!((all(&w).await.len(), w.provider_took().await), (1, PRICE * 2), "nobody else is billed today");
