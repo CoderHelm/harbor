@@ -46,6 +46,9 @@ export class RoomNames extends Map<string, string> {
   }
 }
 
+/** What a room is kept for. A booking by a member is called by the name of the member, for whoever may see it. */
+export const heldBy = (h: Schemas["Hold"]) => h.person ?? h.title;
+
 /** Something in another room that keeps this one from being used. */
 export type Elsewhere = { id: string; name: string; room: string; starts_local: string; minutes: number; hold?: Schemas["Hold"] };
 
@@ -55,7 +58,7 @@ export function elsewhere(t: Pick<Timetable, "sessions" | "holds">, rooms: RoomN
   if (!rooms.touches.size) return out;
   const add = (space: string, x: Omit<Elsewhere, "room">) => { for (const other of rooms.touches.get(space) ?? []) { const its = out.get(other), one = { ...x, room: rooms.get(space) ?? "" }; if (its) its.push(one); else out.set(other, [one]); } };
   for (const s of t.sessions) if (s.space_id && s.state !== "cancelled") add(s.space_id, { id: s.id, name: s.name, starts_local: s.starts_local, minutes: s.minutes });
-  for (const h of t.holds) add(h.space_id, { id: h.id, name: h.title, starts_local: h.starts_local, minutes: h.minutes, hold: h });
+  for (const h of t.holds) add(h.space_id, { id: h.id, name: heldBy(h), starts_local: h.starts_local, minutes: h.minutes, hold: h });
   for (const its of out.values()) its.sort((a, b) => a.starts_local.localeCompare(b.starts_local));
   return out;
 }
@@ -68,7 +71,7 @@ function roomUse(t: Timetable, space: string, except: string, rooms: RoomNames):
   return [
     ...t.sessions.filter((s) => counts(s.space_id) && s.id !== except && s.state !== "cancelled")
       .map((s) => ({ id: s.id, from: startOf(s), to: endOf(s) + s.turnover_minutes, ends: endOf(s), what: s.name, ...other(s.space_id) })),
-    ...t.holds.filter((h) => counts(h.space_id)).map((h) => ({ id: h.id, from: minutesOf(h.starts_local), to: minutesOf(h.starts_local) + h.minutes, ends: minutesOf(h.starts_local) + h.minutes, what: h.title, ...other(h.space_id) })),
+    ...t.holds.filter((h) => counts(h.space_id)).map((h) => ({ id: h.id, from: minutesOf(h.starts_local), to: minutesOf(h.starts_local) + h.minutes, ends: minutesOf(h.starts_local) + h.minutes, what: heldBy(h), ...other(h.space_id) })),
   ].sort((a, b) => a.from - b.from);
 }
 

@@ -1,6 +1,6 @@
 import { type CSSProperties, type KeyboardEvent, memo, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Schemas } from "../../../api";
-import { type Elsewhere, hourOf, lanes, minutesOf, type Place, type Session, startOf } from "../plan";
+import { type Elsewhere, heldBy, hourOf, lanes, minutesOf, type Place, type Session, startOf } from "../plan";
 import { Block, isPast, type Kinds, minuteOfDay } from "./block";
 import { type Handling, type Surface, useHands } from "./hands";
 import { inSight, sideBySide } from "./layout";
@@ -142,11 +142,12 @@ const Inside = memo(function Inside({ c, left, width, block, from, px, now, kind
       {c.holds.map((h) => {
         // Its words stand above the first class that covers it, in whole lines.
         const own = spanOf(h), style = box(own, 0, 1), next = Math.min(own.to, ...c.sessions.map((s) => startOf(s) % 1440).filter((x) => x >= own.from));
-        return <div key={h.id} className="cal-hold" style={style} title={`${h.title}, ${h.kind_name}`}><div style={{ height: Math.floor(((next - own.from) * px - 4) / 16) * 16 }}><b>{h.title}</b><span>{h.kind_name}</span></div></div>;
+        const its = { className: "cal-hold", style, title: `${heldBy(h)}, ${h.kind_name}` }, words = <div style={{ height: Math.floor(((next - own.from) * px - 4) / 16) * 16 }}><b>{heldBy(h)}</b><span>{h.kind_name}</span></div>;
+        return h.booking_id ? <button type="button" key={h.id} data-goes={h.id} {...its}>{words}</button> : <div key={h.id} {...its}>{words}</div>;
       })}
       {c.others?.map((x) => {
         const words = <div><b>{x.room}</b><span>{x.name}</span></div>, its = { className: "cal-hold", style: box(spanOf(x), beside.get(x)!.lane, beside.get(x)!.of), title: `${x.room}: ${x.name}` };
-        return x.hold ? <div key={x.id} {...its}>{words}</div> : <button type="button" key={x.id} data-goes={x.id} {...its}>{words}</button>;
+        return x.hold && !x.hold.booking_id ? <div key={x.id} {...its}>{words}</div> : <button type="button" key={x.id} data-goes={x.id} {...its}>{words}</button>;
       })}
       {put.map(({ item, lane, of, tight }) => {
         const style = box(spanOf(item), lane, of, tight);

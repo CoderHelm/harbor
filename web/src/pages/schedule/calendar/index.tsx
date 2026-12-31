@@ -6,9 +6,11 @@ import { Button, Choose, DateField, Dialog, Empty, Failed, Icon, IconButton, Men
 import { AwayPanel } from "../away";
 import { useByRegion, useScope } from "../../../scope";
 import { ColumnsButton } from "../../../ui/table";
+import type { Schemas } from "../../../api";
 import { ClassForm, type Start } from "../class-form";
 import { dayName, daySpan, longDay, shortDay, spanKey, useLists, useNarrow, useOneClub, useSpan } from "../data";
-import { clock, dayOf, elsewhere, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, shift, startOf, week, weekday } from "../plan";
+import { clock, dayOf, elsewhere, heldBy, hourOf, hoursOf, lanes, localOf, minutesOf, type Place, type Session, shift, startOf, week, weekday } from "../plan";
+import { HoldForm } from "../hold-form";
 import { Publish } from "../publish";
 import { SessionPanel } from "../session";
 import { Agenda } from "./agenda";
@@ -58,7 +60,8 @@ export function Calendar() {
   const open = (sessionId: string) => { setAway(undefined); set({ class: sessionId, cover: undefined }); };
   const leave = useCallback((c: { id: string; name: string }) => { set({ class: undefined, cover: undefined }); setAway(c); }, [set]);
   const pick = (more: string[]) => setIds((was) => { const next = new Set(was), off = more.every((x) => next.has(x)); for (const x of more) if (off) next.delete(x); else next.add(x); return next; });
-  const press = (sessionId: string, e: MouseEvent) => (writes && (choosing || e.metaKey || e.ctrlKey || e.shiftKey) ? pick([sessionId]) : open(sessionId));
+  const [held, setHeld] = useState<Schemas["Hold"]>();
+  const press = (sessionId: string, e: MouseEvent) => { const hold = holds.find((h) => h.id === sessionId); if (hold) setHeld(hold); else if (writes && (choosing || e.metaKey || e.ctrlKey || e.shiftKey) ) pick([sessionId]); else open(sessionId); };
   // The panel takes room from the calendar, and the class it is about stays in sight.
   useEffect(() => { const n = requestAnimationFrame(() => requestAnimationFrame(() => root.current?.querySelector(".cal-entry[aria-current], .cal-block[aria-current], .cal-bar[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" }))); return () => cancelAnimationFrame(n); }, [v.open]);
   // Opened from a link, it is not there before the classes are.
@@ -107,12 +110,18 @@ export function Calendar() {
     if (v.by === "time") return [{ key: day, day, name: longDay(day), sub: many(inDay.length, "class", "classes"), sessions: inDay, holds: [] }];
     const by = grouped(inDay, (s) => s.space_id ?? ""), known = new Set(rooms.map((r) => r.id));
     const its = [...rooms.map((r) => ({ ...r, space: r.id as string | null })), ...[...by.keys()].filter((k) => !known.has(k)).map((k) => ({ id: k, name: lists.rooms.get(k) ?? "No room", group: "", space: k || null }))];
-    return its.map((r) => { const sessions = by.get(r.id) ?? []; return { key: r.id, space: r.space, name: r.name, group: r.group, day, sub: sessions.length ? many(sessions.length, "class", "classes") : "No classes", sessions, holds: holds.filter((h) => h.space_id === r.id && dayOf(h.starts_local) === day), others: others.get(r.id)?.filter((x) => dayOf(x.starts_local) === day) }; }).filter((c) => !busyOnly || c.sessions.length > 0);
-  }, [view, v.by, day, days, found, inDay, holds, others, rooms, lists.rooms, today, busyOnly, set]);
+    return its.map((r) => { const sessions = by.get(r.id) ?? [], kept = holds.filter((h) => h.space_id === r.id && dayOf(h.starts_local) === day), booked = kept.filter((h) => h.booking_id).length; return { key: r.id, space: r.space, name: r.name, group: r.group, day, sub: sessions.length ? many(sessions.length, "class", "classes") : booked ? many(booked, "booking") : "No classes", sessions, holds: kept, others: others.get(r.id)?.filter((x) => dayOf(x.starts_local) === day) }; }).filter((c) => !busyOnly || c.sessions.length > 0 || (!filtered && c.holds.some((h) => h.booking_id)));
+  }, [view, v.by, day, days, found, inDay, holds, others, rooms, lists.rooms, today, busyOnly, filtered, set]);
   const rows = useMemo<Row[]>(() => {
     if (view !== "week" || v.by === "time") return [];
-    const by = new Map<string, Row>(), row = (key: string, name: string) => { let r = by.get(key); if (!r) by.set(key, r = { key, name, days: days.map(() => []) }); return r; }, sum = (r: Row) => r.days.reduce((n, d) => n + d.length, 0);
-    if (v.by === "room") for (const r of rooms) { const its = others.get(r.id); row(r.id, r.name).others = its && days.map((d) => its.filter((x) => dayOf(x.starts_local) === d)); }
+    const booked = new Set<string>(), by = new Map<string, Row>(), row = (key: string, name: string) => { let r = by.get(key); if (!r) by.set(key, r = { key, name, days: days.map(() => []) }); return r; }, sum = (r: Row) => r.days.reduce((n, d) => n + d.length, 0);
+    if (v.by === "room") for (const r of rooms) {
+      // What members booked in it stands with what is on in the rooms that touch it.
+      const own = holds.filter((h) => h.booking_id && h.space_id === r.id).map((h) => ({ id: h.id, room: heldBy(h), name: h.kind_name, starts_local: h.starts_local, minutes: h.minutes, hold: h }));
+      const its = own.length ? [...own, ...(others.get(r.id) ?? [])] : others.get(r.id);
+      if (own.length) booked.add(r.id);
+      row(r.id, r.name).others = its && days.map((d) => its.filter((x) => dayOf(x.starts_local) === d));
+    }
     for (const s of found) {
       const n = days.indexOf(dayOf(s.starts_local));
       if (n < 0) continue;
@@ -122,10 +131,10 @@ export function Calendar() {
     }
     const out = [...by.values()].map((r) => ({ ...r, sub: sum(r) ? many(sum(r), "class", "classes") : "No classes" }));
     if (v.by === "coach") return out.sort((a, b) => Number(b.key === "") - Number(a.key === "") || a.name.localeCompare(b.name));
-    const group = new Map(rooms.map((r) => [r.id, r.group])), kept = busyOnly ? out.filter((r) => sum(r) > 0) : out;
+    const group = new Map(rooms.map((r) => [r.id, r.group])), kept = busyOnly ? out.filter((r) => sum(r) > 0 || (!filtered && booked.has(r.key))) : out;
     if (!rooms.some((r) => r.group)) return kept;
     return [...grouped(kept, (r) => group.get(r.key) || "Other rooms")].flatMap(([name, its]) => [{ key: name, name, sub: `${many(its.length, "room", "rooms")}, ${many(its.reduce((n, r) => n + sum(r), 0), "class", "classes")}`, days: [], group: { folded: folded.has(name) } }, ...(folded.has(name) ? [] : its)]);
-  }, [view, v.by, days, found, others, rooms, busyOnly, folded]);
+  }, [view, v.by, days, found, holds, others, rooms, busyOnly, filtered, folded]);
   const coachRows = useMemo<CoachRow[]>(() => {
     if (!turned || !span.data) return [];
     const by = new Map<string, Session[]>(), none = inDay.filter((s) => !s.staff.length), lane = lanes(none, startOf, (s) => startOf(s) + s.minutes), busy = grouped(span.data.busy.filter((b) => dayOf(b.starts_local) === day), (b) => b.instructor_id);
@@ -225,6 +234,7 @@ export function Calendar() {
       {away && !v.open && !v.covers && <AwayPanel key={away.id} coach={away} day={day < today ? today : day} onClose={() => setAway(undefined)} />}
       {v.covers && writes && !v.open && span.data && <CoverPanel club={id} title={title} from={view === "month" ? `${day.slice(0, 7)}-01` : inWeek ? from : day} to={view === "month" ? shift(turnMonth(day, 1), -1) : inWeek ? to : day} sessions={inView} today={today} coaches={lists.coaches} setup={lists.setup} writes={writes} onOpen={(x) => set({ class: x })} onClose={() => set({ cover: undefined })} />}
       {adding && <ClassForm club={id} start={adding} onClose={() => setAdding(undefined)} />}
+      {held && <HoldForm hold={held} onClose={() => setHeld(undefined)} />}
       {publishing && club && <Publish club={club} from={today} onClose={() => setPublishing(false)} />}
       {making && <PublishChosen club={id} its={chosen} sessions={all ?? []} now={now} onClose={() => setMaking(false)} onDone={() => { setMaking(false); clear(); }} />}
       {work.dialogs}

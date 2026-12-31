@@ -9,7 +9,7 @@ import { Button, Choose, DateField, Dialog, Empty, Failed, Field, List, Loading,
 import { ask, longDay, loose, useChange, useLists, useOneClub, useSpan, wrong } from "./data";
 import { HoldForm, NewHold } from "./hold-form";
 import { Blocker } from "./parts";
-import { dayOf, shift, span } from "./plan";
+import { dayOf, heldBy, shift, span } from "./plan";
 import "../schedule.css";
 
 type Rental = Schemas["Rental"];
@@ -23,26 +23,28 @@ export function Closures() {
   const today = useToday(id);
   const [adding, setAdding] = useState(false);
   const waiting = rentals.data?.filter((r) => r.state === "asked").length;
-  const asks = view === "requests";
+  const asks = view === "requests", members = view === "members";
   const writes = useMay("schedule.write"), books = useMay("bookings.write");
   return (
-    <Page title={asks ? "Requests to rent" : "Closures"} about={asks ? undefined : club && `Rooms at ${club.name} that are closed or reserved in the next six weeks.`} actions={(asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
-      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/requests", name: "Requests to rent", waits: { count: waiting ?? 0, words: "to answer" } }]} />
-      {asks ? (rentals.error ? <Failed error={rentals.error} again={() => rentals.refetch()} /> : !rentals.data ? <Loading rows={5} /> : <Rentals rows={rentals.data} />) : <Closed club={id} from={today} onAdd={writes ? () => setAdding(true) : undefined} />}
+    <Page title={asks ? "Requests to rent" : members ? "Booked by members" : "Closures"} about={asks ? undefined : members ? club && `Rooms at ${club.name} that members have booked in the next six weeks.` : club && `Rooms at ${club.name} that are closed or reserved in the next six weeks.`} actions={!members && (asks ? books : writes) && <Button kind="main" onClick={() => setAdding(true)}>{asks ? "Add a request" : "Close a room"}</Button>}>
+      <Views label="Closures" items={[{ to: "/closures", name: "Closed rooms", end: true }, { to: "/closures/members", name: "Booked by members" }, { to: "/closures/requests", name: "Requests to rent", waits: { count: waiting ?? 0, words: "to answer" } }]} />
+      {asks ? (rentals.error ? <Failed error={rentals.error} again={() => rentals.refetch()} /> : !rentals.data ? <Loading rows={5} /> : <Rentals rows={rentals.data} />) : <Closed key={view} club={id} from={today} members={members} onAdd={writes ? () => setAdding(true) : undefined} />}
       {adding && (asks ? <AskForm club={id} day={shift(today, 7)} onClose={() => setAdding(false)} /> : <NewHold club={id} local={`${today}T09:00`} onClose={() => setAdding(false)} />)}
     </Page>
   );
 }
 
-function Closed({ club, from, onAdd }: { club: string; from: string; onAdd?: () => void }) {
+function Closed({ club, from, members, onAdd }: { club: string; from: string; /** Only what members have booked, or only the rest. */ members: boolean; onAdd?: () => void }) {
   const q = useSpan(club, from, shift(from, 41));
   const [open, setOpen] = useState<Schemas["Hold"]>();
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={5} />;
-  if (!q.data.holds.length) return <Empty title="No room is closed" action={onAdd && <Button onClick={onAdd}>Close a room</Button>}>Every room is open for the next six weeks.</Empty>;
+  const its = q.data.holds.filter((h) => Boolean(h.booking_id) === members);
+  if (!its.length && members) return <Empty title="Nothing is booked by members" />;
+  if (!its.length) return <Empty title="No room is closed" action={onAdd && <Button onClick={onAdd}>Close a room</Button>}>Every room is open for the next six weeks.</Empty>;
   return (
     <>
-      <List label="Closed rooms" first="What for" rows={q.data.holds} id={(h) => h.id} name={(h) => h.title} sub={(h) => <>{h.kind_name}<span className="on-phone">{h.space}</span></>} open={setOpen} columns={[
+      <List label={members ? "Booked by members" : "Closed rooms"} first={members ? "Who" : "What for"} rows={its} id={(h) => h.id} name={heldBy} sub={(h) => <>{members ? null : h.kind_name}<span className="on-phone">{h.space}</span></>} open={setOpen} columns={[
         { name: "Room", cell: (h) => h.space }, { name: "When", phone: true, cell: (h) => <>{longDay(dayOf(h.starts_local))}<small>{span(h)}</small></> },
       ]} />
       {open && <HoldForm hold={open} onClose={() => setOpen(undefined)} />}

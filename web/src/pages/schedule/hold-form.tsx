@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Failed, Field, Loading } from "../../ui";
@@ -7,7 +8,26 @@ import { Blocker } from "./parts";
 import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
 
 /** Time a room is closed or kept, as it stands. */
-export function HoldForm({ hold: h, onClose }: { hold: Schemas["Hold"]; onClose: () => void }) {
+export const HoldForm = ({ hold, onClose }: { hold: Schemas["Hold"]; onClose: () => void }) => (hold.booking_id ? <Booked h={hold} id={hold.booking_id} onClose={onClose} /> : <Closed hold={hold} onClose={onClose} />);
+
+/** A room that a member has booked. */
+function Booked({ h, id, onClose }: { h: Schemas["Hold"]; id: string; onClose: () => void }) {
+  const [reason, setReason] = useState(""), [cancels, setCancels] = useState(false), books = useMay("bookings.write");
+  const cancel = useChange((_: void, key) => ask(api.POST("/v1/space-bookings/{id}/cancel", { params: { path: { id } }, headers: key, body: { reason } })), () => { onClose(); return `Booking cancelled. ${h.space} is free again.`; });
+  return (
+    <Dialog title={h.title} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (!cancel.isPending) cancel.mutate(); }} noValidate>
+        {loose(cancel.error, "reason") && <Failed error={cancel.error} />}
+        <p>{h.space}, {longDay(dayOf(h.starts_local))}, {span(h)}.</p>
+        <p>Booked by {h.person && h.person_id ? <Link to={`/members/${h.person_id}`}>{h.person}</Link> : "a member"}.</p>
+        {cancels && <Field label="Reason" hint="The member can read it." value={reason} error={wrong(cancel.error, "reason")} onChange={(e) => setReason(e.target.value)} autoFocus />}
+        <footer>{cancels ? <Button onClick={() => setCancels(false)}>Keep booking</Button> : <Button onClick={onClose}>Close</Button>}{books && (cancels ? <Button key="yes" type="submit" kind="main" busy={cancel.isPending} disabled={!reason.trim()}>Cancel booking</Button> : <Button key="asks" onClick={() => setCancels(true)}>Cancel booking</Button>)}</footer>
+      </form>
+    </Dialog>
+  );
+}
+
+function Closed({ hold: h, onClose }: { hold: Schemas["Hold"]; onClose: () => void }) {
   const free = useChange((_: void, key) => ask(api.POST("/v1/schedule/holds/{id}/remove", { params: { path: { id: h.id } }, headers: key })), () => { onClose(); return `${h.space} is free again.`; });
   const writes = useMay("schedule.write");
   return (

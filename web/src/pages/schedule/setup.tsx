@@ -5,6 +5,7 @@ import { useClub } from "../../club";
 import { count, length, many } from "../../format";
 import { Area, Button, Choose, type Col, Dialog, Empty, Failed, Field, Group, Loading, MoneyField, Page, Rows, Section, Tick, Views } from "../../ui";
 import { ask, loose, match, type Setup as Lists, useChange, useOneClub, useSetup, wrong } from "./data";
+import { OnlineForm, OnlineLine } from "./online";
 import { PartsForm, PartsLine } from "./parts";
 import "../schedule.css";
 
@@ -25,7 +26,7 @@ export function ScheduleSetup() {
   const [query, setQuery] = useSearchParams(), asked = query.get("edit"), [adds, setAdds] = useState(false);
   const open = asked ? { what: view, id: asked === "new" ? undefined : asked } : adds ? { what: "qualification", id: undefined } : undefined;
   const setOpen = (what: string) => (what === "qualification" ? setAdds(true) : setQuery((q) => { q.set("edit", "new"); return q; }));
-  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); return q; }, { replace: true }); };
+  const close = () => { setAdds(false); setQuery((q) => { q.delete("edit"); q.delete("parts"); q.delete("members"); return q; }, { replace: true }); };
   const s = q.data, divided = s?.spaces.find((x) => x.id === asked && x.club_id === id);
   const buttons: Record<string, string> = { "": "Add a class type", rooms: "Add a room", rules: "Add a rule", levels: "Add a level" };
   const titles: Record<string, string> = { "": "Class types", rooms: "Rooms", rules: "Booking rules", levels: "Levels and qualifications" };
@@ -49,7 +50,7 @@ export function ScheduleSetup() {
         </>
       )}
       {s && open?.what === "" && <ActivityForm s={s} a={s.activities.find((a) => a.id === open.id)} club={id} onClose={close} />}
-      {s && open?.what === "rooms" && (query.get("parts") && divided ? <PartsForm key={divided.id} r={divided} spaces={s.spaces.filter((x) => x.club_id === id)} onClose={close} /> : <SpaceForm s={s} onParts={(x) => setQuery((q) => { q.set("edit", x); q.set("parts", "yes"); return q; })} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />)}
+      {s && open?.what === "rooms" && (query.get("members") && divided ? <OnlineForm key={divided.id} r={divided} onClose={close} /> : query.get("parts") && divided ? <PartsForm key={divided.id} r={divided} spaces={s.spaces.filter((x) => x.club_id === id)} onClose={close} /> : <SpaceForm s={s} onParts={(x) => setQuery((q) => { q.set("edit", x); q.set("parts", "yes"); return q; })} onOnline={(x) => setQuery((q) => { q.set("edit", x); q.set("members", "yes"); return q; })} r={s.spaces.find((r) => r.id === open.id)} club={id} onClose={close} />)}
       {s && open?.what === "rules" && <RuleForm r={s.rules.find((r) => r.id === open.id)} currency={club?.currency ?? "USD"} onClose={close} />}
       {s && (open?.what === "levels" || open?.what === "qualification") && <NameForm s={s} level={open.what === "levels"} onClose={close} />}
     </Page>
@@ -167,7 +168,7 @@ function Differs({ a, club, onClose }: { a: Activity; club: { id: string; name: 
   );
 }
 
-function SpaceForm({ s, r, club, onParts, onClose }: { s: Lists; r?: Space; club: string; /** Opens the picture of this room. */ onParts: (id: string) => void; onClose: () => void }) {
+function SpaceForm({ s, r, club, onParts, onOnline, onClose }: { s: Lists; r?: Space; club: string; /** Opens the picture of this room. */ onParts: (id: string) => void; /** Opens how members book this room. */ onOnline: (id: string) => void; onClose: () => void }) {
   const [name, setName] = useState(r?.name ?? "");
   const [kind, setKind] = useState(r?.kind ?? s.space_kinds[0]?.code ?? "");
   const [holds, setHolds] = useState(String(r?.holds ?? ""));
@@ -189,6 +190,7 @@ function SpaceForm({ s, r, club, onParts, onClose }: { s: Lists; r?: Space; club
         </div>
         <fieldset className="which"><legend>Spots people can choose, such as bikes</legend><div className="two"><Field label="Rows" optional inputMode="numeric" value={rows} onChange={(e) => { setRows(digits(e.target.value).slice(0, 2)); setTouched(true); }} /><Field label="In each row" optional inputMode="numeric" value={across} onChange={(e) => { setAcross(digits(e.target.value).slice(0, 2)); setTouched(true); }} /></div></fieldset>
         {r?.state === "open" && <PartsLine r={r} spaces={s.spaces} onOpen={onParts} />}
+        {r?.state === "open" && <OnlineLine r={r} onOpen={onOnline} />}
         {r && <Tick label="Closed for good" checked={closed} onChange={(e) => setClosed(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!name.trim()}>{r ? "Save changes" : "Add room"}</Button></footer>
       </form>

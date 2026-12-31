@@ -94,7 +94,7 @@ const OneRow = memo(function OneRow({ r, n, top, height, at, days, today, kinds,
               </button>
             );
           })}
-          {r.others?.[i]?.map((x) => { const words = <><span className="cal-at">{brief(x.starts_local)}</span><b>{roomy ? x.room : `${x.room}: ${x.name}`}</b>{roomy && <small><span>{x.name}</span></small>}</>, its = { className: "cal-entry cal-other", title: `${x.room}: ${x.name}, ${clockOf(x.starts_local)}` }; return x.hold ? <div key={x.id} {...its}>{words}</div> : <button type="button" key={x.id} data-goes={x.id} {...its}>{words}</button>; })}
+          {r.others?.[i]?.map((x) => { const words = <><span className="cal-at">{brief(x.starts_local)}</span><b>{roomy ? x.room : `${x.room}: ${x.name}`}</b>{roomy && <small><span>{x.name}</span></small>}</>, its = { className: "cal-entry cal-other", title: `${x.room}: ${x.name}, ${clockOf(x.starts_local)}` }; return x.hold && !x.hold.booking_id ? <div key={x.id} {...its}>{words}</div> : <button type="button" key={x.id} data-goes={x.id} {...its}>{words}</button>; })}
         </div>
       ))}
     </div>

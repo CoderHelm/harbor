@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, type ReactNode, useCallback, useMemo, useRef } from "react";
 import type { Schemas } from "../../api";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, hourOf, hoursOf, elsewhere, lanes, localOf, minutesOf, type Elsewhere, type Place, plainClock, type RoomNames, type Session, startOf, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, endOf, heldBy, hourOf, hoursOf, elsewhere, lanes, localOf, minutesOf, type Elsewhere, type Place, plainClock, type RoomNames, type Session, startOf, type Timetable } from "./plan";
 
 /** One column: a day, and when the grid is about rooms or coaches, which one. */
 export type Column = { key: string; head: ReactNode; label: string; day: string; space?: string | null; coach?: string };
@@ -125,7 +125,7 @@ const Blocks = memo(function Blocks({ sessions, holds, others, from, grip, may, 
   return (
     <>
       {holds.map((h) => (
-        <button type="button" key={h.id} className="tt-hold" title={h.title} style={box(h)} onClick={() => onHold(h)}><b>{h.title}</b><span>{h.kind_name}</span></button>
+        <button type="button" key={h.id} className="tt-hold" title={heldBy(h)} style={box(h)} onClick={() => onHold(h)}><b>{heldBy(h)}</b><span>{h.kind_name}</span></button>
       ))}
       {others.map((x) => <button type="button" key={x.id} className="tt-hold tt-other" title={`${x.room}: ${x.name}`} style={box(x)} onClick={() => onOther(x)}><b>{x.room}</b><span>{x.name}</span></button>)}
       {sessions.map((s) => {
