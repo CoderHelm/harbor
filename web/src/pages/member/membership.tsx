@@ -3,8 +3,8 @@ import { useState } from "react";
 import type { Schemas } from "../../api";
 import { date, every, local, many, money } from "../../format";
 import { useKeptEach } from "../../kept";
-import { Button, DateField, Dialog, Failed, toast } from "../../ui";
-import { call, dayAt, type Membership as Its, next, renew, useClubs, useMe, useMemberships, useVisit } from "./data";
+import { Button, DateField, Dialog, Failed } from "../../ui";
+import { call, dayAt, type Membership as Its, next, renew, say, useClubs, useMe, useMemberships, useVisit } from "./data";
 import { Fact, Nothing, Part, Row, Waits } from "./parts";
 
 type Ask = Schemas["ChangeAsk"];
@@ -75,7 +75,7 @@ function Change({ m, options, kind, onClose }: { m: Its; options: Options; kind:
     setError(undefined);
     try {
       await each(JSON.stringify(ask), (key) => call<Schemas["ChangeEffect"]>(`/memberships/${m.id}/changes`, ask, key));
-      toast(kind === "freeze" ? `Frozen from ${date(from!)}.` : `Your membership ends on ${date(from!)}.`);
+      say(kind === "freeze" ? `Frozen from ${date(from!)}.` : `Your membership ends on ${date(from!)}.`);
       onClose();
     } catch (e) {
       setError(e);

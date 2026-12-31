@@ -3,8 +3,8 @@ import { useState } from "react";
 import type { Schemas } from "../../api";
 import { date, money } from "../../format";
 import { useKeptEach } from "../../kept";
-import { Button, Dialog, Failed, More, toast } from "../../ui";
-import { call, renew, useBalance } from "./data";
+import { Button, Dialog, Failed, More } from "../../ui";
+import { call, renew, say, useBalance } from "./data";
 import { Nothing, Part, Row, Waits } from "./parts";
 
 type Balance = Schemas["Balance"];
@@ -26,10 +26,10 @@ function CardSheet({ balance: b, pay, onClose }: { balance: Balance; pay?: boole
       // Another card is another try. The same one pressed twice pays once.
       if (pay) {
         const made = await each(`${b.owes_minor} ${card}`, (key) => call<{ state: string }>("/payments", { club_id: b.club_id, amount_minor: b.owes_minor, card: card || null }, key));
-        toast(made.state === "paid" ? `${sum} paid.` : `The payment of ${sum} is on its way.`);
+        say(made.state === "paid" ? `${sum} paid.` : `The payment of ${sum} is on its way.`);
       } else {
         const made = await each(card, (key) => call<{ pays_with: string }>("/card", { club_id: b.club_id, card }, key));
-        toast(`${made.pays_with} is on file.`);
+        say(`${made.pays_with} is on file.`);
       }
       onClose();
     } catch (e) {

@@ -1,0 +1,29 @@
+/* The demo's two sides next to each other: the staff's page keeps the left, and a member's phone stands at the right */
+:root[data-beside] {
+  --phone-w: 392px; --phone-h: min(844px, 100dvh - var(--above) - 32px); --phone-y: calc(100dvh - var(--above) - var(--phone-h) - 16px);
+  body { padding-right: var(--phone-w); } .over { margin-right: calc(-1 * var(--phone-w)); }
+  /* What floats over the staff's page stays on its side */
+  .toast { left: calc((100% - var(--phone-w)) / 2); max-width: calc(100vw - var(--phone-w) - 32px); }
+  dialog:not(.shut, .phone *) { right: var(--phone-w); } dialog:not(.shut, .phone *)::backdrop { right: 392px; } .drawer { right: var(--phone-w); }
+}
+.phone { position: fixed; z-index: 3; inset: var(--above) 0 0 auto; padding: 16px 15px; width: var(--phone-w); border-left: 1px solid var(--hair); background: var(--shell); }
+.phone-in { position: relative; width: calc(var(--phone-w) - 32px); height: var(--phone-h); border: 7px solid light-dark(#1b1b1e, #46464d); border-radius: 44px; overflow: hidden; background: var(--page); }
+.phone .my { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; min-height: 0; }
+.phone .m-bar { height: 52px; padding: 0 18px; } .phone .my main { width: 100%; padding-bottom: 28px; overflow: hidden auto; scrollbar-width: none; overscroll-behavior: contain; } .phone .m-tabs { position: static; padding: 8px 6px 14px; }
+.phone .toast { position: absolute; left: 12px; right: 12px; bottom: 82px; translate: none; max-width: none; } .phone .toast p { flex: 1; }
+/* A dialog lies above every page of the window, so it is put where the phone is */
+:root[data-beside] .phone dialog { inset: auto 23px calc(var(--phone-y) + 7px) auto; width: calc(var(--phone-w) - 46px); max-width: none; max-height: calc(var(--phone-h) - 60px); margin: 0; border-width: 1px 0 0; border-radius: 14px 14px 37px 37px; }
+:root[data-beside] .phone dialog::backdrop { inset: auto 23px calc(var(--phone-y) + 7px) auto; width: calc(var(--phone-w) - 46px); height: calc(var(--phone-h) - 14px); border-radius: 37px; }
+.phone .dialog > header { padding: 18px 12px 0 20px; } .phone .dialog-body { padding: 14px 20px 24px; }
+.phone .m-foot .button { flex: 1 1 100%; height: 48px; } .phone .m-foot .button.main { order: -1; }
+@media (min-width: 1440px) { :root[data-beside] { --phone-w: 432px; dialog:not(.shut, .phone *)::backdrop { right: 432px; } } }
+/* The staff's page has as much room here as on a narrower window, and does what it does there */
+@media (max-width: 1800px) { :root[data-beside] { #beside { position: fixed; z-index: 2; inset: var(--under) var(--phone-w) 0 auto; } .panel { position: static; } .frame:has(> #beside > .panel) > main .tool-row { padding-right: calc(var(--panel-w) + 20px); .wide-only { display: none; } } } }
+@media (max-width: 1539px) { :root[data-beside] .desk-where > span.quiet { display: none; } }
+@media (max-width: 1439px) { :root[data-beside] .desk-clock { display: none; } }
+@media (min-width: 1600px) and (max-width: 2031px) { :root[data-beside] .desk-body { grid-template-columns: 340px minmax(0, 1fr) 336px; } }
+/* As in desk.css up to 1240 px */
+@media (max-width: 1671px) { :root[data-beside] {
+  .desk-body { position: relative; grid-template-columns: 296px minmax(0, 1fr); } .when-narrow { display: inline-flex; } .desk-sell { display: none; } :is(.selling .desk-sell, .desk-sell:has(dialog)) { display: block; position: absolute; inset: 0 0 0 auto; z-index: 3; width: min(360px, 100%); box-shadow: 0 0 40px rgb(0 0 0 / .18); }
+  .desk-now { --in: 24px; --top: 24px; } .desk-line h2, .desk-line > section > p, .line-row, .line-group h3 { padding-inline: 16px; } .desk-search { margin-left: 8px; } .desk-search:has(> .icon-button) > kbd { display: none; } .desk-search:has(> .icon-button) > input { padding-right: 44px; } .desk-person > header { gap: 20px; } .desk-person > header h2 { font-size: 1.75rem; line-height: 2.125rem; } .desk-person > .facts { gap: 0 24px; } .desk-classes li { grid-template-columns: 72px minmax(0, 1fr) 104px 84px; } .desk-classes li > span:nth-of-type(1) { display: none; } .hits li { grid-template-columns: 56px minmax(0, 1fr) 110px 140px; } .hits kbd { display: none; }
+} }

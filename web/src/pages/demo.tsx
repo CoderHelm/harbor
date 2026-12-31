@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router";
 import api, { ask, Failure } from "../api";
 import { fetch } from "../release";
 import { opens, placeOf } from "../areas";
+import { phone, putBeside, staffShown, useBeside } from "../beside";
 import { clock, count } from "../format";
 import { INSTALL } from "../hosting";
 import { keepSession } from "../session";
@@ -77,19 +78,27 @@ function useEnds() {
   return ends;
 }
 
-/** The two sides of one club. Both are always in sight, so nobody has to look for the other. */
+/** The two sides of one club, one at a time or next to each other. Both are always in sight, so nobody has to look for the other. */
 function Sides({ member }: { member?: boolean }) {
-  const client = useQueryClient(), go = useNavigate(), { pathname, search } = useLocation();
+  const client = useQueryClient(), go = useNavigate(), { pathname, search } = useLocation(), beside = useBeside();
   const turnTo = (to: string) => {
-    if (!member) left = pathname + search;
+    if (member) phone.at = pathname; else left = pathname + search;
     // What was done on one side is seen on the other at once.
     void client.invalidateQueries({ refetchType: "none" });
     void go(to);
   };
+  // What a member does is seen best in the calendar, so nobody is left on the overview with it.
+  const both = () => {
+    if (beside) return;
+    const at = member ? left : pathname + search;
+    putBeside(true);
+    if (member || at === "/") turnTo(at === "/" ? "/schedule" : at);
+  };
   return (
     <span className="sides" role="group" aria-label="Side of the club">
-      <button type="button" aria-pressed={!member} onClick={() => { if (member) turnTo(left); }}>Run the club</button>
-      <button type="button" aria-pressed={Boolean(member)} onClick={() => { if (!member) turnTo(MEMBER); }}>Member</button>
+      <button type="button" aria-pressed={!member && !beside} onClick={() => { putBeside(false); if (member) turnTo(left); }}>Run the club</button>
+      <button type="button" aria-pressed={Boolean(member)} onClick={() => { putBeside(false); if (!member) turnTo(beside ? phone.at : MEMBER); }}>Member</button>
+      <button type="button" className="two-up" aria-pressed={beside} onClick={both}>Side by side</button>
     </span>
   );
 }
@@ -115,6 +124,7 @@ export function DemoBar({ name }: { name: string }) {
   // Who may come in is the same in every copy, and the server refuses to change it.
   const looking = /^\/(settings|updates)(\/|$)/.test(here.pathname);
   const ends = useEnds();
+  useEffect(staffShown, []);
   const [problem, setProblem] = useState<string>();
   const become = useCallback(async (next: Role) => {
     setProblem(undefined);
