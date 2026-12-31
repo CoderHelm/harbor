@@ -1,0 +1,5 @@
+.m-space { padding: 18px 0; border-bottom: 1px solid var(--line); } .m-space:last-child { border-bottom: 0; }
+.my .m-space h3 { margin: 0; font-size: 1rem; line-height: 1.375rem; } .m-space header { display: flex; align-items: baseline; gap: 10px; }
+.m-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-top: 12px; }
+.m-times button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; font-weight: 500; color: var(--ink); white-space: nowrap; } .m-times button:hover { border-color: var(--club); color: var(--club); }
+.m-stopped { margin: 12px 0; padding: 14px 16px; border-radius: 10px; background: var(--tint); }

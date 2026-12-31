@@ -68060,7 +68060,8 @@
         "required": [
           "first_day",
           "least_days",
-          "most_days"
+          "most_days",
+          "fee_once"
         ],
         "properties": {
           "fee": {
@@ -68069,9 +68070,13 @@
                 "$ref": "#/components/schemas/Money"
               },
               {
-                "type": "null"
+                "type": "null",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               }
             ]
+          },
+          "fee_once": {
+            "type": "boolean"
           },
           "first_day": {
             "type": "string",
