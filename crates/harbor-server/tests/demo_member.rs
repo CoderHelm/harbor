@@ -197,12 +197,18 @@ async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool
         assert!([404, 405].contains(&a.mine("POST", path, json!({})).await.status.as_u16()), "{path}");
     }
 
-    // What one visitor does is in no other copy.
-    let first = a.get("/bookings").await["bookings"][0].clone();
-    assert_eq!(a.mine("DELETE", &format!("/bookings/{}", first["id"].as_str().unwrap()), Value::Null).await.status, 200);
-    let gone = |all: &Value| !all["bookings"].as_array().unwrap().iter().any(|x| x["name"] == first["name"] && x["starts_at"] == first["starts_at"]);
-    assert!(gone(&a.get("/bookings").await));
-    assert_eq!(b.mine("DELETE", &format!("/bookings/{}", first["id"].as_str().unwrap()), Value::Null).await.status, 404);
+    // What one visitor does is in no other copy. Copies are made from one another, so some bookings have the same id in both.
+    let ids = |all: &Value| all["bookings"].as_array().unwrap().iter().map(|x| uuid(&x["id"])).collect::<Vec<Uuid>>();
+    let all = a.get("/bookings?limit=100").await;
+    let (his, hers) = (ids(&all), ids(&b.get("/bookings?limit=100").await));
+    let may: Vec<Uuid> = all["bookings"].as_array().unwrap().iter().filter(|x| x["can_cancel"] == json!(true)).map(|x| uuid(&x["id"])).collect();
+    let both = may.iter().find(|id| hers.contains(id)).expect("a booking that came with the copy");
+    assert_eq!(a.mine("DELETE", &format!("/bookings/{both}"), Value::Null).await.status, 200);
+    assert!(!ids(&a.get("/bookings?limit=100").await).contains(both));
+    assert_eq!(ids(&b.get("/bookings?limit=100").await), hers);
+    let own = his.iter().find(|id| !hers.contains(id)).expect("a booking made in this copy");
+    assert_eq!(b.mine("DELETE", &format!("/bookings/{own}"), Value::Null).await.status, 404);
+    assert!(ids(&a.get("/bookings?limit=100").await).contains(own));
 
     // A record that staff close is nobody's any more, and the visitor becomes somebody else.
     let me = uuid(&a.get("").await["id"]);
@@ -270,7 +276,9 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
         .await
         .unwrap();
     let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
-    let open = a.get(&format!("/classes?club_id={club}")).await["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open").cloned().unwrap();
+    let has: Vec<Value> = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().iter().map(|b| b["class_id"].clone()).collect();
+    let days = a.get(&format!("/classes?club_id={club}")).await;
+    let open = days["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open" && !has.contains(&c["id"])).cloned().unwrap();
     let no = a.mine("POST", "/bookings", json!({ "class_id": open["id"] })).await;
     assert_eq!(no.status, 409, "{:?}", no.body);
     assert!(!no.body.to_string().contains("Quillon") && no.body["detail"].as_str().unwrap().contains("front desk"), "{:?}", no.body);
