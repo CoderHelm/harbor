@@ -50,6 +50,31 @@ async fn measured(pool: PgPool, late: i32) {
         after.push(t.elapsed().as_millis());
         stopped = [&old, &new].map(|all| all.values().filter(|f| f.owes.is_some()).count());
     }
+    // One scan at a time: payers and covered people, those of late payers among them.
+    let one: Vec<Uuid> =
+        sqlx::query_scalar("SELECT person_id FROM memberships.membership_person ORDER BY md5(person_id::text) LIMIT 200").fetch_all(&mut *db).await.unwrap();
+    let covered: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people.person WHERE birth_date > '2010-01-01' AND last_name LIKE 'Moss%' ORDER BY md5(id::text) LIMIT 200")
+            .fetch_all(&mut *db)
+            .await
+            .unwrap();
+    let mut scans = vec![];
+    for who in [&one, &covered] {
+        let (mut old, mut new) = (vec![], vec![]);
+        for person in who {
+            let t = Instant::now();
+            facts_before(&mut db, &club, &[*person], now).await.unwrap();
+            old.push(t.elapsed().as_micros());
+            let t = Instant::now();
+            facts(&mut db, &club, &[*person], now).await.unwrap();
+            new.push(t.elapsed().as_micros());
+        }
+        for mut all in [old, new] {
+            all.sort_unstable();
+            scans.push((all[100], all[190], all[199]));
+        }
+    }
+
     // Once more, and the database says how it went about each question.
     let _ = tracing_subscriber::fmt().with_env_filter("sqlx::postgres::notice=trace").with_ansi(false).with_test_writer().try_init();
     let explain = "LOAD 'auto_explain'; SET auto_explain.log_min_duration = 20; SET auto_explain.log_analyze = on; SET auto_explain.log_buffers = on; SET client_min_messages = log";
@@ -60,7 +85,10 @@ async fn measured(pool: PgPool, late: i32) {
     facts(&mut db, &club, &people, now).await.unwrap();
     println!("PLANS END");
     sqlx::raw_sql("SET client_min_messages = warning").execute(&mut *db).await.unwrap();
-    panic!("MEASURED {} people, {late} of 100 payers late: before {before:?} ms, after {after:?} ms, stopped {stopped:?}", people.len());
+    panic!(
+        "MEASURED {} people, {late} of 100 payers late: before {before:?} ms, after {after:?} ms, stopped {stopped:?}. One scan in microseconds, half, 95 of 100, all: anybody before, after, covered before, after {scans:?}",
+        people.len()
+    );
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
