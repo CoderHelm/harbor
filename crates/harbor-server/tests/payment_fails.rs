@@ -914,6 +914,7 @@ fn payout(lines: &[(&str, String, i64)]) -> About {
         .iter()
         .enumerate()
         .map(|(n, (kind, provider_ref, gross_minor))| PayoutLine {
+            what: None,
             line_ref: n.to_string(),
             kind: (*kind).into(),
             provider_ref: Some(provider_ref.clone()),
@@ -1165,8 +1166,15 @@ async fn a_debit_that_was_not_collected_is_not_paid_because_it_had_been_allowed(
     }
     // The money itself is no older news: it stands in a payout, for a person to look at.
     let provider_ref = format!("demo_{}", all[0].simple());
-    let line =
-        PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: Some(provider_ref), payment_ref: None, gross_minor: PRICE, fee_minor: 0 };
+    let line = PayoutLine {
+        what: None,
+        line_ref: "1".into(),
+        kind: "payment".into(),
+        provider_ref: Some(provider_ref),
+        payment_ref: None,
+        gross_minor: PRICE,
+        fee_minor: 0,
+    };
     let payout =
         Payout { provider_ref: "po_1".into(), arrived_on: chrono::Utc::now().date_naive(), net_minor: PRICE, currency: "USD".into(), lines: vec![line] };
     assert_eq!(w.notice(About::Payouts(vec![payout]), "payout").await, StatusCode::OK);
