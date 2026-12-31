@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::effect::{self, Effect, Says};
 use super::exceptions::{self, Given};
-use super::freezing::{self, FreezeWay};
+use super::freezing;
 use super::rules::{LeavingTerms, Rules};
 use super::store::{self, Record};
 use super::terms::{self, PlanPrice};

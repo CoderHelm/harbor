@@ -13,7 +13,6 @@ use super::freezing::{self, FreezeWay};
 use super::rules::Rules;
 use super::store::{self, Record, Stored};
 use super::terms::{self, PlanPrice, Terms};
-use super::words::Names;
 use crate::access;
 use crate::billing::ahead;
 use crate::change::event;
@@ -79,7 +78,7 @@ pub(crate) struct Offers {
 }
 
 /// The changes of this member that can still be taken back.
-fn own<'a>(r: &'a Record, member: Uuid) -> impl Iterator<Item = &'a Stored> {
+fn own(r: &Record, member: Uuid) -> impl Iterator<Item = &Stored> {
     let (today, id) = (r.today, json!(member));
     let mine = move |c: &&Stored| c.made_by["kind"] == "member" && c.made_by["id"] == id;
     let ahead = move |c: &&Stored| c.state == "scheduled" && c.effective_on > today;
