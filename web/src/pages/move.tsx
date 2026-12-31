@@ -143,7 +143,7 @@ export function Import() {
   // What was loaded is there to be proved.
   const at = steps.indexOf(i.state === "done" ? "Prove" : matching ? "Match" : i.state === "failed" && i.rows_done > 0 ? "Load" : reached[i.state] ?? "Send");
   const counts = i.state === "done" || i.rows_done > 0 ? i.counts : i.preview ?? [];
-  const refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
+  const ofPlan = sum(counts, "plan_notice"), refused = sum(counts, "refused"), fresh = sum(counts, "created"), changed = sum(counts, "updated"), same = sum(counts, "same"), kept = sum(counts, "kept"), asks = waits(i).length;
   const writes = fresh + changed + (overwrite ? kept : 0);
   return (
     <Page title={i.name} about={`${i.source ? `From ${i.source}. ` : ""}${i.started_by}, ${ago(i.created_at)}${i.allowed_by ? `. Loaded by ${i.allowed_by}` : ""}`}>
@@ -180,7 +180,12 @@ export function Import() {
           <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
         </Section>
       )}
-      {counts.length > 0 && !matching && <Section title={i.state === "done" ? "Results" : "Files"}><Files counts={counts} /></Section>}
+      {counts.length > 0 && !matching && (
+        <Section title={i.state === "done" ? "Results" : "Files"}>
+          <Files counts={counts} />
+          {i.state === "ready" && ofPlan > 0 && <p>{many(ofPlan, "membership does", "memberships do")} not say what notice the member agreed to. {ofPlan === 1 ? "It takes" : "They take"} the notice of the plan.</p>}
+        </Section>
+      )}
       {(refused > 0 || i.warnings > 0) && i.state !== "checking" && !matching && <div id="rows"><Problems import={i} /></div>}
     </Page>
   );
@@ -327,7 +332,7 @@ function Proof({ import: i, refused }: { import: Import; refused: number }) {
 }
 
 function Files({ counts }: { counts: Counts[] }) {
-  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person" | "nobody_said">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
+  const columns: [keyof Omit<Counts, "file" | "waiting" | "needs_person" | "plan_notice" | "nobody_said">, string][] = [["rows", "Rows"], ["created", "New"], ["updated", "Changed"], ["same", "Same"], ["kept", "Kept as is"], ["refused", "Refused"], ["missing", "Not in this file"], ["held", "Run by Harbor"], ["left", "Not chosen"]];
   const used = columns.filter(([c]) => ["rows", "created", "refused"].includes(c) || sum(counts, c) > 0);
   return (
     <div className="scroll" role="region" aria-label="The files, row by row" tabIndex={0}><table className={used.length < 4 ? "headed few" : "headed"}>

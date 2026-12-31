@@ -579,6 +579,11 @@ impl Making<'_> {
         }
         let id = if r.get("membership_id").is_empty() { slug(&format!("{person} {plan} {starts}")) } else { r.get("membership_id").to_string() };
         let (commitment, billed, price) = (r.day("commitment_ends_on", &zone, false), r.day("billed_through", &zone, true), r.money("price"));
+        // Only days are understood. Anything else stays as it is and is refused, so that 1 month is never one day.
+        let notice = match r.get("notice_days").to_lowercase().split_whitespace().collect::<Vec<_>>()[..] {
+            [n, "day" | "days"] => n.to_string(),
+            _ => r.get("notice_days").to_string(),
+        };
         let place = r.place();
         // The first person listed on a shared membership holds it.
         let holder = !self.out.get("memberships").is_some_and(|m| m.ids.contains_key(&id));
@@ -595,6 +600,7 @@ impl Making<'_> {
                 ("starts_on", &starts),
                 ("ends_on", &ends),
                 ("commitment_ends_on", &commitment),
+                ("notice_days", &notice),
                 ("billed_through", &billed),
                 ("amount", &price),
                 ("currency", &currency),

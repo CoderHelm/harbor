@@ -75,6 +75,7 @@ A plan has the same id in `item` and in `plan`. `plan` is the copy that membersh
 | `membership_share` | The part of a membership a company pays | built |
 | `endless_freeze` | A view: a membership that is frozen now with nothing that says until when, so nobody pays for the plan | built |
 | `brought_price` | A price with dates that was set before the membership was moved in | built |
+| `signed_notice` | The days of notice of a membership that was moved in, where they are not those of its plan | built |
 | `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
 | `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
 | `reason` | Why somebody leaves or freezes, chosen from a list. Kept in step with the published records | built |

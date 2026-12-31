@@ -378,6 +378,9 @@ pub struct Counts {
     /// One can stand in more than one file, and one answer counts for all of them.
     #[serde(default)]
     pub waiting: Vec<twice::Arrival>,
+    /// Memberships that have not ended and do not say what notice the member agreed to. They take that of their plan.
+    #[serde(default)]
+    pub plan_notice: i64,
     /// Clubs where these rows change what somebody pays, unless another system charges there. A program cannot load them.
     #[serde(default)]
     pub needs_person: BTreeSet<String>,
@@ -556,6 +559,10 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 let stand = around.stands.of(file.spec.name, row);
+                if file.spec.name == "memberships" && matches!(stand, Stand::Take) && row.values["notice_days"].is_null() && row.text("state") != Some("ended")
+                {
+                    counts.plan_notice += 1;
+                }
                 if stand == Stand::Take && matches!(what, Fate::New | Fate::Changed) {
                     touched.push((row, here.get(&row.id).map(|h| h.target)));
                 }
@@ -706,6 +713,9 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "INSERT INTO billing.account (id, person_id, club_id, currency)
              SELECT gen_random_uuid(), payer_person_id, club_id, currency FROM jsonb_to_recordset($1) r(payer_person_id uuid, club_id uuid, currency text)
              GROUP BY 2, 3, 4 ON CONFLICT DO NOTHING",
+            // On another plan they signed something else, and an empty column means the notice of that one.
+            "DELETE FROM memberships.signed_notice s USING memberships.membership m, jsonb_to_recordset($1) r(id uuid, plan_id uuid, notice_days int)
+             WHERE m.id = r.id AND s.membership_id = m.id AND r.notice_days IS NULL AND m.plan_id <> r.plan_id",
             "INSERT INTO memberships.membership AS t (id, account_id, plan_id, club_id, state, starts_on, ends_on, commitment_ends_on, billed_through, payment_method_was)
              SELECT r.id, a.id, plan_id, r.club_id, state, starts_on, ends_on, commitment_ends_on, billed_through, payment_method_id
              FROM jsonb_to_recordset($1) r(id uuid, payer_person_id uuid, club_id uuid, currency text, plan_id uuid, state text, starts_on date, ends_on date, commitment_ends_on date, billed_through date, payment_method_id text)
@@ -716,6 +726,8 @@ pub(crate) fn statements(file: &str) -> &'static [&'static str] {
             "INSERT INTO memberships.membership_price_line AS t (id, membership_id, amount_minor, currency, reason, starts_on)
              SELECT gen_random_uuid(), id, amount, currency, 'imported', starts_on FROM jsonb_to_recordset($1) r(id uuid, amount bigint, currency text, starts_on date)
              ON CONFLICT (membership_id) WHERE reason = 'imported' DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency, starts_on = excluded.starts_on, ends_on = NULL",
+            "INSERT INTO memberships.signed_notice (membership_id, days) SELECT id, notice_days FROM jsonb_to_recordset($1) r(id uuid, notice_days int) WHERE notice_days IS NOT NULL
+             ON CONFLICT (membership_id) DO UPDATE SET days = excluded.days",
             "SELECT m.id, m.version FROM memberships.membership m JOIN jsonb_to_recordset($1) r(id uuid) ON r.id = m.id",
         ],
         "membership_payers" => &[

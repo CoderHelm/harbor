@@ -180,9 +180,10 @@ pub fn diff(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
             match old.get(id) {
                 None => out.push(change(id, "added", Map::new(), row.clone())),
                 Some(was) => {
-                    // The day of a balance is not a change of the balance.
+                    // The day of a balance is not a change of the balance, and neither is it one of a membership that it keeps the notice its plan had.
+                    let no_news = |c: &str, v: &Value| c == "as_of" || c == "notice_days" && v.is_null();
                     let changed: Map<String, Value> =
-                        was.iter().filter(|(c, v)| c.as_str() != "as_of" && row.get(*c) != Some(*v)).map(|(c, v)| (c.clone(), v.clone())).collect();
+                        was.iter().filter(|(c, v)| !no_news(c, v) && row.get(*c) != Some(*v)).map(|(c, v)| (c.clone(), v.clone())).collect();
                     if !changed.is_empty() {
                         out.push(change(id, "changed", changed, row.clone()));
                     }
@@ -298,6 +299,15 @@ pub async fn hand_over(db: &mut PgConnection, turn: Uuid, source: &str, scope: &
         Scope::People(..) => {}
     }
     let ids = given_back(db, now).await?;
+    // Giving back forgets the changes made here, and the notice agreed to with a new plan is only in those.
+    sqlx::query(
+        "INSERT INTO memberships.signed_notice (membership_id, days)
+         SELECT membership_id, memberships.notice_signed(membership_id) FROM memberships.membership_start WHERE membership_id = ANY($1)
+         ON CONFLICT (membership_id) DO UPDATE SET days = excluded.days",
+    )
+    .bind(&ids)
+    .execute(&mut *db)
+    .await?;
     sqlx::query("SELECT memberships.give_back($1, $2)").bind(turn).bind(ids).execute(&mut *db).await?;
     let balances: Vec<Value> = now.get("balances").into_iter().flat_map(|b| b.values()).cloned().map(Value::Object).collect();
     // The ledger already holds every line. This only moves the point the next import counts from.
@@ -553,7 +563,7 @@ impl Open {
 fn typed(text: Option<String>, kind: Kind) -> Value {
     let Some(text) = text else { return Value::Null };
     match kind {
-        Kind::Money | Kind::Count => text.parse::<i64>().map_or(Value::Null, Value::from),
+        Kind::Money | Kind::Count | Kind::Days(_) => text.parse::<i64>().map_or(Value::Null, Value::from),
         Kind::Bool => json!(text == "true"),
         Kind::AnyOf(_) => json!(text.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>()),
         _ => json!(text),

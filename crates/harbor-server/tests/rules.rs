@@ -762,3 +762,35 @@ async fn a_booked_class_opens_nothing_while_frozen_by_the_rule_or_after_leaving(
     c.made(&id, json!({ "kind": "cancel", "last_day": day(3) })).await;
     assert_eq!(door().await, "ended");
 }
+
+/// A membership that was moved in keeps the notice its member agreed to, or gets a shorter one. A sale takes what is on the plan.
+#[sqlx::test]
+async fn a_longer_notice_does_not_reach_members_who_were_moved_in(pool: PgPool) {
+    let c = open(pool).await;
+    let office = Office::open(&c).await;
+    let price = json!({ "kind": "price", "values": { "product": SOLO, "amount": { "amount_minor": 4900, "currency": "USD" } } });
+    let price = ok(office.ada.post("/v1/content", price).await)["id"].as_str().unwrap().to_string();
+    office.publish(&price, json!({})).await;
+    let ada = c.old(SOLO, ADA, 4900, -400, None).await;
+    let notice = async |id: &str| c.read(id).await["notice_days"].as_i64().unwrap();
+    assert_eq!(notice(&ada).await, 30);
+    for (plan, theirs) in [(60, 30), (10, 10), (45, 30)] {
+        office.publish(SOLO, json!({ "notice_days": plan })).await;
+        assert_eq!(notice(&ada).await, theirs, "{plan} on the plan");
+    }
+    let ben = c.join(SOLO, BEN, &[], 0).await;
+    // Another one at one club changes nothing at the others.
+    office.publish(SOLO, json!({ "at_clubs": [{ "clubs": [SOUTH], "notice_days": 5 }] })).await;
+    assert_eq!((notice(&ada).await, notice(&ben).await), (30, 45));
+    office.publish(SOLO, json!({ "at_clubs": [{ "clubs": [NORTH], "notice_days": 90 }] })).await;
+    assert_eq!((notice(&ada).await, notice(&ben).await), (30, 45));
+
+    // Moved in after that, by a program that does not know of any of this.
+    let cam = c.old(SOLO, CAM, 4900, -100, None).await;
+    assert_eq!(notice(&cam).await, 90);
+    // A change made in Harbor writes down what they agreed to.
+    c.made(&ada, json!({ "kind": "free_days", "until": day(3) })).await;
+    assert_eq!(notice(&ada).await, 30);
+    let signed: Option<i32> = sqlx::query_scalar("SELECT memberships.notice_signed($1::uuid)").bind(&ada).fetch_one(&c.pool).await.unwrap();
+    assert_eq!(signed, Some(30));
+}

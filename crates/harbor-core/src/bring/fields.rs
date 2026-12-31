@@ -320,6 +320,7 @@ const MEMBERSHIP: &[Field] = &[
         Date,
         &["commitment end", "commitment end date", "obligation date", "obligation end", "minimum term end", "binding end date", "binding until"],
     ),
+    f("notice_days", "Notice this member agreed to, in days", Text, &["notice days", "notice period", "cancellation notice", "days notice", "notice in days"]),
     f(
         "billed_through",
         "Billed through",
