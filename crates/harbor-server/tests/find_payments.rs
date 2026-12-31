@@ -62,7 +62,8 @@ async fn a_payment_is_found_by_whatever_somebody_has(pool: PgPool) {
 
     let number = w.get(&format!("/v1/payments/{id}")).await["paid"][0]["number"].as_str().unwrap().to_string();
     assert_eq!(found(&w, &number).await, std::slice::from_ref(&id));
-    let line = PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: first.2, payment_ref: None, gross_minor: 12_900, fee_minor: 0 };
+    let line =
+        PayoutLine { what: None, line_ref: "1".into(), kind: "payment".into(), provider_ref: first.2, payment_ref: None, gross_minor: 12_900, fee_minor: 0 };
     let payout = Payout { provider_ref: "po_77".into(), arrived_on: month().0, net_minor: 12_900, currency: "USD".into(), lines: vec![line] };
     assert_eq!(w.notice(About::Payouts(vec![payout]), "1").await, StatusCode::OK);
     assert_eq!(found(&w, "po_77").await, [first.0.to_string()]);

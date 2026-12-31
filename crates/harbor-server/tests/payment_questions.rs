@@ -21,8 +21,9 @@ use common::s3;
 use common::{app, with_person};
 use harbor::app::{App, Work};
 use harbor::asking::Asking;
+use harbor::billing::matching;
 use harbor::billing::payments::{self, Heard, heard, heard_file, tell};
-use harbor::billing::provider::{About, Answer, Ask, AtDesk, Charge, Gate, Keys, Notice, Outcome, Refund, RefundOutcome, What, answer};
+use harbor::billing::provider::{About, Answer, Ask, AtDesk, Charge, Gate, Keys, Notice, Outcome, Payout, PayoutLine, Refund, RefundOutcome, What, answer};
 use harbor::files::Files;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -112,7 +113,7 @@ impl Bucket {
     async fn record(&self) {
         for key in self.files().list("payments/answers").await.unwrap() {
             let id = key.trim_start_matches("payments/answers/").trim_end_matches(".json");
-            heard_file(&crate::common::program(&self.w.app).await, id.parse().unwrap()).await.unwrap();
+            heard_file(&crate::common::program(&self.w.app).await, id.parse().unwrap(), None).await.unwrap();
         }
     }
 
@@ -1951,7 +1952,7 @@ impl Crossing {
     }
 
     async fn is_heard(&self) -> bool {
-        heard_file(&crate::common::program(&self.b.w.app).await, self.news).await.is_ok()
+        heard_file(&crate::common::program(&self.b.w.app).await, self.news, None).await.is_ok()
     }
 
     /// The payment or refund that is on its way is still open.
@@ -2434,6 +2435,274 @@ async fn regular_work_that_stays_undone_sets_off_an_alarm(pool: PgPool) {
     assert_eq!(alarms(&app).await, (vec![], vec![]));
     let tried: i64 = sqlx::query_scalar("SELECT last_value FROM tries").fetch_one(&b.w.pool).await.unwrap();
     assert!(tried > 2, "it failed once and was tried again");
+}
+
+/// A payout of the key that three clubs share: a payment of each, one that nobody knows, a fee without a payment, and a difference.
+async fn shared_payout(one: &OneKey, name: &str) -> Payout {
+    let mut lines = Vec::new();
+    for (n, c) in one.clubs[..3].iter().enumerate() {
+        let provider_ref: String =
+            sqlx::query_scalar("SELECT provider_ref FROM billing.payment WHERE club_id = $1").bind(c.club).fetch_one(&c.pool).await.unwrap();
+        lines.push(a_line(name, n, "payment", Some(provider_ref), OWED, 100 + n as i64));
+    }
+    lines.push(a_line(name, 3, "payment", Some("pi_later".into()), OWED, 77));
+    lines.push(PayoutLine { what: Some("stripe_fee".into()), ..a_line(name, 4, "fee", None, -250, 0) });
+    let net_minor = lines.iter().map(|l| l.gross_minor - l.fee_minor).sum::<i64>() - 9;
+    Payout { provider_ref: name.into(), arrived_on: billing_help::month().0, net_minor, currency: "USD".into(), lines }
+}
+
+fn a_line(payout: &str, n: usize, kind: &str, provider_ref: Option<String>, gross_minor: i64, fee_minor: i64) -> PayoutLine {
+    PayoutLine { line_ref: format!("{payout}_{n}"), kind: kind.into(), what: None, provider_ref, payment_ref: None, gross_minor, fee_minor }
+}
+
+async fn pays_out(one: &OneKey, p: &Payout, to: Uuid) {
+    let mut tx = one.clubs[0].pool.begin().await.unwrap();
+    matching::arrived(&mut tx, to, std::slice::from_ref(p), None).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// What each club has in the bank by its books. With what waits, the parts always come to the whole.
+async fn in_the_bank(one: &OneKey) -> Vec<i64> {
+    let pool = &one.clubs[0].pool;
+    let off: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM billing.shared_payout s WHERE s.net_minor <> (SELECT coalesce(sum(net_minor), 0) FROM billing.payout WHERE shared_payout_id = s.id)
+           + (SELECT coalesce(sum(gross_minor - fee_minor), 0) FROM billing.shared_line WHERE shared_payout_id = s.id AND provider_account_id IS NULL)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let alone: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM billing.payout p WHERE p.net_minor <> (SELECT coalesce(sum(gross_minor - fee_minor), 0) FROM billing.payout_line WHERE payout_id = p.id)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((off, alone), (0, 0), "every part and every whole is what its lines come to");
+    let mut all = Vec::new();
+    for c in &one.clubs {
+        c.sound().await;
+        let bank = c.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code = 'bank'").await;
+        let paid_out = c.number("SELECT coalesce(sum(p.net_minor), 0)::bigint FROM billing.payout p JOIN billing.provider_account v ON v.id = p.provider_account_id WHERE v.club_id = $1").await;
+        assert_eq!(bank, paid_out);
+        all.push(bank);
+    }
+    all
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_payout_of_a_shared_key_is_split_among_its_clubs_to_the_cent(pool: PgPool) {
+    let one = OneKey::new(pool, "card", false).await;
+    let p = shared_payout(&one, "po_1").await;
+    pays_out(&one, &p, one.told).await;
+    let own = [OWED - 100, OWED - 101, OWED - 102, 0];
+    assert_eq!(in_the_bank(&one).await, own);
+    // Every club asks the same key, and hears of the same payout.
+    let other: Uuid = sqlx::query_scalar("SELECT id FROM billing.provider_account WHERE provider = 'stripe' AND club_id = $1")
+        .bind(one.clubs[1].club)
+        .fetch_one(&one.clubs[1].pool)
+        .await
+        .unwrap();
+    pays_out(&one, &p, other).await;
+    // Another key for that club later on changes nothing about what came before.
+    sqlx::query("UPDATE billing.provider_account SET key_name = 'its_own' WHERE id = $1").bind(other).execute(&one.clubs[1].pool).await.unwrap();
+    pays_out(&one, &p, other).await;
+    assert_eq!(in_the_bank(&one).await, own);
+    sqlx::query("UPDATE billing.provider_account SET key_name = 'shared' WHERE id = $1").bind(other).execute(&one.clubs[1].pool).await.unwrap();
+
+    // Whoever may bill everywhere sees the whole, and what waits.
+    let (a, c) = (&one.clubs[0], &one.clubs[2]);
+    let all = a.get("/v1/billing/shared-payouts").await;
+    let whole = &all["payouts"][0];
+    assert_eq!(
+        (whole["net_minor"].as_i64(), whole["waiting"].as_i64(), whole["waiting_minor"].as_i64()),
+        (Some(p.net_minor), Some(3), Some(OWED - 77 - 250 - 9))
+    );
+    let parts: Vec<(&str, i64)> = whole["parts"].as_array().unwrap().iter().map(|p| (p["club"].as_str().unwrap(), p["net_minor"].as_i64().unwrap())).collect();
+    assert_eq!(parts, [("Tidewater a", own[0]), ("Tidewater b", own[1]), ("Tidewater c", own[2])]);
+    // Whoever may at one club sees its part, and nothing that says there is more.
+    let two = common::Browser::staff(&a.app, "grace@example.com", &[("Finance", Some(vec![a.club, one.clubs[1].club]))]).await;
+    let none = two.get("/v1/billing/shared-payouts").await.body;
+    assert_eq!(none, json!({ "payouts": [], "fees": [] }));
+    let seen = two.get(&format!("/v1/billing/matching?club_id={}", a.club)).await.body;
+    assert_eq!((seen["payouts"][0]["net_minor"].as_i64(), seen["problems"].as_array().map(Vec::len)), (Some(own[0]), Some(0)), "{seen}");
+
+    // The payment that nobody knew turns out to be one of the third club, and its line goes there.
+    c.done("POST", "/v1/invoices", json!({ "account_id": c.accounts[0], "lines": [{ "description": "Towel", "amount_minor": OWED }] })).await;
+    let late = c.done("POST", "/v1/payments", json!({ "account_id": c.accounts[0], "amount_minor": OWED, "how": "stored", "again": true })).await;
+    let late: Uuid = late["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query("UPDATE billing.payment SET provider_ref = 'pi_later' WHERE id = $1").bind(late).execute(&c.pool).await.unwrap();
+    for _ in 0..2 {
+        matching::ask_payouts(&common::program(&a.app).await, a.club).await.unwrap();
+        assert_eq!(in_the_bank(&one).await, [own[0], own[1], own[2] + OWED - 77, 0]);
+    }
+    let held = "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1 AND ledger_code IN ('clearing', 'unmatched')";
+    assert_eq!((a.number(held).await, c.number(held).await), (0, 0), "all that was taken has reached the bank");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_line_of_no_club_waits_for_somebody_who_bills_at_all_of_them(pool: PgPool) {
+    let one = OneKey::new(pool, "card", false).await;
+    let a = &one.clubs[0];
+    let first = shared_payout(&one, "po_1").await;
+    pays_out(&one, &first, one.told).await;
+    let before = in_the_bank(&one).await;
+    let lines = a.get("/v1/billing/shared-payouts").await["payouts"][0]["lines"].clone();
+    let of = |kind: &str| lines.as_array().unwrap().iter().find(|l| l["kind"] == kind).unwrap().clone();
+    let path = |l: &Value| format!("/v1/billing/shared-lines/{}/club", l["id"].as_str().unwrap());
+    let (fee, payment) = (of("fee"), of("payment"));
+    assert_eq!((&fee["can_repeat"], &payment["can_repeat"]), (&json!(true), &json!(false)));
+    let give = |club: Uuid, always: bool| json!({ "club_id": club, "note": "The invoice names it", "from_now_on": always });
+
+    let two = common::Browser::staff(&a.app, "grace@example.com", &[("Finance", Some(vec![a.club, one.clubs[1].club]))]).await;
+    assert_eq!(two.post(&path(&fee), give(a.club, false)).await.status, StatusCode::NOT_FOUND);
+    let key = common::with_key(&a.app, billing_help::EVERYTHING).await;
+    assert_eq!(billing_help::send(&key, "POST", &path(&fee), give(a.club, false), None).await.status, StatusCode::FORBIDDEN);
+    for (line, club, always, field) in [(&payment, a.club, true, "from_now_on"), (&fee, one.clubs[3].club, false, "club_id")] {
+        let no = a.ask("POST", &path(line), give(club, always)).await;
+        assert_eq!((no.status, no.body["field"].as_str()), (StatusCode::UNPROCESSABLE_ENTITY, Some(field)));
+    }
+    assert_eq!(in_the_bank(&one).await, before, "nothing was given to anybody");
+
+    // A choice for the future takes somebody who has just signed in. Saying it for one line does not.
+    let signed_in = |ago: &'static str| {
+        let pool = a.pool.clone();
+        async move { sqlx::query("UPDATE platform.staff_session SET proved_at = now() - $1::interval").bind(ago).execute(&pool).await.unwrap() }
+    };
+    signed_in("11 minutes").await;
+    let no = a.ask("POST", &path(&fee), give(a.club, true)).await;
+    assert_eq!((no.status, no.body["type"].as_str()), (StatusCode::FORBIDDEN, Some("prove_again")), "{}", no.body);
+    assert_eq!(in_the_bank(&one).await, before);
+    let rest = of("other");
+    a.done("POST", &path(&rest), give(one.clubs[2].club, false)).await;
+    signed_in("0 minutes").await;
+    let before = in_the_bank(&one).await;
+
+    // Two at once, and one of them is told.
+    let (path_of_fee, both) = (path(&fee), give(a.club, true));
+    let (x, y) = tokio::join!(a.ask("POST", &path_of_fee, both.clone()), a.ask("POST", &path_of_fee, both.clone()));
+    let mut said = [x.status.as_u16(), y.status.as_u16()];
+    said.sort_unstable();
+    assert_eq!(said, [200, 409], "{} {}", x.body, y.body);
+    assert_eq!(in_the_bank(&one).await, [before[0] - 250, before[1], before[2], 0]);
+
+    // The next such fee follows by itself. A payment that nobody knows still waits.
+    let lines = first.lines[3..].to_vec();
+    let second = Payout { provider_ref: "po_2".into(), net_minor: OWED - 77 - 250, lines, ..first };
+    pays_out(&one, &second, one.told).await;
+    assert_eq!(in_the_bank(&one).await, [before[0] - 500, before[1], before[2], 0]);
+    let now = a.get("/v1/billing/shared-payouts").await;
+    let waits: Vec<i64> = now["payouts"].as_array().unwrap().iter().map(|p| p["waiting"].as_i64().unwrap()).collect();
+    assert_eq!((waits, now["fees"][0]["club_id"].as_str()), (vec![1, 1], Some(a.club.to_string().as_str())), "{now}");
+
+    // The choice can be changed and ended, and what is in the books stays.
+    let fees = |now: &Value| format!("/v1/billing/shared-fees/{}", now["fees"][0]["id"].as_str().unwrap());
+    a.done("POST", &fees(&now), json!({ "club_id": one.clubs[1].club, "note": "They pay for it now" })).await;
+    assert_eq!(a.ask("POST", &fees(&now), json!({ "club_id": null, "note": "Pressed too late" })).await.status, StatusCode::CONFLICT);
+    let now = a.get("/v1/billing/shared-payouts").await;
+    assert_eq!(now["fees"][0]["club_id"], json!(one.clubs[1].club));
+    a.done("POST", &fees(&now), json!({ "club_id": null, "note": "Ask us each time" })).await;
+    assert_eq!(a.get("/v1/billing/shared-payouts").await["fees"], json!([]));
+    assert_eq!(in_the_bank(&one).await, [before[0] - 500, before[1], before[2], 0]);
+    let acts = "SELECT action FROM platform.audit_log WHERE action LIKE 'payout_%' AND $1::uuid IS NOT NULL ORDER BY id";
+    assert_eq!(a.text(acts).await, ["payout_line.given", "payout_line.given", "payout_fees.chosen", "payout_fees.chosen", "payout_fees.ended"]);
+
+    // The payment that nobody knows goes where somebody says, and is settled there like any other.
+    a.done("POST", &path(&payment), give(one.clubs[2].club, false)).await;
+    assert_eq!(in_the_bank(&one).await, [before[0] - 500, before[1], before[2] + OWED - 77, 0]);
+    let problems = a.get(&format!("/v1/billing/matching?club_id={}", one.clubs[2].club)).await["problems"].clone();
+    let mut problems: Vec<&str> = problems.as_array().unwrap().iter().map(|l| l["problem"].as_str().unwrap()).collect();
+    problems.sort_unstable();
+    assert_eq!(problems, ["sum", "unknown"]);
+}
+
+/// Stripe tells one club of a payout while it tells of a payment in it that another club took. Whichever is saved first, the line is
+/// in the books of the right club at once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_shared_payout_and_a_notice_in_the_same_moment_find_each_other(pool: PgPool) {
+    let one = OneKey::new(pool, "bank", true).await;
+    let (a, b) = (&one.clubs[0], &one.clubs[1]);
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1, 1); RETURN NULL; END $$;
+         CREATE TRIGGER held AFTER UPDATE ON billing.provider_notice FOR EACH ROW WHEN (NEW.notice_id = 'first') EXECUTE FUNCTION public.held();
+         CREATE CONSTRAINT TRIGGER held AFTER INSERT ON billing.shared_payout DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.provider_ref LIKE '%first') EXECUTE FUNCTION public.held()",
+    )
+    .execute(&a.pool)
+    .await
+    .unwrap();
+    // The payment is new each time, and the provider's number for it is not known yet in half of them.
+    for (n, (payout_first, known)) in [(true, true), (true, false), (false, true), (false, false)].into_iter().enumerate() {
+        let name = format!("{n} {}", if payout_first { "first" } else { "second" });
+        if n > 0 {
+            one.books.lock().unwrap().slow = true;
+            b.done("POST", "/v1/invoices", json!({ "account_id": b.accounts[0], "lines": [{ "description": "Towel", "amount_minor": OWED }] })).await;
+            b.done("POST", "/v1/payments", json!({ "account_id": b.accounts[0], "amount_minor": OWED, "how": "stored", "again": true })).await;
+        }
+        let (payment, _, provider_ref) = b.last(0).await;
+        let provider_ref = provider_ref.unwrap();
+        if !known {
+            sqlx::query("UPDATE billing.payment SET provider_ref = NULL WHERE id = $1").bind(payment).execute(&b.pool).await.unwrap();
+        }
+        let payout = Payout {
+            provider_ref: name.clone(),
+            arrived_on: billing_help::month().0,
+            net_minor: OWED,
+            currency: "USD".into(),
+            lines: vec![a_line(&name, 0, "payment", Some(provider_ref.clone()), OWED, 0)],
+        };
+        let outcome = Outcome::Paid { provider_ref: provider_ref.clone(), amount_minor: OWED, currency: "USD".into() };
+        let about = About::Charge { reference: Some(payment), provider_ref, outcome };
+        let notice = Notice { id: if payout_first { "second".into() } else { "first".into() }, kind: "news".into(), about, seen: Default::default() };
+        sqlx::query("DELETE FROM billing.provider_notice").execute(&b.pool).await.unwrap();
+
+        let mut gate = a.pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(1, 1)").execute(&mut *gate).await.unwrap();
+        let (begun, ended) = (Notify::new(), std::sync::atomic::AtomicUsize::new(0));
+        let turn = async |mine: bool| {
+            if !mine {
+                begun.notified().await
+            }
+        };
+        let over = || ended.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let pays_out = async {
+            turn(payout_first).await;
+            pays_out(&one, &payout, one.told).await;
+            over();
+        };
+        let tells = async {
+            turn(!payout_first).await;
+            let what = What::Notice { headers: HashMap::new(), body: String::new() };
+            let ask = Ask { id: Uuid::now_v7(), provider_account: one.told, provider: "stripe".into(), key_name: "shared".into(), settings: json!({}), what };
+            heard(&crate::common::program(&a.app).await, &Heard { ask, said: Answer::Notices(vec![notice]) }).await.unwrap();
+            over();
+        };
+        let open = async {
+            let waits = async |least: i64| {
+                for tries in 0.. {
+                    let sql = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+                    let now: i64 = sqlx::query_scalar(sql).fetch_one(&a.pool).await.unwrap();
+                    if now + ended.load(std::sync::atomic::Ordering::SeqCst) as i64 >= least {
+                        break;
+                    }
+                    assert!(tries < 200, "{name}: neither ended nor waited");
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            waits(1).await;
+            assert_eq!(ended.load(std::sync::atomic::Ordering::SeqCst), 0, "{name}: the first was not held, so this shows nothing");
+            begun.notify_one();
+            waits(2).await;
+            gate.commit().await.unwrap();
+        };
+        tokio::join!(pays_out, tells, open);
+        assert_eq!(b.last(0).await.1, "paid", "{name}");
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM billing.shared_line WHERE provider_account_id IS NULL) + (SELECT count(*) FROM billing.payout_line WHERE problem IS NOT NULL)",
+        )
+        .fetch_one(&a.pool)
+        .await
+        .unwrap();
+        assert_eq!((left, in_the_bank(&one).await), (0, vec![0, OWED * (n as i64 + 1), 0, 0]), "{name}");
+    }
 }
 
 /// A payout is being written down, and the answer about a charge has to wait for it, once until the program ends and once

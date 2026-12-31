@@ -489,6 +489,9 @@ pub struct PayoutLine {
     pub line_ref: String,
     /// `payment`, `refund`, `dispute`, `fee` or `other`.
     pub kind: String,
+    /// The provider's own word for a fee.
+    #[serde(default)]
+    pub what: Option<String>,
     /// The payment, refund or dispute the line is for.
     pub provider_ref: Option<String>,
     /// The payment that was refunded or disputed, when the provider says so.
