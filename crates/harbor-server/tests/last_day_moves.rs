@@ -202,14 +202,32 @@ impl Any {
     }
 }
 
+/// Some days on a bill: what was billed for them, and each correction after it in turn.
+#[derive(sqlx::FromRow)]
+struct OnBill {
+    first_day: NaiveDate,
+    last_day: NaiveDate,
+    billed: i64,
+    corrected: Vec<i64>,
+}
+
+impl OnBill {
+    fn amount(&self) -> i64 {
+        self.billed + self.corrected.iter().sum::<i64>()
+    }
+}
+
 /// Each day a member was here is on one bill or was let go, and each bill has what its days cost now.
-async fn every_day_once(w: &World, price: i64) {
+/// Says how many months were billed in more than one part and came to their whole price.
+async fn every_day_once(w: &World, price: i64) -> usize {
+    let mut in_parts = 0;
     for n in 0..w.accounts.len() {
         let id = membership(w, n).await;
         let last: Option<NaiveDate> = sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
         let here = |day: NaiveDate| last.is_none_or(|l| day <= l);
-        let billed: Vec<(NaiveDate, NaiveDate, i64)> = sqlx::query_as(
-            "SELECT d.first_day, d.last_day, ((SELECT coalesce(sum(net_minor), 0) FROM billing.invoice_line WHERE billed_days_id = d.id) + (SELECT coalesce(sum(net_minor), 0) FROM billing.correction WHERE billed_days_id = d.id))::bigint
+        let bills: Vec<OnBill> = sqlx::query_as(
+            "SELECT d.first_day, d.last_day, (SELECT coalesce(sum(net_minor + tax_minor), 0)::bigint FROM billing.invoice_line WHERE billed_days_id = d.id) AS billed,
+               ARRAY(SELECT net_minor + tax_minor FROM billing.correction WHERE billed_days_id = d.id ORDER BY id) AS corrected
              FROM billing.billed_days d WHERE d.membership_id = $1 AND d.billed_by = 'harbor' ORDER BY 1",
         )
         .bind(id)
@@ -222,22 +240,42 @@ async fn every_day_once(w: &World, price: i64) {
                 .fetch_all(&w.pool)
                 .await
                 .unwrap();
+        let about = |what: &str, day: NaiveDate| format!("{what}: member {n}, {day}, the last day is {last:?}");
         for day in ago(3).iter_days().take_while(|d| *d <= month().1) {
-            let on_bills = billed.iter().filter(|b| b.0 <= day && day <= b.1).count();
+            let on_bills = bills.iter().filter(|b| b.first_day <= day && day <= b.last_day).count();
             let times = on_bills + let_go.iter().filter(|g| g.0 <= day && day <= g.1).count();
-            assert!(
-                times == 1 || (times == 0 && !here(day)),
-                "member {n}, {day}, {times} times, the last day is {last:?}, billed {billed:?}, let go {let_go:?}"
-            );
+            assert!(times == 1 || (times == 0 && !here(day)), "{}, let go {let_go:?}", about(&format!("settled {times} times"), day));
         }
-        for (from, to, amount) in &billed {
-            let begins = i64::from(from.day0());
-            let first = *from - Days::new(begins as u64);
-            assert!(*to <= end_of(first));
-            let days = from.iter_days().take_while(|d| d <= to && here(*d)).count() as i64;
+        for b in &bills {
+            let begins = i64::from(b.first_day.day0());
+            let first = b.first_day - Days::new(begins as u64);
+            assert!(b.last_day <= end_of(first));
+            let of = (end_of(first) - first).num_days() + 1;
+            let days = b.first_day.iter_days().take_while(|d| *d <= b.last_day && here(*d)).count() as i64;
             // What a month comes to up to a day, in whole cents. So its parts add up to the whole, however it is cut.
-            let up_to = |days: i64| price * days / ((end_of(first) - first).num_days() + 1);
-            assert_eq!(*amount, up_to(begins + days) - up_to(begins), "member {n}, {from} to {to}, the last day is {last:?}");
+            let up_to = |days: i64| price * days / of;
+            assert_eq!(b.amount(), up_to(begins + days) - up_to(begins), "{}", about("the price of the days", b.first_day));
+            // Whatever way cents are counted, it is less than one away from the exact share.
+            assert!((b.amount() * of - price * days).abs() < of, "{} {} for {days} days", about("a cent off", b.first_day), b.amount());
+            let mut left = b.billed;
+            for c in &b.corrected {
+                left += c;
+                assert!(
+                    left >= 0 && left <= price,
+                    "{} {} {:?}",
+                    about("more given back than billed, or billed than it costs", b.first_day),
+                    b.billed,
+                    b.corrected
+                );
+            }
+        }
+        for first in [3, 2, 1, 0].map(ago) {
+            let parts: Vec<&OnBill> = bills.iter().filter(|b| first <= b.first_day && b.first_day <= end_of(first)).collect();
+            let covered = |day: NaiveDate| here(day) && parts.iter().any(|b| b.first_day <= day && day <= b.last_day);
+            if first.iter_days().take_while(|d| *d <= end_of(first)).all(covered) {
+                assert_eq!(parts.iter().map(|b| b.amount()).sum::<i64>(), price, "{} in {} parts", about("a whole month", first), parts.len());
+                in_parts += usize::from(parts.len() > 1);
+            }
         }
         let loose: i64 =
             sqlx::query_scalar("SELECT count(*) FROM billing.invoice_line WHERE membership_id = $1 AND billed_days_id IS NULL AND correction_id IS NULL")
@@ -247,6 +285,7 @@ async fn every_day_once(w: &World, price: i64) {
                 .unwrap();
         assert_eq!(loose, 0, "every line says which days it is for");
     }
+    in_parts
 }
 
 /// Whoever is listed gets a bill, and the next runs put the rest right.
@@ -327,7 +366,8 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
         if round % 20 == 0 {
             println!("{round}: all is settled");
             settled(w).await;
-            every_day_once(w, price).await;
+            let in_parts = every_day_once(w, price).await;
+            println!("{round}: {in_parts} whole months in more than one part");
         }
     }
     w.sound().await;
