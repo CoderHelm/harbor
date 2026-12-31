@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use harbor_core::membership::{Billed, Cadence, Item, Life, Line, due, once, period, unbilled};
+use harbor_core::membership::{Addon, Billed, Cadence, Item, Life, Line, due, once, period, unbilled};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -448,6 +448,9 @@ pub(super) struct Kept {
     addon_id: Option<Uuid>,
     /// They stand on a bill from before the club went back to its old system, and were given back since.
     pub billed_before: bool,
+    /// An extra that the membership lost when the club went back.
+    #[sqlx(json(nullable))]
+    extra: Option<Addon>,
     first_day: NaiveDate,
     last_day: NaiveDate,
 }
@@ -455,9 +458,9 @@ pub(super) struct Kept {
 /// What is still owed for each of these, by what is known now. Nothing is, for days somebody billed since, or that cost nothing.
 pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<(Kept, Vec<Owed>)>> {
     let rows: Vec<Kept> = sqlx::query_as(
-        "SELECT id, club_id, membership_id, addon_id, change_id IS NOT NULL AS billed_before, first_day, last_day FROM billing.missed_days
+        "SELECT id, club_id, membership_id, addon_id, given_back IS NOT NULL AS billed_before, extra, first_day, last_day FROM billing.missed_days
          WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2)
-           AND NOT EXISTS (SELECT 1 FROM billing.days_to_settle WHERE id = change_id) ORDER BY membership_id, first_day, id",
+           AND NOT EXISTS (SELECT 1 FROM billing.days_to_settle d WHERE d.id = given_back) ORDER BY membership_id, first_day, id",
     )
     .bind(clubs)
     .bind(only)
@@ -480,6 +483,13 @@ pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Op
         all.extend(found.into_iter().map(|k| (k.membership_id, k)));
     }
     let mut out = Vec::new();
+    for r in &rows {
+        if let (Some(x), Some(k)) = (&r.extra, all.get_mut(&r.membership_id))
+            && k.life.addons.iter().all(|a| a.id != x.id)
+        {
+            k.life.addons.push(x.clone());
+        }
+    }
     for r in rows {
         let Some(k) = all.get(&r.membership_id) else { continue };
         if r.billed_before {
@@ -623,51 +633,89 @@ pub(crate) async fn opened(tx: &mut PgConnection, k: &Known) -> Result<()> {
 /// Harbor stops billing these people, or everybody who is not here on their own, so no run comes for the first days of what was sold
 /// lately. Asked before the other system is in charge again.
 pub(crate) async fn given_back(tx: &mut PgConnection, club: Uuid, people: Option<&[Uuid]>) -> Result<()> {
-    let ids: Vec<Uuid> = sqlx::query_scalar(
+    // Who goes back, by a payer `a` of the membership.
+    const GOES: &str = "CASE WHEN $2::uuid[] IS NOT NULL THEN a.person_id = ANY($2)
+         ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END";
+    let sold = format!(
         "SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id
            CROSS JOIN (SELECT max(period_start) - interval '2 months' AS since FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND started_at IS NOT NULL AND state <> 'dropped') r
-         WHERE m.club_id = $1 AND (m.starts_on >= r.since OR EXISTS (SELECT 1 FROM memberships.membership_addon x WHERE x.membership_id = m.id AND x.starts_on >= r.since))
-           AND CASE WHEN $2::uuid[] IS NOT NULL THEN a.person_id = ANY($2)
-             ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END
-         ORDER BY m.id",
-    )
-    .bind(club)
-    .bind(people)
-    .fetch_all(&mut *tx)
-    .await?;
+         WHERE m.club_id = $1 AND (m.starts_on >= r.since OR EXISTS (SELECT 1 FROM memberships.membership_addon x WHERE x.membership_id = m.id AND x.starts_on >= r.since)) AND {GOES}
+         ORDER BY m.id"
+    );
+    let ids: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(sold)).bind(club).bind(people).fetch_all(&mut *tx).await?;
     let today = crate::db::today(&mut *tx, Some(club)).await?;
     for some in ids.chunks(500) {
         let all = known(tx, some).await?;
         keep_open(tx, &all, Some(today)).await?;
     }
     // Days that were given back and are owed again stand on a bill already, so only a correction would ask for them, and none comes.
-    let corrected: Vec<Uuid> = sqlx::query_scalar(
+    let corrected = format!(
         "SELECT DISTINCT m.id FROM billing.days_to_settle d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account a ON a.id = m.account_id
-         WHERE d.club_id = $1 AND m.club_id = $1 AND EXISTS (SELECT 1 FROM billing.correction WHERE billed_days_id = d.id)
-           AND CASE WHEN $2::uuid[] IS NOT NULL THEN a.person_id = ANY($2)
-             ELSE NOT EXISTS (SELECT 1 FROM platform.person_here h WHERE h.person_id = a.person_id AND h.club_id = $1 AND h.ended_at IS NULL) END
-         ORDER BY m.id",
-    )
-    .bind(club)
-    .bind(people)
-    .fetch_all(&mut *tx)
-    .await?;
+         WHERE d.club_id = $1 AND m.club_id = $1 AND EXISTS (SELECT 1 FROM billing.correction WHERE billed_days_id = d.id) AND {GOES} ORDER BY m.id"
+    );
+    let corrected: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(corrected)).bind(club).bind(people).fetch_all(&mut *tx).await?;
     for some in corrected.chunks(500) {
         let all = known(tx, some).await?;
         for (d, open) in corrections::owed_again(tx, &all).await? {
             for (from, to) in open {
-                sqlx::query(
-                    "INSERT INTO billing.missed_days (id, membership_id, addon_id, change_id, club_id, first_day, last_day)
-                     SELECT gen_random_uuid(), membership_id, addon_id, id, club_id, $2, $3 FROM billing.billed_days WHERE id = $1 ON CONFLICT DO NOTHING",
-                )
-                .bind(d.id)
-                .bind(from)
-                .bind(to)
-                .execute(&mut *tx)
-                .await?;
+                list_given_back(tx, d.id, from, to).await?;
             }
         }
     }
+    // The membership loses the extras it got in Harbor.
+    let extras = format!(
+        "UPDATE billing.missed_days d SET extra = jsonb_build_object('id', x.id, 'name', x.name, 'from', x.starts_on, 'to', x.ends_on, 'amount_minor', x.amount_minor, 'cadence', x.cadence, 'while_frozen', x.while_frozen)
+         FROM memberships.membership_addon x JOIN memberships.membership m ON m.id = x.membership_id JOIN billing.account a ON a.id = m.account_id
+         WHERE x.id = d.addon_id AND d.settled_at IS NULL AND d.club_id = $1 AND m.club_id = $1 AND {GOES}"
+    );
+    sqlx::query(crate::db::fixed(extras)).bind(club).bind(people).execute(&mut *tx).await?;
+    Ok(())
+}
+
+/// Lists a part of billed days that was given back and is owed again. A day that waits for a person already is not listed twice, and
+/// what a person let go stays so.
+async fn list_given_back(tx: &mut PgConnection, days: Uuid, from: NaiveDate, to: NaiveDate) -> Result<()> {
+    let waiting: Vec<(Uuid, NaiveDate, NaiveDate)> = sqlx::query_as(
+        "SELECT m.id, m.first_day, m.last_day FROM billing.missed_days m JOIN billing.billed_days d ON d.membership_id = m.membership_id AND d.addon_id IS NOT DISTINCT FROM m.addon_id
+         WHERE d.id = $1 AND m.settled_at IS NULL AND m.change_id IS NULL AND m.given_back IS NULL AND m.first_day <= $3 AND m.last_day >= $2 ORDER BY m.first_day FOR UPDATE OF m",
+    )
+    .bind(days)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (row, first, last) in waiting {
+        sqlx::query("UPDATE billing.missed_days SET first_day = greatest(first_day, $2), last_day = least(last_day, $3), given_back = $4 WHERE id = $1")
+            .bind(row)
+            .bind(from)
+            .bind(to)
+            .bind(days)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day, found_at)
+             SELECT gen_random_uuid(), m.membership_id, m.addon_id, m.club_id, lower(x), upper(x) - 1, m.found_at FROM billing.missed_days m
+               CROSS JOIN LATERAL unnest(datemultirange(daterange($2, $3, '[]')) - datemultirange(daterange(m.first_day, m.last_day, '[]'))) x WHERE m.id = $1",
+        )
+        .bind(row)
+        .bind(first)
+        .bind(last)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day, given_back)
+         SELECT gen_random_uuid(), d.membership_id, d.addon_id, d.club_id, lower(x), upper(x) - 1, d.id FROM billing.billed_days d
+           CROSS JOIN LATERAL unnest(datemultirange(daterange($2, $3, '[]')) - coalesce((SELECT range_agg(daterange(m.first_day, m.last_day, '[]'))
+             FROM billing.missed_days m WHERE m.membership_id = d.membership_id AND m.addon_id IS NOT DISTINCT FROM d.addon_id AND m.change_id IS NULL
+               AND (m.given_back IS NOT NULL OR m.how IS DISTINCT FROM 'billed')), '{}')) x
+         WHERE d.id = $1",
+    )
+    .bind(days)
+    .bind(from)
+    .bind(to)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 

@@ -3223,6 +3223,11 @@ async fn there_and_here_again(app: &App, boss: &Client, north: &str, path: &str,
     let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
     assert_eq!(asked.status, 202, "{}", asked.body);
     crate::common::program(app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    here_again(app, boss, north, path, files, payers).await;
+}
+
+/// The other system changes m4 in two exports, and the club comes to Harbor again.
+async fn here_again(app: &App, boss: &Client, north: &str, path: &str, files: [Folder; 2], payers: i64) {
     // Somebody typed in how far Harbor billed. After that the other system goes its own way.
     for f in &files {
         load(app, f).await;
@@ -3284,79 +3289,251 @@ async fn days_no_run_billed_are_listed_when_the_club_goes_back(pool: PgPool) {
     assert_eq!(kept().await, [(sold, today, today)], "the other system bills the days after it");
 }
 
-/// A run gave Fay the days after the 10th of next month back. Then they stay, up to a day or for good, and the club goes back.
-async fn given_back_and_owed_again(pool: PgPool, stays: Option<u32>, run_between: bool) {
-    let app = app(pool.clone());
-    let boss = someone(&app, ALL).await;
-    let north = start(&boss, "Tidewater North").await;
-    load(&app, &export("fay", month(0), "80.00")).await;
-    let (path, _) = two_months_here(&app, &boss, &north, 2).await;
-    let (n, m4) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await);
-    let day = |d: u32| month(1).with_day(d).unwrap();
-    let change = async |change: Wanted| {
+/// Fay at a club that came to Harbor and may go back.
+struct Fay {
+    app: App,
+    boss: Client,
+    north: String,
+    path: String,
+    n: Uuid,
+    m4: Uuid,
+}
+
+impl Fay {
+    async fn here(pool: &PgPool) -> Fay {
+        let app = app(pool.clone());
+        let boss = someone(&app, ALL).await;
+        let north = start(&boss, "Tidewater North").await;
+        load(&app, &export("fay", month(0), "80.00")).await;
+        let (path, _) = two_months_here(&app, &boss, &north, 2).await;
+        let (n, m4) = (id(pool, "clubs", "N").await, id(pool, "memberships", "m4").await);
+        Fay { app, boss, north, path, n, m4 }
+    }
+
+    async fn change(&self, change: Wanted) {
         let ask = NewChange { on: None, reason: "They asked for it".into(), waive: true, change };
-        let mut tx = pool.begin().await.unwrap();
-        make_at(&mut tx, &actor(), m4, &ask, Utc::now()).await.unwrap();
+        let mut tx = self.app.pool.begin().await.unwrap();
+        make_at(&mut tx, &actor(), self.m4, &ask, Utc::now()).await.unwrap();
         tx.commit().await.unwrap();
-    };
-    let billed = async || {
-        let sql = "SELECT coalesce(sum(x.minor), 0)::bigint FROM billing.billed_days d CROSS JOIN LATERAL (SELECT net_minor + tax_minor AS minor FROM billing.invoice_line WHERE billed_days_id = d.id
-             UNION ALL SELECT net_minor + tax_minor FROM billing.correction WHERE billed_days_id = d.id) x WHERE d.membership_id = $1 AND d.first_day = $2";
-        sqlx::query_scalar::<_, i64>(sql).bind(m4).bind(month(1)).fetch_one(&pool).await.unwrap()
-    };
-    let last = (month(2) - chrono::Days::new(1)).day();
-    let up_to = |d: u32| 8_000 * i64::from(d) / i64::from(last);
-    change(Wanted::Cancel { last_day: Some(day(10)) }).await;
-    bill_month(&app, n, month(2)).await;
-    assert_eq!(billed().await, up_to(10));
-    change(Wanted::Extend { ends_on: stays.map(day) }).await;
-    let here = stays.unwrap_or(last);
-    if run_between {
-        bill_month(&app, n, month(3)).await;
-        assert_eq!(billed().await, up_to(here), "the next run asks for them");
     }
 
-    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
-    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
-    assert_eq!(asked.status, 202, "{}", asked.body);
-    crate::common::program(&app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
-    let listed = async || {
-        let all = boss.get(&format!("/v1/billing/unbilled?club_id={n}")).await.body;
+    async fn run(&self, n: u32) {
+        bill_month(&self.app, self.n, month(n)).await;
+    }
+
+    async fn goes_back(&self) {
+        let mark = self.boss.get(&format!("{}/shares", self.path)).await.body["mark"].clone();
+        let asked = self.boss.send("POST", &format!("{}/back", self.path), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
+        assert_eq!(asked.status, 202, "{}", asked.body);
+        let turn = self.path.rsplit('/').next().unwrap().parse().unwrap();
+        crate::common::program(&self.app).await.run(Job::Turn(turn), None).await.unwrap();
+    }
+
+    /// What waits for a person about next month.
+    async fn listed(&self) -> Option<Value> {
+        let all = self.boss.get(&format!("/v1/billing/unbilled?club_id={}", self.n)).await.body;
         all["months"].as_array().unwrap().iter().find(|m| m["month"] == json!(month(1))).cloned()
-    };
-    if run_between {
-        assert_eq!(listed().await, None);
-        return;
     }
-    let found = listed().await.expect("the days are listed");
-    let owed = up_to(here) - up_to(10);
-    assert_eq!((&found["from"], &found["to"], &found["amount_minor"]), (&json!(day(11)), &json!(day(here)), &json!(owed)));
-    assert!(found["cannot_bill"].as_str().unwrap().contains("owed again"), "{found}");
 
-    // Harbor never bills them, not by hand either. A person says what became of them.
-    let bills = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.invoice").fetch_one(&pool).await.unwrap();
-    let before = bills().await;
-    let to = |act: &str| format!("/v1/billing/unbilled/{m4}/{}/{act}", month(1));
-    let by_hand = boss.send("POST", &to("bill"), Some(json!({ "amount_minor": owed }))).await;
+    async fn decide(&self, act: &str, amount: i64) -> common::Reply {
+        let mut body = json!({ "amount_minor": amount });
+        if act == "let-go" {
+            body["reason"] = "Billed in the old system".into();
+        }
+        self.boss.send("POST", &format!("/v1/billing/unbilled/{}/{}/{act}", self.m4, month(1)), Some(body)).await
+    }
+
+    /// What was billed for the plan next month, with every correction.
+    async fn billed(&self) -> i64 {
+        let sql = "SELECT coalesce(sum(x.minor), 0)::bigint FROM billing.billed_days d CROSS JOIN LATERAL (SELECT net_minor + tax_minor AS minor FROM billing.invoice_line WHERE billed_days_id = d.id
+             UNION ALL SELECT net_minor + tax_minor FROM billing.correction WHERE billed_days_id = d.id) x WHERE d.membership_id = $1 AND d.first_day = $2 AND d.addon_id IS NULL";
+        sqlx::query_scalar(sql).bind(self.m4).bind(month(1)).fetch_one(&self.app.pool).await.unwrap()
+    }
+
+    async fn bills(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM billing.invoice").fetch_one(&self.app.pool).await.unwrap()
+    }
+
+    /// The days of next month in the table: first, last, an extra, given back, decided.
+    async fn rows(&self) -> Vec<(u32, u32, bool, bool, bool)> {
+        let sql = "SELECT first_day, last_day, addon_id IS NOT NULL, given_back IS NOT NULL, settled_at IS NOT NULL FROM billing.missed_days
+             WHERE membership_id = $1 AND first_day BETWEEN $2 AND $3 ORDER BY 3, 1, 5";
+        let rows: Vec<(chrono::NaiveDate, chrono::NaiveDate, bool, bool, bool)> =
+            sqlx::query_as(sql).bind(self.m4).bind(month(1)).bind(next(last_day())).fetch_all(&self.app.pool).await.unwrap();
+        rows.into_iter().map(|r| (r.0.day(), r.1.day(), r.2, r.3, r.4)).collect()
+    }
+}
+
+/// A day of next month.
+fn next(day: u32) -> chrono::NaiveDate {
+    month(1).with_day(day).unwrap()
+}
+
+/// The last day of next month.
+fn last_day() -> u32 {
+    (month(2) - chrono::Days::new(1)).day()
+}
+
+/// What the days up to this one of next month cost at a price a month.
+fn up_to(price: i64, day: u32) -> i64 {
+    price * i64::from(day) / i64::from(last_day())
+}
+
+/// A run gave Fay the days after the 10th of next month back. Then they stay, up to a day or for good.
+async fn given_back_and_owed_again(pool: &PgPool, stays: Option<u32>) -> Fay {
+    let fay = Fay::here(pool).await;
+    fay.change(Wanted::Cancel { last_day: Some(next(10)) }).await;
+    fay.run(2).await;
+    assert_eq!(fay.billed().await, up_to(8_000, 10));
+    fay.change(Wanted::Extend { ends_on: stays.map(next) }).await;
+    fay
+}
+
+/// The days wait once the club went back. Harbor never bills them, not by hand either: a person says what became of them.
+async fn listed_until_a_person_decides(fay: &Fay, here: u32) {
+    let found = fay.listed().await.expect("the days are listed");
+    let owed = up_to(8_000, here) - up_to(8_000, 10);
+    assert_eq!((&found["from"], &found["to"], &found["amount_minor"]), (&json!(next(11)), &json!(next(here)), &json!(owed)));
+    assert!(found["cannot_bill"].as_str().unwrap().contains("owed again"), "{found}");
+    let before = fay.bills().await;
+    let by_hand = fay.decide("bill", owed).await;
     assert_eq!(by_hand.status, 409, "{}", by_hand.body);
-    let done = boss.send("POST", &to("let-go"), Some(json!({ "amount_minor": owed, "reason": "Billed in the old system" }))).await;
+    let done = fay.decide("let-go", owed).await;
     assert_eq!(done.status, 200, "{}", done.body);
-    assert_eq!((listed().await, bills().await, billed().await), (None, before, up_to(10)));
+    assert_eq!((fay.listed().await, fay.bills().await, fay.billed().await), (None, before, up_to(8_000, 10)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_given_back_and_owed_again_are_listed_when_the_club_goes_back(pool: PgPool) {
-    given_back_and_owed_again(pool, None, false).await;
+    let fay = given_back_and_owed_again(&pool, None).await;
+    fay.goes_back().await;
+    listed_until_a_person_decides(&fay, last_day()).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_owed_again_of_somebody_who_then_left_are_listed_when_the_club_goes_back(pool: PgPool) {
-    given_back_and_owed_again(pool, Some(20), false).await;
+    let fay = given_back_and_owed_again(&pool, Some(20)).await;
+    fay.goes_back().await;
+    listed_until_a_person_decides(&fay, 20).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_owed_again_of_somebody_who_then_left_are_billed_by_a_run_that_still_comes(pool: PgPool) {
-    given_back_and_owed_again(pool, Some(20), true).await;
+    let fay = given_back_and_owed_again(&pool, Some(20)).await;
+    fay.run(3).await;
+    assert_eq!(fay.billed().await, up_to(8_000, 20), "the next run asks for them");
+    fay.goes_back().await;
+    assert_eq!(fay.listed().await, None);
+}
+
+/// The club comes to Harbor once more. What a person decided about the days in between stays decided.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_given_back_that_a_person_let_go_stay_so_when_the_club_comes_again(pool: PgPool) {
+    let fay = given_back_and_owed_again(&pool, None).await;
+    fay.goes_back().await;
+    let owed = up_to(8_000, last_day()) - up_to(8_000, 10);
+    assert_eq!(fay.decide("let-go", owed).await.status, 200);
+    here_again(&fay.app, &fay.boss, &fay.north, &fay.path, [export("fay", month(2), "80.00"), export("fay", month(2), "80.00")], 2).await;
+    fay.run(2).await;
+    fay.run(3).await;
+    assert_eq!((fay.listed().await, fay.billed().await), (None, up_to(8_000, 10)));
+    let on_bills = "SELECT count(*) FROM billing.billed_days WHERE membership_id = $1 AND billed_by = 'harbor' AND first_day >= $2 AND first_day < $3";
+    let count = async |from: u32| sqlx::query_scalar::<_, i64>(on_bills).bind(fay.m4).bind(month(from)).bind(month(from + 1)).fetch_one(&pool).await.unwrap();
+    assert_eq!((count(1).await, count(2).await), (1, 1), "the month after is billed as ever");
+    assert_eq!(fay.rows().await, [(11, last_day(), false, true, true)]);
+}
+
+/// The membership loses an extra it got in Harbor when the club goes back. What is owed for the extra is listed all the same.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_of_an_extra_that_were_given_back_and_are_owed_again_are_listed_too(pool: PgPool) {
+    let fay = Fay::here(&pool).await;
+    fay.change(Wanted::AddAddon { name: "Towels".into(), price_minor: 1_000, cadence: "monthly".into(), until: None, while_frozen: false }).await;
+    fay.run(2).await;
+    fay.change(Wanted::Cancel { last_day: Some(next(10)) }).await;
+    fay.run(3).await;
+    assert_eq!(fay.billed().await, up_to(8_000, 10));
+    fay.change(Wanted::Extend { ends_on: None }).await;
+    fay.goes_back().await;
+    let extras: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM memberships.membership_addon WHERE membership_id = $1").bind(fay.m4).fetch_one(&pool).await.unwrap();
+    assert_eq!(extras, 0, "the membership does not have it any more");
+    let of = |price: i64| up_to(price, last_day()) - up_to(price, 10);
+    let found = fay.listed().await.expect("the days are listed");
+    assert_eq!((&found["from"], &found["to"], &found["amount_minor"]), (&json!(next(11)), &json!(next(last_day())), &json!(of(8_000) + of(1_000))));
+    let last = last_day();
+    assert_eq!(fay.rows().await, [(11, last, false, true, false), (11, last, true, true, false)]);
+    assert_eq!(fay.decide("bill", of(8_000) + of(1_000)).await.status, 409);
+    assert_eq!(fay.decide("let-go", of(8_000) + of(1_000)).await.status, 200);
+    assert_eq!(fay.listed().await, None);
+    assert_eq!(fay.rows().await, [(11, last, false, true, true), (11, last, true, true, true)]);
+}
+
+/// A row that waits already for some of the days, or that a person decided about, never keeps a club from going back.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_goes_back_whatever_is_listed_for_days_that_were_given_back(pool: PgPool) {
+    let fay = given_back_and_owed_again(&pool, None).await;
+    let last = last_day();
+    let row = async |from: u32, to: u32, how: Option<&str>| {
+        let sql = "INSERT INTO billing.missed_days (id, membership_id, club_id, first_day, last_day, settled_at, settled_by, how, reason)
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, CASE WHEN $5 IS NOT NULL THEN now() END, CASE WHEN $5 IS NOT NULL THEN '{}'::jsonb END, $5, CASE WHEN $5 = 'let_go' THEN 'A gift' END)";
+        sqlx::query(sql).bind(fay.m4).bind(fay.n).bind(next(from)).bind(next(to)).bind(how).execute(&pool).await.unwrap();
+    };
+    row(1, 4, Some("billed")).await;
+    row(8, 14, None).await;
+    row(16, 17, None).await;
+    row(20, 21, Some("let_go")).await;
+    row(24, 25, Some("billed")).await;
+    fay.goes_back().await;
+    let (given, open) = (true, false);
+    assert_eq!(
+        fay.rows().await,
+        [
+            (1, 4, false, false, true),
+            (8, 10, false, false, open),
+            (11, 14, false, given, open),
+            (15, 15, false, given, open),
+            (16, 17, false, given, open),
+            (18, 19, false, given, open),
+            (20, 21, false, false, true),
+            (22, last, false, given, open),
+            (24, 25, false, false, true),
+        ]
+    );
+    let day = |d: u32| up_to(8_000, d) - up_to(8_000, d - 1);
+    let owed: i64 = (11..=last).filter(|d| ![20, 21].contains(d)).map(day).sum();
+    let found = fay.listed().await.expect("the days are listed");
+    assert_eq!((&found["from"], &found["to"], &found["amount_minor"]), (&json!(next(11)), &json!(next(last)), &json!(owed)), "each day once");
+}
+
+/// A server from before the update runs beside the new one for a while. It asks which days are on no bill, and these are on one.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_release_before_finds_nothing_to_bill_in_days_that_were_given_back(pool: PgPool) {
+    use harbor_core::membership::{Billed, unbilled};
+    let fay = given_back_and_owed_again(&pool, None).await;
+    fay.goes_back().await;
+    assert!(fay.listed().await.is_some());
+    // Both questions as that release asks them, and then what it does with the answers.
+    let waiting = "SELECT id, club_id, membership_id, addon_id, first_day, last_day FROM billing.missed_days
+         WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2) ORDER BY membership_id, first_day, id";
+    type Row = (Uuid, Uuid, Uuid, Option<Uuid>, chrono::NaiveDate, chrono::NaiveDate);
+    let rows: Vec<Row> = sqlx::query_as(waiting).bind(vec![fay.n]).bind(fay.m4).fetch_all(&pool).await.unwrap();
+    let on_bills = "SELECT membership_id, addon_id, first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)";
+    let days: Vec<(Uuid, Option<Uuid>, chrono::NaiveDate, chrono::NaiveDate)> = sqlx::query_as(on_bills).bind(vec![fay.m4]).fetch_all(&pool).await.unwrap();
+    let life = life(&pool, fay.m4).await;
+    let open = |bills: &[Billed], r: &Row| {
+        let before = r.4.pred_opt().map(|to| Billed { addon_id: r.3, from: chrono::NaiveDate::MIN, to });
+        let closed: Vec<Billed> = bills.iter().cloned().chain(before).collect();
+        unbilled(&life, r.4, r.5, 1, &closed).into_iter().filter(|p| p.addon_id == r.3).count()
+    };
+    let bills: Vec<Billed> = days.into_iter().map(|(_, addon_id, from, to)| Billed { addon_id, from, to }).collect();
+    let given: Vec<&Row> = rows.iter().filter(|r| r.4 == next(11)).collect();
+    assert_eq!(given.len(), 1);
+    assert_eq!((open(&bills, given[0]), open(&[], given[0])), (0, 1), "only the bill they are on keeps them from being asked for");
+    // If it billed them all the same, the database would refuse the day.
+    let again = "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
+         SELECT gen_random_uuid(), membership_id, $2, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of FROM billing.billed_days WHERE membership_id = $1 AND first_day = $3";
+    let refused = sqlx::query(again).bind(fay.m4).bind(next(11)).bind(month(1)).execute(&pool).await.unwrap_err();
+    assert!(refused.as_database_error().is_some(), "{refused}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

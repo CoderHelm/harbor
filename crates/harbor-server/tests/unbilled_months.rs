@@ -527,3 +527,42 @@ async fn only_a_person_decides_and_only_where_harbor_charges(pool: PgPool) {
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
     assert_eq!(w.number("SELECT count(*) FROM billing.missed_days WHERE club_id = $1 AND settled_at IS NOT NULL").await, 0);
 }
+
+/// Two rows for the same days only ever stand side by side when a person billed the days by hand and they were given back since.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_keeps_each_day_once_among_what_waits_and_what_is_decided(pool: PgPool) {
+    let app = app(pool);
+    let w = world(app, &["tok_a"]).await;
+    let m = membership(&w, 0).await;
+    let kinds = [
+        ("open", None, false),
+        ("let go", Some("let_go"), false),
+        ("billed", Some("billed"), false),
+        ("given back", None, true),
+        ("given back, let go", Some("let_go"), true),
+    ];
+    let add = async |db: &mut sqlx::PgConnection, (_, how, given): (&str, Option<&str>, bool), first: NaiveDate| {
+        let sql = "INSERT INTO billing.missed_days (id, membership_id, club_id, first_day, last_day, settled_at, settled_by, how, reason, given_back)
+             VALUES (gen_random_uuid(), $1, $2, $3, $3 + 9, CASE WHEN $4 IS NOT NULL THEN now() END, CASE WHEN $4 IS NOT NULL THEN '{}'::jsonb END, $4, CASE WHEN $4 = 'let_go' THEN 'A gift' END, CASE WHEN $5 THEN gen_random_uuid() END)";
+        sqlx::query(sql).bind(m).bind(w.club).bind(first).bind(how).bind(given).execute(db).await
+    };
+    let refused = |e: sqlx::Error| e.as_database_error().and_then(|e| e.constraint()).map(String::from);
+    for a in kinds {
+        for b in kinds {
+            for (days, over) in [(5, true), (10, false)] {
+                let mut tx = w.pool.begin().await.unwrap();
+                add(&mut *tx, a, ago(1)).await.unwrap();
+                let second = add(&mut *tx, b, ago(1) + Days::new(days)).await;
+                let side_by_side = !over || (a.2 != b.2 && [a, b].iter().any(|k| k.1 == Some("billed")));
+                assert_eq!(second.is_ok(), side_by_side, "{} and {}, {days} days later: {second:?}", a.0, b.0);
+                if let Err(e) = second {
+                    assert!(refused(e).unwrap().ends_with("_once"));
+                }
+                tx.rollback().await.unwrap();
+            }
+        }
+    }
+    let mut db = w.pool.acquire().await.unwrap();
+    let billed = add(&mut *db, ("given back, billed", Some("billed"), true), ago(1)).await.unwrap_err();
+    assert_eq!(refused(billed).as_deref(), Some("missed_given_back_not_billed"));
+}

@@ -286,8 +286,8 @@ async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, 
                 .execute(&mut *tx)
                 .await?;
                 sqlx::query(
-                    "INSERT INTO billing.missed_days (id, membership_id, addon_id, change_id, club_id, first_day, last_day, found_at, settled_at, settled_by, how, reason)
-                     SELECT gen_random_uuid(), d.membership_id, d.addon_id, d.change_id, d.club_id, x.first_day, x.last_day, d.found_at, x.settled_at, x.settled_by, x.how, x.reason FROM billing.missed_days d
+                    "INSERT INTO billing.missed_days (id, membership_id, addon_id, given_back, extra, club_id, first_day, last_day, found_at, settled_at, settled_by, how, reason)
+                     SELECT gen_random_uuid(), d.membership_id, d.addon_id, d.given_back, d.extra, d.club_id, x.first_day, x.last_day, d.found_at, x.settled_at, x.settled_by, x.how, x.reason FROM billing.missed_days d
                        CROSS JOIN LATERAL (SELECT f AS first_day, t AS last_day, d.settled_at, d.settled_by, d.how, d.reason FROM unnest($2::date[], $3::date[]) p(f, t) WHERE f <> d.first_day
                          UNION ALL SELECT lower(r), upper(r) - 1, NULL, NULL, NULL, NULL
                          FROM unnest(datemultirange(daterange($4, $5, '[]')) - (SELECT range_agg(daterange(f, t, '[]')) FROM unnest($2::date[], $3::date[]) p(f, t))) r) x

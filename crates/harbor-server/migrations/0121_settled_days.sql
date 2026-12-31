@@ -24,4 +24,18 @@ BEGIN
   RETURN NEW;
 END $$;
 
-COMMENT ON COLUMN billing.missed_days.change_id IS 'what is owed once: the change that led to it. Days that were given back before the club returned to its old system: the billed days';
+-- When a club goes back to its old system, days that Harbor billed, gave back and is owed again wait here for a person. They stand on
+-- a bill already, so nobody bills them a second time: a person only says what became of them.
+ALTER TABLE billing.missed_days ADD COLUMN given_back uuid, ADD COLUMN extra jsonb,
+  ADD CONSTRAINT missed_given_back_not_billed CHECK (given_back IS NULL OR how IS DISTINCT FROM 'billed'),
+  DROP CONSTRAINT missed_once,
+  -- Every row without days given back, by the rule it always had.
+  ADD CONSTRAINT missed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, change_id, membership_id)) WITH =,
+    ((change_id IS NOT NULL)::int) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (given_back IS NULL),
+  -- Every row but those a person billed. So days given back may lie only on days that a person once billed by hand, and on no others.
+  -- The program from before writes no days given back, so for its rows alone nothing is looser. The table is locked while its rows are
+  -- checked. It has one for each month that somebody had to decide about, so that is short.
+  ADD CONSTRAINT missed_given_back_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, change_id, membership_id)) WITH =,
+    ((change_id IS NOT NULL)::int) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (given_back IS NOT NULL OR how IS DISTINCT FROM 'billed');
+COMMENT ON COLUMN billing.missed_days.given_back IS 'the billed days these are part of, when they were given back and are owed again';
+COMMENT ON COLUMN billing.missed_days.extra IS 'the extra as it was when the club went back to its old system. The membership does not have it any more';
