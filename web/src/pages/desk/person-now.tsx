@@ -17,11 +17,11 @@ import { clockThere, dayThere, Face, type Here, todayThere, useChange } from "./
 import { DeskPayment } from "./pay";
 import { OldPhoto, Portrait } from "./portrait";
 import { Reasons } from "./reasons";
-import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
+import { isAskedLater, isForManager, isOver, isSettled, isUnanswered, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
-type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
-export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean };
+type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note"> & Partial<Pick<Schemas["EntryRow"], "reason" | "words">>;
+export type Answer = Omit<Schemas["ScanAnswer"], "entry" | "may_give"> & { may_give?: boolean; entry?: Visit | null; /** Which scan of this desk it answers, and what was scanned. */ scan?: number; code?: string; /** It is about the code and not about the person. */ ofCode?: boolean };
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
@@ -31,6 +31,7 @@ type Its = { answer: Answer; club: Club; /** The desk this is done at. */ atDesk
 const letIn: Record<string, string[]> = {
   owes: ["Will pay today", "Their bank is looking into it", "Agreed with a manager"], unsigned: ["A parent is on the way", "Signs after the class"],
   outside_hours: ["Early for a class", "Agreed with a manager"],
+  ask_desk: ["Checked in the current system", "Agreed with a manager"], copy_old: ["Checked in the current system", "Agreed with a manager"],
 };
 /** A visit is taken back for so long. The server has the last word. */
 const UNDO = 9 * 60_000;
@@ -55,9 +56,12 @@ function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zo
   const place = reason === "booked" ? inWords(words) : soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
   if (entry?.let_in) {
     const at = clockThere(entry.happened_at, zone);
+    // That nobody answered is said each time, also when they are read again.
+    if (isUnanswered(entry.reason) && !entry.overruled) return ["Checked in", line(again ? `Already checked in at ${at}` : at, inWords(entry.words ?? words)), "yes"];
     return ["Checked in", line(again ? `Already checked in at ${at}` : at, today && `Earlier today at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place), "yes"];
   }
   if (allowed) return ["Ready to check in", [today && `Last check-in at ${today}.`, words !== plan && inWords(words)].filter(Boolean).join(" "), "yes"];
+  if (isAskedLater(reason)) return ["Not asked yet", longWhy(card, currency), "wait"];
   if (isForManager(reason)) return ["Can’t check in", <ForManager why={inWords(words)} />, "no"];
   const why = longWhy(card, currency), speaks = soon && `Booked for ${soon.name} at ${clockOf(soon.starts_local)}.`;
   const said = [why, speaks].filter(Boolean).join(" ");
@@ -72,7 +76,7 @@ function ForManager({ why }: { why: string }) {
 
 function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAgain: reread, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
-  const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
+  const entry = answer.entry, inside = Boolean(entry?.let_in), later = isAskedLater(reason) && !inside, refused = !allowed && !inside && !later;
   const title = useRef<HTMLHeadingElement>(null);
   const [asking, setAsking] = useState<"in" | "out" | "lend">();
   const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write"), changes = can("memberships.write") && !isOver(reason);
@@ -111,8 +115,8 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
         face={<Portrait of={card} name={name} onTake={() => onOpen("photo")} />}
         who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} onTake={() => onOpen("photo")} /></>}
       >
-        {(refused || (allowed && !entry) || (inside && first && books)) && <>
-          {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
+        {(refused || later || (allowed && !entry) || (inside && first && books)) && <>
+          {((allowed && !entry) || later) && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
           {papers && settle.sign(true)}
           {owing && pays}
           {refused && isOver(reason) && sells && joins}
@@ -142,7 +146,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
       <NextClasses club={club} card={card} most={4} onFresh={reread} />
       <LastEntries key={entry?.id} id={id} last={entry?.id} />
       <footer className="desk-more">
-        <Key k={selling || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) ? "main" : undefined} onClick={onNext}>Next in line</Key>
+        <Key k={selling || later || (allowed && !entry) ? undefined : "Enter"} kind={inside && !(first && books) ? "main" : undefined} onClick={onNext}>Next in line</Key>
         {debt && !owing && pays}
         {sells && !(refused && reason === "frozen") && !isOver(reason) && <Key k="F" onClick={() => onOpen("freeze")}>Freeze</Key>}
         {sells && !(refused && isOver(reason)) && joins}

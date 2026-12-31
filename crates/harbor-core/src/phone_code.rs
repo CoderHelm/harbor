@@ -208,6 +208,7 @@ mod tests {
                 cards: vec![],
                 phones: vec![access::Phone { pass, key: hex::encode(phone.key()), until: now + Duration::hours(2) }],
                 holds: vec![hold],
+                places: vec![],
             }],
         };
         let mut seen = Seen::default();

@@ -161,7 +161,7 @@ async fn a_door_without_its_link_says_the_same(pool: PgPool) {
     assert!(list.people.iter().flat_map(|l| &l.places).all(|c| c.starts.date() == town::today() + Duration::days(1)), "nothing past its time");
     for (who, card) in [(p, "CARD-1"), (packed, "CARD-2")] {
         for (class, minutes) in [(&class, -31), (&class, -30), (&class, 59), (&class, 60), (&open, 0)] {
-            let alone = decide_offline(&list, &public, card, begins(class) + Duration::minutes(minutes)).1;
+            let alone = decide_offline(&list, &public, &mut Default::default(), card, begins(class) + Duration::minutes(minutes)).1;
             assert_eq!(alone.reason, door(&t, t.club, who, class, minutes).await, "{card}, {minutes}");
         }
     }

@@ -3,10 +3,10 @@ import api, { ask, type Schemas } from "../../api";
 import { Failed, Loading } from "../../ui";
 import { dayThere, todayThere, when } from "./common";
 import { useFloor } from "./line";
-import { inColumn, isForManager, shortWhy } from "./why";
+import { inColumn, isForManager, isUnanswered, shortWhy } from "./why";
 
 const unread = (reason: string) => reason === "not_read";
-const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
+const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => ((e.let_in && !isUnanswered(e.reason)) || unread(e.reason) ? undefined : isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
 
 /** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry the answer above speaks of. */
 export function LastEntries({ id, last }: { id: string; last?: string }) {

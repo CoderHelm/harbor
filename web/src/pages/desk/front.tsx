@@ -144,7 +144,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     const same = person === id, mine = same ? turn.current : (show(undefined, !person), ++turn.current);
     if (!same) { coming.current = id; setOpening(name || "Opening"); }
     try {
-      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id } } }));
+      const fresh = await ask(api.GET("/v1/desk/people/{id}", { params: { path: { id }, query: { club_id: club.id, point_id: await atDesk() } } }));
       if (mine !== turn.current) return;
       setOpening(undefined);
       // A refusal is settled by what is read now. That somebody came in stays said.
@@ -214,7 +214,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
       toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
     // Whatever was typed since is a name or the next scan, and keeps its letters.
-    else { show({ ...answer, scan: ++answers.current, ofCode: cut }, true, true); setStray(!cut && answer.kind === "unknown" ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
+    else { show({ ...answer, scan: ++answers.current, ofCode: cut, code: value }, true, true); setStray(answer.may_give ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
   }, (e, { value }) => {
     answered();
     play("no");
@@ -291,7 +291,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
   const centre = () => {
     if (checking && !busy()) return <div className="desk-person" aria-busy="true"><AnswerBand look="wait" word="Checking" why="One moment." /></div>;
     // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
-    if (now?.kind === "unknown" && typed === text.trim() && typed === stray && !hits.length) return <div className="desk-person"><AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /></div>;
+    if (now?.kind === "unknown" && !now.ofCode && typed === text.trim() && typed === now.code && !hits.length) return <div className="desk-person">{now.may_give ? <AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /> : <AnswerBand key={now.scan} look="yet" word="Not checked in yet" why={now.words} />}</div>;
     if (typed.length > 1) return (
       <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
     );
