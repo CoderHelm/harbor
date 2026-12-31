@@ -110,6 +110,7 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
         About::Membership | About::Price => membership(db, e).await,
         About::Booking => booking(db, e).await,
         About::Course => course(db, e).await,
+        About::Space => space(db, e).await,
         About::Sale => sale(db, e).await,
         About::Guest => guest(db, e).await,
         About::Method => method(db, e).await,
@@ -239,6 +240,26 @@ async fn booking(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         // A late place can still be given up until the class begins.
         f.say("cancel_by", moment(&club, &r.country, r.starts_at));
     }
+    Ok(Some(f))
+}
+
+async fn space(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
+    let Some(id) = e.subject("space_booking", "space_booking_id") else { return Ok(None) };
+    type Row = (Uuid, Uuid, String, String, DateTime<Utc>, Option<String>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT b.person_id, s.club_id, c.country::text, s.name, h.starts_at, b.reason FROM spaces.booking b JOIN bookings.space_hold h ON h.id = b.hold_id
+         JOIN bookings.space s ON s.id = h.space_id JOIN platform.club c ON c.id = s.club_id WHERE b.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((person, at, country, name, starts, reason)) = row.filter(|r| r.4 > Utc::now()) else { return Ok(None) };
+    let club = Club::read(&mut *db, at).await?;
+    let mut f = Facts::new(Some(at), To::Person(person), Some(person));
+    f.say("for_whom", first_name(db, person).await?);
+    f.say("space", tame(&name));
+    f.say("starts", moment(&club, &country, starts));
+    f.say("reason", reason.map(|n| tame(&n)));
     Ok(Some(f))
 }
 

@@ -196,7 +196,11 @@ pub async fn read(State(app): State<App>, caller: Caller) -> Result<Json<Schedul
             .bind(clubs)
             .fetch_all(&mut *db)
             .await?,
-        hold_kinds: sqlx::query_as(kinds("hold_kind")).fetch_all(&mut *db).await?,
+        // Members make theirs by booking.
+        hold_kinds: sqlx::query_as("SELECT code, name FROM bookings.hold_kind WHERE code <> $1 ORDER BY name")
+            .bind(super::online::KIND)
+            .fetch_all(&mut *db)
+            .await?,
         season_kinds: sqlx::query_as(kinds("season_kind")).fetch_all(&mut *db).await?,
         rules: sqlx::query_as(crate::db::fixed(format!("{RULE} ORDER BY is_default DESC, lower(name), id"))).fetch_all(&mut *db).await?,
         entitlements: sqlx::query_as(kinds("entitlement")).fetch_all(&mut *db).await?,

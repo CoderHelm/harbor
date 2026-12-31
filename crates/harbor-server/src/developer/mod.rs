@@ -18,6 +18,7 @@ pub mod public;
 pub mod sample;
 pub mod shelf;
 pub mod signed_in;
+pub mod spaces;
 
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;
@@ -43,6 +44,9 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(me::end_session))
         .routes(routes!(me::bookings, me::book))
         .routes(routes!(me::cancel_booking))
+        .routes(routes!(spaces::free))
+        .routes(routes!(spaces::list, spaces::book))
+        .routes(routes!(spaces::cancel))
         .routes(routes!(me::documents))
         .routes(routes!(me::sign_link))
         .routes(routes!(me::balance))

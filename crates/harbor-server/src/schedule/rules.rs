@@ -64,11 +64,15 @@ pub enum Cover {
     },
 }
 
-/// The membership or pack that covers a session, or nothing. A plan covers it only when it opens the club as the session begins, and
-/// the sentence says why the plan somebody has does not.
-pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<Cover>, Option<String>)> {
-    let Some(needs) = needs else { return Ok((Some(Cover::Open), None)) };
-    let date = s.on_date;
+/// The plan of a membership that opens the club to somebody at this moment, or the sentence that says why the one they have does not.
+pub async fn member(
+    db: &mut PgConnection,
+    person: Uuid,
+    needs: &str,
+    club: Uuid,
+    date: NaiveDate,
+    starts: DateTime<Utc>,
+) -> Result<(Option<String>, Option<String>)> {
     let plans: Vec<(String, Uuid, bool, String)> = sqlx::query_as(
         "SELECT p.name, p.id, m.club_id = $4, c.time_zone FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.club c ON c.id = $4
          WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $3) AND m.state IN ('active', 'pending', 'frozen')
@@ -82,15 +86,27 @@ pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: 
     .bind(person)
     .bind(needs)
     .bind(date)
-    .bind(s.club_id)
+    .bind(club)
     .fetch_all(&mut *db)
     .await?;
     let mut closed = None;
     for (name, plan, own, zone) in plans {
-        match plan_opens(db, &name, plan, own, time::local(time::zone(&zone)?, s.starts_at)).await? {
-            None => return Ok((Some(Cover::Membership(name)), None)),
+        match plan_opens(db, &name, plan, own, time::local(time::zone(&zone)?, starts)).await? {
+            None => return Ok((Some(name), None)),
             Some(why) => closed = closed.or(Some(why)),
         }
+    }
+    Ok((None, closed))
+}
+
+/// The membership or pack that covers a session, or nothing. A plan covers it only when it opens the club as the session begins, and
+/// the sentence says why the plan somebody has does not.
+pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<Cover>, Option<String>)> {
+    let Some(needs) = needs else { return Ok((Some(Cover::Open), None)) };
+    let date = s.on_date;
+    let (plan, closed) = member(db, person, needs, s.club_id, date, s.starts_at).await?;
+    if let Some(name) = plan {
+        return Ok((Some(Cover::Membership(name)), None));
     }
     // The pack that runs out first is used first.
     let pack: Option<(Uuid, String, i32)> = sqlx::query_as(

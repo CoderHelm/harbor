@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use super::door::refuse;
 use crate::error::Result;
+use crate::schedule::online::{FreeDay, NewSpaceBooking, SpaceBooking};
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
 pub type Shared = Arc<dyn Parts>;
@@ -293,6 +294,27 @@ pub trait Parts: Send + Sync {
     }
     fn cancel_booking<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, MemberBooking> {
         not_ready("bookings")
+    }
+
+    /// What members can book at a club on a day, and what is free.
+    fn free_spaces<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, day: NaiveDate, person: Uuid) -> Later<'a, FreeDay> {
+        not_ready("spaces to book")
+    }
+    /// Which club a space is at. An error when members cannot book it.
+    fn space_club<'a>(&'a self, db: &'a mut PgConnection, space: Uuid) -> Later<'a, Uuid> {
+        not_ready("spaces to book")
+    }
+    fn space_bookings<'a>(&'a self, db: &'a mut PgConnection, people: &'a [Uuid], when: When) -> Later<'a, Vec<SpaceBooking>> {
+        not_ready("spaces to book")
+    }
+    fn space_booking<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, SpaceBooking> {
+        not_ready("spaces to book")
+    }
+    fn book_space<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, ask: &'a NewSpaceBooking) -> Later<'a, SpaceBooking> {
+        not_ready("spaces to book")
+    }
+    fn cancel_space<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, booking: Uuid) -> Later<'a, SpaceBooking> {
+        not_ready("spaces to book")
     }
 
     /// What the plan lets a member change by themselves.

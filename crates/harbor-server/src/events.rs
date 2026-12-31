@@ -277,6 +277,8 @@ pub const MADE: &[&str] = &[
     "space.freed",
     "space.held",
     "space.updated",
+    "space_booking.cancelled",
+    "space_booking.made",
     "staff.changed",
     "staff.day_began",
     "staff.invited",

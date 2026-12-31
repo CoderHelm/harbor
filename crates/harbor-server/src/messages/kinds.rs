@@ -29,6 +29,8 @@ pub enum About {
     Day,
     /// Classes that go from one coach to another.
     Cover,
+    /// A court, lane or field somebody booked.
+    Space,
 }
 
 pub struct Kind {
@@ -232,6 +234,10 @@ pub static KINDS: &[Kind] = &[
     kind("coach_changed", BOOKINGS, "New coach", "When only the coach changes", "booking.session_changed", About::Booking)
         .needs(&["class", "coach"])
         .only(only_coach),
+    kind("space_cancelled", BOOKINGS, "Court or field cancelled", "When the club cancels a booking of one", "space_booking.cancelled", About::Space)
+        .needs(&["space", "starts"])
+        .only(|d| is(d, "by", "club"))
+        .urgent(),
     kind("booking_reminder", BOOKINGS, "Reminder", "A few hours before", "booking.starts_soon", About::Booking).needs(&["class", "starts"]).ahead(24),
     kind("course_joined", COURSES, "Course enrollment", "When someone is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
     kind("course_waiting", COURSES, "Course waitlist", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
@@ -326,6 +332,12 @@ const CLASS: &[Word] = &[
     w("note", "Note on the class", "Bring goggles"),
     w("reason", "Reason it was cancelled", "The pool is being repaired"),
 ];
+const SPACE: &[Word] = &[
+    w("for_whom", "Who it is for", "Leo"),
+    w("space", "Court, lane or field", "Half field A"),
+    w("starts", "Day and time", "Thursday, March 4 at 4:30 PM"),
+    w("reason", "Why the club cancelled it", "The floor is being repaired"),
+];
 const COURSE: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
     w("course", "Course or camp", "Summer camp"),
@@ -399,6 +411,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Staff => &[STAFF_WORDS],
         About::Day => &[DAY],
         About::Cover => &[COVER],
+        About::Space => &[SPACE],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
 }
@@ -409,6 +422,7 @@ pub fn about(event: &str) -> About {
         "membership" => About::Membership,
         "booking" => About::Booking,
         "enrolment" => About::Course,
+        "space_booking" => About::Space,
         "sale" => About::Sale,
         "guest" => About::Guest,
         _ => About::Person,

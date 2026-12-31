@@ -10,7 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{By, Said, Site, begin, event, filled, lock_schedule, optional, sessions, site, time, within};
+use super::{By, Said, Site, begin, event, filled, lock_schedule, online, optional, sessions, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit};
@@ -39,7 +39,7 @@ async fn club_of(db: &mut PgConnection, caller: &Caller, permission: &str, space
     row.map(|r| r.0).filter(|club| caller.need_at(permission, *club).is_ok()).ok_or_else(|| Error::invalid("space_id", "There is no such space."))
 }
 
-async fn hold(
+pub(super) async fn hold(
     tx: &mut PgConnection,
     by: &By,
     site: &Site,
@@ -77,7 +77,7 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let (tx, actor) = (&mut change.tx, By::of(&caller));
     let club = club_of(tx, &caller, "schedule.write", body.space_id).await?;
     let known: Option<(String,)> = sqlx::query_as("SELECT code FROM bookings.hold_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
-    known.ok_or_else(|| Error::invalid("kind", "There is no such kind of hold."))?;
+    known.filter(|_| body.kind != online::KIND).ok_or_else(|| Error::invalid("kind", "There is no such kind of hold."))?;
     lock_schedule(tx, club).await?;
     let site = site(tx, club).await?;
     let starts = time::moment(site.zone, time::read("starts_local", &body.starts_local)?);
@@ -97,6 +97,12 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     change.finish(&app, answer).await
 }
 
+/// Frees a space. The caller holds the club's schedule.
+pub(super) async fn free(tx: &mut PgConnection, by: &By, (id, space, club): (Uuid, Uuid, Uuid)) -> Result<()> {
+    sqlx::query("UPDATE bookings.space_hold SET removed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    event(tx, by, "space.freed", ("space", space), 2, json!({ "club_id": club, "hold_id": id })).await
+}
+
 /// Free a space that was kept.
 #[utoipa::path(post, path = "/v1/schedule/holds/{id}/remove", operation_id = "removeHold", tag = "Schedule", params(("id" = Uuid, Path)),
     responses((status = 200, body = RoomHold), (status = 404, body = Problem)))]
@@ -113,9 +119,13 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (space, club, title) = row.ok_or_else(|| Error::not_found("hold"))?;
     caller.need_of("schedule.write", club, "hold")?;
     lock_schedule(tx, club).await?;
-    sqlx::query("UPDATE bookings.space_hold SET removed_at = now(), version = version + 1 WHERE id = $1").bind(id).execute(&mut **tx).await?;
-    audit(tx, &actor, "hold.removed", ("space_hold", id), None, Some(json!({ "title": title })), None).await?;
-    event(tx, &actor, "space.freed", ("space", space), 2, json!({ "club_id": club, "hold_id": id })).await?;
+    if let Some(booking) = online::of_hold(tx, id).await? {
+        // Whoever booked it hears of it.
+        online::call_off(tx, &actor, booking, None).await?;
+    } else {
+        free(tx, &actor, (id, space, club)).await?;
+        audit(tx, &actor, "hold.removed", ("space_hold", id), None, Some(json!({ "title": title })), None).await?;
+    }
     let answer = Answer::new(StatusCode::OK, 2, &RoomHold { id })?;
     change.finish(&app, answer).await
 }

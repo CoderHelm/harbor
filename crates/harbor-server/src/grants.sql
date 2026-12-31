@@ -42,3 +42,5 @@ REVOKE INSERT, UPDATE ON platform.zone FROM harbor_app;
 GRANT USAGE ON SCHEMA spaces TO harbor_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA spaces TO harbor_app;
 GRANT EXECUTE ON FUNCTION spaces.divide, spaces.touching TO harbor_app;
+-- What members may book, and what they booked.
+GRANT INSERT, UPDATE ON spaces.online, spaces.booking TO harbor_app;

@@ -491,6 +491,19 @@
     ],
     "sms": "Your {{club}} booking is cancelled: {{class}}, {{starts}}."
   },
+  "space_cancelled": {
+    "subject": "Booking cancelled: {{space}}, {{starts}}",
+    "preview": "We are sorry. You can book another time.",
+    "body": [
+      "Hello {{first_name}},",
+      "We are sorry, but the club has cancelled this booking.",
+      "| Where | {{space}}",
+      "| When | {{starts}}",
+      "| Reason | {{reason}}",
+      "[Choose another time](book)"
+    ],
+    "sms": "{{club}}: your booking of {{space}} on {{starts}} has been cancelled. We are sorry. You can book another time."
+  },
   "class_cancelled": {
     "subject": "Class cancelled: {{class}}, {{starts}}",
     "preview": "We are sorry. You will not be charged.",
