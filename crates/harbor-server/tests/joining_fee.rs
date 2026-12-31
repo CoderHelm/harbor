@@ -8,9 +8,10 @@ use axum::http::StatusCode;
 use billing_help::{World, days_in_month, month, world};
 use chrono::{Datelike, Days, Months, NaiveDate};
 use common::club::Club;
-use common::{Browser, Client, Reply, app, with_key, with_person};
+use common::{Browser, Client, Reply, actor, app, with_key, with_person};
 use harbor::billing::owed::{Since, owed};
 use harbor::billing::runs;
+use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -610,11 +611,18 @@ async fn the_fee_is_no_part_of_a_fixed_amount(pool: PgPool) {
              WHERE d.membership_id = $1 AND i.account_id = $2 AND d.first_day >= $3 AND d.first_day < $3 + interval '1 month'";
         sqlx::query_scalar::<_, i64>(sql).bind(id).bind(w.accounts[account]).bind(from).fetch_one(&w.pool).await.unwrap()
     };
-    desk.change(id, json!({ "kind": "cancel", "last_day": first + Days::new(9), "waive": true })).await;
+    // The desk is asked once the membership has begun.
+    let asked = async |day: u64, change: Wanted| {
+        let ask = NewChange { on: None, reason: "Asked at the desk".into(), reason_id: None, waive: true, change };
+        let mut tx = w.pool.begin().await.unwrap();
+        make_at(&mut tx, &actor(), id, &ask, (first + Days::new(day)).and_hms_opt(17, 0, 0).unwrap().and_utc()).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    asked(1, Wanted::Cancel { last_day: Some(first + Days::new(9)) }).await;
     bill(&w, 1).await;
     let length = i64::from((first + Months::new(1) - Days::new(1)).day());
     assert_eq!((paid(0, first).await, paid(1, first).await), (PRICE * 10 / length + FEE, 0));
-    desk.change(id, json!({ "kind": "extend", "waive": true })).await;
+    asked(2, Wanted::Extend { ends_on: None }).await;
     bill(&w, 2).await;
     assert_eq!((paid(0, first).await, paid(1, first).await), (FIXED + FEE, PRICE - FIXED), "the second bill takes what is left of the fixed amount");
     let second = first + Months::new(1);

@@ -190,9 +190,17 @@ async fn days_an_import_opens_are_listed_at_once(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     let first = month().0;
     let last = first + Days::new(9);
-    let import = async |billed: NaiveDate, ends_on: Option<NaiveDate>| {
+    let boss = with_person(&w.app, &["imports.run"]).await;
+    let import = async |billed: NaiveDate, ends_on: Option<NaiveDate>, waits: usize| {
         let files = club_files("a", &["good", "good"], billed, ends_on);
-        // The same system sends them again, so they are the memberships that are here.
+        let asked = run_folder(&w.app, &files, "a", true, &actor()).await.unwrap();
+        let waiting: Vec<_> = asked.counts.iter().flat_map(|c| &c.waiting).map(|a| json!({ "number": a.number, "other": a.other, "same": false })).collect();
+        assert_eq!(waiting.len(), waits, "{:?}", asked.counts);
+        if waits > 0 {
+            let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", asked.id), Some(json!({ "choices": waiting }))).await;
+            assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
+            program(&w.app).await.run(Job::Check(asked.id), None).await.unwrap();
+        }
         let done = run_folder(&w.app, &files, "a", true, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?} {:?}", done.failure, done.counts);
         let last: Vec<Option<NaiveDate>> =
@@ -200,10 +208,11 @@ async fn days_an_import_opens_are_listed_at_once(pool: PgPool) {
         assert_eq!(last, [ends_on], "both memberships are as the file says");
         sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     };
-    import(first - Days::new(1), Some(last)).await;
+    import(first - Days::new(1), Some(last), 0).await;
     w.billed().await;
     assert_eq!(listed(&w).await, []);
-    import(last, None).await;
+    // Harbor charges both by now, so a person says yes to what the file changes.
+    import(last, None, 2).await;
     let rest = PRICE - PRICE * 10 / i64::from(end_of(first).day());
     let mut found = listed(&w).await;
     found.sort_by_key(|f| w.accounts.iter().position(|a| *a == f.1));
