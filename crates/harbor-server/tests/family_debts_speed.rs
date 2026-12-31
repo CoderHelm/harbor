@@ -16,8 +16,8 @@ INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) 
 INSERT INTO people.person (id, first_name, last_name, birth_date, home_club_id) SELECT md5('c' || n || ' ' || k)::uuid, 'Leo', 'Moss' || n, '2015-01-01', $CLUB FROM payer, generate_series(1, 3) k WHERE n <= 2000;
 INSERT INTO billing.account (id, person_id, club_id, currency) SELECT account, person, $CLUB, 'USD' FROM payer;
 INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on) SELECT membership, account, $PLAN, $CLUB, 'active', '2020-01-01' FROM payer;
-INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) SELECT gen_random_uuid(), membership, person, '2020-01-01' FROM payer
-  UNION ALL SELECT gen_random_uuid(), membership, md5('c' || n || ' ' || k)::uuid, '2020-01-01' FROM payer, generate_series(1, 3) k WHERE n <= 2000;
+INSERT INTO memberships.membership_person (id, membership_id, person_id, starts_on) SELECT gen_random_uuid(), membership, person, date '2020-01-01' FROM payer
+  UNION ALL SELECT gen_random_uuid(), membership, md5('c' || n || ' ' || k)::uuid, date '2020-01-01' FROM payer, generate_series(1, 3) k WHERE n <= 2000;
 CREATE TEMP TABLE bill AS SELECT p.*, b, md5('b' || n || ' ' || b)::uuid AS id, b > 1 OR n % 100 >= $LATE AS paid FROM payer p, generate_series(1, 12) b;
 INSERT INTO billing.invoice (id, club_id, account_id, number, prefix, currency, net_minor, tax_minor, total_minor, issued_on, due_on, bill_to, bill_from, actor)
   SELECT id, $CLUB, account, row_number() OVER (), 'INV-', 'USD', 14000, 0, 14000, current_date - b * 30, current_date - b * 30, '{}', '{}', '{}' FROM bill;
@@ -26,14 +26,14 @@ INSERT INTO billing.invoice_line (id, invoice_id, position, description, net_min
 INSERT INTO billing.settlement (id, invoice_id, amount_minor, kind) SELECT gen_random_uuid(), id, 14000, 'balance' FROM bill WHERE paid;
 INSERT INTO billing.ledger_txn (id, club_id, kind, source_id) SELECT id, $CLUB, 'invoice', id FROM bill;
 INSERT INTO billing.ledger_entry (id, txn_id, club_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
-  SELECT gen_random_uuid(), id, $CLUB, current_date - b * 30, 'receivable', account, 14000, 'USD', '{}' FROM bill
-  UNION ALL SELECT gen_random_uuid(), id, $CLUB, current_date - b * 30, 'receivable', account, -14000, 'USD', '{}' FROM bill WHERE paid;
+  SELECT gen_random_uuid(), id, $CLUB, current_date - b * 30, 'receivable', account, 14000, 'USD', '{}'::jsonb FROM bill
+  UNION ALL SELECT gen_random_uuid(), id, $CLUB, current_date - b * 30, 'receivable', account, -14000, 'USD', '{}'::jsonb FROM bill WHERE paid;
 INSERT INTO access.club_rule (club_id, owes_limit_minor) VALUES ($CLUB, 0);
 RESET session_replication_role;";
 
 async fn measured(pool: PgPool, late: i32) {
     let p = place(pool.clone()).await;
-    let sql = FILL.replace("$CLUB", &format!("'{}'", p.club)).replace("$PLAN", &format!("'{}'", p.plan)).replace("$LATE", &late.to_string());
+    let sql = FILL.replace("$CLUB", &format!("'{}'::uuid", p.club)).replace("$PLAN", &format!("'{}'", p.plan)).replace("$LATE", &late.to_string());
     let mut db = pool.acquire().await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&mut *db).await.unwrap();
     sqlx::raw_sql("ANALYZE").execute(&mut *db).await.unwrap();
