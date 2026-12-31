@@ -1,5 +1,7 @@
 //! Sessions: the dated entries of the timetable.
 
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -661,7 +663,7 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         }
         event(tx, actor, "session.changed", ("session", id), after.version, data).await?;
         if before.state == "published" && before.starts_at > Utc::now() && c.tell_members.unwrap_or(true) {
-            bookings::tell(tx, actor, id, "booking.session_changed", json!({ "changed": what })).await?;
+            tell_members(tx, actor, before, &after, what).await?;
         }
     }
     if tells {
@@ -675,6 +677,27 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
         return one(tx, id).await;
     }
     Ok(after)
+}
+
+/// Tells everyone booked or waiting. Members know a class by who leads it, so a change of assistants is no news to them.
+async fn tell_members(tx: &mut PgConnection, actor: &By, before: &Session, after: &Session, mut changed: Vec<&str>) -> Result<()> {
+    let leads = |s: &Session| s.staff.iter().filter(|t| t.role != "assistant").map(|t| t.instructor_id).collect::<BTreeSet<_>>();
+    let now = leads(after);
+    changed.retain(|w| *w != "instructor");
+    if leads(before) != now {
+        changed.push("instructor");
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let mut data = json!({ "changed": changed, "has_coach": !now.is_empty() });
+    if before.starts_at != after.starts_at {
+        data["was"]["starts_at"] = json!(before.starts_at);
+    }
+    if before.space_id != after.space_id {
+        data["was"]["space_id"] = json!(before.space_id);
+    }
+    bookings::tell(tx, actor, after.id, "booking.session_changed", data).await
 }
 
 /// Where a class stood before a change, for telling its coaches. One that is changed twice in a row stood where they last heard of it.

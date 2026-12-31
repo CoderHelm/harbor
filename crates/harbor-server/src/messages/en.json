@@ -514,12 +514,46 @@
       "| For | {{for_whom}}",
       "| Class | {{class}}",
       "| When | {{starts}}",
+      "| Before | {{old_starts}}",
       "| Where | {{room}}",
+      "| Room before | {{old_room}}",
       "| Coach | {{coach}}",
       "You still have your spot. If this no longer works for you, cancel your booking or let us know at the front desk.",
       "[See your bookings](book)"
     ],
     "sms": "{{club}}: {{class}} is now {{starts}}, {{room}}. You still have your spot."
+  },
+  "waiting_changed": {
+    "subject": "Waitlist update: {{class}}, {{starts}}",
+    "preview": "You are still on the waitlist.",
+    "body": [
+      "Hello {{first_name}},",
+      "A class you are on the waitlist for has changed. Here are the new details:",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Before | {{old_starts}}",
+      "| Where | {{room}}",
+      "| Room before | {{old_room}}",
+      "| Coach | {{coach}}",
+      "You are still on the waitlist and do not have a spot yet. We will write to you if one opens up. If this no longer works for you, please leave the waitlist.",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{class}} has changed: {{starts}}. You are still on the waitlist."
+  },
+  "coach_off": {
+    "subject": "Change of coach: {{class}} on {{starts}}",
+    "preview": "The time and place are the same.",
+    "body": [
+      "Hello {{first_name}},",
+      "The coach of a class you booked can no longer teach it, and a new coach has not been chosen yet. The time and place are the same, and you still have your spot.",
+      "| For | {{for_whom}}",
+      "| Class | {{class}}",
+      "| When | {{starts}}",
+      "| Where | {{room}}",
+      "[See your bookings](book)"
+    ],
+    "sms": "{{club}}: {{class}} on {{starts}} has no coach yet. The time and place are the same."
   },
   "coach_changed": {
     "subject": "{{coach}} is teaching {{class}} on {{starts}}",
@@ -527,6 +561,7 @@
     "body": [
       "Hello {{first_name}},",
       "A class you booked has a different coach. The time and place are the same.",
+      "| For | {{for_whom}}",
       "| Class | {{class}}",
       "| When | {{starts}}",
       "| Coach | {{coach}}",
