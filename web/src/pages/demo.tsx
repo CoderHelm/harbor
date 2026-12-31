@@ -49,6 +49,8 @@ let turning = false;
 const told = new Set<() => void>();
 const turn = (to: boolean) => { turning = to; for (const tell of told) tell(); };
 const hear = (tell: () => void) => { told.add(tell); return () => { told.delete(tell); }; };
+/** An answer about the last role may still arrive meanwhile. It is not kept, or the next page would open as that role. */
+export const isTurning = () => turning;
 /** Whether somebody else is about to be signed in than `name`, by the menu of roles or by the address. */
 export function useTurning(name: string) {
   const { pathname, search } = useLocation(), now = useSyncExternalStore(hear, () => turning), asked = roleOf(pathname + search);
