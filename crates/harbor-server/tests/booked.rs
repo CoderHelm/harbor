@@ -54,7 +54,7 @@ async fn a_plan_covers_only_a_class_it_opens_the_club_for(pool: PgPool) {
     from_ten_to_four(&t).await;
     let p = t.members(1).await[0];
     let (early, noon) = (t.add(&at(3, "07:15"), json!({})).await, t.add(&at(3, "12:00"), json!({})).await);
-    assert_eq!(t.refused("/v1/bookings", wants(&early, p), 422).await, "One Club is good from 10:00 to 16:00 that day.");
+    assert_eq!(t.refused("/v1/bookings", wants(&early, p), 422).await, "One Club is valid from 10:00 to 16:00 that day.");
     let check = t.get(&format!("/v1/bookings/check?session_id={}&person_id={p}", id(&early))).await;
     assert_eq!((check["refusals"][0]["code"].clone(), check["refusals"][0]["staff_may"].clone()), (json!("plan_closed"), json!(true)), "{check}");
     t.made("/v1/bookings", wants(&noon, p)).await;
@@ -68,7 +68,7 @@ async fn a_plan_covers_only_a_class_it_opens_the_club_for(pool: PgPool) {
     let away = json!({ "activity_id": t.class, "club_id": t.other, "starts_local": at(3, "12:00"), "publish": true });
     let away = t.made("/v1/schedule/sessions", away).await;
     let q = t.people(1, "1990-01-01", true).await[0];
-    assert_eq!(t.refused("/v1/bookings", wants(&away, q), 422).await, "One Club does not open this club.");
+    assert_eq!(t.refused("/v1/bookings", wants(&away, q), 422).await, "One Club is not valid at this club.");
     // With a pack beside the plan, the pack pays.
     ten_classes(&t, q).await;
     assert_eq!(t.made("/v1/bookings", wants(&away, q)).await["covered_by"], "pack");

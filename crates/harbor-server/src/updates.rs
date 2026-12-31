@@ -36,6 +36,9 @@ pub struct Updates {
     pub detail: String,
     #[serde(default)]
     pub latest: Option<Release>,
+    /// The last look for a new release went wrong, and `detail` says why.
+    #[serde(default)]
+    pub look_failed: bool,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]

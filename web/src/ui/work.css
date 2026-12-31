@@ -1,5 +1,5 @@
 /* The table, the picker, the filters and the form */
-.view-line { flex: none; display: flex; gap: 20px; padding: 0 20px; border-bottom: 1px solid var(--hair); overflow-x: auto; scrollbar-width: none; font-size: .8125rem; white-space: nowrap; }
+.view-line { position: relative; flex: none; display: flex; gap: 20px; padding: 0 20px; border-bottom: 1px solid var(--hair); overflow-x: auto; scrollbar-width: none; font-size: .8125rem; white-space: nowrap; }
 .view-line :is(button, a) { height: 36px; border-bottom: 2px solid transparent; color: var(--mute); } .view-line :is(button, a):hover { color: var(--ink); } .view-line [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 600; } .view-line .link { color: var(--blue); } .view-line :is(button, a):focus-visible { outline-offset: -2px; }
 .waits { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--red-solid); color: #fff; font-size: .6875rem; line-height: 18px; font-weight: 600; vertical-align: 1px; }
 .top > .view-line { flex: 1; min-width: 0; align-self: stretch; margin: -8px 0; padding: 0; border: 0; } .top:has(> .view-line) > div:not(.actions) { flex: none; } .top:has(> .view-line) { border-bottom: 1px solid var(--hair); } .top > .view-line :is(button, a) { height: 48px; } .how-many { color: var(--mute); white-space: nowrap; }

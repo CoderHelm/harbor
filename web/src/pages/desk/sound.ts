@@ -1,16 +1,16 @@
 import { useEffect } from "react";
 
-/** What a scan sounds like. Yes rises and is short, no is three low ones, and a code to scan once more is one dull click. */
+/** What a scan sounds like. Yes rises and is short, no is one soft low pair, and a code to scan once more is one dull click. */
 export type Sound = "yes" | "no" | "again";
 type Note = [starts: number, hertz: number, lasts: number, wave: OscillatorType];
 const notes: Record<Sound, Note[]> = {
   yes: [[0, 880, 0.08, "sine"], [0.08, 1318, 0.1, "sine"]],
-  no: [[0, 233, 0.15, "square"], [0.225, 233, 0.15, "square"], [0.45, 233, 0.15, "square"]],
+  no: [[0, 294, 0.18, "sine"], [0.2, 233, 0.24, "sine"]],
   again: [[0, 150, 0.05, "triangle"]],
 };
-/** A square tone is heard as much louder than a round one. */
-const loud: Record<Sound, number> = { yes: 0.5, no: 0.22, again: 0.9 };
-/** One that could not be played in time says nothing about whoever stands there now. */
+/** A low tone is heard as softer than a high one. */
+const loud: Record<Sound, number> = { yes: 0.5, no: 0.55, again: 0.9 };
+/** One that could not be played in time belongs to somebody who has gone on. */
 const LATE = 700;
 const KEY = "harbor-desk-sound";
 

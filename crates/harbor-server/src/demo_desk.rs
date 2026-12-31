@@ -388,7 +388,7 @@ async fn entries(db: &mut PgConnection, club: Uuid, desk: Uuid, after: Option<Da
            came AS (SELECT v.*, m.person_id, platform.moment(platform.local($5, c.zone_moments, c.zone_offsets)::date - d + make_time(hour, minute, (k * 13) % 60), c.zone_moments, c.zone_offsets) AS at FROM visit v JOIN member m ON m.n = 1 + v.pick % m.many JOIN platform.club c ON c.id = $1)
          INSERT INTO access.entry (id, club_id, point_id, person_id, let_in, how, reason, words, overruled, note, actor, happened_at, recorded_at)
          SELECT gen_random_uuid(), $1, $2, person_id, k % 13 <> 0, CASE k % 5 WHEN 0 THEN 'card' WHEN 3 THEN 'no_card' ELSE 'code' END, CASE WHEN k % 13 = 0 THEN 'frozen' WHEN k % 29 = 0 THEN 'unsigned' ELSE 'ok' END,
-           CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'Waiver for juniors must be signed first.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $3, at, at
+           CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'To sign first: Waiver for juniors.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $3, at, at
          FROM came WHERE at < $5 AND ($4::timestamptz IS NULL OR at > $4)",
     )
     .bind(club)

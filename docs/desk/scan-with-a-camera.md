@@ -48,5 +48,5 @@ It is looked at on this device only. Harbor gets the code that was read and noth
 
 ## Next steps
 
-- [Let somebody in](let-somebody-in.md)
+- [Check somebody in](let-somebody-in.md)
 - [Connect scanners and doors](../running/scanners-and-doors.md)

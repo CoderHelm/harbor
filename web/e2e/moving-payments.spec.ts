@@ -160,7 +160,7 @@ test("a dispute shows its last day to answer, or that the provider did not say i
   await told(page, [["**/v1/billing/failures?*", [failures[0]!, { ...unsaid, ...payer(1), payment_id: id(912) }, failures[1]!]]]);
   await page.goto("/owed?filter=decide");
   const list = page.getByLabel("Payments to decide on");
-  await expect(list.getByText("Feb 17, 2030")).toHaveCount(1);
-  await expect(list.getByText("Last day not reported by the provider")).toHaveCount(1);
+  await expect(list.getByText("Feb 17, 2030").filter({ visible: true })).toHaveCount(1);
+  await expect(list.getByText("Last day not reported by the provider").filter({ visible: true })).toHaveCount(1);
   await sound(page, "a dispute without a last day");
 });

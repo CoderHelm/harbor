@@ -1,17 +1,20 @@
 import type { Schemas } from "../../api";
+import { money, soon } from "../../format";
 import { inWords } from "../schedule/data";
 
-/** Why somebody is not let in, in two or three words. */
+/** Why somebody does not come in at once, in two or three words. A guest at the desk can read them. */
 const short: Record<string, string> = {
-  ok: "May come in", booked: "Booked in a class",
+  ok: "Can check in", booked: "Booked for a class",
   owes: "Overdue", unsigned: "Not signed", frozen: "Membership frozen", ended: "Membership ended", no_membership: "No membership", other_club: "Not at this club",
-  not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Blocked", closed: "Record closed", card_ended: "Card switched off", unknown: "Not known", not_read: "Not read",
+  not_started: "Not started yet", outside_hours: "Outside plan hours", blocked: "Restricted", closed: "Record closed", card_ended: "Card turned off", code_old: "Code expired", not_on_list: "Not on the door’s list", turned_away: "Declined at the desk", unknown: "Not recognized", not_read: "Card not read",
 };
-export const shortWhy = (reason: string) => short[reason] ?? "Not let in";
+export const shortWhy = (reason: string) => short[reason] ?? "Not checked in";
 /** What the desk can put right, or somebody may decide. */
 export const isSettled = (reason: string) => ["unsigned", "owes", "outside_hours", "frozen"].includes(reason);
-/** These say something about the code and nothing about the person who holds it. */
+/** The card or the code could not be read. */
 export const isOfCode = (reason?: string) => reason === "not_read" || reason === "code_old";
+/** Only a manager can say more, so the desk shows no reason. */
+export const isForManager = (reason: string) => reason === "blocked" || reason === "closed";
 /** There is no plan at all, or none any more. */
 export const isOver = (reason: string) => ["no_membership", "ended"].includes(reason);
 
@@ -19,8 +22,10 @@ export const isOver = (reason: string) => ["no_membership", "ended"].includes(re
 export const inColumn = (words: string) => inWords(words).replace(/\.$/, "");
 
 /** The one sentence under the answer. */
-export function longWhy(card: Schemas["DeskCard"]) {
+export function longWhy(card: Schemas["DeskCard"], currency: string) {
   const { reason, words } = card.decision;
   if (reason === "unsigned") return card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ") || inWords(words);
+  const debt = reason === "owes" && card.payers.find((p) => p.overdue_minor > 0);
+  if (debt) return `Payment overdue, ${money(debt.overdue_minor, currency)}${debt.overdue_since ? ` since ${soon(debt.overdue_since)}` : ""}.`;
   return inWords(words);
 }

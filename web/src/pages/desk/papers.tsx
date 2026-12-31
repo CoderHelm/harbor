@@ -133,7 +133,7 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
 function Ready({ id }: { id: string }) {
   const q = useQuery({ queryKey: ["person-export", id], gcTime: 0, refetchInterval: (s) => (s.state.data?.state === "writing" || !s.state.data ? 1_500 : false), queryFn: () => ask(api.GET("/v1/exports/{id}", { params: { path: { id } } })) });
   const get = useMutation({ mutationFn: () => sure(() => api.GET("/v1/exports/{id}/link", { params: { path: { id } } })), onSuccess: ({ url }) => window.location.assign(url), onError: (e) => toast(e.message) });
-  if (q.error || q.data?.state === "failed") return <span className="wrong">It did not work. Try again.</span>;
+  if (q.error || q.data?.state === "failed") return <span className="wrong">{q.data?.reason ?? "It did not work. Try again."}</span>;
   return q.data?.url ? <Button small busy={get.isPending} onClick={() => get.mutate()}>Download</Button> : <span className="quiet" role="status">Preparing</span>;
 }
 

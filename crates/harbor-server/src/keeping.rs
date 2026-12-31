@@ -733,7 +733,7 @@ pub async fn sweep(app: &App) -> Result<()> {
         sqlx::query("SELECT id FROM people.person WHERE id = $1 FOR UPDATE").bind(person).execute(&mut *tx).await?;
         let file: Option<(String, Value, Option<Value>)> = sqlx::query_as(
             "SELECT object_key, jsonb_build_object('kind', content_type, 'dated', documents.day_of(created_at, club_id), 'file_sha256', file_sha256),
-               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', removed_at::date) END
+               CASE WHEN removed_at IS NOT NULL THEN jsonb_build_object('reason', removed_why, 'taken_off_by', removed_by->>'name', 'taken_off_on', documents.day_of(removed_at, club_id)) END
              FROM documents.attachment WHERE id = $1 AND NOT documents.held(person_id)",
         )
         .bind(id)
@@ -778,14 +778,27 @@ pub async fn export(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         place.allow_export(tx).await?;
     }
     let (export, actor) = (Uuid::now_v7(), caller.actor());
-    let created_at = sqlx::query_scalar("INSERT INTO platform.export (id, state, started_by) VALUES ($1, 'writing', $2) RETURNING created_at")
+    let created_at: DateTime<Utc> = sqlx::query_scalar("INSERT INTO platform.export (id, state, started_by) VALUES ($1, 'writing', $2) RETURNING created_at")
         .bind(export)
         .bind(&actor)
         .fetch_one(&mut **tx)
         .await?;
-    sqlx::query("INSERT INTO platform.export_person (export_id, person_id) VALUES ($1, $2)").bind(export).bind(id).execute(&mut **tx).await?;
+    // The day it is due counts from the first time it was asked for, also when that one never came.
+    let asked_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "INSERT INTO platform.export_person (export_id, person_id, asked_at) VALUES ($1, $2,
+           (SELECT CASE WHEN e.state <> 'done' THEN coalesce(p.asked_at, e.created_at) END FROM platform.export e JOIN platform.export_person p ON p.export_id = e.id
+            WHERE p.person_id = $2 ORDER BY e.created_at DESC LIMIT 1)) RETURNING asked_at",
+    )
+    .bind(export)
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
     audit(tx, &actor, "person.exported", ("person", id), Some(id), None, None).await?;
-    let answer = Answer::new(StatusCode::ACCEPTED, 1, &Export { id: export, state: "writing".into(), rows: None, size: None, url: None, created_at })?;
+    let answer = Answer::new(
+        StatusCode::ACCEPTED,
+        1,
+        &Export { id: export, state: "writing".into(), rows: None, size: None, url: None, reason: None, created_at, asked_at: asked_at.unwrap_or(created_at) },
+    )?;
     let answer = change.finish(&app, answer).await?;
     app.start(Job::Export(export)).await?;
     Ok(answer)

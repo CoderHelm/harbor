@@ -209,8 +209,8 @@ async fn check_ins_and_stock_go_into_a_file_for_whoever_may_export_and_never_for
     assert_eq!(all[0], "When,Name,Number,Answer,Reason,Note,Where,With,Club,By");
     assert_eq!(all.len(), 8);
     // As the clock of the club showed it, which was still the day before.
-    assert!(all[1].starts_with("2030-01-01 23:58,Ada Moss,") && all[1].contains(",Came in,,"), "{}", all[1]);
-    assert!(all[2].contains(",Let in anyway,Overdue,Pays on Friday,Front desk,Without a card,"), "{}", all[2]);
+    assert!(all[1].starts_with("2030-01-01 23:58,Ada Moss,") && all[1].contains(",Checked in,,"), "{}", all[1]);
+    assert!(all[2].contains(",Checked in anyway,Overdue,Pays on Friday,Front desk,Without a card,"), "{}", all[2]);
     assert!(all[4].contains(",Card not read,") && all[4].contains(",Not read,,"), "{}", all[4]);
     let theirs = file(&p, &runs, json!({ "list": "desk/entries" })).await;
     assert_eq!((theirs.len(), theirs.iter().any(|l| l.contains("Tidewater South"))), (7, false), "only the club they run");
@@ -225,7 +225,7 @@ async fn check_ins_and_stock_go_into_a_file_for_whoever_may_export_and_never_for
         }
     }
     assert_eq!(desk.get("/v1/bulk").await.body, json!([]));
-    let kept = desk.post("/v1/views", json!({ "list": "desk/entries", "name": "Not let in", "query": "where=answer:any:refused" })).await;
+    let kept = desk.post("/v1/views", json!({ "list": "desk/entries", "name": "Not checked in", "query": "where=answer:any:refused" })).await;
     assert_eq!(kept.status, 201, "{}", kept.body);
     // What was sold is neither written to a file nor kept as a view, for nobody.
     for path in ["/v1/list-exports", "/v1/views"] {

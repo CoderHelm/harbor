@@ -16,25 +16,38 @@ data = boto3.client("rds-data")
 functions = boto3.client("lambda", config=Config(read_timeout=895, retries={"max_attempts": 0}))
 
 
+def is_there(key, expected):
+    """A file in the release bucket is taken only when it is exactly the right one, whoever put it there."""
+    try:
+        return hashlib.sha256(s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()).hexdigest() == expected
+    except s3.exceptions.ClientError:
+        return False
+
+
 def release(props):
     """Fetches the release's files and refuses any that is not exactly the one this template names."""
+    # An account that cannot reach the release has this long to put the file there by hand. CloudFormation waits 890 seconds.
+    end, told = time.monotonic() + 600, False
     for file in props["Files"]:
         name, expected = file["name"], file["sha256"]
         if not re.fullmatch(r"[a-z0-9.-]+", name) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("The template names a file it should not.")
         key = f"{props['Version']}/{name}"
-        try:
-            # Put there by hand for an account that cannot reach the release. Checked all the same.
-            body = s3.get_object(Bucket=os.environ["RELEASE"], Key=key)["Body"].read()
-        except s3.exceptions.ClientError:
-            body = b""
-        if hashlib.sha256(body).hexdigest() == expected:
-            continue
-        with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=120) as reply:
-            body = reply.read()
-        if hashlib.sha256(body).hexdigest() != expected:
-            raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
-        s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
+        while not is_there(key, expected):
+            try:
+                with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=30) as reply:
+                    body = reply.read()
+            except OSError as error:
+                if not told:
+                    print(json.dumps({"waits": f"{name} could not be downloaded: {error}. Put it in the bucket {os.environ['RELEASE']} as {key} within ten minutes."}))
+                    told = True
+                if time.monotonic() > end:
+                    raise RuntimeError(f"{name} could not be downloaded: {error}. It was not put in the release bucket by hand either.") from error
+                time.sleep(10)
+                continue
+            if hashlib.sha256(body).hexdigest() != expected:
+                raise ValueError(f"{name} is not the file this release was made with. Nothing was installed.")
+            s3.put_object(Bucket=os.environ["RELEASE"], Key=key, Body=body)
 
 
 USERS = """
@@ -226,32 +239,22 @@ def enough():
 MADE_WITH = ("Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot")
 
 
-def stack(event):
-    """What AWS says about this stack, or nothing where it does not say."""
+
+
+def going_back(event):
+    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
     try:
-        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]
+        return boto3.client("cloudformation").describe_stacks(StackName=event["StackId"])["Stacks"][0]["StackStatus"].startswith("UPDATE_ROLLBACK")
     except Exception as error:
         print(json.dumps({"unknown": "stack", "why": str(error)}))
-        return {}
-
-
-def going_back(now):
-    """Whether AWS is taking an update back. It then asks for the values from before, which have to pass."""
-    return now.get("StackStatus", "").startswith("UPDATE_ROLLBACK")
+        return False
 
 
 def stays(event):
-    """Refuses an update that would replace the data, or that AWS could not finish. Everything else in the stack waits for this."""
+    """Refuses an update that would replace the data. Everything else in the stack waits for this."""
     old, new = event["OldResourceProperties"], event["ResourceProperties"]
-    differ = lambda names: [name for name in names if name in old and old[name] != new.get(name)]
-    changed, rights = differ(MADE_WITH), new.get("UpdateRole") and differ(["Rights"])
-    now = stack(event) if changed or rights else {}
-    if going_back(now):
-        return
-    if rights and now.get("RoleARN", "").startswith(new["UpdateRole"]):
-        # AWS would refuse it halfway, and then refuse to put the role back too. Such a stack takes no update at all.
-        raise ValueError("This changes what Harbor's update role may do, and that role may not change its own rights. Start it again and choose a role of your own under Permissions. Nothing was changed, and Harbor goes on with the settings it had.")
-    if changed:
+    changed = [name for name in MADE_WITH if name in old and old[name] != new.get(name)]
+    if changed and not going_back(event):
         raise ValueError(" ".join(f"{name} is chosen when Harbor is installed and stays {old[name] or 'empty'}." for name in changed) + " Nothing was replaced, and Harbor goes on with the settings it had.")
 
 

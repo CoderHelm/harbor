@@ -51,7 +51,7 @@ To change many at once, press **Choose several** in a day or week, or tick them 
 3. Leave **Tell the coach** ticked, unless the coach knows already.
 4. Press **Cancel class**.
 
-Everybody loses their place, and sessions used from a pack come back. People who were booked get a message when your club sends messages. Otherwise call or write to them yourself.
+Everybody loses their place, and sessions used from a pack come back. If [messages](../messages/begin.md) are on for the club, Harbor tells everyone who was booked. If they are off, call or write to them yourself.
 
 ## Troubleshooting
 

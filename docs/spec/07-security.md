@@ -92,7 +92,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **The account's number** is left out of the names people see in a new install. The signed addresses for uploads and downloads still carry an access key id, from which it can be worked out. Only someone who is signed in gets one.
 - **Requests** that did not come through the front door are refused.
 - **Releases** are built by a public workflow, with a signature and a build record that anyone can check. `install.sh` checks the signature before it runs anything. The installer and the updater check that the template is the one the release published, and the template pins the exact program by its hash. The updater itself does not check the signature.
-- **Updates** that would replace or remove the database, the files or the staff list are refused. An update that makes requests fail within ten minutes is taken back.
+- **Updates** that would replace or remove the database, the files or the staff list are refused. The role that makes updates can't delete them, or the database's backups. An update that makes requests fail within ten minutes is taken back.
 
 ## The public demo
 

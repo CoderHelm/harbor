@@ -530,13 +530,13 @@ async fn a_card_that_was_cut_short_lets_nobody_in_and_is_counted(pool: PgPool) {
     let first = answer("55501234", json!({})).await;
     assert_eq!(
         (reason(&first).unwrap().as_str(), &first["words"]),
-        ("not_read", &json!("This card may not have been read completely. Scan it once more, slowly."))
+        ("not_read", &json!("The card may not have scanned completely. Please scan it again, slowly."))
     );
     let second = answer("55501234", json!({ "again": true })).await;
-    assert_eq!((reason(&second).unwrap().as_str(), &second["words"]), ("unknown", &json!("Nothing matches that code.")));
+    assert_eq!((reason(&second).unwrap().as_str(), &second["words"]), ("unknown", &json!("Card not recognized.")));
     // What a hand typed is no scan, and is not written down.
     let typed = answer("55501234", json!({ "by_hand": true })).await;
-    assert_eq!((&typed["entry"], &typed["words"]), (&Value::Null, &json!("Nothing matches that code.")));
+    assert_eq!((&typed["entry"], &typed["words"]), (&Value::Null, &json!("Card not recognized.")));
 
     let rule = |lengths: Value, version: i32| json!({ "club_id": p.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": 24, "guest_passes_month": 2, "card_lengths": lengths, "version": version });
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!([3]), 0))).await.status, 422);
@@ -576,7 +576,7 @@ async fn codes_change_and_cards_end(pool: PgPool) {
     let cut = p.scan(&forged[..130]).await;
     assert_eq!(
         (&cut["kind"], &cut["entry"]["reason"], &cut["words"]),
-        (&json!("unknown"), &json!("not_read"), &json!("This card was not read completely. Scan it once more, slowly."))
+        (&json!("unknown"), &json!("not_read"), &json!("The card didn't scan completely. Please scan it again, slowly."))
     );
 
     let cards = format!("/v1/people/{}/cards", p.ada);
@@ -656,7 +656,7 @@ async fn somebody_who_is_blocked_comes_in_nowhere(pool: PgPool) {
     assert!(decision["words"].as_str().unwrap().contains("Took a towel"));
     // A door says no and does not say why, also without its link.
     let door = check().await;
-    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please ask at the front desk.")));
+    assert_eq!((&door["allowed"], &door["words"]), (&json!(false), &json!("Please see the front desk.")));
     assert!(!on_list().await);
     // A reason at the desk does not lift it.
     let anyway = json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "note": "Only for today" });
@@ -977,6 +977,82 @@ async fn a_sale_posts_to_the_ledger_and_comes_back_once(pool: PgPool) {
     assert_eq!((on(&p, "desk_sales").await, on(&p, "tax").await, on(&p, "undeposited").await), (-1000, -80, 1070));
     assert_eq!(p.post("/v1/desk/sales", sale(500, cash(1080))).await.status, 422, "a counted drawer takes no more cash");
     balanced(&p).await;
+}
+
+/// What was handed over is in the books as that, whatever account credit the payer has. Credit is used when somebody chooses it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whatever_is_handed_over_is_booked_as_that_and_no_credit_is_used(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let office = with_person(&p.app, &["billing.read", "billing.write", "billing.refund"]).await;
+    let send = async |path: &str, body: Value| {
+        let r = keyed(&office, path, None, body).await;
+        assert!(r.status.is_success(), "{} {}", r.status, r.body);
+        r.body
+    };
+    let account = common::desk::account(&p.app.pool, p.ada, p.club).await;
+    send(&format!("/v1/billing/accounts/{account}/credit"), json!({ "amount_minor": 9_000, "reason": "Broken shower", "something_else": true })).await;
+    p.made("/v1/desk/drawers", json!({ "point_id": p.desk, "float_minor": 0 })).await;
+    p.staff.send("PUT", "/v1/desk/pay-methods", Some(json!({ "club_id": p.club, "methods": ["cash", "check", "wire"] }))).await;
+    let racket = item(&p, "Racket", 5_500, 10).await;
+    let today = harbor::billing::settings::today("America/New_York");
+    for how in ["cash", "check", "wire"] {
+        for way in SELLS {
+            let before = (on(&p, "undeposited").await + on(&p, "bank").await, on(&p, "credit").await, on(&p, "receivable").await);
+            let paid = |amount: i64| json!([{ "method": how, "amount_minor": amount, "reference": (how != "cash").then_some("1042") }]);
+            let (taken, owed_less) = match way {
+                "/v1/desk/sales" => {
+                    let lines = json!([{ "item_id": racket, "quantity": 1, "unit_minor": 5_500 }]);
+                    p.made(way, json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "lines": lines, "payments": paid(5_940) })).await;
+                    (5_940, 0)
+                }
+                "/v1/billing/gift-cards" => {
+                    send(way, json!({ "account_id": account, "amount_minor": 5_500, "how": how, "reference": "1042" })).await;
+                    (5_500, 0)
+                }
+                "/v1/payments" => {
+                    send(way, json!({ "account_id": account, "amount_minor": 5_500, "how": how, "more_than_owed": true, "again": true })).await;
+                    (5_500, 5_500)
+                }
+                "/v1/billing/deposits" => {
+                    let deposit = json!({ "club_id": p.club, "kind": how, "amount_minor": 5_500, "received_on": today, "payment_ids": [] });
+                    let made = send(way, deposit).await;
+                    send(&format!("{way}/{}/match", id(&made)), json!({ "account_id": account })).await;
+                    (5_500, 5_500)
+                }
+                _ => {
+                    // Nothing is owed. Money that is not taken is in no book, and the credit stays.
+                    let refused = p.post(way, json!({ "club_id": p.club, "point_id": p.desk, "person_id": p.ada, "payments": paid(5_500) })).await;
+                    assert_eq!(refused.status, 422, "{}", refused.body);
+                    (0, 0)
+                }
+            };
+            let after = (on(&p, "undeposited").await + on(&p, "bank").await, on(&p, "credit").await, on(&p, "receivable").await);
+            assert_eq!(after, (before.0 + taken, before.1 - owed_less, before.2), "{way}, {how}");
+        }
+    }
+    balanced(&p).await;
+}
+
+/// Where money that was handed over comes in.
+const SELLS: [&str; 5] = ["/v1/billing/deposits", "/v1/billing/gift-cards", "/v1/desk/payments", "/v1/desk/sales", "/v1/payments"];
+
+/// A new way to take money that is handed over has to be in the test above.
+#[test]
+fn no_way_to_take_money_by_hand_is_forgotten() {
+    let api: Value = serde_json::from_str(include_str!("../../../web/openapi.json")).unwrap();
+    let mut found: Vec<&str> = Vec::new();
+    for (path, ways) in api["paths"].as_object().unwrap() {
+        let of = &ways["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"];
+        let Some(name) = of.as_str().and_then(|r| r.rsplit('/').next()) else { continue };
+        let has = api["components"]["schemas"][name]["properties"].clone();
+        let says = |field: &str| has[field]["description"].as_str().is_some_and(|d| d.contains("`cash`"));
+        // What goes back is no money that comes in.
+        if (says("how") || says("kind") || has["payments"]["items"]["$ref"].as_str().is_some_and(|r| r.ends_with("/PayWith"))) && !path.ends_with("/returns") {
+            found.push(path);
+        }
+    }
+    found.sort_unstable();
+    assert_eq!(found, SELLS);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1312,6 +1388,10 @@ async fn the_desk_is_told_what_to_do(pool: PgPool) {
     };
     assert_eq!((put(photo.clone()).await, put(b"<svg onload=alert(1)>".to_vec()).await), (204, 422));
     assert_eq!(p.staff.get(&format!("/v1/people/{}/photo", p.leo)).await.bytes, photo);
+    // The desk says when it was added, by the clock of the club.
+    let today: NaiveDate =
+        sqlx::query_scalar("SELECT (now() AT TIME ZONE time_zone)::date FROM platform.club WHERE id = $1").bind(p.club).fetch_one(&p.app.pool).await.unwrap();
+    assert_eq!((card["photo_from"].is_null(), &read().await["photo_from"]), (true, &json!(today)));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
