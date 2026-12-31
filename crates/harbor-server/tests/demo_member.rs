@@ -383,12 +383,13 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     assert_eq!(not.status, 409, "{:?}", not.body);
     assert_eq!(count().await.unwrap(), before + 1);
     // Staff see who asked for it, and of no other payment that a member did.
-    let shown = a.staff("GET", &format!("/v1/payments/{}", paid.body["id"].as_str().unwrap()), Value::Null).await;
+    let own: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment WHERE actor ->> 'kind' = 'member'").fetch_one(&place.pool).await.unwrap();
+    let shown = a.staff("GET", &format!("/v1/payments/{own}"), Value::Null).await;
     assert_eq!((shown.status.as_u16(), shown.body["cause"].as_str()), (200, Some("member")), "{:?}", shown.body);
     let listed = a.staff("GET", "/v1/payments/page?sort=-on", Value::Null).await;
     assert_eq!(listed.status, 200, "{:?}", listed.body);
-    let asked: Vec<_> = listed.body["rows"].as_array().unwrap().iter().filter(|p| p["cause"] == "member").map(|p| &p["id"]).collect();
-    assert_eq!(asked, [&paid.body["id"]]);
+    let asked: Vec<_> = listed.body["rows"].as_array().unwrap().iter().filter(|p| p["cause"] == "member").map(|p| p["id"].clone()).collect();
+    assert_eq!(asked, [json!(own)]);
     assert_eq!(a.mine("POST", "/payments", pay(sum, Value::Null)).await.status, 409);
     let now = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["club_id"] == club).cloned().unwrap();
     assert_eq!((now["owes_minor"].as_i64(), now["pays_with"].as_str()), (Some(0), Some("Mastercard ending 4444")));
