@@ -21748,7 +21748,7 @@ export interface components {
             version: number;
             /** Format: int32 */
             waitlist_cutoff_minutes: number;
-            /** @description `members`, `everyone` or `staff`. */
+            /** @description `members`, `everyone` or `staff`. A member has a plan that opens the club as the class begins. */
             who: string;
         };
         RuleCount: {

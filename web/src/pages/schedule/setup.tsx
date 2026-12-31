@@ -208,7 +208,7 @@ function RuleForm({ r, currency, onClose }: { r?: Rule; currency: string; onClos
         {loose(save.error, ...own) && <Failed error={save.error} />}
         <div className="two">
           <Field label="Name" value={f.name} error={wrong(save.error, "name")} onChange={(e) => set({ name: e.target.value })} />
-          <Choose label="Who may book" value={f.who} onChange={(e) => set({ who: e.target.value })}>{Object.entries(who).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose>
+          <Choose label="Who may book" hint={f.who === "members" ? "Members whose plan opens the club at the time of the class. A pack that covers the class counts too." : undefined} value={f.who} onChange={(e) => set({ who: e.target.value })}>{Object.entries(who).map(([v, w]) => <option key={v} value={v}>{w}</option>)}</Choose>
           <Field label="Opens, days before" inputMode="numeric" value={f.opens} error={wrong(save.error, "opens_days")} onChange={(e) => set({ opens: digits(e.target.value) })} />
           <Field label="Closes, minutes before" inputMode="numeric" value={f.closes} error={wrong(save.error, "closes_minutes")} onChange={(e) => set({ closes: digits(e.target.value) })} />
           <Field label="Free to cancel, hours before" inputMode="decimal" value={f.cancel} error={wrong(save.error, "cancel_minutes")} onChange={(e) => set({ cancel: e.target.value.replace(/[^\d.]/g, "") })} />

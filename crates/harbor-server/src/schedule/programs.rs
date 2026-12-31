@@ -17,7 +17,7 @@ use super::bookings::Refusal;
 use super::patterns::{self, Gap, NewPattern, Pattern};
 use super::sessions::{self, Assign, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
-use crate::access::blocked;
+use crate::access::{Club, blocked, member_of};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -675,7 +675,8 @@ async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid,
             }
             None => false,
         };
-        let member = rules::is_member(db, person, today).await?;
+        let its = Club::read(db, o.club_id).await?;
+        let member = !member_of(db, person, &its).await?.is_empty();
         // Each opening left empty is the same as the next one.
         let members_at = season.members_open_at.or(season.everyone_opens_at);
         let returning_at = season.returning_opens_at.or(members_at);
