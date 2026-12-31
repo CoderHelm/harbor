@@ -23,8 +23,8 @@ function Shown() {
     return () => { delete document.documentElement.dataset.beside; };
   }, []);
   return (
-    <aside className="phone" aria-label="The member's phone" onKeyDown={(e) => e.stopPropagation()}>
-      <div className="phone-in">
+    <aside className="m-phone" aria-label="The member's phone" onKeyDown={(e) => e.stopPropagation()}>
+      <div className="m-phone-in">
         <Guard broken={(again) => <PartBroken again={again} />}><MemoryRouter initialEntries={[phone.at]}><Kept /><MemberApp phone /></MemoryRouter></Guard>
       </div>
     </aside>
