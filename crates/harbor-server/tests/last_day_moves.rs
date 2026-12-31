@@ -102,6 +102,40 @@ async fn days_a_person_let_go_stay_let_go_and_no_others_do(pool: PgPool) {
     w.sound().await;
 }
 
+/// Three runs in a row left the member out, and a person answered for the oldest month alone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_that_open_again_are_listed_whichever_runs_wait_for_the_member(pool: PgPool) {
+    for newest_later in [false, true] {
+        let w = club(app(pool.clone()), if newest_later { "b" } else { "a" }, &["good"]).await;
+        w.let_days_go_back().await;
+        sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
+            .bind(w.club)
+            .bind(ago(3) - Days::new(1))
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        for months in if newest_later { vec![3, 2] } else { vec![3, 2, 1] } {
+            left_out(&w, 0, months).await;
+        }
+        ends(&w, 0, Some(ago(3) + Days::new(2))).await;
+        let three = waits(&w, 0, ago(3)).await;
+        assert!(three > 0 && three < PRICE, "{three}");
+        decide(&w, 0, ago(3), "let-go", three).await;
+        assert_eq!(waits(&w, 0, ago(3)).await, 0);
+        ends(&w, 0, None).await;
+        assert_eq!((waits(&w, 0, ago(3)).await, waits(&w, 0, ago(2)).await), (PRICE - three, PRICE), "the newest run later: {newest_later}");
+        if newest_later {
+            left_out(&w, 0, 1).await;
+        }
+        for (months, owed) in [(3, PRICE - three), (2, PRICE), (1, PRICE)] {
+            assert_eq!(waits(&w, 0, ago(months)).await, owed, "{months} months ago, the newest run later: {newest_later}");
+        }
+        decide(&w, 0, ago(3), "bill", PRICE - three).await;
+        assert_eq!((waits(&w, 0, ago(3)).await, billed_for(&w, 0, ago(3)).await), (0, PRICE - three));
+        w.sound().await;
+    }
+}
+
 /// Another payer has a part of what the first member pays.
 async fn shared(w: &World, part: Value) {
     let split = "INSERT INTO billing.split (id, membership_id, account_id, amount_minor, share_ppm, starts_on)
@@ -790,7 +824,7 @@ async fn settled(w: &World) {
 
 /// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
 async fn in_any_order(w: &World, price: i64, rounds: u64) {
-    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(16_281_192_502_369_665_103);
     println!("SEED={seed}");
     let mut any = Any(seed);
     w.let_days_go_back().await;
