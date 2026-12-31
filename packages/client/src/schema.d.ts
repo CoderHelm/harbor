@@ -13258,7 +13258,7 @@ export interface components {
             plan: string;
             /**
              * Format: date
-             * @description The last day that is billed or decided in Harbor. Empty when none is.
+             * @description The last day up to which everything is billed or decided in Harbor. Empty when nothing is.
              */
             settled_to?: string | null;
             /** @description The system the files come from. */

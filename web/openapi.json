@@ -64631,7 +64631,7 @@
               "null"
             ],
             "format": "date",
-            "description": "The last day that is billed or decided in Harbor. Empty when none is."
+            "description": "The last day up to which everything is billed or decided in Harbor. Empty when nothing is."
           },
           "source": {
             "type": "string",
