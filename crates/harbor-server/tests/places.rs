@@ -468,6 +468,31 @@ async fn a_part_that_is_over_is_neither_given_nor_billed(pool: PgPool) {
     assert_eq!(c.detail().await["taken"], 1);
 }
 
+/// A part may begin after its season has ended. The bill then names one day, and never a last day before the first.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_part_that_begins_after_the_season_is_billed_for_one_day(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    c.price(40_000).await;
+    let late = today() + Days::new(70);
+    let part = c.ok("POST", &format!("/v1/programs/{}/parts", c.program), json!({ "name": "Regatta", "starts_on": late })).await["parts"][0]["id"].clone();
+    let kid = c.kids(1).await[0];
+    let mut sale = c.sale(kid, &c.quote(kid).await);
+    sale["part_ids"] = json!([part]);
+    c.ok("POST", &c.path(), sale).await;
+    let days: (NaiveDate, NaiveDate) = sqlx::query_as("SELECT first_on, last_on FROM billing.place").fetch_one(&c.w.pool).await.unwrap();
+    assert_eq!(days, (late, late));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_database_takes_no_place_that_ends_before_it_begins(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    c.price(40_000).await;
+    c.sold(c.kids(1).await[0]).await;
+    let again = "INSERT INTO billing.place SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'first_on', p.last_on + 1))).* FROM billing.place p";
+    let e = sqlx::query(again).execute(&c.w.pool).await.unwrap_err();
+    assert_eq!(e.as_database_error().unwrap().constraint(), Some("place_days"), "{e}");
+}
+
 /// Whoever waits for a week gets no place in it once the week is over, also when a place is free by then.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nobody_moves_up_into_a_part_that_is_over(pool: PgPool) {
