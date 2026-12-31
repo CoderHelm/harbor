@@ -319,8 +319,7 @@ async fn a_club_has_hours_and_a_plan_with_a_price(pool: PgPool) {
     sqlx::query("DELETE FROM catalog.draft").execute(&pool).await.unwrap();
     is(&ada, "plans", "todo", "no plan yet").await;
 
-    // A plan goes out together with its price, and needs an account before that.
-    publish(&ada, &ben, "account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan"] })).await;
+    // A plan goes out together with its price.
     let plan = approved(&ada, &ben, "plan", json!({ "name": "All Clubs", "billing_cadence": "monthly", "people_covered": 1 })).await;
     let price = |currency: &str| json!({ "product": plan, "amount": { "amount_minor": 8_900, "currency": currency } });
     let euros = approved(&ada, &ben, "price", price("EUR")).await;
@@ -515,7 +514,6 @@ async fn when_every_step_is_done_nothing_is_left_until_one_breaks(pool: PgPool) 
     .unwrap();
     let hours = json!([{ "days": ["mon", "tue"], "opens": "06:00", "closes": "22:00" }]);
     publish(&ada, &ben, "club_details", json!({ "name": "Tidewater a", "clubs": [w.club], "hours": hours })).await;
-    publish(&ada, &ben, "account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan"] })).await;
     let plan = approved(&ada, &ben, "plan", json!({ "name": "All Clubs", "billing_cadence": "monthly", "people_covered": 1 })).await;
     let price = approved(&ada, &ben, "price", json!({ "product": plan, "amount": { "amount_minor": 8_900, "currency": "USD" } })).await;
     let release = ada.send("POST", "/v1/content/releases", Some(json!({ "name": "Opening", "add": [plan, price] }))).await.body;

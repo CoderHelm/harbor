@@ -72,7 +72,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntryDecision {
     pub allowed: bool,
-    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
+    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo.
     pub reason: String,
     /// The same in a sentence for the person at the desk.
     pub words: String,

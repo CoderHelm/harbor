@@ -399,6 +399,16 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     let id = plan["id"].as_str().unwrap().to_string();
     let options = a.get(&format!("/memberships/{id}/options")).await;
     let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+    // The member is offered what the club's rules say, as staff read them.
+    let ways = a.staff("GET", &format!("/v1/memberships/{id}/freezes"), Value::Null).await;
+    let rule = ways.body.as_array().unwrap().iter().find(|w| w["code"] == "ordinary").unwrap();
+    let offer = &options["freeze"];
+    assert!(offer["first_day"].as_str() > rule["first_day"].as_str(), "never from today on: {offer:?}");
+    assert_eq!(offer["fee"]["amount_minor"].as_i64().unwrap_or(0), rule["fee_minor"].as_i64().unwrap());
+    assert_eq!((&offer["fee_once"], offer["least_days"].as_i64()), (&rule["fee_once"], Some(rule["min_days"].as_i64().unwrap_or(1))));
+    if let Some(left) = rule["days_left"].as_i64() {
+        assert!(offer["most_days"].as_i64().unwrap() <= left, "{offer:?} {rule:?}");
+    }
     let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
     let most = options["freeze"]["most_days"].as_u64().unwrap();
     assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409);

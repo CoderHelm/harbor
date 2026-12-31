@@ -7,6 +7,7 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, change, club, membership, missed, month, send, world};
 use chrono::{Duration, Months, NaiveDate, Utc};
+use common::club::Club;
 use common::{Client, app, program, with_key, with_person};
 use harbor::app::{App, Job};
 use harbor::billing::{by_itself, runs, stops};
@@ -1894,12 +1895,17 @@ async fn a_fee_with_two_zeros_too_many_is_asked_about_once_and_can_be_let_go(poo
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn high_fees_for_a_freeze_or_for_leaving_from_before_are_one_question_each(pool: PgPool) {
-    let w = world(app(pool), &["good"; 6]).await;
+    let w = world(app(pool), &["good"; 8]).await;
     on_and_due(&w).await;
     let first = month().0;
-    let freeze = |fee_minor| What::Freeze { until: None, code: "medical".into(), fee_minor, extends: false, note: None };
+    let freeze = |fee_minor| What::Freeze { until: None, code: "medical".into(), fee_minor, once_on: None, extends: false, note: None };
     for (n, fee) in [(0, PRICE * 2), (1, PRICE * 2), (2, 1_500)] {
         change(&w, n, first, freeze(fee)).await;
+    }
+    // Two months of a freeze that is paid once. Two months of the price are not asked about, and three are.
+    for (n, fee) in [(6, PRICE * 2), (7, PRICE * 3)] {
+        let until = Some(first + Duration::days(59));
+        change(&w, n, first, What::Freeze { until, code: "medical".into(), fee_minor: fee, once_on: Some(first), extends: false, note: None }).await;
     }
     // Two months are left. One pays half of them, the other one ten times that.
     for (n, fee) in [(3, PRICE), (4, PRICE * 10)] {
@@ -1909,7 +1915,7 @@ async fn high_fees_for_a_freeze_or_for_leaving_from_before_are_one_question_each
     }
     work(&w).await;
     let run = run_of(&w).await;
-    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), 1_500 + PRICE * 2), "{run}");
+    assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), 1_500 + PRICE * 4), "{run}");
     let mut asked: Vec<_> = run["prices"]
         .as_array()
         .unwrap()
@@ -1917,16 +1923,17 @@ async fn high_fees_for_a_freeze_or_for_leaving_from_before_are_one_question_each
         .map(|p| (p["name"].as_str().unwrap(), p["price_minor"].as_i64().unwrap(), p["members"].as_i64().unwrap()))
         .collect();
     asked.sort_unstable();
-    assert_eq!(asked, [("A month of a freeze", PRICE * 2, 2), ("Leaving early", PRICE * 10, 1)], "{run}");
+    assert_eq!(asked, [("A freeze", PRICE * 3, 1), ("A month of a freeze", PRICE * 2, 2), ("Leaving early", PRICE * 10, 1)], "{run}");
 
     // A no leads to taking it back, also after its day.
     typed_long_ago(&w).await;
-    for n in [0, 4] {
+    for n in [0, 4, 7] {
         let r = undo(&w, n).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     }
     assert_eq!(undo(&w, 2).await.status, StatusCode::CONFLICT, "it is on a bill");
     assert_eq!(undo(&w, 3).await.status, StatusCode::CONFLICT, "it is on a bill");
+    assert_eq!(undo(&w, 6).await.status, StatusCode::CONFLICT, "it is on a bill");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1934,7 +1941,7 @@ async fn a_fee_that_a_person_enters_again_against_the_terms_is_not_asked_about_t
     let w = world(app(pool), &["good"; 3]).await;
     on_and_due(&w).await;
     let first = month().0;
-    change(&w, 0, first, What::Freeze { until: None, code: "medical".into(), fee_minor: PRICE * 2, extends: false, note: None }).await;
+    change(&w, 0, first, What::Freeze { until: None, code: "medical".into(), fee_minor: PRICE * 2, once_on: None, extends: false, note: None }).await;
     work(&w).await;
     let run = run_of(&w).await;
     assert_eq!((run["prices"][0]["price_minor"].as_i64(), w.provider_took().await), (Some(PRICE * 2), PRICE * 2), "{run}");
@@ -2526,4 +2533,59 @@ async fn after_the_database_was_put_back_nothing_starts_until_a_person_says_so(p
     w.done("POST", &path(&w), json!({ "action": "go_on" })).await;
     work(&w).await;
     all_once(&w).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_joining_fee_with_a_zero_too_many_is_asked_about_once_before_anybody_pays_it(pool: PgPool) {
+    const WRONG: i64 = PRICE * 5 + 1;
+    let w = world(app(pool), &["good"; 40]).await;
+    on_and_due(&w).await;
+    let club = Club { app: w.app.clone(), pool: w.pool.clone(), desk: with_person(&w.app, harbor::auth::PERMISSIONS).await };
+    let today = harbor::billing::settings::today("America/New_York");
+    let mut sold = Vec::new();
+    for (n, fee) in [(0, WRONG), (1, WRONG), (2, PRICE * 5)] {
+        let sql = "UPDATE catalog.plan SET joining_fee = jsonb_build_object('amount_minor', $1::bigint, 'currency', 'USD') RETURNING id";
+        let plan: Uuid = sqlx::query_scalar(sql).bind(fee).fetch_one(&w.pool).await.unwrap();
+        let who: Uuid = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[n]).fetch_one(&w.pool).await.unwrap();
+        let ask = json!({ "plan_id": plan, "club_id": w.club, "holder_id": who, "payer_id": who, "starts_on": today, "reason": "Walked in" });
+        club.price(&plan.to_string(), &[], PRICE, -1).await;
+        let r = club.sell(ask).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+        sold.push(r.body["id"].as_str().unwrap().to_owned());
+    }
+    let fees = "SELECT coalesce(sum(l.net_minor), 0)::bigint FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE i.club_id = $1 AND l.once_key LIKE 'once:%'";
+    let bills = "SELECT count(*) FROM billing.invoice WHERE club_id = $1";
+    work(&w).await;
+    let run = run_of(&w).await;
+    let asked = |run: &Value| {
+        let p = &run["prices"];
+        assert_eq!(p.as_array().unwrap().len(), 1, "{p}");
+        (p[0]["kind"].as_str().unwrap().to_owned(), p[0]["price_minor"].as_i64().unwrap(), p[0]["members"].as_i64().unwrap())
+    };
+    assert_eq!(asked(&run), ("joining".into(), WRONG, 2), "five months are not asked about");
+    assert_eq!((w.number(fees).await, w.number(bills).await), (PRICE * 5, 38), "{run}");
+
+    let r = says(&w.desk, &run, WRONG, false).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let open = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    for m in open["months"].as_array().unwrap() {
+        let beside: Vec<_> = m["raised"].as_array().unwrap().iter().map(|p| p["kind"].as_str().unwrap()).collect();
+        let fee = m["joining_fee"].as_bool().unwrap();
+        assert_eq!(beside, if fee { vec!["joining"] } else { vec![] }, "the question stands beside the fee and not beside the days: {m}");
+    }
+
+    // One is let go, and only the days are billed. The other one was right after all.
+    let let_go = json!({ "amount_minor": WRONG, "joining_fee": true, "reason": "A zero too many" });
+    w.done("POST", &format!("/v1/billing/unbilled/{}/{}/let-go", sold[0], month().0), let_go).await;
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!((w.number(fees).await, w.number(bills).await), (PRICE * 5, 39), "{:?}", all(&w).await);
+    let run = run_of(&w).await;
+    assert_eq!(asked(&run), ("joining".into(), WRONG, 1));
+    let r = says(&w.desk, &run, WRONG, true).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    a_day_later(&w).await;
+    work(&w).await;
+    assert_eq!((w.number(fees).await, w.number(bills).await), (PRICE * 5 + WRONG, 40), "{:?}", all(&w).await);
+    w.sound().await;
 }

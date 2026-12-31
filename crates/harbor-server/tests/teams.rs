@@ -2483,7 +2483,12 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     let images = a.get("/v1/content/images").await.body["images"].clone();
     let photo = format!("/v1/content/images/{}/320", images[0]["id"].as_str().unwrap());
     assert_eq!(a.get(&photo).await.status, 200);
-    assert_eq!((&b.get("/v1/content").await.body["items"], &b.get("/v1/content/images").await.body["images"]), (&json!([]), &json!([])));
+    let theirs = b.get("/v1/content").await.body["items"].as_array().unwrap().len();
+    assert_eq!(
+        (theirs, &b.get("/v1/content/images").await.body["images"]),
+        (before["catalog.item"].len(), &json!([])),
+        "the rules every organization begins with"
+    );
     assert_eq!(b.get(&photo).await.status, 404);
     // Nothing is sent to people who are not there, whatever happens to them.
     let looks = s.app("tidewater").await;
