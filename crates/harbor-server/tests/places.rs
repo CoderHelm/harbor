@@ -174,6 +174,9 @@ async fn whoever_gets_a_place_gets_one_bill_at_the_price_that_was_shown(pool: Pg
         40_000,
         "the new account takes the income"
     );
+    let books = c.get(&format!("/v1/billing/journal?club_id={}&from={}&to={}", c.w.club, today(), today())).await;
+    let row = books.as_array().unwrap().iter().find(|r| r["code"] == "program_income").unwrap_or_else(|| panic!("{books}"));
+    assert_eq!((&row["name"], &row["credit_minor"]), (&json!("Program income"), &json!(40_000)), "the books read it without a change");
     // A second time is refused, and what was agreed holds no name.
     assert_eq!(c.ask("POST", &c.path(), c.sale(kid, &q)).await.status, 409);
     let kept: String = sqlx::query_scalar("SELECT concat(agreed, why) FROM billing.place").fetch_one(&c.w.pool).await.unwrap();
