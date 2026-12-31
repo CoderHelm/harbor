@@ -136,6 +136,34 @@ test("the other system is asked first, and a photo only after its yes", async ()
   await desk.close();
 });
 
+/** What the rules of the club say about a door without a connection. */
+const offline = async () => {
+  await page.evaluate((id) => localStorage.setItem("harbor-club", id), club);
+  await page.goto("/access");
+  return page.locator(".facts, dl").filter({ hasText: "Offline" }).first();
+};
+const hours = async (allow_list_hours: number) => {
+  const now = await get<{ version: number }>(`/v1/access/rules?club_id=${club}`);
+  const saved = await page.request.put("/v1/access/rules", { headers: headers(), data: { ...now, allow_list_hours } });
+  expect(saved.ok(), await saved.text()).toBe(true);
+};
+
+test("the rules say how long a door goes on alone, and never more than is true now", async () => {
+  await hours(8);
+  await expect(await offline()).toContainText("Doors keep working for 8 hours by the list they have");
+  await hours(72);
+  const rules = await offline();
+  await expect(rules).toContainText("24 hours, while your current system decides who can come in");
+  await expect(rules).not.toContainText("72");
+  // The number stays saved for after the switch.
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Hours doors keep working offline")).toHaveValue("72");
+  await expect(dialog).toContainText("While your current system decides who can come in, that is 24 hours at most.");
+  await fine("rules");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
 test("a booking in Harbor is made in the other system, and both know it", async () => {
   const made = await book("L1");
   expect(made.status(), await made.text()).toBe(201);
@@ -212,5 +240,6 @@ test("the switch comes in the middle of a booking and a scan, and nothing is los
   await expect(page.getByRole("heading", { name: "Harbor is the system of record" })).toBeVisible();
   await expect(page.getByRole("table", { name: "System of record" })).toBeVisible();
   await fine("switched");
+  await expect(await offline()).toContainText("Doors keep working for 72 hours by the list they have");
   await desk.close();
 });
