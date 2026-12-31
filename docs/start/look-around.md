@@ -12,7 +12,7 @@ On this tour you find a member, try a freeze and see who is booked into a class.
 
 ## 1. Start the demo
 
-Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Administrator**. You are signed in as Grace Lin of Tidewater, a company with four clubs.
+Open [demo.harborforclubs.com](https://demo.harborforclubs.com) and press **Run the club**. You are signed in as Grace Lin of Tidewater, a company with four clubs.
 
 Your copy is deleted after three hours. The bar at the top says when. Do not type or upload real people.
 
@@ -49,13 +49,21 @@ Press **Administrator** in the black bar at the top and choose another role, suc
 
 To link directly to a role, add it to the address: `https://demo.harborforclubs.com/?as=coach`.
 
+## 7. Look at the club as a member
+
+Press **Member** in the bar at the top. You now see the same club as one of its members does: a parent with a family membership. Book a class, show the code for the door, pay the open bill with an invented card, or freeze the membership.
+
+Press **Run the club** to go back. The class you booked is in the calendar, and what you change there is on the member's side.
+
+To start on the member's side, press **Be a member** on the first page, or open `https://demo.harborforclubs.com/my`.
+
 ## Troubleshooting
 
 | What it says | What to do |
 | --- | --- |
 | The demo is full | Every copy is in use. The page says when the next one is free. |
 | Too many copies are open | Your connection has several copies open already. Use one of those. |
-| Your copy has ended | Three hours have passed. Choose a role to start a new copy. |
+| Your copy has ended | Three hours have passed. Press **Run the club** or **Be a member** to start a new copy. |
 
 Staff, roles, keys, sign-in and updates are view only in the demo. They work in your own Harbor.
 

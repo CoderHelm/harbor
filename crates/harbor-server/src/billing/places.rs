@@ -536,6 +536,16 @@ pub async fn keep(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     change.finish(&app, answer).await
 }
 
+/// What is open on bills whose place ended while nobody has decided about the money. A member is not asked for it.
+pub async fn undecided(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 AND billing.place_waits(id)",
+    )
+    .bind(account)
+    .fetch_one(db)
+    .await?)
+}
+
 /// Whether a charge that nobody pressed for would take money for a place that ended and is not decided.
 pub async fn charge_waits(db: &mut PgConnection, account: Uuid, want: &payments::Want<'_>) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT billing.charge_waits($1, $2, $3, $4)")

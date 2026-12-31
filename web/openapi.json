@@ -61762,7 +61762,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+            "description": "`cover_given`, `cover_lost`, `cover_off` or `cover_taken`."
           },
           "said_at": {
             "type": "string",
@@ -68202,18 +68202,23 @@
         "required": [
           "first_day",
           "least_days",
-          "most_days"
+          "most_days",
+          "fee_once"
         ],
         "properties": {
           "fee": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Money"
+                "$ref": "#/components/schemas/Money",
+                "description": "What it costs: for each month of the freeze, or for all of it with `fee_once`."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "fee_once": {
+            "type": "boolean"
           },
           "first_day": {
             "type": "string",
@@ -82038,6 +82043,13 @@
               "$ref": "#/components/schemas/Assign"
             }
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out."
+          },
           "weekdays": {
             "type": [
               "array",
@@ -91140,6 +91152,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you change several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "space_id": {

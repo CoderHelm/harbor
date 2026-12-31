@@ -432,11 +432,35 @@ async fn every_role_harbor_begins_with_may_do_its_work_and_no_more(pool: PgPool)
 }
 
 /// What is served beside the description has no line in `routes`, so it is named here with why.
-const BESIDE: [&str; 26] = [
+const BESIDE: [&str; 49] = [
     // Only a demo serves these, and tests/hosted.rs asks for them. A visitor has no account yet.
     "/v1/demo",
     "/v1/demo/staff",
     "/v1/demo/old-system.zip",
+    // The member's side of a demo. tests/demo_member.rs asks for each, in a demo and in an install that is none.
+    "/v1/demo/me",
+    "/v1/demo/me/balance",
+    "/v1/demo/me/bookings",
+    "/v1/demo/me/bookings/{id}",
+    "/v1/demo/me/card",
+    "/v1/demo/me/classes",
+    "/v1/demo/me/clubs",
+    "/v1/demo/me/documents",
+    "/v1/demo/me/documents/signed",
+    "/v1/demo/me/documents/{id}/file",
+    "/v1/demo/me/entry-code",
+    "/v1/demo/me/household",
+    "/v1/demo/me/memberships",
+    "/v1/demo/me/memberships/{id}/changes",
+    "/v1/demo/me/memberships/{id}/changes/preview",
+    "/v1/demo/me/memberships/{id}/options",
+    "/v1/demo/me/messages",
+    "/v1/demo/me/payments",
+    "/v1/demo/me/receipts",
+    "/v1/demo/me/sign-links",
+    "/v1/demo/me/{*rest}",
+    "/v1/demo/member",
+    "/v1/demo/pictures/{word}",
     // The front door of a server with many teams, for people who are in no team yet. tests/teams.rs asks for each.
     "/v1/hosting/start",
     "/v1/hosting/codes",
