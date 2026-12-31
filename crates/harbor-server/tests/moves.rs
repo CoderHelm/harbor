@@ -11,6 +11,7 @@ use common::club::Club;
 use common::{A_NEW_KEY, Browser, Client, actor, app, day, someone};
 use harbor::app::{App, Job, Work};
 use harbor::imports::{Import, run_folder};
+use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use harbor_core::check::Folder;
 use harbor_core::format::{MANIFEST, manifest};
 use serde_json::{Value, json};
@@ -631,14 +632,16 @@ async fn look_after(app: &App, minutes: i32) {
 }
 
 /// It brings new clubs with memberships, so it waits until a person has looked at it.
-async fn a_person_loads(pool: &PgPool, boss: &Client, batch: Uuid) {
+async fn a_person_loads(boss: &Client, batch: Uuid) {
+    let path = format!("/v1/imports/{batch}");
     for _ in 0..600 {
-        if state(pool, batch).await != "checking" {
+        let import = boss.get(&path).await.body;
+        // Checked, and Harbor has said that it does not load this by itself.
+        if import["state"] != "checking" && import["loads_itself"] != true {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let path = format!("/v1/imports/{batch}");
     let import = boss.get(&path).await.body;
     assert_eq!((&import["state"], import["needs_person"].as_array().unwrap().len()), (&json!("ready"), 2), "{import}");
     let r = boss.send("POST", &format!("{path}/load"), Some(json!({ "files_sum": import["files_sum"] }))).await;
@@ -674,7 +677,7 @@ async fn a_delivery_whose_check_was_lost_is_checked_and_loaded_later(pool: PgPoo
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *other).await.unwrap();
 
     look_after(&works, 21).await;
-    a_person_loads(&pool, &boss, batch).await;
+    a_person_loads(&boss, batch).await;
     look_after(&works, 21).await;
     assert_eq!(ends(&pool, batch).await, "done");
     works.run(Job::Follow, None).await.unwrap();
@@ -699,7 +702,7 @@ async fn a_load_that_was_lost_half_way_carries_on_and_brings_nothing_twice(pool:
     let (loses, works, boss) = loses_jobs(&pool).await;
     let batch = arrives(&loses, 0).await;
     loses.run(Job::Check(batch), None).await.unwrap();
-    a_person_loads(&pool, &boss, batch).await;
+    a_person_loads(&boss, batch).await;
     assert_eq!(state(&pool, batch).await, "loading");
     // Its time is up after the first rows, and what it hands back is lost.
     loses.run(Job::Load(batch), Some(std::time::Duration::ZERO)).await.unwrap();
@@ -741,7 +744,7 @@ async fn a_check_that_is_lost_three_times_is_failed_and_can_be_pressed_again(poo
 
     // Lost once more. The count began again.
     look_after(&works, 21).await;
-    a_person_loads(&pool, &boss, batch).await;
+    a_person_loads(&boss, batch).await;
     look_after(&works, 21).await;
     assert_eq!(ends(&pool, batch).await, "done");
 }
@@ -3279,6 +3282,81 @@ async fn days_no_run_billed_are_listed_when_the_club_goes_back(pool: PgPool) {
     assert_eq!(asked.status, 202, "{}", asked.body);
     crate::common::program(&app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
     assert_eq!(kept().await, [(sold, today, today)], "the other system bills the days after it");
+}
+
+/// A run gave Fay the days after the 10th of next month back. Then they stay, up to a day or for good, and the club goes back.
+async fn given_back_and_owed_again(pool: PgPool, stays: Option<u32>, run_between: bool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let north = start(&boss, "Tidewater North").await;
+    load(&app, &export("fay", month(0), "80.00")).await;
+    let (path, _) = two_months_here(&app, &boss, &north, 2).await;
+    let (n, m4) = (id(&pool, "clubs", "N").await, id(&pool, "memberships", "m4").await);
+    let day = |d: u32| month(1).with_day(d).unwrap();
+    let change = async |change: Wanted| {
+        let ask = NewChange { on: None, reason: "They asked for it".into(), waive: true, change };
+        let mut tx = pool.begin().await.unwrap();
+        make_at(&mut tx, &actor(), m4, &ask, Utc::now()).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let billed = async || {
+        let sql = "SELECT coalesce(sum(x.minor), 0)::bigint FROM billing.billed_days d CROSS JOIN LATERAL (SELECT net_minor + tax_minor AS minor FROM billing.invoice_line WHERE billed_days_id = d.id
+             UNION ALL SELECT net_minor + tax_minor FROM billing.correction WHERE billed_days_id = d.id) x WHERE d.membership_id = $1 AND d.first_day = $2";
+        sqlx::query_scalar::<_, i64>(sql).bind(m4).bind(month(1)).fetch_one(&pool).await.unwrap()
+    };
+    let last = (month(2) - chrono::Days::new(1)).day();
+    let up_to = |d: u32| 8_000 * i64::from(d) / i64::from(last);
+    change(Wanted::Cancel { last_day: Some(day(10)) }).await;
+    bill_month(&app, n, month(2)).await;
+    assert_eq!(billed().await, up_to(10));
+    change(Wanted::Extend { ends_on: stays.map(day) }).await;
+    let here = stays.unwrap_or(last);
+    if run_between {
+        bill_month(&app, n, month(3)).await;
+        assert_eq!(billed().await, up_to(here), "the next run asks for them");
+    }
+
+    let mark = boss.get(&format!("{path}/shares")).await.body["mark"].clone();
+    let asked = boss.send("POST", &format!("{path}/back"), Some(json!({ "reason": "The doors do not open", "shares": mark }))).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    crate::common::program(&app).await.run(Job::Turn(path.rsplit('/').next().unwrap().parse().unwrap()), None).await.unwrap();
+    let listed = async || {
+        let all = boss.get(&format!("/v1/billing/unbilled?club_id={n}")).await.body;
+        all["months"].as_array().unwrap().iter().find(|m| m["month"] == json!(month(1))).cloned()
+    };
+    if run_between {
+        assert_eq!(listed().await, None);
+        return;
+    }
+    let found = listed().await.expect("the days are listed");
+    let owed = up_to(here) - up_to(10);
+    assert_eq!((&found["from"], &found["to"], &found["amount_minor"]), (&json!(day(11)), &json!(day(here)), &json!(owed)));
+    assert!(found["cannot_bill"].as_str().unwrap().contains("owed again"), "{found}");
+
+    // Harbor never bills them, not by hand either. A person says what became of them.
+    let bills = async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.invoice").fetch_one(&pool).await.unwrap();
+    let before = bills().await;
+    let to = |act: &str| format!("/v1/billing/unbilled/{m4}/{}/{act}", month(1));
+    let by_hand = boss.send("POST", &to("bill"), Some(json!({ "amount_minor": owed }))).await;
+    assert_eq!(by_hand.status, 409, "{}", by_hand.body);
+    let done = boss.send("POST", &to("let-go"), Some(json!({ "amount_minor": owed, "reason": "Billed in the old system" }))).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_eq!((listed().await, bills().await, billed().await), (None, before, up_to(10)));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_given_back_and_owed_again_are_listed_when_the_club_goes_back(pool: PgPool) {
+    given_back_and_owed_again(pool, None, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_owed_again_of_somebody_who_then_left_are_listed_when_the_club_goes_back(pool: PgPool) {
+    given_back_and_owed_again(pool, Some(20), false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_owed_again_of_somebody_who_then_left_are_billed_by_a_run_that_still_comes(pool: PgPool) {
+    given_back_and_owed_again(pool, Some(20), true).await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

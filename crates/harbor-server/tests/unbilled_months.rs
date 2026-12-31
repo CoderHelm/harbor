@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use billing_help::{World, ago, change, club, club_files, end_of, left_out, membership, month, world};
 use chrono::{Datelike, Days, NaiveDate, Utc};
 use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
+use harbor::app::Job;
 use harbor::billing::owed::{Before, billed_before};
 use harbor::db::migrate;
 use harbor::imports::run_folder;
@@ -189,9 +190,20 @@ async fn days_an_import_opens_are_listed_at_once(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     let first = month().0;
     let last = first + Days::new(9);
+    let boss = with_person(&w.app, &["imports.run"]).await;
     let import = async |billed: NaiveDate, ends_on: Option<NaiveDate>| {
-        let done = run_folder(&w.app, &club_files("a", &["good", "good"], billed, ends_on), "again", true, &actor()).await.unwrap();
+        let files = club_files("a", &["good", "good"], billed, ends_on);
+        let asked = run_folder(&w.app, &files, "again", true, &actor()).await.unwrap();
+        // Harbor charges both, so the file changes nothing before a person says yes.
+        let choices = json!({ "choices": ["Ma0", "Ma1"].map(|number| json!({ "number": number, "other": null, "same": false })) });
+        let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", asked.id), Some(choices)).await;
+        assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
+        program(&w.app).await.run(Job::Check(asked.id), None).await.unwrap();
+        let done = run_folder(&w.app, &files, "again", true, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?} {:?}", done.failure, done.counts);
+        let last: Vec<Option<NaiveDate>> =
+            sqlx::query_scalar("SELECT DISTINCT ends_on FROM memberships.membership WHERE club_id = $1").bind(w.club).fetch_all(&w.pool).await.unwrap();
+        assert_eq!(last, [ends_on], "both memberships are as the file says");
         sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     };
     import(first - Days::new(1), Some(last)).await;
