@@ -28,6 +28,7 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `person_photo` | The photo the front desk sees | built |
+| `photo_refusal` | Somebody does not want a photo of them, or a parent does not want one of a child | built |
 | `block` | A stop on entering, booking, buying or signing in, with a reason and an end | built |
 
 Rights start as `book_for`, `pay_for`, `view`, `sign_for` and `pick_up`.
@@ -58,7 +59,7 @@ Kept in the schema `members`. See [developers](11-developers.md).
 | `image` | An image, what it shows, and its web sizes | built |
 | `website_record` | Pages and news from before, each with its draft and its versions. Harbor only keeps them, and no screen shows them | built |
 
-The kinds that come with Harbor are plans, session packs, services, fees, retail items, prices, offers, entitlements, freeze, cancellation, unpaid balance and booking policies, account mappings and club details. Four more, for documents, forms, who signs what and messages, are marked as ended: what was written stays to be read, and nothing is added. [Content](15-content.md) says how they are changed.
+The kinds that come with Harbor are plans, session packs, services, retail items, prices, offers, entitlements, kinds of freeze, the rules for a freeze, for leaving, for changing plan and for exceptions, reasons and club details. Others, for documents, forms, who signs what, messages, unpaid balances, bookings, accounts and fees, are marked as ended: what was written stays to be read, and nothing is added. [Content](15-content.md) says how they are changed.
 
 A plan has the same id in `item` and in `plan`. `plan` is the copy that memberships, imports and exports read. Publishing a plan writes it, and an import that writes it adds a version.
 
@@ -76,7 +77,8 @@ A plan has the same id in `item` and in `plan`. `plan` is the copy that membersh
 | `brought_price` | A price with dates that was set before the membership was moved in | built |
 | `membership_start`, `membership_change` | How a membership stood at first, and each dated change since | built |
 | `freeze_kind`, `price_reason` | The kinds of freeze and the reasons for a price a club uses | built |
-| `policy` | What the terms allow, for all, for a club, for a plan, or for both | built, and moves to the catalog with versioned products |
+| `reason` | Why somebody leaves or freezes, chosen from a list. Kept in step with the published records | built |
+| `policy` | What the terms allowed before the published rules were followed. No longer read | kept |
 | `price_increase`, `price_increase_item` | A new price for everyone on a plan, and one membership in it | built |
 | `entitlement_grant`, `entitlement_usage` | What a person may use, and each use | |
 
@@ -122,7 +124,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
-| `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |
+| `entitlement` | What every plan lets a person book. Coaching is on the plan itself | built |
 | `instructor`, `instructor_club`, `instructor_hours`, `instructor_away` | Who teaches, at which clubs, when they can be booked and when they are away | built |
 | `qualification_kind`, `instructor_qualification` | A qualification, and who holds it at which level, for which club and until when | built |
 | `pay_rate`, `cover_request` | A dated rate, and a session offered to those who can take it | built |
@@ -146,7 +148,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | `signing_key` | The key that signs entry codes and allow lists | built |
 | `card_system`, `entry_credential` | Where cards come from, and one person's card or barcode | built |
 | `point`, `machine_kind`, `machine` | A desk or a door, and a computer beside it with its own key | built |
-| `entry`, `entry_undone`, `guest_pass` | Someone came or was turned away, that this was a mistake, and a guest of a member | built |
+| `entry`, `entry_undone`, `guest_pass` | Someone came in or was not checked in, that this was a mistake, and a guest of a member | built |
 
 ### Desk
 

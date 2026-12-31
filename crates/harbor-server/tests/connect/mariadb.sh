@@ -5,7 +5,8 @@
 # docker rm -f harbor-test-mariadb ends it.
 set -eu
 image=${MARIADB_IMAGE:-mariadb:11.8}
-port=${HARBOR_TEST_MARIADB_PORT:-53306}
+# Below 32768, because from there on a machine hands out ports by itself and may have given this one away.
+port=${HARBOR_TEST_MARIADB_PORT:-23306}
 here=${HARBOR_TEST_MARIADB_DIR:-$(cd "$(dirname "$0")/../../../.." && pwd)/target/test-mariadb}
 mkdir -p "$here"
 # Without this file openssl makes the certificate of an authority, which no server may show.

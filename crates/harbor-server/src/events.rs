@@ -150,6 +150,8 @@ pub const MADE: &[&str] = &[
     "membership.change_undone",
     "membership.changed",
     "membership.commitment_ends_soon",
+    "membership.exception_answered",
+    "membership.exception_waits",
     "membership.freeze_ends_soon",
     "membership.joined",
     "membership.month_billed",

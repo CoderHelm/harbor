@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { main, options } from "../lib/commands.mjs";
-import { fetchRelease } from "../lib/release.mjs";
+import { fetchRelease, get } from "../lib/release.mjs";
 
 /** An AWS account in memory: it answers what the installer asks and remembers what it changed. */
 function account({ stack, statuses = [], changes = [], answers = [], cause = "bad column" } = {}) {
@@ -12,7 +13,7 @@ function account({ stack, statuses = [], changes = [], answers = [], cause = "ba
   const io = {
     calls, said, env: {}, wait: async () => {}, say: (t) => said.push(t), awsInTerminal: () => true,
     ask: async (q, usual = "") => { calls.push(["ask", q]); return answers.length ? answers.shift() || usual : usual; },
-    fetchRelease: async (v) => ({ version: v === "latest" ? "v1.1.0" : v, template: "{}" }),
+    fetchRelease: async (v) => ({ version: v === "latest" ? "v1.1.0" : v, template: "{}", signed: new Date("2026-12-03") }),
     aws: async (args) => {
       calls.push(args);
       const name = args[1];
@@ -59,7 +60,7 @@ test("an install asks, waits for a yes, and leaves no bucket behind", async () =
 test("a new install leaves the account's number out of its names, when the release knows how", async () => {
   for (const [template, wanted] of [['{"Parameters":{"AccountInNames":{}}}', "off"], ["{}", undefined]]) {
     const it = account();
-    it.io.fetchRelease = async () => ({ version: "v1.1.0", template });
+    it.io.fetchRelease = async () => ({ version: "v1.1.0", template, signed: new Date("2026-12-03") });
     await main(["install", "--yes", "--email", "ada@example.com"], it.io);
     const made = it.did("create-stack")[0];
     assert.equal(JSON.parse(made[made.indexOf("--parameters") + 1]).find((p) => p.ParameterKey === "AccountInNames")?.ParameterValue, wanted);
@@ -101,6 +102,28 @@ test("an update that would replace the database is refused, also with --yes", as
   cleaned(it);
 });
 
+test("an update that would replace or remove the payment keys is refused", async () => {
+  for (const change of [{ Action: "Modify", Replacement: "True" }, { Action: "Remove" }]) {
+    const it = account({ stack: running(), changes: [{ ResourceType: "AWS::SecretsManager::Secret", LogicalResourceId: "PaymentKeys", ...change }] });
+    await assert.rejects(main(["update", "--yes"], it.io), /PaymentKeys, which holds your data/);
+    assert.equal(it.did("execute-change-set").length, 0);
+    cleaned(it);
+  }
+});
+
+test("an update that restarts the database says so before the question", async () => {
+  const details = (Name) => [{ Target: { Attribute: "Properties", Name } }];
+  for (const [change, told] of [
+    [{ ResourceType: "AWS::RDS::DBClusterParameterGroup", LogicalResourceId: "DatabaseSettings" }, true],
+    [{ ResourceType: "AWS::RDS::DBCluster", LogicalResourceId: "Database", Details: details("EngineVersion") }, true],
+    [{ ResourceType: "AWS::RDS::DBCluster", LogicalResourceId: "Database", Details: details("BackupRetentionPeriod") }, false],
+  ]) {
+    const it = account({ stack: running(), changes: [{ Action: "Modify", Replacement: "False", ...change }], answers: ["no"] });
+    await main(["update", "--name", "club", "--region", "us-east-1"], it.io);
+    assert.equal(it.io.said.some((line) => /The database restarts/.test(line)), told, JSON.stringify(change));
+  }
+});
+
 test("an update that failed says the cause and not the clean-up", async () => {
   const it = account({ stack: running(), statuses: ["CREATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE"] });
   await assert.rejects(main(["update", "--yes"], it.io), (e) => /Migration: bad column/.test(e.message) && !/cancelled/.test(e.message));
@@ -131,12 +154,64 @@ test("options that make no sense are refused", () => {
   assert.equal(options(["update", "--name=blue"]).name, "blue");
 });
 
+/** What GitHub has of one release. `more` changes files after the list was made. */
+const github = (version = "v1.2.3", more = {}) => {
+  const files = { "harbor.json": "{}", "latest.json": JSON.stringify({ version }), "SHA256SUMS.sigstore.json": bundle };
+  files.SHA256SUMS = Object.entries(files).map(([name, body]) => `${createHash("sha256").update(body).digest("hex")}  ${name}\n`).join("");
+  return async (url) => new Response({ ...files, ...more }[url.split("/").at(-1)]);
+};
+/** A certificate that began on December 3, 2026, whatever else it says. */
+const bundle = JSON.stringify({ verificationMaterial: { certificate: { rawBytes: "MIIBSzCB8qADAgECAhRjTL9aNWM5Y2VDIEUqggGRytZ5bjAKBggqhkjOPQQDAjAMMQowCAYDVQQDDAF4MB4XDTI2MTIwMzAwMDAwMFoXDTI2MTIwNDAwMDAwMFowDDEKMAgGA1UEAwwBeDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNIiHKYx2lNEHunjCYyX1xy319T31m5zSJYqx4PhyDemxQGkz4/cz2c2uQhqwTgJdrUWAqyV2LAezw8R64bdLMGjMjAwMB0GA1UdDgQWBBT9onS9CbA2eGp3jj5bUZ9H1SuzOjAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCICMGxN7I4I7/aDrqS+uqz5qq7q66Wx6Zc9JNl9/9przbAiEA1OEmt3lmvW2A+CCVg+7PIcJPI3eSjSqFIeRM5l1nPg4=" } } });
+const signed = (_sums, _bundle, version) => /^v1\.\d\.3$/.test(version), own = "v1.0.0";
+
 test("a template that is not the released one is refused", async () => {
-  const files = (sum) => async (url) => new Response(url.endsWith("latest.json") ? '{"version":"v1.2.3"}' : url.endsWith("SHA256SUMS") ? `${sum}  harbor.json\n` : "{}");
-  const right = createHash("sha256").update("{}").digest("hex");
-  assert.equal((await fetchRelease("latest", files(right))).version, "v1.2.3");
-  await assert.rejects(fetchRelease("latest", files("0".repeat(64))), /not the one that was released/);
-  await assert.rejects(fetchRelease("../../evil", files(right)), /not a release/);
+  const found = await fetchRelease("latest", { fetcher: github(), signed, own });
+  assert.deepEqual([found.version, found.signed.toISOString().slice(0, 10)], ["v1.2.3", "2026-12-03"]);
+  await assert.rejects(fetchRelease("latest", { fetcher: github("v1.2.3", { "harbor.json": "[]" }), signed, own }), /not the one that was released/);
+  await assert.rejects(fetchRelease("latest", { fetcher: github(), own }), /The signature of v1\.2\.3 is not/);
+  for (const odd of ["../../evil", "v1000000000.0.0", "v\u0661.2.3", "v1.2.3\n", "1.2.3"]) await assert.rejects(fetchRelease(odd, { fetcher: github(), signed }), /not a release/);
+});
+
+test("what is said about the newest release has to be signed, and an old one is only taken by name", async () => {
+  await assert.rejects(fetchRelease("latest", { fetcher: github("v1.2.3", { "latest.json": '{"version":"v1.2.3","notes":"Another"}' }), signed, own }), /isn't the one that was signed with v1\.2\.3/);
+  await assert.rejects(fetchRelease("latest", { fetcher: github("v1.2.3"), signed, own: "v1.3.0" }), /shows v1\.2\.3 as the newest release, but this installer came with v1\.3\.0.*add --version v1\.2\.3/);
+  assert.equal((await fetchRelease("v1.2.3", { fetcher: github("v1.2.3"), signed, own: "v1.3.0" })).version, "v1.2.3");
+  for (const same of ["v1.2.3", "v1.2.2", "v0.9.9"]) assert.equal((await fetchRelease("latest", { fetcher: github("v1.2.3"), signed, own: same })).version, "v1.2.3");
+});
+
+test("the day a release was signed is shown before the question", async () => {
+  const at = new Date("2026-12-03T23:30:00Z"), told = { version: "v1.1.0", template: "{}", signed: at };
+  for (const [args, given] of [[["update", "--name", "club", "--region", "us-east-1"], { stack: running(), answers: ["no"] }], [["install", "--name", "club", "--region", "us-east-1", "--email", "ada@example.com"], { answers: ["no", "no", "no"] }]]) {
+    const it = account(given);
+    it.io.fetchRelease = async () => told;
+    await main(args, it.io);
+    assert.ok(it.io.said.some((line) => line.includes("v1.1.0, signed on December 3, 2026")), it.io.said.join("\n"));
+  }
+});
+
+test("a download has an end, a size and only encrypted addresses", async () => {
+  const asked = [];
+  const server = createServer((request, reply) => {
+    asked.push(request.url);
+    if (request.url === "/moved/latest.json") { reply.writeHead(302, { location: `${at}/there/latest.json` }).end(); return; }
+    if (request.url === "/drips/latest.json") { const drip = setInterval(() => reply.write("."), 20); reply.on("close", () => clearInterval(drip)); return; }
+    reply.end("a".repeat(request.url.startsWith("/large") ? 20_001 : 20_000));
+  }).listen(0, "127.0.0.1");
+  await new Promise((done) => { server.on("listening", done); });
+  const at = `http://127.0.0.1:${server.address().port}`;
+  try {
+    assert.equal((await get(`${at}/fits/latest.json`)).length, 20_000);
+    await assert.rejects(get(`${at}/large/latest.json`), /larger than it should be/);
+    await assert.rejects(get(`${at}/drips/latest.json`, fetch, 0.3), /took too long/);
+    await assert.rejects(get(`${at}/moved/latest.json`), /didn't follow/);
+    assert.ok(!asked.includes("/there/latest.json"));
+    const hops = async (to) => (to.endsWith("/a/latest.json") ? new Response(null, { status: 302, headers: { location: "https://example.com/b/latest.json" } }) : new Response(to));
+    assert.equal((await get("https://example.com/a/latest.json", hops)).toString(), "https://example.com/b/latest.json");
+    await assert.rejects(get("https://example.com/a/latest.json", async () => new Response(null, { status: 302, headers: { location: "/a/latest.json" } })), /didn't follow/);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test("teams are listed, closed and helped only by saying who does it", async () => {

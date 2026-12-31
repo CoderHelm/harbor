@@ -160,6 +160,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "readFamily",
             "listCompanyAgreements",
             "readPhoto",
+            "readPhotoChoice",
             "listConsents",
             "readLanguage",
             "listMemberSignIns",
@@ -340,6 +341,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "retireItem",
             "changeRoleDirectory",
             "inviteToDirectory",
+            "answerMembershipException",
             "exportList",
         ],
     ),
@@ -359,6 +361,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "previewMembershipChange",
             "previewUndo",
             "readMembership",
+            "listFreezeWays",
             "listPlansForSale",
             "listEndlessFreezes",
             "readMembershipChoices",
@@ -369,6 +372,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
     (
         &["Club manager", "Member services", "Finance"],
         &[
+            "listMembershipExceptions",
             "listUpcomingChanges",
             "pageUpcomingChanges",
             "markUpcomingChanges",
@@ -539,6 +543,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "markContent",
             "pagePrices",
             "markPrices",
+            "pageRules",
+            "markRules",
             "listProductPrices",
             "pageClubHours",
             "markClubHours",
@@ -572,7 +578,18 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "changeImage",
         ],
     ),
-    (&["Content approver"], &["answerContentReview", "publishContent", "callOffContent", "publishRelease", "publishPricesForNewMembers"]),
+    (
+        &["Content approver"],
+        &[
+            "answerContentReview",
+            "publishContent",
+            "callOffContent",
+            "publishRelease",
+            "publishPricesForNewMembers",
+            "listContentDifferences",
+            "seeContentDifference",
+        ],
+    ),
     (
         &["Club manager", "Front desk"],
         &[
@@ -597,6 +614,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "takeLoanBack",
             "chargeAtDesk",
             "setPhoto",
+            "savePhotoChoice",
             "readEntryCode",
             "listCards",
             "addCard",

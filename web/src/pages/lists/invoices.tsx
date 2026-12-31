@@ -24,7 +24,7 @@ const all: Col<Invoice>[] = [
   { key: "issued_on", name: "Date", width: 130, sort: "issued_on", cell: (r) => date(r.issued_on) },
 ];
 const views: View[] = [
-  { id: "all", name: "All" }, { id: "open", name: "Not paid", where: ["status:any:open,overdue"], sort: "due_on", without: ["issued_on"] }, { id: "overdue", name: "Overdue", where: ["status:any:overdue"], sort: "due_on", without: ["issued_on"] },
+  { id: "all", name: "All" }, { id: "open", name: "Not paid", empty: "No unpaid invoices", where: ["status:any:open,overdue"], sort: "due_on", without: ["issued_on"] }, { id: "overdue", name: "Overdue", empty: "No overdue invoices", where: ["status:any:overdue"], sort: "due_on", without: ["issued_on"] },
   { id: "paid", name: "Paid", where: ["status:any:paid"], without: ["status", "open"] }, { id: "written_off", name: "Written off", where: ["status:any:written_off"], without: ["open"] }, { id: "credit_notes", name: "Credit notes", where: ["status:any:credit_note"], without: ["status", "open"], later: true },
 ];
 

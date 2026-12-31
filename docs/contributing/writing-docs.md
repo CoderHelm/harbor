@@ -18,31 +18,31 @@ npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:4720`. It builds again when you save. A link to a file that does not exist, a heading that is gone or a picture without words stops the build and says where.
+Open `http://127.0.0.1:4720`. It rebuilds when you save. A link to a missing file, a missing heading or a picture without alt text stops the build and says where.
 
 ## Choose the kind of page
 
-Before you write, say the question in the words of whoever has it: "How do I freeze a membership?" That is the page: one page answers one question. If you need "and" to say it, make two pages.
+Before you write, phrase the question the way your reader would ask it: "How do I freeze a membership?" That is the page: one page answers one question. If you need "and" to say it, make two pages.
 
 There are four kinds. Do not mix them on one page.
 
-| Kind | For somebody who | Begins with |
+| Kind | For readers who | Starts with |
 | --- | --- | --- |
 | **First steps**, such as [Front desk basics](../start/first-day.md) | wants to learn and has never done it | What they can do at the end |
 | **How to**, such as [Freeze a membership](../memberships/freeze.md) | has a job to do now | The result, in one or two sentences |
-| **Look up**, such as [the import format](../import-format-v1.md) | knows what they want to know | What is in the list |
-| **How it works**, such as [Moving your data](../spec/05-moving-your-data.md) | wants to understand | The answer in short |
+| **Look up**, such as [the import format](../import-format-v1.md) | knows what they want to know | What the list contains |
+| **How it works**, such as [Moving your data](../spec/05-moving-your-data.md) | wants to understand | A short answer |
 
 ## Structure of a how-to page
 
 1. **The result**, in one or two sentences. Say what happens or what the reader has, in a full sentence, and not "This page describes".
 2. **The steps**, numbered. One thing to do in each, with the words of the screen in **bold**. Say where first, then what: "Open **Members** and press **Add a member**."
 3. **The picture** of the screen, right after the steps it belongs to.
-4. **What the screen tells you**, if it needs saying.
+4. **What the screen shows**, if it needs explaining.
 5. **Troubleshooting**: a table with the exact words of the screen, and what to do.
 6. **Next steps**, only if there is a clear next thing.
 
-A heading names the task or the thing: "Add a member", "No-shows", "Troubleshooting". It does not talk: not "If something goes wrong" and not "Write something down". If you rename one, add its old address to `site/anchors.mjs`, so that links to it still arrive.
+A heading names the task or the thing: "Add a member", "No-shows", "Troubleshooting". Don't write headings like "If something goes wrong" or "Write something down". If you rename one, add its old address to `site/anchors.mjs`, so that links to it still arrive.
 
 Copy [Freeze a membership](../memberships/freeze.md) and change it.
 
@@ -66,31 +66,31 @@ All of it is optional.
 | `menu` | A shorter name for the menu. Without it, the heading |
 | `description` | One sentence for search and for link previews |
 | `order` | Where it stands in its section. A number at the front of the file's name does the same |
-| `time`, `who`, `needs` | The three lines under the first sentence. Write `time` only if somebody has measured it |
+| `time`, `who`, `needs` | The three lines under the first sentence. Only add `time` if someone has measured it |
 | `also` | Words people type when they look for this page and do not know our word for it |
 | `print: true` | A button that prints the page |
 
 ## File location
 
-A file in one of these folders is in the menu by itself: `start`, `using`, `members`, `memberships`, `payments`, `schedule`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. The pages of `moving` are grouped, so a new one there also needs a line under `takes` in `site/config.mjs`. Everything else about the order is in that file too.
+Files in these folders are added to the menu automatically: `start`, `using`, `members`, `memberships`, `payments`, `schedule`, `staff`, `moving`, `running`, `sign-in`, `developers`, `contributing`. `README.md` is the first page of its section. The pages of `moving` are grouped, so a new one there also needs a line under `takes` in `site/config.mjs`. Everything else about the order is in that file too.
 
 If you move or split a page, add its old address to `MOVED` in that file. The old address then sends people on.
 
-**A page says what is there.** Write it in the same pull request as the feature. What is missing is not mentioned, and there is no list of what is ready. If something could cost somebody money or data, say what to do about it once, in the step it belongs to. A test looks for phrases that promise or excuse.
+**Only document what exists.** Write the page in the same pull request as the feature. Don't mention what is missing, and don't list what is ready. If something could cost someone money or data, say what to do about it once, in the step it belongs to. A test looks for phrases that promise or excuse.
 
 ## Writing style
 
-- Talk to one person: "you". Say who the others are, such as "a member", "a colleague" or "a person", then "they", and never he or she.
+- Talk to the reader as "you". Name other people, such as "the member", "your colleague" or "staff", then use "they", never he or she. Avoid "somebody", "whoever" and "a person who".
 - Short sentences and plain words. If a word needs explaining, add it to the [Glossary](../start/words.md).
 - Use the words of the screen. If the screen says **Freeze**, the page does not say "suspend". Put "suspend" in `also`.
 - Say what Harbor does. Leave out what is unfinished, untested or planned: add a part to the docs when it is there. A step the reader has to take, such as trying a test account first, is written as a step.
 - No praise, no "simply" and no "just".
-- Only the invented clubs Tidewater and Saltmarsh. Never the name of a real club, company or vendor. For the system somebody moves away from, say "your current system".
-- A note is for what somebody must not miss. More than one on a page is too many.
+- Only the invented clubs Tidewater and Saltmarsh. Never the name of a real club, company or vendor. For the system a club moves away from, say "your current system".
+- Use a note only for something the reader must not miss. More than one on a page is too many.
 
 ## Pictures
 
-They are taken by a script from Harbor itself, in light and dark, for a wide screen and for a phone. Everybody in them is invented. When a screen changes, take them all again:
+They are taken by a script from Harbor itself, in light and dark, for a wide screen and for a phone. Everyone in them is made up. When a screen changes, take them all again:
 
 1. Start Harbor with `./dev` in the root of the repository, and leave it running.
 2. In `site`, run:
@@ -99,7 +99,7 @@ They are taken by a script from Harbor itself, in light and dark, for a wide scr
 npm run pictures
 ```
 
-It starts a demo beside your Harbor and takes the pictures of the docs, of the front page and of the guides for setting up and for moving. Then look at them. A screen that was renamed or moved is named by the command, and its old picture stays.
+It starts a demo next to your Harbor and takes the pictures for the docs, the front page and the setup and moving guides. Then check them. If a screen was renamed or moved, the command lists it and keeps the old picture.
 
 To add one:
 
@@ -112,11 +112,11 @@ node shots/docs.mjs freeze
 
 3. Put it on the page: `![What it shows](../images/freeze-wide-light.webp)`. The dark one and the one for a phone are found by themselves.
 
-Show the page the step is about, down to where the words beside it speak of, or only the box that opened. The words in the brackets say what is on it, for somebody who cannot see it.
+Show the page for that step, cropped to the part the text describes, or only the dialog that opened. The text in brackets describes the picture for people who can't see it.
 
 ## Drawings
 
-A drawing earns its place when it shows how things hang together faster than a sentence, steps or a table. Each one is made in `site/drawings.mjs`, twice: one arrangement for a page and one for a phone.
+Only add a drawing if it explains how things fit together faster than a sentence, steps or a table. Each one is made in `site/drawings.mjs`, twice: one arrangement for a page and one for a phone.
 
 1. Add it to `DRAWINGS`. The parts, such as `card`, `region` and `arrow`, come from `site/lib/draw.mjs`, so that all drawings look alike. One thing in it may be blue: the one it is about.
 2. Run `npm run draw` in `site`. It writes the files for GitHub to `docs/images/drawings`.
@@ -152,7 +152,7 @@ A route that has not been recorded shows a request and a response made from its 
 
 ## Checklist
 
-- [ ] Somebody who has never seen Harbor can do it with this page alone
+- [ ] Someone who has never seen Harbor can do this with only this page
 - [ ] Every step was done on a real screen, in this order
 - [ ] The words in bold are the words on the screen
 - [ ] `npm test` in `site` passes

@@ -72,7 +72,7 @@ pub struct Facts {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct EntryDecision {
     pub allowed: bool,
-    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`.
+    /// `ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo.
     pub reason: String,
     /// The same in a sentence for the person at the desk.
     pub words: String,
@@ -110,7 +110,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
         return EntryDecision::no("closed", "This record is closed.");
     }
     if let Some(why) = &facts.blocked {
-        return EntryDecision::no("blocked", format!("Blocked from coming in. {why}"));
+        return EntryDecision::no("blocked", format!("There is a restriction on this account. {why}"));
     }
     let today = at.date();
     let minute = at.hour() * 60 + at.minute();
@@ -123,7 +123,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
         let no = if h.to.is_some_and(|t| t < today) {
             (1, EntryDecision::no("ended", format!("{} ended on {}.", h.plan, h.to.unwrap_or(today))))
         } else if h.hours.is_empty() {
-            (2, EntryDecision::no("other_club", format!("{} does not open this club.", h.plan)))
+            (2, EntryDecision::no("other_club", format!("{} is not valid at this club.", h.plan)))
         } else if h.from > today {
             (3, EntryDecision::no("not_started", format!("{} starts on {}.", h.plan, h.from)))
         } else if h.frozen || freeze.is_some() {
@@ -139,7 +139,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
             let words = if times.is_empty() {
                 format!("{} does not include today.", h.plan)
             } else {
-                format!("{} is good from {} today.", h.plan, times.join(" and "))
+                format!("{} is valid from {} today.", h.plan, times.join(" and "))
             };
             (5, EntryDecision::no("outside_hours", words))
         };
@@ -165,7 +165,7 @@ fn decide_at(facts: &Facts, at: NaiveDateTime) -> EntryDecision {
     }
     if let Some(first) = facts.unsigned.first() {
         let more = if facts.unsigned.len() > 1 { format!(" and {} more", facts.unsigned.len() - 1) } else { String::new() };
-        return stops(EntryDecision::no("unsigned", format!("{first}{more} must be signed first.")));
+        return stops(EntryDecision::no("unsigned", format!("To sign first: {first}{more}.")));
     }
     yes
 }
@@ -223,9 +223,9 @@ pub fn is_code(text: &str) -> bool {
     text.len() > 100 && text.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(CODE))
 }
 
-/// Only a part of a card or a code came from the scanner. It says nothing about the person who holds it.
+/// Only a part of a card or a code came from the scanner.
 pub fn cut_short() -> EntryDecision {
-    EntryDecision::no("not_read", "This card was not read completely. Scan it once more, slowly.")
+    EntryDecision::no("not_read", "The card didn't scan completely. Please scan it again, slowly.")
 }
 
 /// Whether this can only be a part of a code of Harbor, or of a card of a club that said how long its cards are.
@@ -241,7 +241,7 @@ pub fn is_part(text: &str, card_lengths: &[i32]) -> bool {
 
 /// Who a code belongs to, or why it is no good.
 pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTime<Utc>) -> Result<Uuid, EntryDecision> {
-    let forged = || EntryDecision::no("unknown", "This is not one of our codes.");
+    let forged = || EntryDecision::no("unknown", "We don't recognize this code.");
     if is_code(text) && text.len() != CODE.len() + (CODE_BYTES * 8).div_ceil(5) {
         return Err(cut_short());
     }
@@ -255,7 +255,7 @@ pub fn read_code(public_keys: &[Vec<u8>], text: &str, seconds: i64, now: DateTim
     }
     let old = now.timestamp() - i64::from(at);
     if old > seconds + CLOCKS_DIFFER || old < -CLOCKS_DIFFER {
-        return Err(EntryDecision::no("code_old", "This code is old. Ask them to open the app again."));
+        return Err(EntryDecision::no("code_old", "This code has expired. Open the app again for a new one."));
     }
     Ok(person)
 }
@@ -322,7 +322,7 @@ pub fn card_print(salt: &str, card: &str) -> String {
 pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: DateTime<Utc>) -> (Option<Uuid>, EntryDecision) {
     // A clock set back would make an old list good again, so a list from the future is refused too.
     if now > list.good_until || now + chrono::Duration::minutes(10) < list.issued_at {
-        return (None, EntryDecision::no("not_on_list", "The door has been without its link for too long. Ask at the desk."));
+        return (None, EntryDecision::no("not_on_list", "This door has been offline too long. Please go to the front desk."));
     }
     let found = if is_code(text) {
         match read_code(&[public_key.to_vec()], text, list.code_seconds, now) {
@@ -334,7 +334,7 @@ pub fn decide_offline(list: &AllowList, public_key: &[u8], text: &str, now: Date
         list.people.iter().find(|p| p.cards.contains(&print)).ok_or(None)
     };
     match found {
-        Err(person) => (person, EntryDecision::no("not_on_list", "Not on the list this door has. Ask at the desk.")),
+        Err(person) => (person, EntryDecision::no("not_on_list", "This door can't confirm your check-in. Please go to the front desk.")),
         Ok(p) => {
             // A machine that does not know this zone yet has no clock to refuse anybody by.
             let zone: Option<Zone> = list.time_zone.parse().ok();

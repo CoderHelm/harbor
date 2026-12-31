@@ -100,7 +100,7 @@ test("a second administrator is invited, and counts once they were in", async ({
   await expect(ada.getByRole("link", { name: "11 steps left" })).toBeVisible();
   // It is written down for every other page as well, long before the hourly work.
   expect(await ada.evaluate(async () => (await (await fetch("/v1/session")).json()).setup)).toEqual({ left: 11, finished: false });
-  await ada.getByRole("button", { name: "Go on: Staff sign-in" }).click();
+  await ada.getByRole("button", { name: "Next: Staff sign-in" }).click();
   await expect(row("Staff sign-in")).toHaveAttribute("aria-expanded", "true");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toHaveCount(0);
 });
@@ -126,7 +126,7 @@ test("the first club has a time zone, a currency and hours", async () => {
   await expect(inside()).toContainText("No opening hours yet: Tidewater North.");
   await ada.unroute("**/v1/clubs");
   await expect(ada).toHaveURL(/\/set-up\/club$/);
-  await expect(ada.getByRole("link", { name: "Write opening hours" })).toHaveAttribute("href", "/settings/club-hours");
+  await expect(ada.getByRole("link", { name: "Add opening hours" })).toHaveAttribute("href", "/settings/club-hours");
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
   await hours("Tidewater North", club!.id);
 });
@@ -134,7 +134,7 @@ test("the first club has a time zone, a currency and hours", async () => {
 test("a plan is written, approved by somebody else and gets a price", async () => {
   await opens("Plans and prices", "There is no plan yet.");
   await ada.getByRole("link", { name: "Write a plan" }).click();
-  await ada.getByRole("button", { name: "New plan" }).first().click();
+  await ada.getByRole("button", { name: "Add a plan" }).first().click();
   await ada.getByRole("dialog").getByLabel("Name").fill("One Club");
   await ada.getByRole("button", { name: "Start a draft" }).click();
   await expect(ada.getByRole("heading", { level: 1, name: "One Club" })).toBeVisible();
@@ -151,8 +151,7 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   const { items } = await ask<{ items: { id: string }[] }>(ada, "GET", "/v1/content?kind=plan&limit=1");
   const plan = items[0]!.id;
   const price = await approved("price", { product: plan, amount: { amount_minor: 8900, currency: "EUR" } });
-  const account = await approved("account_map", { name: "Income", account: "4000", tax: "Services", kinds: ["plan"] });
-  const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price, account] });
+  const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price] });
   await ask(ada, "POST", `/v1/content/releases/${release.id}/publish`, undefined, release.version);
   await opens("Your data");
   await expect(row("Plans and prices")).toContainText("Done");
@@ -215,8 +214,8 @@ test("the front desk gets a place, ways to pay, a waiver and messages", async ()
   await ada.getByRole("dialog").getByLabel("Name").fill("Front desk");
   await ada.getByRole("dialog").getByRole("button", { name: "Add", exact: true }).click();
   await expect(ada.getByRole("dialog")).toHaveCount(0);
-  await opens("Ways to pay", "Nothing can be paid at the desk yet: Tidewater North.");
-  await ada.getByRole("link", { name: "Choose ways to pay" }).click();
+  await opens("Payment methods", "Nothing can be paid at the desk yet: Tidewater North.");
+  await ada.getByRole("link", { name: "Choose payment methods" }).click();
   await ada.getByRole("button", { name: /^Switch on/ }).first().click();
   await expect(ada.getByRole("button", { name: /^Switch off/ })).toHaveCount(1);
 
@@ -238,7 +237,7 @@ test("the front desk gets a place, ways to pay, a waiver and messages", async ()
   const rule = await ask<object>(ada, "GET", `/v1/message-rules?club_id=${club!.id}`);
   await ask(ada, "PUT", "/v1/message-rules", { ...rule, postal: "1 Harbor Road", sends_from: new Date().toISOString() });
   await ada.goto("/set-up");
-  for (const name of ["Desks and doors", "Ways to pay", "Waivers and contracts", "Messages to members"]) await expect(row(name)).toContainText("Done");
+  for (const name of ["Desks and doors", "Payment methods", "Waivers and contracts", "Messages to members"]) await expect(row(name)).toContainText("Done");
 });
 
 test("when the rest is left for later the first page is about the club, and the guide stays in Settings", async () => {
@@ -251,7 +250,7 @@ test("when the rest is left for later the first page is about the club, and the 
   await expect(ada.getByRole("heading", { level: 2, name: "2 steps for later" })).toBeVisible();
   await works("all");
   await row("Staff sign-in").click();
-  await ada.getByRole("button", { name: "Take it up again" }).click();
+  await ada.getByRole("button", { name: "Continue this step" }).click();
   await expect(ada.getByRole("link", { name: "1 step left" })).toBeVisible();
   await ada.goto("/");
   await expect(ada.getByRole("region", { name: "Set up Harbor" })).toContainText("Next: Staff sign-in.");
@@ -283,7 +282,7 @@ test("an install on AWS shows what to copy, says more when it takes long, and lo
   const before = looked;
   await ada.getByRole("button", { name: "Check again" }).click();
   // The last answer is years old, so the page says what it waits for and never that it has just checked.
-  await expect(ada.getByRole("status").filter({ hasText: "Harbor is asking AWS now. The last answer is from" })).toBeVisible();
+  await expect(ada.getByRole("status").filter({ hasText: "Harbor is asking AWS now. Last answer:" })).toBeVisible();
   expect(looked).toBeGreaterThan(before);
   now = { ...at(step("address", "done", "Harbor answers at harbor.example.com."), new Date().toISOString()), next: null as never };
   await expect(inside()).toContainText("Harbor answers at harbor.example.com.", { timeout: 20_000 });

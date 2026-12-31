@@ -32,11 +32,11 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.getByRole("menuitem", { name: "Undo this change" }).click();
   // Somebody who was leaving stays and pays, so that is said first.
   const sure = page.getByRole("dialog");
-  await expect(sure).toContainText("They stay, and the next bill comes on Jan 1, 2027: $129.00.");
+  await expect(sure).toContainText("They stay, and the next bill is on Jan 1, 2027: $129.00.");
   expect(await problems(page)).toEqual([]);
   expect(undone).toEqual([]);
   await sure.getByRole("button", { name: "Undo this change" }).click();
-  await expect(page.getByText(/^Leaving.* will not happen\./)).toBeVisible();
+  await expect(page.getByText(/^Leaving.* was cancelled\./)).toBeVisible();
   // The list is read again.
   await expect.poll(() => asked.length).toBeGreaterThan(before);
 
@@ -62,13 +62,13 @@ test("scheduled changes stand in one line each, are filtered, and one is undone 
   await page.goto("/coming?own=1&where=state:any:passed_over");
   await expect(row(page, 1)).toContainText("Will not happen");
   await page.goto("/coming?own=1&where=person_id:any:nobody");
-  await expect(page.getByText("No change fits")).toBeVisible();
+  await expect(page.getByText("No changes match")).toBeVisible();
 
   // A freeze is undone at once.
   await page.goto("/coming?view=freezes");
   await row(page, 1).getByRole("button", { name: /^More for / }).click();
   await page.getByRole("menuitem", { name: "Undo this change" }).click();
-  await expect(page.getByText(/ will not happen\./)).toBeVisible();
+  await expect(page.getByText(/ was cancelled\./)).toBeVisible();
   expect(undone).toHaveLength(3);
 });
 
@@ -90,7 +90,7 @@ test("price changes stand in the same table, and one opens its page", async ({ p
   expect(await problems(page)).toEqual([]);
   await page.getByRole("link", { name: "In effect" }).click();
   await expect(row(page, 1)).toContainText("In effect");
-  await expect(page.getByRole("button", { name: "New price increase" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a price increase" })).toBeVisible();
   await row(page, 1).locator(".lead a").click();
   await expect(page).toHaveURL(/\/price-increases\/rise-\d+$/);
 });

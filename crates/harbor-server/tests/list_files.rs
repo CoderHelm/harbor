@@ -488,7 +488,7 @@ async fn what_is_sold_and_when_clubs_are_open_can_be_taken_out_too(pool: PgPool)
         its.iter().map(|r| r.iter().map(String::from).collect::<Vec<_>>()).collect::<Vec<_>>()
     };
     let plans = file(json!({ "list": "content", "where": ["kind:any:plan"], "columns": ["name", "kind", "price", "club"] })).await;
-    assert_eq!(plans, [["Name", "Type", "Price", "Currency", "Billed", "Clubs"], ["One Club", "Plan", "129.00", "USD", "Monthly", "Every club"]]);
+    assert_eq!(plans, [["Name", "Type", "Price", "Currency", "Billed", "Clubs"], ["One Club", "Plan", "129.00", "USD", "Monthly", "All clubs"]]);
     let prices = file(json!({ "list": "prices", "columns": ["name", "highest", "missing"] })).await;
     assert_eq!(prices, [["Product", "Highest price", "Currency", "Clubs without a price"], ["One Club", "129.00", "USD", "0"]]);
     let hours = file(json!({ "list": "club-hours", "columns": ["name", "today", "phone"] })).await;
@@ -525,8 +525,11 @@ async fn companies_are_taken_out_by_whoever_sees_their_page(pool: PgPool) {
 }
 
 /// The pages that are lists and keep no views and write no file, and why.
-const NEITHER: &[(&str, &str)] =
-    &[("clubs", "one row for each club, with numbers that need several permissions"), ("desk/sales", "what a club takes in is not for the desk to add up")];
+const NEITHER: &[(&str, &str)] = &[
+    ("clubs", "one row for each club, with numbers that need several permissions"),
+    ("desk/sales", "what a club takes in is not for the desk to add up"),
+    ("rules", "a rule is one sentence with its limits, and a row of a file would leave some of them out"),
+];
 
 #[test]
 fn every_page_that_is_a_list_has_views_and_a_file_or_says_why_not() {

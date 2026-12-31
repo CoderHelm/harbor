@@ -6,7 +6,7 @@ import { date, many, money } from "../../format";
 import { LinkButton, Now } from "../../ui";
 
 /** What stands in place of an amount at a club that Harbor does not bill. */
-export const billsElsewhere: Partial<Record<string, string>> = { other_system: "Billed in your other system", nobody_said: "Nobody has said who bills" };
+export const billsElsewhere: Partial<Record<string, string>> = { other_system: "Billed in your other system", nobody_said: "Billing not set" };
 /** Said with the amounts of a club where Harbor bills only some. */
 export const billsSome = { says: "Some members", more: "Harbor bills some members of this club. The rest are billed in your other system." };
 
@@ -21,12 +21,12 @@ export function Largest<T>({ clubs, size, most = 3, each }: { clubs: T[]; size?:
 type Silent = Schemas["NobodyCharges"];
 export const runByQuery = { queryKey: ["run-by"], queryFn: () => ask(api.GET("/v1/run-by")), staleTime: 60_000 };
 /** One sentence, wherever it stands. */
-export const nobodySaid = (n: Silent) => (n.why === "nobody_said" ? `Nobody has said who charges at ${n.club}` : `Nobody has confirmed that the other system stopped at ${n.club}`);
+export const nobodySaid = (n: Silent) => (n.why === "nobody_said" ? `Who charges members at ${n.club}?` : `Nobody has confirmed that the other system stopped at ${n.club}`);
 export const notCharged = (n: Silent) => `Harbor does not charge ${many(n.memberships, "membership")} there, worth ${money(n.monthly_minor, n.currency)} a month.`;
 /** And one button, to the move of the club where there is one. */
 export function SayWho({ of: n }: { of: Silent }) {
   const move = useQuery(runByQuery).data?.find((r) => r.club_id === n.club_id && r.move_id)?.move_id;
-  return <LinkButton small to={move ? `/move/club/${move}` : "/move"}>{n.why === "nobody_said" ? "Say who charges" : "Go to the move"}</LinkButton>;
+  return <LinkButton small to={move ? `/move/club/${move}` : "/move"}>{n.why === "nobody_said" ? "Choose who charges" : "Go to the move"}</LinkButton>;
 }
 
 /** A club whose members nobody charges. No payment fails there, so nothing else would say it. */

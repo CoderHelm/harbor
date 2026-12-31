@@ -7,7 +7,7 @@ import { signOut } from "../sign-in";
 /** Shows a page to those who may see it. The server checks again. */
 export function Needs({ session, any, only, children }: { session: Session; any?: string[]; only?: (session?: Session) => boolean; children: ReactNode }) {
   if (may(session, any) && (!only || only(session))) return children;
-  return <Page title="You cannot see this page" about="Your role does not include it. An administrator can change that."><LinkButton to="/account">See your role</LinkButton></Page>;
+  return <Page title="You cannot see this page" about="Your role doesn't include this page. An administrator can change that."><LinkButton to="/account">See your role</LinkButton></Page>;
 }
 
 /** Signed in, and without anything to do yet. */

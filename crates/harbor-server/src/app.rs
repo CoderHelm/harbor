@@ -609,6 +609,9 @@ fn membership_routes() -> OpenApiRouter<App> {
         .routes(routes!(memberships::reading::choices))
         .routes(routes!(memberships::reading::endless))
         .routes(routes!(memberships::reading::one))
+        .routes(routes!(memberships::freezing::ways))
+        .routes(routes!(memberships::exceptions::list))
+        .routes(routes!(memberships::exceptions::answer))
         .routes(routes!(memberships::terms::for_sale))
         .routes(routes!(memberships::join::join))
         .routes(routes!(memberships::join::preview))
@@ -727,6 +730,8 @@ fn content_routes() -> OpenApiRouter<App> {
         .routes(routes!(content::page_prices))
         .routes(routes!(content::mark_prices))
         .routes(routes!(content::product_prices))
+        .routes(routes!(content::page_rules))
+        .routes(routes!(content::mark_rules))
         .routes(routes!(content::page_hours))
         .routes(routes!(content::mark_hours))
         .routes(routes!(content::read_item))
@@ -740,6 +745,8 @@ fn content_routes() -> OpenApiRouter<App> {
         .routes(routes!(content::restore))
         .routes(routes!(content::history))
         .routes(routes!(content::reviews))
+        .routes(routes!(content::differences))
+        .routes(routes!(content::see_difference))
         .routes(routes!(content::calendar))
         .routes(routes!(content::releases, content::add_release))
         .routes(routes!(content::read_release, content::change_release))
@@ -897,6 +904,7 @@ fn desk_routes() -> OpenApiRouter<App> {
         .routes(routes!(floor::take_loan_back))
         .routes(routes!(sales::charge))
         .routes(routes!(desk::photo, desk::set_photo))
+        .routes(routes!(desk::read_photo_choice, desk::save_photo_choice))
 }
 
 fn access_routes() -> OpenApiRouter<App> {

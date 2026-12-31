@@ -9,14 +9,15 @@ import { Say } from "../adult";
 import { inWords } from "../schedule/data";
 import { clockOf } from "../schedule/plan";
 import { useAddFile } from "./add-file";
-import { AnswerBand } from "./answer";
+import { AnswerBand, type Look } from "./answer";
 import type { What } from "./change";
 import { NextClasses } from "./classes";
 import { LastEntries } from "./last-entries";
 import { clockThere, dayThere, Face, type Here, todayThere, useChange } from "./common";
 import { DeskPayment } from "./pay";
+import { OldPhoto, Portrait } from "./portrait";
 import { Reasons } from "./reasons";
-import { isOver, isSettled, longWhy, shortWhy } from "./why";
+import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
 type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
@@ -33,7 +34,7 @@ const letIn: Record<string, string[]> = {
 };
 /** A visit is taken back for so long. The server has the last word. */
 const UNDO = 9 * 60_000;
-const turnedAway = ["Left without coming in", "Will come back another day", "Did not follow the house rules"];
+const notToday = ["Left without checking in", "Will come back another day", "Did not follow the house rules"];
 
 /** The person at the desk: may they come in, why, and the one button that settles it. */
 export function PersonNow(its: Its) {
@@ -44,34 +45,46 @@ export function PersonNow(its: Its) {
 /** A button with the key that presses it. */
 const Key = ({ k, children, ...rest }: React.ComponentProps<typeof Button> & { k?: string }) => <Button {...rest} data-key={k}>{children}{k && <kbd aria-hidden="true">{k}</kbd>}</Button>;
 
-/** Yes or no in two or three words, and under it the reason with what speaks for them. */
-function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string): [word: string, why: string, look: "yes" | "no"] {
+/** A time alone is no sentence. */
+const line = (at: string, ...rest: (string | false | null | undefined)[]) => { const more = rest.filter(Boolean).join(" "); return more ? `${at}. ${more}` : at; };
+
+/** The answer in a few words, and under it the reason with what speaks for them. The person and the next in line can read it too. */
+function verdict(card: Card, entry: Visit | null | undefined, again: boolean, zone: string, currency: string, /** A child nobody came with. */ alone: boolean): [word: string, why: ReactNode, look: Look] {
   const { allowed, reason, plan, words } = card.decision, soon = card.classes.find((c) => c.state !== "waiting"), last = card.last_in;
   const today = last && dayThere(last, zone) === todayThere(zone) && (!entry || last < entry.happened_at) ? clockThere(last, zone) : undefined;
   const place = reason === "booked" ? inWords(words) : soon && `${soon.name} at ${clockOf(soon.starts_local)}${soon.space ? `, ${soon.space}` : ""}.`;
   if (entry?.let_in) {
     const at = clockThere(entry.happened_at, zone);
-    return ["Let in", [again ? `Came in at ${at}.` : `Checked in at ${at}.`, today && `Before that at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place].filter(Boolean).join(" "), "yes"];
+    return ["Checked in", line(again ? `Already checked in at ${at}` : at, today && `Earlier today at ${today}.`, entry.overruled && entry.note ? `${entry.note}.` : place), "yes"];
   }
-  if (allowed) return ["Let in", [today ? `Came in at ${today}.` : "Not checked in yet.", words !== plan && inWords(words)].filter(Boolean).join(" "), "yes"];
-  const why = longWhy(card), speaks = soon && !["blocked", "closed"].includes(reason) && `Booked for ${soon.name} at ${clockOf(soon.starts_local)}.`;
-  return [isSettled(reason) ? "Don’t let in yet" : "Don’t let in", [why, speaks].filter(Boolean).join(" "), "no"];
+  if (allowed) return ["Ready to check in", [today && `Last check-in at ${today}.`, words !== plan && inWords(words)].filter(Boolean).join(" "), "yes"];
+  if (reason === "photo") return ["Photo needed", alone ? "Ask a parent for a photo next time." : "Take a photo to finish checking in.", "yet"];
+  if (isForManager(reason)) return ["Can’t check in", <ForManager why={inWords(words)} />, "no"];
+  const why = longWhy(card, currency), speaks = soon && `Booked for ${soon.name} at ${clockOf(soon.starts_local)}.`;
+  const said = [why, speaks].filter(Boolean).join(" ");
+  return isSettled(reason) ? ["Not checked in yet", said, "yet"] : ["Can’t check in", said, "no"];
+}
+
+/** Why somebody is blocked is between them and the club, so it is read only once it is asked for, and closes with the next scan. */
+function ForManager({ why }: { why: string }) {
+  const [told, setTold] = useState(false);
+  return <>Please ask a manager. {told ? why : <TextButton onClick={() => setTold(true)}>Why</TextButton>}</>;
 }
 
 function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAgain: reread, onOpen, selling, onNext, onDone, elsewhere, onTakeOver }: Its & { card: Card }) {
   const name = `${card.first_name} ${card.last_name}`, id = card.person_id, { allowed, reason, plan } = card.decision;
   const entry = answer.entry, inside = Boolean(entry?.let_in), refused = !allowed && !inside;
   const title = useRef<HTMLHeadingElement>(null);
-  const [asking, setAsking] = useState<"in" | "out" | "lend">();
+  const [asking, setAsking] = useState<"in" | "out" | "lend" | "photo">();
   const can = useCan(club.id), sells = can("memberships.sell"), overrules = can("memberships.except"), books = can("bookings.write"), changes = can("memberships.write") && !isOver(reason);
   const files = useMay("documents.write"), file = useAddFile(id);
   const settle = useSettle(card, club, atDesk, reread);
   const undo = async (e: Visit) => { await ask(api.POST("/v1/desk/entries/{id}/undo", { params: { path: { id: e.id } }, headers: onceFor(e.id, 1) })); onDone({ ...answer, entry: undefined, again: false }); };
-  const write = useChange(async (body: { let_in: boolean; note?: string }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
+  const write = useChange(async (body: { let_in: boolean; note?: string; photo?: Schemas["WithoutPhoto"] }, key) => ask(api.POST("/v1/desk/entries", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: id, ...body } })), {
     done: (made) => {
       setAsking(undefined);
       onDone({ ...answer, entry: made, again: false });
-      toast(made.let_in ? `${name} is checked in.` : `${name} was turned away.`, () => undo(made));
+      toast(made.let_in ? `${name} is checked in.` : `${name} was not checked in.`, () => undo(made));
     },
   });
   const takeBack = useChange((e: Visit) => undo(e));
@@ -83,10 +96,13 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
   // The name is said by a screen reader, and the letters press the buttons instead of filling the field.
   useEffect(() => { title.current?.focus(); }, [id]);
 
-  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone);
+  // The parent decides about a photo of a child. Whoever of the household came in today is taken to be there, and staff can say so too.
+  const [withParent, setWithParent] = useState(false), alone = card.child && !withParent && !card.household.some((h) => h.inside && h.age != null && h.age >= 18);
+  const [word, why, look] = verdict(card, entry, answer.again, club.time_zone, club.currency, alone);
   const debt = card.payers.find((p) => p.overdue_minor > 0) ?? card.payers.find((p) => p.owes_minor > 0), sum = debt && money(debt.overdue_minor || debt.owes_minor, club.currency);
   const papers = refused && reason === "unsigned", owing = refused && reason === "owes" && debt, first = card.classes.find((c) => c.state === "booked");
-  const pays = debt && !debt.hold && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>{debt.method_id && !debt.declined_on ? `Charge ${debt.method}, ${sum}` : `Take ${sum}`}</Key>;
+  const faceless = refused && reason === "photo", declines = `${card.child ? "Their parent doesn’t" : "Doesn’t"} want a photo`, skip = () => write.go({ let_in: true, photo: "skipped" });
+  const pays = debt && !debt.hold && <Key k="P" kind={owing ? "main" : undefined} onClick={() => settle.pay(debt.person_id)}>Take {sum}</Key>;
   const joins = <Key k="R" kind={refused && isOver(reason) ? "main" : undefined} onClick={() => onOpen("join")}>{reason === "ended" ? "Renew" : refused && isOver(reason) ? "Sell a membership" : "New membership"}</Key>;
   const failed = write.error && !asking ? write.error : takeBack.error ?? assign.error ?? back.error ?? attend.error ?? done.error;
   const about = [card.goes_by && `Goes by ${card.goes_by}`, plan ?? (isOver(reason) && "No membership"), card.age != null && card.age < 18 && `${card.age} years old`, card.home_club !== club.name && card.home_club, card.joined_on && `member since ${month(card.joined_on, true)}`].filter(Boolean).join(", ").replace(/^m/, "M");
@@ -94,25 +110,25 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
     <article className="desk-person" aria-label={name}>
       <AnswerBand
         key={`${answer.scan} ${entry?.id}`} look={look} word={word}
-        why={owing && owing.declined_on ? `${why} ${owing.method ?? "The last payment"} was declined on ${date(owing.declined_on)}.` : why}
+        why={owing && owing.declined_on ? <>{why} The last payment was declined on {date(owing.declined_on)}.</> : why}
         aside={entry?.let_in && Date.now() - Date.parse(entry.happened_at) < UNDO && <TextButton disabled={takeBack.busy} onClick={() => takeBack.go(entry)}>Undo</TextButton>}
+        face={<Portrait of={card} name={name} onTake={faceless ? undefined : () => onOpen("photo")} />}
+        who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} onTake={() => onOpen("photo")} /></>}
       >
         {(refused || (allowed && !entry) || (inside && first && books)) && <>
           {allowed && !entry && <Key k={selling ? undefined : "Enter"} kind="main" busy={write.busy} onClick={() => write.go({ let_in: true })}>Check in</Key>}
+          {faceless && (alone ? <><Key k="K" kind="main" busy={write.busy} onClick={skip}>Check in without a photo</Key><Button onClick={() => setWithParent(true)}>A parent is here</Button></>
+            : <><Key k="T" kind="main" onClick={() => onOpen("photo")}>Take a photo</Key><Key k="K" busy={write.busy} onClick={skip}>Skip for today</Key><Button onClick={() => setAsking("photo")}>{declines}</Button></>)}
           {papers && settle.sign(true)}
           {owing && pays}
           {refused && isOver(reason) && sells && joins}
           {refused && reason === "frozen" && sells && <Key k="F" kind="main" onClick={() => onOpen("unfreeze")}>End the freeze</Key>}
-          {refused && reason !== "blocked" && reason !== "closed" && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Let in anyway</Key> : <span>A manager can let them in.</span>)}
+          {refused && !faceless && !isForManager(reason) && (overrules ? <Key k="L" onClick={() => setAsking("in")}>Check in anyway</Key> : <span>{papers || (owing && pays) || (sells && (isOver(reason) || reason === "frozen")) ? "Or ask a manager." : "Please ask a manager."}</span>)}
           {inside && first && books && <Key k="C" kind="main" busy={attend.busy} onClick={() => attend.go(first)}>Check in to {first.name}</Key>}
         </>}
       </AnswerBand>
-      <header>
-        <div className="desk-face"><Face id={id} name={name} photo={card.photo} large />{!card.photo && <TextButton onClick={() => onOpen("photo")}>Take a photo</TextButton>}</div>
-        <div><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p></div>
-      </header>
       {elsewhere && <p className="desk-with" role="status">With {elsewhere}.<Button small onClick={onTakeOver}>Take over</Button></p>}
-      {stray && <p className="desk-with" role="status">Card {stray} is nobody's yet.<Button small busy={assign.busy} onClick={() => assign.go(stray)}>Give it to {card.first_name}</Button></p>}
+      {stray && <p className="desk-with" role="status">Card {stray} is not linked to anyone yet.<Button small busy={assign.busy} onClick={() => assign.go(stray)}>Link to {card.first_name}</Button></p>}
       {debt?.hold && <p className="desk-with" role="status">{debt.hold}</p>}
       {settle.told}
       {failed && <Failed error={failed} />}
@@ -140,15 +156,22 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
         <Menu words="More" items={[
           { name: "Open the member page", to: `/members/${id}` }, { name: "Take a photo", do: () => onOpen("photo") }, { name: "Return items", do: () => onOpen("return") }, ...(files ? [{ name: "Add a file", do: file.pick }] : []),
           ...(changes ? [{ name: "Change plan", line: true, do: () => onOpen("plan") }, { name: "Add free days", do: () => onOpen("free") }, { name: "End the membership", do: () => onOpen("end") }] : []),
-          ...(refused && !entry?.let_in ? [{ name: "Turn away", line: true, do: () => setAsking("out") }] : []),
+          ...(refused && !entry?.let_in ? [{ name: "Decline check-in", line: true, do: () => setAsking("out") }] : []),
         ]} />
       </footer>
       {file.field}
       {(asking === "in" || asking === "out") && (
         <Reasons
-          title={asking === "in" ? `Let ${card.first_name} in` : `Turn ${card.first_name} away`} does={asking === "in" ? "Let in" : "Turn away"} choices={asking === "in" ? letIn[reason] ?? ["Agreed with a manager", "Only today"] : turnedAway}
+          title={asking === "in" ? `Check in ${card.first_name} anyway` : `Decline check-in for ${card.first_name}`} does={asking === "in" ? "Check in anyway" : "Decline check-in"} choices={asking === "in" ? letIn[reason] ?? ["Agreed with a manager", "Only today"] : notToday}
           busy={write.busy} error={write.error} onClose={() => { setAsking(undefined); write.clear(); }} onDo={(note) => write.go({ let_in: asking === "in", note })}
         >{asking === "in" && <p>{why}</p>}</Reasons>
+      )}
+      {asking === "photo" && (
+        <Dialog title={declines} onClose={() => { setAsking(undefined); write.clear(); }}>
+          <p>They can still come in. {!card.child ? "Check their ID" : card.age != null ? "Ask for their birth date" : "Ask a parent who they are"} at each visit instead.</p>
+          {write.error && <Failed error={write.error} />}
+          <footer><Button onClick={() => { setAsking(undefined); write.clear(); }}>Cancel</Button><Button kind="main" data-first busy={write.busy} onClick={() => write.go({ let_in: true, photo: "declined" })}>Save and check in</Button></footer>
+        </Dialog>
       )}
       {asking === "lend" && (
         <Dialog title={`Lend to ${card.first_name}`} onClose={() => { setAsking(undefined); loan.clear(); }}>
@@ -195,12 +218,12 @@ function GuestNow({ guest: g, answer, club, atDesk, selling, onNext, onDone, onC
   return (
     <article className="desk-person" aria-label={g.name}>
       <AnswerBand
-        key={`${answer.scan} ${answer.entry?.id}`} look={over ? "no" : "yes"} word={over ? "Don’t let in" : "Let in"}
-        why={g.cancelled_at ? "This pass was cancelled." : over ? `This pass was used at ${clockThere(g.used_at!, club.time_zone)}.` : [inside ? `Checked in at ${clockThere(answer.entry!.happened_at, club.time_zone)}.` : "Not checked in yet.", answer.words].filter(Boolean).join(" ")}
+        key={`${answer.scan} ${answer.entry?.id}`} look={over ? "no" : "yes"} word={over ? "Can’t check in" : inside ? "Checked in" : "Ready to check in"}
+        why={g.cancelled_at ? "This guest pass was cancelled." : over ? `This guest pass was already used at ${clockThere(g.used_at!, club.time_zone)}.` : inside ? line(clockThere(answer.entry!.happened_at, club.time_zone), answer.words) : answer.words}
+        face={<Face id={g.id} name={g.name} large />} who={<><h2 ref={title} tabIndex={-1}>{g.name}</h2><p>{g.host ? `Guest of ${g.host}` : "Guest"}</p></>}
       >
         {!inside && !over && <><Key k={selling ? undefined : "Enter"} kind="main" busy={enter.busy} onClick={() => enter.go(null)}>Check in</Key><Button onClick={() => cancel.go(null)}>Cancel the pass</Button></>}
       </AnswerBand>
-      <header><Face id={g.id} name={g.name} large /><div><h2 ref={title} tabIndex={-1}>{g.name}</h2><p>{g.host ? `Guest of ${g.host}` : "Guest"}</p></div></header>
       {(enter.error ?? cancel.error) && <Failed error={enter.error ?? cancel.error} />}
       <footer className="desk-more"><Key k={!selling && (inside || over) ? "Enter" : undefined} kind={inside ? "main" : undefined} onClick={onNext}>Next in line</Key></footer>
     </article>

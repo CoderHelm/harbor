@@ -1,5 +1,5 @@
 ---
-description: Read memberships, attendance and coaches' hours over several weeks, and open what is behind each number.
+description: Read memberships, attendance and coaches' hours over several weeks, and see the details behind each number.
 order: 6
 who: Any role that can see reports, such as Club manager or Finance
 also: reports statistics analytics growth churn retention fill rate no-shows payroll hours chart
@@ -7,23 +7,23 @@ also: reports statistics analytics growth churn retention fill rate no-shows pay
 
 # Read the reports
 
-With these steps you compare several weeks with the ones before, and see the people and classes behind a number.
+Compare several weeks with an earlier period, and see the people and classes behind a number.
 
 1. Open **Reports** and choose **Memberships**, **Attendance** or **Coaches' hours**.
 2. Choose all clubs, a region or one club at the top left.
 3. Choose the weeks at the top right. A report covers up to 52 weeks.
 4. Choose what to compare with: the weeks just before, or the same weeks last year.
-5. Press a row to see what it is made of. **All together** opens the whole.
+5. Press a row to see its details. **All together** opens everything.
 
 ![Attendance by class, with a line over four weeks and a row for each class](../images/attendance-wide-light.webp)
 
-Only days that can be compared count in a change. If a club was not open in both spans, the page says how many clubs were.
+Changes only include days that can be compared. If a club was not open in both periods, the page shows how many clubs were.
 
 ## Memberships
 
-**By plan** and **By club** show how many memberships there are, who joined and who left. Press a row to see the sum: memberships before, joined, left, moved from another plan or club, and memberships after.
+**By plan** and **By club** show how many memberships there are, who joined and who left. Press a row to see how the number adds up: memberships before, joined, left, moved from another plan or club, and memberships after.
 
-**How long they stay** has a line for each month. It says how many of the memberships that began then still went on after 1, 3, 6, 12 and 24 months.
+**How long they stay** has a line for each month. It shows how many memberships that started that month had not ended after 1, 3, 6, 12 and 24 months.
 
 ## Attendance
 
@@ -31,19 +31,19 @@ Split it by class, room, hour, weekday, club or coach.
 
 | The column | What it says |
 | --- | --- |
-| **Came** | People marked as there |
-| **Average per class** | People who came, for each class where attendance was marked |
-| **Fill rate** | Booked places out of all places |
-| **No-shows** | Booked, and marked as not there |
+| **Came** | People marked as attended |
+| **Average per class** | People who attended, per class where attendance was taken |
+| **Fill rate** | Booked spots out of all spots |
+| **No-shows** | Booked, but marked as a no-show |
 | **Late cancellations** | Cancelled after the time your booking rules allow |
-| **Not marked** | Classes where nobody said who came |
+| **Not marked** | Classes where attendance was not taken |
 
-Rooms and coaches are read class by class. With many clubs that covers fewer weeks at once, and the menu of dates offers the ones that work.
+Reports by room and coach go through every class. With many clubs they cover fewer weeks at once, and the date menu only offers periods that work.
 
 ## Coaches' hours
 
-Whoever changes the schedule sees this report too. It counts classes, courses and appointments that were held and are over, with cover and pay. The pay is the one in **Calendar**, **Coaches**, **Hours and pay**, at the rate of each day. Classes a coach was away for are left out. Classes without a rate are counted beside it and are not in the pay.
+Staff who can change the schedule see this report too. It counts finished classes, courses and appointments, with cover and pay. The pay rates come from **Calendar**, **Coaches**, **Hours and pay**, at the rate of each day. Classes a coach was away for are left out. Classes without a rate are counted separately and are not included in the pay.
 
-## When a report is still being added up
+## When a report is still being calculated
 
-Harbor keeps the sums of days that are over. After an update it adds them up again, which can take an hour with many clubs. Until then, choose one club or a shorter time.
+Harbor saves the totals of past days. After an update it recalculates them, which can take an hour with many clubs. Until then, choose one club or a shorter period.

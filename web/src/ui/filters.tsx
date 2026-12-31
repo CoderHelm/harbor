@@ -113,7 +113,7 @@ function Word({ field, its, open, onOpen, onSet }: { field: FilterField; its: Pa
   useEffect(() => {
     if (field.kind !== "pick" || !missing.length) return;
     let gone = false;
-    field.find.get({ search: "", ids: missing.slice(0, 50) }).then((f) => { for (const m of missing) known.set(`${field.key}:${m}`, f.rows.find((r) => r.id === m)?.name ?? "No longer there"); if (!gone) draw((n) => n + 1); }, () => undefined);
+    field.find.get({ search: "", ids: missing.slice(0, 50) }).then((f) => { for (const m of missing) known.set(`${field.key}:${m}`, f.rows.find((r) => r.id === m)?.name ?? "No longer available"); if (!gone) draw((n) => n + 1); }, () => undefined);
     return () => { gone = true; };
   }, [missing.join()]);
   return (
