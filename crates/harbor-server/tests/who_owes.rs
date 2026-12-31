@@ -374,8 +374,8 @@ async fn what_the_old_system_took_shows_after_the_regular_work(pool: PgPool) {
         sqlx::query(change).bind(account).execute(&pool).await.unwrap();
         works().await;
         assert_eq!(kept().await, taken_beside, "{change}");
-        let off: Vec<Uuid> = sqlx::query_scalar("SELECT billing.owing_off($1)").bind(club).fetch_all(&pool).await.unwrap();
-        assert_eq!(off, [Uuid::nil(); 0], "{change}");
+        let off: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.owing_off($1)").bind(club).fetch_one(&pool).await.unwrap();
+        assert_eq!(off, 0, "{change}");
     }
 }
 

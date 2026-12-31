@@ -1000,7 +1000,9 @@ async fn an_old_debt_is_refused_until_the_switch_and_then_taken_once(pool: PgPoo
         assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
     }
     assert_eq!(m.ask("POST", "/v1/payments", with("stored")).await.status, StatusCode::CONFLICT);
-    assert_eq!((m.fake.taken().len(), m.fake.books.lock().unwrap().terminal.len(), owes(&m, 1).await), (0, 0, 4_000));
+    let asked = || m.fake.books.lock().unwrap().terminal.len();
+    assert_eq!((m.fake.taken().len(), asked()), (0, 0));
+    assert_eq!(owes(&m, 1).await, 4_000);
 
     m.proved().await;
     assert_eq!(m.take_over().await.status, StatusCode::OK);
@@ -1011,7 +1013,8 @@ async fn an_old_debt_is_refused_until_the_switch_and_then_taken_once(pool: PgPoo
     // The first run takes the dues of the month, and the old debt is not in it.
     m.first_run().await;
     assert_eq!(m.fake.taken().iter().map(|t| t.amount).collect::<Vec<_>>(), [PRICE]);
-    assert_eq!((m.fake.books.lock().unwrap().terminal.len(), owes(&m, 1).await), (1, 0));
+    assert_eq!(asked(), 1);
+    assert_eq!(owes(&m, 1).await, 0);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
