@@ -9,14 +9,13 @@ use std::collections::BTreeSet;
 
 use adyen_help::moved;
 use axum::http::StatusCode;
-use billing_help::{World, change, month, send, world};
+use billing_help::{World, club, membership, month, send, world};
 use chrono::{Days, Months, NaiveDate};
 use common::{Client, actor, app, folder, with_key, with_person};
 use harbor::app::Job;
 use harbor::billing::{runs, stops};
 use harbor::imports::{Counts, Import, run_folder, zip_up};
 use harbor_core::check::Folder;
-use harbor_core::membership::What;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -1141,7 +1140,9 @@ async fn answer(w: &World, who: &Client, days: &[Value], harbor_is_right: bool) 
 /// Bills next month to its end.
 async fn bills_next(w: &World) -> Uuid {
     let run = w.looked_at(next().0, false).await;
-    let r = w.ask("POST", &format!("/v1/billing/runs/{run}/start"), json!({})).await;
+    let path = format!("/v1/billing/runs/{run}");
+    let version = w.get(&path).await["version"].as_i64();
+    let r = send(&w.desk, "POST", &path, json!({ "action": "start" }), version).await;
     if r.status.is_success() {
         assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
     } else {
@@ -1246,15 +1247,27 @@ async fn a_yes_at_the_import_answers_for_the_days_too(pool: PgPool) {
 /// The file comes when the bill is made and the card is not asked yet. Nobody is charged before the answer, and then once.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_file_between_the_bill_and_the_card_holds_the_charge(pool: PgPool) {
-    let w = world(app(pool), &["good"]).await;
-    let run = w.started().await;
-    let mut n = 1;
-    while w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await == 0 {
+    let app = app(pool);
+    let stopped = async |w: &World, n: usize| {
+        let run = w.started().await;
         assert!(stops::run(n, runs::bill(&crate::common::program(&w.app).await, run, None)).await.is_none(), "it stops before the end");
         w.nobody_at_a_run().await;
+        run
+    };
+    // Other clubs show how far a run has to come.
+    let mut n = 1;
+    loop {
+        let other = club(app.clone(), &format!("s{n}x"), &["good"]).await;
+        stopped(&other, n).await;
+        if other.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await > 0 {
+            break;
+        }
         n += 1;
     }
-    assert_eq!(w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await, 0);
+    let w = world(app, &["good"]).await;
+    let run = stopped(&w, n).await;
+    let made = w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await;
+    assert_eq!((made, w.number("SELECT count(*) FROM billing.payment WHERE club_id = $1").await), (1, 0));
     load(&w, &files(&[row("Ma0", month().1)], &[]), false).await;
     let days = in_question(&w).await;
     assert_eq!((days.len(), &days[0]["billed_too"], &days[0]["not_billed"]), (1, &json!("open"), &json!(false)), "{days:?}");
@@ -1332,7 +1345,8 @@ async fn five_thousand_members_after_an_ordinary_month_ask_nothing(pool: PgPool)
     load(&w, &all(""), false).await;
     sqlx::query("DELETE FROM platform.run_by WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
     sqlx::query(
-        "INSERT INTO billing.billed_days (id, membership_id, club_id, first_day, last_day, billed_by, amount_minor) SELECT gen_random_uuid(), id, club_id, $2, $3, 'harbor', 12900 FROM memberships.membership WHERE club_id = $1",
+        "INSERT INTO billing.billed_days (id, membership_id, club_id, first_day, last_day, billed_by, amount_minor, tax_rates, prices_include_tax, made_of)
+         SELECT gen_random_uuid(), id, club_id, $2, $3, 'harbor', 12900, '[]', false, '[]' FROM memberships.membership WHERE club_id = $1",
     )
     .bind(w.club)
     .bind(month().0)
@@ -1362,9 +1376,12 @@ async fn five_thousand_members_after_an_ordinary_month_ask_nothing(pool: PgPool)
 async fn a_change_in_harbor_stays_and_the_import_names_what_differs(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     assert_eq!(took(&w).await, MONTH);
-    let plan: Uuid = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&w.pool).await.unwrap();
-    let what = What::Price { plan_id: plan, amount_minor: 9_900, reason: "list_price".into(), note: None, approved_by: None, until: None };
-    change(&w, 0, next().0, what).await;
+    let who = with_person(&w.app, &["memberships.read", "memberships.sell", "memberships.write", "people.read"]).await;
+    let id = membership(&w, 0).await;
+    let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    let ask = json!({ "kind": "price", "price_minor": 9_900, "price_reason": "staff_override", "on": next().0, "reason": "Agreed at the desk" });
+    let r = send(&who, "POST", &format!("/v1/memberships/{id}/changes"), ask, Some(version.into())).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     for overwrite in [false, true] {
         let i = load(&w, &with(files(&[row("Ma0", before())], &[]), &[(MS, "129.00", "139.00")]), overwrite).await;
         let said = said(&w, &i).await;

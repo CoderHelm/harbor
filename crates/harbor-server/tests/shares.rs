@@ -712,8 +712,9 @@ async fn next_month_is_paid_over_there(pool: PgPool, when: &str) {
     assert!(seen["total_minor"] == 0 && seen["not_billed_payers"].as_i64() > Some(0), "{seen}");
     let second = with_person(&app, EVERYTHING).await;
     let path = format!("/v1/billing/runs/{run}");
-    assert_eq!(send(&second, "POST", &format!("{path}/approve"), json!({}), None).await.status, StatusCode::OK);
-    let no = w.ask("POST", &format!("{path}/start"), json!({ "first": 1 })).await;
+    let r = send(&second, "POST", &path, json!({ "action": "approve" }), seen["version"].as_i64()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let no = send(&w.desk, "POST", &path, json!({ "action": "start", "first": 1 }), r.body["version"].as_i64()).await;
     assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
     assert_eq!((asked(&pool).await, w.provider_took().await), (is(&[]), 0));
 
@@ -722,7 +723,7 @@ async fn next_month_is_paid_over_there(pool: PgPool, when: &str) {
     w.done("POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), yes).await;
     run_folder(&app, &ahead, "and again", false, &actor()).await.unwrap();
     assert_eq!(w.get(&list).await["count"], 0, "an answer stays an answer");
-    w.done("POST", &format!("{path}/drop"), json!({})).await;
+    assert_eq!(act(&w, run, "drop").await, StatusCode::OK);
     run_of(&app, next.0).await;
     assert_ne!(asked(&pool).await, is(&[]));
 }

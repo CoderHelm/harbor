@@ -26,10 +26,12 @@ async fn about(w: &World) -> Value {
     w.get(&path(w)).await
 }
 
-/// A person says that Harbor bills this club by itself.
+/// A person says that Harbor bills this club by itself. The month after this one is due on its 28th, so on any day of any month
+/// that is weeks away, and Harbor doesn't begin to work it out in the middle of a test.
 async fn on(w: &World) {
     let r = send(&w.desk, "PUT", &path(w), json!({ "bills": true }), Some(0)).await;
     assert_eq!((r.status, &r.body["bills"], &r.body["day"], &r.body["hour"]), (StatusCode::OK, &json!(true), &json!(1), &json!(6)), "{}", r.body);
+    sqlx::query("UPDATE billing.by_itself SET day = 28 WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
 }
 
 /// This month is billed at this moment.
@@ -2066,6 +2068,15 @@ async fn a_month_whose_day_passed_without_a_run_is_named_until_one_takes_it(pool
     let one = |month: NaiveDate, too_far: bool| json!({ "month": month, "too_far": too_far });
     assert_eq!(about(&w).await["late"], json!([one(long_ago, true), one(before, false)]), "the run of this month is about to come");
     w.done("POST", &path(&w), json!({ "action": "pause" })).await;
+    due(&w, Duration::hours(-1)).await;
+    assert_eq!(about(&w).await["late"], json!([one(long_ago, true), one(before, false)]), "the hour of this month has not come");
+    // The usual day is the first, so on any day of a month its hour has passed.
+    sqlx::query("UPDATE billing.by_itself SET month = $2, once_at = NULL, day = 1 WHERE club_id = $1")
+        .bind(w.club)
+        .bind(long_ago)
+        .execute(&w.pool)
+        .await
+        .unwrap();
     let all_three = json!([one(long_ago, true), one(before, false), one(this, false)]);
     assert_eq!(about(&w).await["late"], all_three);
     // Each is said once.
@@ -2354,6 +2365,63 @@ async fn a_yes_while_a_new_run_begins_waits_for_that_run(pool: PgPool) {
     work(&w).await;
     assert_eq!(w.provider_took().await, PRICE * 24);
     w.sound().await;
+}
+
+/// In the last days before the next month is billed, that month is worked out already and the daily try gives way to it. A yes bills
+/// at once when nothing is worked out yet, and otherwise the next run takes both months.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_in_the_last_days_before_the_next_run_bills_each_month_once(pool: PgPool) {
+    let app = app(pool);
+    for (name, first) in [("a", "the next month"), ("b", "the yes"), ("c", "the daily try after a correction")] {
+        let w = club(app.clone(), name, &["good"; 4]).await;
+        on_and_due(&w).await;
+        sqlx::query("UPDATE billing.by_itself SET limit_percent = 1000 WHERE club_id = $1").bind(w.club).execute(&w.pool).await.unwrap();
+        new_price(&w, PRICE * 6).await;
+        work(&w).await;
+        let run = all(&w).await[0].clone();
+        assert_eq!((run["state"].as_str(), w.provider_took().await), (Some("done"), PRICE * 3), "{first}: {run}");
+        let item = aside(&w, &run).await;
+        let next = month().0 + Months::new(1);
+        let worked_out = async || {
+            due_for(&w, next, -Duration::days(2)).await;
+            a_day_later(&w).await;
+            work(&w).await;
+        };
+        if first == "the next month" {
+            worked_out().await;
+            assert_eq!((all(&w).await.len(), w.provider_took().await), (2, PRICE * 3), "{first}");
+        }
+        let (by_then, a_month) = match first {
+            "the next month" => (3, 9),
+            "the yes" => (9, 9),
+            _ => (4, 4),
+        };
+        if first != "the daily try after a correction" {
+            let r = confirms(&w.desk, &run, &item, PRICE * 6).await;
+            assert_eq!(r.status, StatusCode::OK, "{first}: {}", r.body);
+        } else {
+            assert_eq!(undo(&w, 0).await.status, StatusCode::OK);
+            // It has only worked out who is left when the last days begin.
+            a_day_later(&w).await;
+            by_itself::look(&program(&w.app).await).await.unwrap();
+            assert_eq!(all(&w).await.len(), 2, "{first}");
+        }
+        for _ in 0..3 {
+            worked_out().await;
+        }
+        assert_eq!(w.provider_took().await, PRICE * by_then, "{first}: {:?}", all(&w).await);
+
+        due_for(&w, next, Duration::zero()).await;
+        for _ in 0..3 {
+            work(&w).await;
+            a_day_later(&w).await;
+        }
+        assert_eq!(w.provider_took().await, PRICE * a_month * 2, "{first}: {:?}", all(&w).await);
+        let twice = "SELECT count(*) FROM (SELECT 1 FROM billing.billed_days WHERE club_id = $1 GROUP BY membership_id, first_day HAVING count(*) > 1) x";
+        assert_eq!(w.number(twice).await, 0, "{first}");
+        assert_eq!(w.number("SELECT count(*) FROM billing.billed_days WHERE club_id = $1").await, 8, "{first}: four members, two months");
+        w.sound().await;
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
