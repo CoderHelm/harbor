@@ -58,12 +58,14 @@ pub async fn overdue_of(db: &mut PgConnection, club: Uuid, accounts: &[Uuid], to
              SELECT coalesce(t.due_on, i.due_on) AS due_on FROM billing.invoice_standing i LEFT JOIN billing.installment_plan p ON p.invoice_id = i.id
              LEFT JOIN LATERAL (SELECT n.due_on FROM (SELECT due_on, sum(amount_minor) OVER (ORDER BY position) AS through FROM billing.installment WHERE plan_id = p.id) n
                WHERE n.through > p.total_minor - i.open_minor ORDER BY n.through LIMIT 1) t ON true
-             WHERE i.account_id = a.id AND i.open_minor > 0 AND billing.late(i.id, $2) > 0
+             -- CASE keeps the order: what is late is worked out only for bills that are open, and most are paid.
+             WHERE i.account_id = a.id AND CASE WHEN i.open_minor > 0 THEN billing.late(i.id, $2) > 0 END
              UNION ALL SELECT due_on FROM billing.old_invoice WHERE account_id = a.id AND open_minor > 0 AND due_on < $2
              UNION ALL SELECT p.day FROM billing.without_bill(a.id) w, billing.put_on(a.id, w) p WHERE w > 0 AND p.day < $2) x) AS since
          FROM billing.account a
          CROSS JOIN LATERAL (SELECT coalesce(sum(amount_minor), 0)::bigint AS minor FROM billing.payment WHERE account_id = a.id AND state IN ('sent', 'unknown', 'pending')) w
-         CROSS JOIN LATERAL (SELECT billing.overdue(a.id, $2) - w.minor AS minor) v
+         -- OFFSET 0 keeps this apart, so it is worked out once for each payer and not again wherever v.minor is read.
+         CROSS JOIN LATERAL (SELECT billing.overdue(a.id, $2) - w.minor AS minor OFFSET 0) v
          WHERE a.id = ANY($1) AND v.minor > 0 AND platform.may_charge(a.club_id, a.person_id)
            AND NOT EXISTS (SELECT 1 FROM billing.debt_case d WHERE d.account_id = a.id AND d.state = 'open' AND d.promised_on >= $2)",
     )
