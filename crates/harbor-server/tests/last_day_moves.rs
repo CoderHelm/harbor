@@ -5,11 +5,11 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, ago, change, club, end_of, left_out, membership, month, world};
+use billing_help::{World, ago, change, club, end_of, left_out, membership, month, send, world};
 use chrono::{Datelike, Days, NaiveDate};
-use common::{actor, app};
+use common::{actor, app, with_person};
 use harbor::memberships::changes::{NewChange, Wanted, make_at};
-use harbor_core::membership::What;
+use harbor_core::membership::{Cadence, Term, What};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -188,6 +188,154 @@ async fn a_run_takes_what_is_left_of_a_fixed_amount_as_its_preview_says(pool: Pg
     w.billed().await;
     assert_eq!((paid_by(&w, then).await, paid_by(&w, ago(0)).await), ((7_900, 5_000), (7_900, 5_000)));
     w.sound().await;
+}
+
+/// The member and the other payer over all the months.
+async fn paid_in_all(w: &World) -> (i64, i64) {
+    let mut out = (0, 0);
+    for month in (0..=5).map(ago) {
+        let (own, other) = paid_by(w, month).await;
+        out = (out.0 + own, out.1 + other);
+    }
+    out
+}
+
+async fn yearly_plan(w: &World) -> Uuid {
+    let plan = Uuid::now_v7();
+    sqlx::query("INSERT INTO catalog.plan (id, name, billing_cadence) VALUES ($1, 'Yearly', 'yearly')").bind(plan).execute(&w.pool).await.unwrap();
+    plan
+}
+
+/// The bills of a year begin in one month and end in another one, and the year has one fixed amount.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fixed_amount_counts_once_in_a_year_that_is_billed_in_parts(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.let_days_go_back().await;
+    sqlx::query("UPDATE memberships.membership SET plan_id = $2, starts_on = $3, billed_through = NULL WHERE id = $1")
+        .bind(membership(&w, 0).await)
+        .bind(yearly_plan(&w).await)
+        .bind(ago(4) + Days::new(14))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    shared(&w, json!({ "amount_minor": 5_000 })).await;
+    left_out(&w, 0, 4).await;
+    ends(&w, 0, Some(ago(1) + Days::new(19))).await;
+    let first = waits(&w, 0, ago(4)).await;
+    assert!(first > 0 && first < 5_000, "{first}");
+    decide(&w, 0, ago(4), "bill", first).await;
+    assert_eq!(paid_in_all(&w).await, (0, first));
+    let to: NaiveDate = sqlx::query_scalar("SELECT last_day FROM billing.billed_days WHERE membership_id = $1 AND billed_by = 'harbor'")
+        .bind(membership(&w, 0).await)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(to, ago(1) + Days::new(19), "one bill over four months");
+    ends(&w, 0, None).await;
+    w.billed().await;
+    assert_eq!(paid_in_all(&w).await, (PRICE - 5_000, 5_000), "the rest of the year takes what is left");
+    w.billed().await;
+    assert_eq!(paid_in_all(&w).await, (PRICE - 5_000, 5_000));
+    w.sound().await;
+}
+
+/// A year that was cut short by a plan paid by the month has nothing to do with the bills of the months after it.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_months_after_a_year_take_nothing_of_its_fixed_amount(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    w.let_days_go_back().await;
+    let id = membership(&w, 0).await;
+    let monthly: Uuid = sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    let yearly = yearly_plan(&w).await;
+    let then = ago(2);
+    let change_plan = What::ChangePlan {
+        from_plan: yearly,
+        term: Term {
+            from: then + Days::new(19),
+            plan_id: monthly,
+            plan: "Monthly".into(),
+            cadence: Cadence::Monthly,
+            covers: 1,
+            notice_days: 0,
+            club_id: w.club,
+            account_id: w.accounts[0],
+            currency: "USD".into(),
+        },
+        amount_minor: PRICE,
+        reason: "list_price".into(),
+        note: None,
+        approved_by: None,
+        commitment_ends_on: None,
+        keep: None,
+        published: None,
+    };
+    sqlx::query("UPDATE memberships.membership SET plan_id = $2, starts_on = $3, billed_through = $4 WHERE id = $1")
+        .bind(id)
+        .bind(yearly)
+        .bind(then)
+        .bind(then - Days::new(1))
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    change(&w, 0, then + Days::new(19), change_plan).await;
+    shared(&w, json!({ "amount_minor": 5_000 })).await;
+    w.billed().await;
+    assert_eq!((paid_by(&w, ago(1)).await, paid_by(&w, ago(0)).await), ((7_900, 5_000), (7_900, 5_000)));
+    let open = waits(&w, 0, then).await;
+    assert!(open > 0 && open < PRICE, "{open}");
+    decide(&w, 0, then, "bill", open).await;
+    assert_eq!(paid_by(&w, then).await, ((open - 5_000).max(0), open.min(5_000)));
+    w.sound().await;
+}
+
+/// A person takes the bill of the other payer off again. The month has had its fixed amount all the same.
+async fn taken_off_by_a_person(w: &World, takes_off: impl AsyncFnOnce(&World, Uuid, i64)) {
+    shared(w, json!({ "amount_minor": 5_000 })).await;
+    let then = passed_over(w).await;
+    ends(w, 0, Some(then + Days::new(19))).await;
+    let first = waits(w, 0, then).await;
+    assert!(first > 5_000 && first < PRICE, "{first}");
+    decide(w, 0, then, "bill", first).await;
+    assert_eq!(paid_by(w, then).await, (first - 5_000, 5_000));
+    let sql = "SELECT i.id FROM billing.invoice i JOIN billing.invoice_line l ON l.invoice_id = i.id JOIN billing.billed_days d ON d.id = l.billed_days_id WHERE i.account_id = $1 AND d.first_day = $2 AND i.kind = 'invoice'";
+    let bill: Uuid = sqlx::query_scalar(sql).bind(w.accounts[1]).bind(then).fetch_one(&w.pool).await.unwrap();
+    takes_off(w, bill, 5_000).await;
+    ends(w, 0, None).await;
+    decide(w, 0, then, "bill", PRICE - first).await;
+    assert_eq!(paid_by(w, then).await, (PRICE - 5_000, 5_000), "the rest of the month is the member's");
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_credit_note_by_a_person_frees_nothing_of_a_fixed_amount(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    taken_off_by_a_person(&w, async |w, bill, amount| {
+        w.done("POST", &format!("/v1/invoices/{bill}/credit"), json!({ "amount_minor": amount, "reason": "On us" })).await;
+    })
+    .await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_bill_that_is_written_off_keeps_its_fixed_amount(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    taken_off_by_a_person(&w, async |w, bill, amount| {
+        let debt = Uuid::now_v7();
+        sqlx::query("INSERT INTO billing.debt_case (id, club_id, account_id, opened_on) VALUES ($1, $2, $3, platform.today($2))")
+            .bind(debt)
+            .bind(w.club)
+            .bind(w.accounts[1])
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let asked = w.done("POST", &format!("/v1/billing/debts/{debt}/write-off"), json!({ "amount_minor": amount, "reason": "Moved abroad" })).await;
+        let other = with_person(&w.app, &["billing.read", "billing.refund"]).await;
+        let path = format!("/v1/billing/write-offs/{}", asked["debt"]["write_off"]["id"].as_str().unwrap());
+        let r = send(&other, "POST", &path, json!({ "approve": true }), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let gone = "SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.settlement WHERE invoice_id = $1 AND kind = 'write_off'";
+        assert_eq!(sqlx::query_scalar::<_, i64>(gone).bind(bill).fetch_one(&w.pool).await.unwrap(), amount);
+    })
+    .await;
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -307,6 +307,11 @@ pub(super) fn again(k: &Known, d: &Again, names: &HashMap<Uuid, String>) -> Owed
 fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, from: NaiveDate, to: NaiveDate) -> Owed {
     let life = &k.life;
     let term = life.term_on(from);
+    let mut period = period(cadence, life.cadence_began(from), 1, from);
+    // The bills after a change of cadence are not of the year that ended there.
+    if let Some(next) = life.terms.iter().filter(|t| t.from > from && t.cadence != term.cadence).map(|t| t.from).min() {
+        period.1 = period.1.min(next - Days::new(1));
+    }
     let person_id = life.people_on(from).chain(&life.people).max_by_key(|p| p.role == "holder" && p.from <= from).map(|p| p.person_id);
     Owed {
         id: Uuid::now_v7(),
@@ -320,7 +325,7 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
         cadence,
         from,
         to,
-        period: period(cadence, life.cadence_began(from), 1, from),
+        period,
         lines: Vec::new(),
         plans: life.terms.iter().map(|t| (t.plan_id, t.plan.clone())).collect(),
         gap: false,

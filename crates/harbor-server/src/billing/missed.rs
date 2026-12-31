@@ -101,7 +101,12 @@ async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>)
             m.billed_before = true;
         }
     }
-    Ok(out.into_values().collect())
+    // One that is paid once is found before the days that come ahead of it.
+    let mut months: Vec<Month> = out.into_values().collect();
+    for m in &mut months {
+        m.owed.sort_by_key(|o| o.1.from);
+    }
+    Ok(months)
 }
 
 /// A month of a membership that nobody was billed for.
