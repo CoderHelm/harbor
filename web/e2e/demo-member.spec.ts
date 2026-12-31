@@ -201,6 +201,39 @@ test("the bar shows the member's side at once to somebody who never chose it", a
   await expect(page.getByRole("main")).toBeVisible();
 });
 
+test("an answer about the last role that comes late does not bring that role back", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  let asked = 0;
+  const step = () => { let done = () => {}; const at = new Promise<void>((r) => { done = r; }); return { at, done }; };
+  const [read, turned, shown] = [step(), step(), step()];
+  // The page asks who is signed in, and the answer is on its way until the role has changed.
+  await page.route("**/v1/session", async (route) => {
+    const turn = ++asked;
+    if (turn === 1) {
+      const response = await route.fetch();
+      read.done();
+      await turned.at;
+      await route.fulfill({ response });
+      await page.waitForTimeout(300);
+      return shown.done();
+    }
+    if (turn === 2) await shown.at;
+    await route.continue();
+  });
+  await page.route("**/v1/demo/staff", async (route) => {
+    await read.at;
+    await route.fulfill({ response: await route.fetch() });
+    await page.waitForTimeout(100);
+    turned.done();
+  });
+  await page.goto("/?as=administrator");
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await expect.poll(() => asked).toBeGreaterThan(2);
+  await expect(page).toHaveURL("/");
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test("without a copy the pages of the member lead to the door, and back", async () => {
   // One address can hold only a few copies, and demo.spec.ts takes some, so this visitor gets their own back.
   const cookies = await context.cookies();
