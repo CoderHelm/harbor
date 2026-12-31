@@ -361,7 +361,7 @@ async fn the_desk_is_told_what_happened_to_a_payment_and_not_how_billing_ends_it
         format!("UPDATE billing.payment SET state = '{state}', decline_code = NULL, decline_text = NULL, settled_at = NULL, {more} WHERE id = $1")
     };
     // The provider said something that Harbor could not act on. It may be that the payment was taken after all.
-    let look_first = "Do not take it again. Billing is looking at it.";
+    let look_first = "This payment has to be reviewed first. Do not refund it, and do not take it again. Billing is looking at it.";
     let unread = |state: &str| {
         format!(
             "UPDATE billing.payment SET {state}, look = 'The provider said something about this payment that Harbor could not act on. Look at it at the provider.' WHERE id = $1"
