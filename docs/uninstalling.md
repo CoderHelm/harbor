@@ -15,6 +15,8 @@ These steps remove Harbor from your AWS account. A last copy of the database is 
 
 The command asks you to type the name of the install, and does so even with `--yes`.
 
+The database is protected, so it can't be deleted on its own in the RDS console. When you delete the stack, that protection is turned off first. If AWS still says `Cannot delete protected Cluster`, open the cluster in the [RDS console](https://console.aws.amazon.com/rds/home), choose **Modify**, turn **Deletion protection** off with **Apply immediately**, and delete the stack again.
+
 ## What is kept
 
 - **A last snapshot of the database is always kept.**
