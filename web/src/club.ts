@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import api, { ask, type Schemas } from "./api";
-import { todayIn } from "./format";
+import { dayIn } from "./format";
 
 const KEY = "harbor-club";
 const LAST = "harbor-club-last";
@@ -64,8 +64,11 @@ export function useClub(asks = true) {
   return { clubs: clubs.data ?? [], club, last, id: clubs.data && !club ? "" : kept, choose };
 }
 
-/** The day it is at a club, by its own clock and never by the clock of this device. Without one it is the earliest day at any of them, as the server has it, and in a Harbor that has no club yet the day in UTC. */
-export const todayAt = (clubs: Schemas["Club"][], club?: Schemas["Club"]) => (club ? todayIn(club.time_zone) : clubs.map((c) => todayIn(c.time_zone)).toSorted()[0] ?? todayIn("UTC"));
+/** The day a moment falls on at a club, by its own clock and never by the clock of this device. Without one it is the earliest day at any of them, as the server has it, and in a Harbor that has no club yet the day in UTC. */
+export const dayAt = (moment: string, clubs: Schemas["Club"][], club?: Schemas["Club"]) =>
+  club ? dayIn(moment, club.time_zone) : [...new Set(clubs.map((c) => c.time_zone))].map((zone) => dayIn(moment, zone)).toSorted()[0] ?? dayIn(moment, "UTC");
+/** The day it is at a club, or the earliest at any of them. */
+export const todayAt = (clubs: Schemas["Club"][], club?: Schemas["Club"]) => dayAt(new Date().toISOString(), clubs, club);
 
 /** The day it is at the club chosen at the top, or at the one that is named. Empty is every club. A page that has the day already gives it as `known`, and then no club is asked for. */
 export function useToday(id?: string, known?: string) {
@@ -73,6 +76,12 @@ export function useToday(id?: string, known?: string) {
   if (known !== undefined) return known;
   const all = there(clubs);
   return todayAt(all, id === undefined ? club : all.find((c) => c.id === id));
+}
+
+/** Gives the day a moment falls on at the club that is named, or at the one chosen at the top. Empty is every club. For what belongs to no club, such as a note about a person, name none. */
+export function useDay(id?: string) {
+  const { club } = useClub(), all = there(useContext(KnownClubs));
+  return (moment: string) => dayAt(moment, all, id === undefined ? club : all.find((c) => c.id === id));
 }
 
 /** The time zone of a club. Nothing for one that is not in the list, and then its hours are left out. */

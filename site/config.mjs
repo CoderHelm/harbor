@@ -36,7 +36,7 @@ export const AREAS = [
     { name: "Classes and part of a club", folder: "docs/moving", waits: true, takes: ["classes", "some-people-first"], pages: [] },
     { name: "Files and programs", folder: "docs/moving", waits: true, takes: ["connect", "by-a-program", "matching"], pages: [
       { slug: "moving-in", file: "docs/moving-in.md", name: "Import data", about: "Send the files your current system exports, check every row, load them and see the proof." },
-      { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Export data", about: "Everything Harbor holds, as plain files, whenever you ask." },
+      { slug: "taking-data-out", file: "docs/taking-data-out.md", name: "Export data", about: "Members, memberships, balances and bookings as plain files, at any time." },
       { slug: "import-format", file: "docs/import-format-v1.md", name: "Import format", about: "Every file and every column, version 1." },
       { slug: "recipes", file: "docs/recipe.md", name: "Recipes", about: "How Harbor reads the database of another system." },
     ] },

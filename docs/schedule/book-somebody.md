@@ -22,7 +22,7 @@ Before you book, Harbor says at once whether the member may come.
 
 The button is **Add to waitlist**. When a place comes free, the first in line has it, until the time set for the class. After that nobody is moved up by surprise, and you can press **Give a place** beside somebody.
 
-Harbor sends no message about it. Tell the person yourself.
+If [messages](../messages/begin.md) are on for the club, Harbor tells the person that they have a spot. If they are off, tell them yourself.
 
 ## When a booking is refused
 
