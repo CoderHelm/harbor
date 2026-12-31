@@ -4,7 +4,7 @@ import { test } from "./sign-in";
 
 type Row = { id: string; name: string };
 type Person = { id: string; first_name: string; last_name: string };
-type Quote = { payer_id: string; agreement: string | null; why_not: string | null; credit_minor: number };
+type Quote = { payer_id: string; agreement: string | null; why_not: string | null; credit_minor: number; total_minor: number };
 const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
@@ -23,6 +23,7 @@ async function look(page: Page, name: string) {
   const dialog = await page.locator("dialog[open]").count();
   for (const width of [390, 1024, 1440, 1728, 2560]) {
     await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: `shots/prices-${name}-${width}.png`, fullPage: !dialog });
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name}: sideways scroll at ${width}`).toBeLessThanOrEqual(0);
     if (width === 390 || width === 1440) expect.soft((await problems(page)).map((v) => `${name} ${width}: ${v}`)).toEqual([]);
@@ -77,6 +78,8 @@ test("a program gets a price, and whoever is enrolled gets one bill", async ({ p
   }
   expect(people, "three people of the sample data who pay by card").toHaveLength(3);
   const [first, second, third] = people as [Person, Person, Person];
+  // The price and the tax of the club on it.
+  const total = ((await get<Quote>(page, `/v1/programs/${program}/quote?person_id=${first.id}`)).total_minor / 100).toFixed(2);
 
   // Nothing is billed before the payer agreed.
   await choose(page, first);
@@ -87,10 +90,10 @@ test("a program gets a price, and whoever is enrolled gets one bill", async ({ p
   await look(page, "enrolling");
   await pays.click();
   await expect(dialog(page).getByRole("heading", { name: /^Take payment for / })).toBeVisible();
-  await expect(dialog(page).getByLabel("Amount")).toHaveValue("400.00");
+  await expect(dialog(page).getByLabel("Amount")).toHaveValue(total);
   await look(page, "paying");
   await dialog(page).getByRole("combobox", { name: "How" }).selectOption("cash");
-  await dialog(page).getByRole("button", { name: "Record $400.00" }).click();
+  await dialog(page).getByRole("button", { name: `Record $${total}` }).click();
   await expect(dialog(page)).toHaveCount(0);
   const row = (p: Person) => page.getByRole("listitem").or(page.getByRole("row")).filter({ hasText: `${p.first_name} ${p.last_name}` }).first();
   await expect(row(first)).toContainText("Paid");
