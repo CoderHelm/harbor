@@ -454,7 +454,7 @@ async fn no_file_somebody_added_can_run_at_harbors_address(pool: PgPool) {
     safe(p.staff.get(&format!("/v1/attachments/{}/file", id(&made))).await, "application/pdf", "evil.html.pdf");
     safe(p.staff.get(&photo).await, "image/png", "photo.png");
     // Somebody who changes what is stored gets nothing out of it either.
-    let key: String = p.one("SELECT object_key FROM people.person_photo").await;
+    let key: String = p.one("SELECT object_key FROM people.person_photo ORDER BY updated_at DESC LIMIT 1").await;
     p.app.files.put(&key, b"<svg onload=alert(1)>".to_vec()).await.unwrap();
     assert_eq!(p.staff.get(&photo).await.status, 404);
 }
@@ -632,12 +632,13 @@ async fn an_export_that_was_cut_off_goes_on_and_keeps_its_day(pool: PgPool) {
     let second = ask().await;
     assert_eq!(read(second).await["asked_at"], asked);
     sqlx::query("UPDATE platform.export SET created_at = now() - interval '2 days' WHERE id = $1").bind(second).execute(db).await.unwrap();
-    server.run(Job::Follow, None).await.unwrap();
-    for _ in 0..600 {
+    // One round of the regular work leaves whatever finds no room, and all tests here share the few places of one program.
+    for _ in 0..150 {
+        server.run(Job::Follow, None).await.unwrap();
         if read(second).await["state"] != "writing" {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     // The file stays for a day from when it was there, however long ago it was asked for.
     server.run(Job::Tidy, None).await.unwrap();

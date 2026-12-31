@@ -433,7 +433,7 @@ async fn increases_made(c: &Club, at: &str) -> Vec<String> {
     }
     sql(c, format!("UPDATE memberships.price_increase SET created_at = '{at}'")).await;
     let file = common::list_file(&c.app, &boss, json!({ "list": "price-increases", "sort": "club", "columns": ["club", "created"] })).await;
-    assert_eq!((file[0][1].as_str(), file[1][0].as_str(), file[2][0].as_str()), ("Made on", "Every club", "Tidewater North"));
+    assert_eq!((file[0][1].as_str(), file[1][0].as_str(), file[2][0].as_str()), ("Made on", "All clubs", "Tidewater North"));
     file[1..].iter().map(|line| line[1].clone()).collect()
 }
 

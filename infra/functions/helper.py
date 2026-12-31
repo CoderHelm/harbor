@@ -1,6 +1,7 @@
 """Does what CloudFormation cannot do by itself while a Harbor stack is made, updated or deleted."""
 import concurrent.futures
 import hashlib
+import http.client
 import itertools
 import json
 import os
@@ -14,6 +15,23 @@ from botocore.config import Config
 s3 = boto3.client("s3")
 data = boto3.client("rds-data")
 functions = boto3.client("lambda", config=Config(read_timeout=895, retries={"max_attempts": 0}))
+
+
+def fetch(url, limit=150_000_000, seconds=240):
+    """The whole file, or an error once `seconds` are over. In parts, because the timeout only counts from one byte to the next."""
+    until, parts, size = time.monotonic() + seconds, [], 0
+    with urllib.request.urlopen(url, timeout=30) as reply:
+        while part := reply.read1(1 << 20):
+            size += len(part)
+            if size > limit:
+                raise ValueError("The file is larger than it should be. Nothing was installed.")
+            if time.monotonic() > until:
+                raise TimeoutError("GitHub took too long to answer. Nothing was installed.")
+            parts.append(part)
+        # A connection that breaks looks like the end of the file. What was promised and didn't come is counted here.
+        if getattr(reply, "length", None):
+            raise ConnectionError("The connection broke before the whole file was there.")
+    return b"".join(parts)
 
 
 def is_there(key, expected):
@@ -33,11 +51,12 @@ def release(props):
         if not re.fullmatch(r"[a-z0-9.-]+", name) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise ValueError("The template names a file it should not.")
         key = f"{props['Version']}/{name}"
+        # An update from Harbor puts it there first, and so may a person where GitHub can't be reached.
         while not is_there(key, expected):
             try:
-                with urllib.request.urlopen(f"{props['Source']}/{name}", timeout=30) as reply:
-                    body = reply.read()
-            except OSError as error:
+                # What is still on its way when the ten minutes are over has four more.
+                body = fetch(f"{props['Source']}/{name}", seconds=min(240, end + 240 - time.monotonic()))
+            except (OSError, http.client.HTTPException) as error:
                 if not told:
                     print(json.dumps({"waits": f"{name} could not be downloaded: {error}. Put it in the bucket {os.environ['RELEASE']} as {key} within ten minutes."}))
                     told = True
@@ -141,6 +160,30 @@ def forget_secrets(path):
         names = [item["Name"] for item in page["Parameters"]]
         if names:
             ssm.delete_parameters(Names=names)
+
+
+def log_days(props, deleting):
+    """How long a log is kept that AWS makes by itself. It may be there already, and it goes with the install."""
+    logs, name = boto3.client("logs"), props["Log"]
+    for attempt in range(6):
+        try:
+            if deleting:
+                logs.delete_log_group(logGroupName=name)
+                return
+            try:
+                logs.create_log_group(logGroupName=name)
+            except Exception as error:
+                if code(error) != "ResourceAlreadyExistsException":
+                    raise
+            logs.put_retention_policy(logGroupName=name, retentionInDays=int(props["Days"]))
+            return
+        except Exception as error:
+            if deleting and code(error) == "ResourceNotFoundException":
+                return
+            # A right that was just given takes a moment to hold.
+            if attempt == 5 or code(error) not in ("AccessDeniedException", "OperationAbortedException"):
+                raise
+            time.sleep(10)
 
 
 # What AWS leaves free in an account whatever is asked for.
@@ -277,6 +320,8 @@ def act(event):
         stays(event)
     elif kind == "enough" and not deleting and props["Hosting"] == "many":
         enough()
+    elif kind == "log-days":
+        log_days(props, deleting)
     elif kind == "secrets" and deleting:
         forget_secrets(props["Path"])
     elif kind == "files" and deleting and props.get("Keep") == "false":

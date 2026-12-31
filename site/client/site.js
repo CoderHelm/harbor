@@ -163,7 +163,7 @@ if (box) {
       return li;
     }));
     input.setAttribute("aria-expanded", String(hits.length > 0));
-    count.textContent = words.length ? (hits.length ? "" : `Nothing about “${input.value}”.`) : "Try “freeze”, “price increase” or “If-Match”.";
+    count.textContent = words.length ? (hits.length ? "" : `No results for “${input.value}”.`) : "Try “freeze”, “price increase” or “If-Match”.";
     pick(0);
   };
   finds.forEach((f) => f.addEventListener("click", open));

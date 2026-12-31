@@ -13,10 +13,10 @@ const header = (version: number) => ({ "If-Match": `"${version}"` });
 const at = (id: string, version: number) => ({ params: { path: { id }, header: header(version) } });
 
 /**
- * What somebody is writing, saved by itself a moment after they stop. Only the fields that were
+ * What somebody is writing, saved by itself a moment after they stop, or by a button where `bySelf` says no. Only the fields that were
  * changed are sent. When somebody else saved first, theirs and ours are put together field by field.
  */
-export function useDraft(id: string) {
+export function useDraft(id: string, bySelf: (item: Item) => boolean = () => true) {
   const client = useQueryClient();
   const q = useQuery({
     queryKey: ["content", "one", id], refetchInterval: 15_000, staleTime: 0,
@@ -28,13 +28,14 @@ export function useDraft(id: string) {
   const [clashes, setClashes] = useState<Clash[]>([]);
   /** Raised when fields were changed from outside, so that editors that keep their own text start again. */
   const [epoch, setEpoch] = useState(0);
+  const own = useRef(bySelf);
   const now = useRef({ item: undefined as Item | undefined, base: {} as Values, values: {} as Values, clashes: [] as Clash[], busy: false, timer: 0, ready: false });
   const keep = (next: Values) => { now.current.values = next; setValues(next); };
 
   /** Takes in how the record stands on the server, without losing anything typed here. */
   const take = useCallback((item: Item) => {
     const s = now.current;
-    const theirs = (item.draft?.values ?? item.live?.values ?? item.later[0]?.values ?? {}) as Values;
+    const theirs = (item.draft?.values ?? item.live?.values ?? item.later[0]?.values ?? item.not_applied?.values ?? {}) as Values;
     const next: Values = { ...theirs };
     const found: Clash[] = [];
     if (s.ready) {
@@ -112,8 +113,11 @@ export function useDraft(id: string) {
     keep(next);
     setSaving("waiting");
     window.clearTimeout(s.timer);
-    s.timer = window.setTimeout(() => void save(), 700);
+    if (!s.item || own.current(s.item)) s.timer = window.setTimeout(() => void save(), 700);
   }, [save]);
+
+  /** Takes back what was typed and is not saved. */
+  const undo = useCallback(() => { const s = now.current; s.clashes = []; setClashes([]); setFailure(undefined); keep(s.base); setSaving("saved"); setEpoch((n) => n + 1); }, []);
 
   const settle = useCallback((clash: Clash, mine: boolean) => {
     const s = now.current;
@@ -141,7 +145,7 @@ export function useDraft(id: string) {
   const base = now.current.base;
   /** What was typed and is not saved yet. */
   const typed = Object.fromEntries([...new Set([...Object.keys(values), ...Object.keys(base)])].filter((f) => !same(values[f], base[f])).map((f) => [f, values[f] ?? null]));
-  return { item: q.data, error: q.error, again: q.refetch, values, typed, set, save, saving, failure, clashes, settle, epoch, store };
+  return { item: q.data, error: q.error, again: q.refetch, values, typed, set, save, undo, saving, failure, clashes, settle, epoch, store };
 }
 
 export const act = {

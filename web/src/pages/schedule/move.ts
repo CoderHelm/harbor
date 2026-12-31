@@ -47,8 +47,8 @@ export function useMove(o: Options) {
     pressed.current = null;
     if (!h) return;
     set(null);
-    if (!keep || samePlace(h.from, h.to)) setSpoken(`${h.session.name} stays where it was.`);
-    else if (h.clash) setSpoken(`${h.clash.says}. It stays where it was.`);
+    if (!keep || samePlace(h.from, h.to)) setSpoken(`${h.session.name} was not moved.`);
+    else if (h.clash) setSpoken(`${h.clash.says}. It was not moved.`);
     else { setSpoken(""); latest.current.drop(h.session, h.to); }
   }, [set]);
 
@@ -126,7 +126,7 @@ export function useMove(o: Options) {
         taken();
         const from = placeOf(session);
         set({ session, from, to: from, clash: null, by: "keys", x: 0, y: 0 });
-        setSpoken(`${session.name} picked up. Arrow keys move it, Shift with up or down changes its length, Enter puts it down, Escape puts it back.`);
+        setSpoken(`${session.name} picked up. Use the arrow keys to move it, Shift with up or down to change the length, Enter to drop it, or Escape to cancel.`);
         return;
       }
       if (h.by !== "keys" || h.session.id !== session.id) return;

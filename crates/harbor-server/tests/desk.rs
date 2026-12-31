@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::NaiveDate;
-use common::desk::{ALLOWED, Place, account, id, keyed, member, owe, owe_since, person, place};
+use common::desk::{ALLOWED, Place, account, entries_at, has_photo, id, keyed, member, no_photo, owe, owe_since, person, place};
 use common::{Client, with_key, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1362,6 +1362,7 @@ async fn the_count_is_always_the_sum_of_its_movements(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_desk_is_told_what_to_do(pool: PgPool) {
     let p = place(pool).await;
+    no_photo(&p.app.pool, p.leo).await;
     member(&p.app.pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
     sqlx::query("UPDATE people.person SET birth_date = (now() AT TIME ZONE 'America/New_York')::date - interval '9 years' WHERE id = $1")
         .bind(p.leo)
@@ -1515,4 +1516,117 @@ async fn a_key_counts_the_stock_and_neither_sells_nor_lets_anybody_in(pool: PgPo
     let code = key.get(&format!("/v1/people/{}/entry-code", p.ada)).await;
     assert_eq!(code.status, 403, "it opens the door as that member");
     assert_eq!(rows().await, before);
+}
+
+/// What the desk says of somebody at the club: the reason, and whether they are asked for a photo.
+async fn asked(p: &Place, who: Uuid) -> (String, bool) {
+    let card = p.staff.get(&format!("/v1/desk/people/{who}?club_id={}", p.club)).await.body;
+    (card["decision"]["reason"].as_str().unwrap().into(), card["photo_declined"].as_bool().unwrap())
+}
+
+async fn checks_in(p: &Place, who: Uuid, photo: Value) -> common::Reply {
+    p.post("/v1/desk/entries", json!({ "club_id": p.club, "person_id": who, "let_in": true, "photo": photo })).await
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn somebody_without_a_photo_is_asked_for_one_and_may_skip_it(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    p.made(&format!("/v1/people/{}/cards", p.ada), json!({ "value": "TW0001" })).await;
+    member(db, p.ada, &[p.ada], p.club, p.plan, "active").await;
+    no_photo(db, p.ada).await;
+
+    let first = p.scan("TW0001").await;
+    assert_eq!((&first["card"]["decision"]["reason"], &first["card"]["decision"]["plan"]), (&json!("photo"), &json!("Family")));
+    assert_eq!((&first["entry"]["let_in"], &first["entry"]["reason"]), (&json!(false), &json!("photo")));
+    let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}", p.club)).await.body;
+    assert_eq!((&floor["waiting"][0]["reason"], &floor["in_today"]), (&json!("photo"), &json!(0)));
+    let found = p.staff.get(&format!("/v1/desk/find?club_id={}&text=ada", p.club)).await.body;
+    assert_eq!((&found["people"][0]["allowed"], &found["people"][0]["reason"]), (&json!(false), &json!("photo")));
+
+    // Without a word about the photo nobody is checked in. It takes no manager and no reason to skip it.
+    assert_eq!(checks_in(&p, p.ada, Value::Null).await.status, 422);
+    let desk = with_person(&p.app, &["desk.use"]).await;
+    let skipped = keyed(&desk, "/v1/desk/entries", None, json!({ "club_id": p.club, "person_id": p.ada, "let_in": true, "photo": "skipped" })).await;
+    assert_eq!((skipped.status.as_u16(), &skipped.body["overruled"], &skipped.body["reason"]), (201, &json!(false), &json!("ok")), "{}", skipped.body);
+    assert_eq!(asked(&p, p.ada).await, ("ok".into(), false));
+    entries_at(db, "happened_at - interval '2 minutes'").await;
+    assert_eq!(p.scan("TW0001").await["entry"]["let_in"], true, "the same day nobody asks again");
+    // On another day, and when the visit was taken back, they are asked again.
+    entries_at(db, "happened_at - interval '1 day'").await;
+    assert_eq!(asked(&p, p.ada).await.0, "photo");
+    let again = checks_in(&p, p.ada, json!("skipped")).await.body;
+    assert_eq!(p.post(&format!("/v1/desk/entries/{}/undo", id(&again)), json!({})).await.status, 200);
+    assert_eq!(asked(&p, p.ada).await.0, "photo");
+
+    // What has to be settled comes first.
+    let block = json!({ "scope": ["enter"], "reason": "House rules" });
+    assert_eq!(p.staff.send("POST", &format!("/v1/people/{}/blocks", p.ada), Some(block)).await.status, 201);
+    assert_eq!(asked(&p, p.ada).await.0, "blocked");
+    assert_eq!(checks_in(&p, p.ada, json!("skipped")).await.status, 409, "skipping a photo opens nothing else");
+    sqlx::query("DELETE FROM people.block").execute(db).await.unwrap();
+    has_photo(db, p.ada).await;
+    assert_eq!(asked(&p, p.ada).await.0, "ok");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_photo_by_choice_is_said_once_and_can_be_taken_back(pool: PgPool) {
+    let p = place(pool).await;
+    let db = &p.app.pool;
+    member(db, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
+    for who in [p.ada, p.leo] {
+        no_photo(db, who).await;
+    }
+    let of = |who: Uuid| format!("/v1/people/{who}/photo/choice");
+    assert_eq!(p.staff.get(&of(p.ada)).await.body, json!({ "photo": null, "declined": false, "by_parent": false, "said_at": null, "said_to": null }));
+
+    let entry = checks_in(&p, p.ada, json!("declined")).await;
+    assert_eq!((entry.status.as_u16(), &entry.body["let_in"]), (201, &json!(true)), "{}", entry.body);
+    let lines = async || p.one::<String>("SELECT coalesce(string_agg(action, ' ' ORDER BY id), '') FROM platform.audit_log WHERE action LIKE 'photo.%'").await;
+    assert_eq!(lines().await, "photo.declined");
+    let said = p.staff.get(&of(p.ada)).await.body;
+    assert_eq!((&said["declined"], &said["by_parent"], said["said_to"].is_string()), (&json!(true), &json!(false), true));
+    // Taking back the visit is not taking back the choice.
+    assert_eq!(p.post(&format!("/v1/desk/entries/{}/undo", id(&entry.body)), json!({})).await.status, 200);
+    assert_eq!(asked(&p, p.ada).await, ("ok".into(), true));
+    checks_in(&p, p.ada, json!("declined")).await;
+    assert_eq!(lines().await, "photo.declined", "said twice is written down once");
+
+    // It needs no photo to put it right, and a key speaks for nobody.
+    let key = p.by_key().await;
+    assert_eq!(
+        keyed(&key.staff, "/v1/desk/entries", None, json!({ "club_id": p.club, "person_id": p.leo, "let_in": true, "photo": "declined" })).await.status,
+        403
+    );
+    assert_eq!(key.staff.send("PUT", &of(p.ada), Some(json!({ "declined": false }))).await.status, 403);
+    assert_eq!(p.staff.send("PUT", &of(p.ada), Some(json!({ "declined": false }))).await.body["declined"], false);
+    assert_eq!(lines().await, "photo.declined photo.asked_again");
+    entries_at(db, "happened_at - interval '1 day'").await;
+    assert_eq!(asked(&p, p.ada).await, ("photo".into(), false));
+
+    // The parent decides for a child, and staff see the birth date to ask for.
+    assert_eq!(checks_in(&p, p.leo, json!("declined")).await.status, 201);
+    let card = async |by: &Client| by.get(&format!("/v1/desk/people/{}?club_id={}", p.leo, p.club)).await.body;
+    let sees = card(&p.staff).await;
+    assert_eq!((&sees["child"], &sees["photo_declined"], sees["born"].is_string()), (&json!(true), &json!(true), true));
+    let desk = with_person(&p.app, &["desk.use"]).await;
+    assert_eq!(card(&desk).await["born"], Value::Null, "not for whoever may not see it on their page");
+    assert_eq!(p.staff.get(&of(p.leo)).await.body["by_parent"], true);
+    // At 18 they are asked themselves.
+    sqlx::query("UPDATE people.person SET birth_date = current_date - interval '18 years 2 days' WHERE id = $1").bind(p.leo).execute(db).await.unwrap();
+    entries_at(db, "happened_at - interval '1 day'").await;
+    assert_eq!(asked(&p, p.leo).await, ("photo".into(), false));
+    checks_in(&p, p.leo, json!("declined")).await;
+    assert_eq!(p.staff.get(&of(p.leo)).await.body["by_parent"], false);
+
+    // Whoever has a photo has nothing to say no to here, and a photo that is added ends the choice.
+    has_photo(db, p.ada).await;
+    assert_eq!(p.staff.send("PUT", &of(p.ada), Some(json!({ "declined": true }))).await.status, 409);
+    let png = [&[0x89, b'P', b'N', b'G'][..], b"mine"].concat();
+    let mut r = axum::http::Request::builder().method("PUT").uri(format!("/v1/people/{}/photo", p.leo));
+    for (n, v) in &p.staff.headers {
+        r = r.header(n, v);
+    }
+    let put = tower::ServiceExt::oneshot(harbor::app::router(p.app.clone()), r.body(axum::body::Body::from(png)).unwrap()).await.unwrap();
+    assert_eq!((put.status().as_u16(), p.one::<i64>("SELECT count(*) FROM people.photo_refusal").await), (204, 0));
 }

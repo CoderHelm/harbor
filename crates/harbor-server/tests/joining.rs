@@ -106,7 +106,7 @@ async fn two_places_in_one_class_become_one_and_the_next_in_line_moves_up(pool: 
     assert_eq!(both["stops"], json!([]));
     assert_eq!(
         both["settles"],
-        json!([format!("Both are booked into Row on {}. One place is given up. The session goes back to the pack.", today() + Duration::days(3))])
+        json!([format!("Both are booked into Row on {}. One spot is released. The session is returned to the pack.", today() + Duration::days(3))])
     );
     d.joined(keep, gone).await;
     let (roster, waitlist) = who(t, &s).await;
@@ -163,7 +163,7 @@ async fn what_happened_in_a_class_stays_known_and_is_not_charged_twice(pool: PgP
     for (s, mark) in marks {
         t.made(&format!("/v1/schedule/sessions/{s}/attendance"), mark).await;
     }
-    assert!(has(&d.look(keep, gone).await["doubts"], "Both came to Row"), "two people may have been there");
+    assert!(has(&d.look(keep, gone).await["doubts"], "Both attended Row"), "two people may have been there");
     d.joined(keep, gone).await;
     for s in [&one, &two] {
         let roster = t.read(s).await["roster"].clone();
@@ -261,7 +261,7 @@ async fn a_player_is_on_one_team_once(pool: PgPool) {
     let stop = d.look(keep, gone).await["stops"][0].clone();
     assert_eq!(
         (stop["text"].clone(), stop["program_id"].clone()),
-        (json!("In Futsal one plays for Tide and the other for Rovers. Take one of them off the team there first."), p["id"].clone())
+        (json!("In Futsal one plays for Tide and the other for Rovers. Remove one of them from their team first."), p["id"].clone())
     );
     assert_eq!(d.join(keep, gone).await.0, 409);
     t.made(&format!("/v1/team-members/{member}/answer"), json!({ "state": "left" })).await;

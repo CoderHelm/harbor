@@ -94,7 +94,7 @@ export function clash(t: Timetable, moving: Pick<Session, "id" | "turnover_minut
     const uses = roomUse(t, to.space_id, moving.id, rooms);
     const hit = uses.find((u) => hits(u, to.start, end + moving.turnover_minutes));
     if (hit) {
-      const until = hit.to > hit.ends && to.start >= hit.ends ? `being cleared until ${clock(hit.to % 1440)}` : `taken by ${hit.what} until ${clock(hit.ends % 1440)}`;
+      const until = hit.to > hit.ends && to.start >= hit.ends ? `being cleaned up until ${clock(hit.to % 1440)}` : `taken by ${hit.what} until ${clock(hit.ends % 1440)}`;
       const name = rooms.get(to.space_id) ?? "The room", says = !hit.room ? `${name} is ${until}` : to.start >= hit.ends ? `${name} is not free. ${hit.room} is ${until}` : `${name} is not free. ${hit.what} is on ${hit.room} until ${clock(hit.ends % 1440)}`;
       return { with: hit.id, says, next: freeNext(uses, to, moving.turnover_minutes) };
     }

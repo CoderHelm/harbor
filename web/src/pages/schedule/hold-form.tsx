@@ -40,11 +40,11 @@ export function NewHold({ club, space: first, local, onClose }: { club: string; 
             <Choose label="Room" value={space} error={wrong(save.error, "space_id")} onChange={(e) => setSpace(e.target.value)}><option value="">Choose a room</option>{lists.spaces.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Choose>
             <Choose label="For" value={kind} error={wrong(save.error, "kind")} onChange={(e) => setKind(e.target.value)}>{kinds.map((k) => <option key={k.code} value={k.code}>{k.name}</option>)}</Choose>
           </div>
-          <Field label="What for" value={title} placeholder="Deep clean" error={wrong(save.error, "title")} onChange={(e) => setTitle(e.target.value)} />
+          <Field label="Purpose" value={title} placeholder="Deep clean" error={wrong(save.error, "title")} onChange={(e) => setTitle(e.target.value)} />
           <DateField label="Day" value={day} onChange={setDay} />
           <div className="two">
             <Field label="From" type="time" step={300} value={from} error={wrong(save.error, "starts_local")} onChange={(e) => setFrom(e.target.value)} />
-            <Field label="Until" type="time" step={300} value={to} error={minutes <= 0 && from && to ? "This is before it starts." : wrong(save.error, "minutes")} onChange={(e) => setTo(e.target.value)} />
+            <Field label="Until" type="time" step={300} value={to} error={minutes <= 0 && from && to ? "The end is before the start." : wrong(save.error, "minutes")} onChange={(e) => setTo(e.target.value)} />
           </div>
           <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!space || !day || !title.trim() || minutes <= 0}>Close room</Button></footer>
         </form>

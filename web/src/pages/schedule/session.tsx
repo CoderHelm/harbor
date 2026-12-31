@@ -10,6 +10,7 @@ import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
 import { dayOf, span } from "./plan";
+import { TellCoaches } from "./tell";
 
 type Detail = Schemas["SessionDetail"];
 const roles: Record<string, string> = { assistant: "assists", cover: "covers" };
@@ -222,8 +223,8 @@ function CancelForm({ s, onClose }: { s: Detail; onClose: () => void }) {
 
 function CoverForm({ s, onClose }: { s: Detail; onClose: () => void }) {
   const [who, setWho] = useState(s.staff.find((x) => !x.cover_id)!.instructor_id);
-  const [note, setNote] = useState("");
-  const send = useChange((_: void, key) => ask(api.POST("/v1/schedule/sessions/{id}/cover", { params: { path: { id: s.id } }, headers: key, body: { instructor_id: who, note: note || null } })), (c) => { onClose(); return c.candidates.length ? `Cover asked for. ${many(c.candidates.length, "coach is", "coaches are")} qualified and free.` : "Cover asked for. Nobody qualified is free right now."; });
+  const [note, setNote] = useState(""), [tell, setTell] = useState(true);
+  const send = useChange((_: void, key) => ask(api.POST("/v1/schedule/sessions/{id}/cover", { params: { path: { id: s.id } }, headers: key, body: { instructor_id: who, note: note || null, tell_coaches: tell } })), (c) => { onClose(); return c.candidates.length ? `Cover asked for. ${many(c.candidates.length, "coach is", "coaches are")} qualified and free.` : "Cover asked for. Nobody qualified is free right now."; });
   return (
     <Dialog title="Ask for cover" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!send.isPending) send.mutate(); }}>
@@ -231,6 +232,7 @@ function CoverForm({ s, onClose }: { s: Detail; onClose: () => void }) {
         <p>It is offered to coaches who are qualified and free. The first to accept has it.</p>
         {s.staff.length > 1 && <Choose label="Who cannot teach" value={who} onChange={(e) => setWho(e.target.value)}>{s.staff.filter((x) => !x.cover_id).map((x) => <option key={x.instructor_id} value={x.instructor_id}>{x.name}</option>)}</Choose>}
         <Area label="Note" optional value={note} onChange={(e) => setNote(e.target.value)} />
+        <TellCoaches heard={{ told: [], not: [], asked: true }} checked={tell} onChange={setTell} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending}>Ask for cover</Button></footer>
       </form>
     </Dialog>

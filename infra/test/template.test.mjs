@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
+import { may } from "../lib/may.mjs";
 import { where } from "../lib/where.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
@@ -138,7 +139,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
     if (v["Fn::Sub"]) return [v["Fn::Sub"]].flat()[0].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "123456789012").replaceAll("${Stage}", "hosted").replaceAll(/\$\{[^}]+\}/g, "0a1b2c3d4e5f");
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, filled(x)]));
   };
-  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases"))).length;
+  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases", "AwayFromEdge"))).length;
   for (const kind of ["HoldsOne", "HoldsMany"]) {
     const boundary = long(t.Resources.Boundary.Properties.PolicyDocument, kind);
     assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
@@ -255,6 +256,17 @@ test("the database and the files outlive the stack", () => {
   // Kept when an install is deleted, and not when it never finished.
   assert.equal(t.Resources.Files.DeletionPolicy, "RetainExceptOnCreate");
   assert.equal(t.Resources.Files.UpdateReplacePolicy, "Retain");
+  assert.equal(t.Resources.People.UpdateReplacePolicy, "Retain", "the list of staff is kept as well");
+});
+
+test("the log of the database holds no rows, and is kept no longer than the others", () => {
+  const db = t.Resources.Database;
+  assert.deepEqual(t.Resources[db.Properties.DBClusterParameterGroupName.Ref].Properties.Parameters, { log_error_verbosity: "terse" });
+  // Set before the database writes its first line, and in an install that has the log already.
+  assert.ok(db.DependsOn.includes("DatabaseLogDays"));
+  const { Log, Days } = t.Resources.DatabaseLogDays.Properties;
+  assert.equal(Log["Fn::Sub"], `/aws/rds/cluster/${db.Properties.DBClusterIdentifier["Fn::Sub"]}/postgresql`);
+  assert.deepEqual([...new Set(of("AWS::Logs::LogGroup").map(([, g]) => g.Properties.RetentionInDays))], [Days]);
 });
 
 test("a bucket left by an earlier install is never in the way of a new one", () => {
@@ -316,8 +328,32 @@ test("only the program that looks after teams reaches the copies of them", () =>
   assert.deepEqual(reach, ["KeeperRole"]);
 });
 
+test("the limit already leaves room for a firewall in another region, by this install's own names, and no function has it yet", () => {
+  const limit = (...yes) => where(t.Resources.Boundary.Properties.PolicyDocument, ...yes);
+  const reach = (...yes) => limit(...yes).Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("wafv2:")));
+  assert.deepEqual(reach("HoldsOne"), [], "in us-east-1 CloudFormation makes it");
+  const there = reach("HoldsOne", "AwayFromEdge");
+  assert.ok(there.length > 0);
+  for (const s of there) for (const a of [s.Action].flat()) if (a !== "wafv2:ListWebACLs") assert.ok(s.Resource.every((r) => /:us-east-1:\$\{AWS::AccountId\}:global\/(webacl\/harbor-\$\{Stage\}\/|managedruleset\/)/.test(r["Fn::Sub"])), a);
+  // What AWS cannot narrow by a name is only for a service that asks in the function's name.
+  const open = limit("HoldsOne", "AwayFromEdge").Statement.filter((s) => [s.Action].flat().includes("logs:PutResourcePolicy"));
+  assert.deepEqual(open.map((s) => s.Condition), [{ Bool: { "aws:ViaAWSService": "true" } }]);
+  for (const [id, role] of of("AWS::IAM::Role")) if (id !== "DeployRole") assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+});
+
+test("the limit lets a function look after its own list of staff on every kind of install, and no other", () => {
+  const people = "arn:aws:cognito-idp:us-east-1:111122223333:userpool/x", tag = (name) => ({ "aws:ResourceTag/harbor:install": name });
+  for (const kind of [["HoldsOne"], ["HoldsMany"], ["HoldsOne", "AwayFromEdge"], ["HoldsMany", "AwayFromEdge"]]) {
+    const limit = JSON.parse(text(where(t.Resources.Boundary.Properties.PolicyDocument, ...kind)), (_, v) => (typeof v?.["Fn::Sub"] === "string" ? v["Fn::Sub"].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "111122223333").replaceAll("${Stage}", "prod") : v));
+    for (const action of ["AdminCreateUser", "AdminDisableUser", "AdminEnableUser", "AdminUserGlobalSignOut", "AdminSetUserMFAPreference"]) {
+      assert.ok(may(limit, `cognito-idp:${action}`, people, tag("harbor-prod")), `${action} ${kind}`);
+      assert.ok(!may(limit, `cognito-idp:${action}`, people, tag("harbor-other")) && !may(limit, `cognito-idp:${action}`, people), `${action} ${kind}`);
+    }
+  }
+});
+
 test("whatever a role is given, the boundary allows", () => {
-  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany").Action].flat());
+  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany", "HoldsOne", "AwayFromEdge").Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);

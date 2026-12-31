@@ -641,7 +641,7 @@ test("forty in line are grouped by what is in the way", async () => {
   const waiting = Array.from({ length: 40 }, (_, n) => ({ person_id: crypto.randomUUID(), name: `Member ${n + 1}`, photo: null, reason: reasons[n % 4], words: "", since: new Date(Date.now() - (40 - n) * 20_000).toISOString(), taken_by: null, mine: false }));
   await page.route("**/v1/desk/floor?*", (route) => route.fulfill({ json: { waiting, came_in: [], in_today: 0, card_lengths: [], machines: 0, not_working: [] } }));
   await openDesk();
-  await expect(line().getByRole("heading", { name: /^Overdue ?10$/ })).toBeVisible();
+  await expect(line().getByRole("heading", { name: /^Payment overdue ?10$/ })).toBeVisible();
   await expect(line().getByRole("button")).toHaveCount(40);
   // The list moves by itself, and the page stays where it is.
   expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
@@ -685,7 +685,7 @@ test("one line says what does not work, and nothing is said while all is well", 
 test("the one main button is what puts it right, and there is none when nothing here does", async () => {
   const id = member.person_id, card = await get<Card & { todos: unknown[]; payers: object[] }>(`/v1/desk/people/${id}?club_id=${club}`);
   const past = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
-  const hold = "There is news about an earlier payment that somebody has to look at first. Take nothing for what they owe until then. Billing is looking at it.";
+  const hold = "An earlier payment has to be reviewed first. Until then, do not take any payment for what they owe. Billing is looking at it.";
   const cases = [
     ["desk-owes", "owes", `Overdue: 129.00 USD since ${past}.`, "Not checked in yet", [/^Take \$129\.00/]],
     ["desk-news", "owes", `Overdue: 129.00 USD since ${past}.`, "Not checked in yet", []],

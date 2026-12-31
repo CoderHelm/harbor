@@ -367,7 +367,7 @@ async fn the_desk_takes_nothing_for_a_debt_while_news_about_its_payment_waits(po
 
     let held = card(0).await;
     let why = held["payers"][0]["hold"].as_str().unwrap().to_string();
-    assert!(why.contains("Take nothing for what they owe until then."), "{why}");
+    assert!(why.contains("Until then, do not take any payment for what they owe."), "{why}");
     assert_eq!(held["decision"], before["decision"], "whether they may come in is another question");
     let check = |amount: i64| json!([{ "method": "check", "amount_minor": amount, "reference": "1042" }]);
     let pays = |n: usize| json!({ "club_id": w.club, "person_id": owners[n], "payments": check(4_500), "owed_minor": 4_500 });
@@ -410,6 +410,13 @@ async fn whoever_comes_twice_is_in_the_list_once(pool: PgPool) {
     let now = floor(&p, &p.staff).await;
     let came = now["came_in"].as_array().unwrap();
     assert_eq!((came.len(), &came[0]["times"], &came[0]["entry_id"], &now["in_today"]), (1, &json!(2), &last["id"], &json!(1)));
+
+    // They are here without a photo, and nobody is asked who does not want one.
+    sqlx::query("DELETE FROM people.person_photo").execute(&p.app.pool).await.unwrap();
+    assert_eq!(floor(&p, &p.staff).await["came_in"][0]["photo_needed"], json!(true));
+    let choice = p.staff.send("PUT", &format!("/v1/people/{}/photo/choice", p.ada), Some(json!({ "declined": true }))).await;
+    assert_eq!(choice.status, 200, "{}", choice.body);
+    assert_eq!(floor(&p, &p.staff).await["came_in"][0]["photo_needed"], json!(false));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

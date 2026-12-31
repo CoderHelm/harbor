@@ -18,10 +18,10 @@ export function Staying({ views }: { views: ReactNode }) {
   const r = q.data, after = r?.after ?? [1, 3, 6, 12, 24], nobody = !r?.rows.some((x) => x.joined);
   return (
     <Page title="Memberships" fill views={views}>
-      <section className="report-stay" tabIndex={0} aria-label="How long they stay">
+      <section className="report-stay" tabIndex={0} aria-label="Retention">
         {!(r && nobody) && <header>
           <h2>Still members after</h2>
-          <p className="quiet">Of the memberships that began in a month, the share that still went on so many months after their own first day. A dash means that day is not over for all of them.</p>
+          <p className="quiet">The share of memberships started in a month that had not ended that many months after their first day. A dash means not all of them have reached that day yet.</p>
         </header>}
         {q.error && !r ? <State error={q.error} again={() => q.refetch()} /> : r && nobody ? <State title="Nobody has joined through Harbor yet">{r.brought_in > 0 && brought(r.brought_in)}</State> : (
           <>
@@ -44,4 +44,4 @@ export function Staying({ views }: { views: ReactNode }) {
   );
 }
 
-const brought = (n: number) => `${many(n, "membership")} brought in from another system ${n === 1 ? "is" : "are"} not counted, because Harbor does not know who left before the move.`;
+const brought = (n: number) => `${many(n, "membership")} imported from another system ${n === 1 ? "is" : "are"} not counted, because Harbor doesn't know who left before the move.`;

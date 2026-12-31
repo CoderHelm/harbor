@@ -460,7 +460,7 @@ async fn the_key_hands_over_one_system_and_nothing_else(pool: PgPool) {
 
 /// Tables in a new MariaDB or MySQL database, and a user who may read them. `connect/mariadb.sh` starts the server.
 async fn courts(pool: PgPool) -> (Place, sqlx::MySqlPool) {
-    let port = std::env::var("HARBOR_TEST_MARIADB_PORT").map_or(53306, |p| p.parse().unwrap());
+    let port = std::env::var("HARBOR_TEST_MARIADB_PORT").map_or(23306, |p| p.parse().unwrap());
     let dir = std::env::var("HARBOR_TEST_MARIADB_DIR").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/test-mariadb").into());
     let certificate = std::fs::read_to_string(format!("{dir}/ca.pem")).expect("start it with crates/harbor-server/tests/connect/mariadb.sh");
     let root = sqlx::mysql::MySqlConnectOptions::new()

@@ -13,7 +13,7 @@ use crate::db::fixed;
 use crate::error::{Error, Result};
 use crate::imports::{self, Import};
 use crate::memberships::today_in;
-use crate::{billing, content, demo_desk, demo_memberships, demo_staff, developer, schedule};
+use crate::{billing, content, demo_desk, demo_faces, demo_memberships, demo_staff, developer, schedule};
 
 /// What the invented files say they come from.
 pub const SOURCE: &str = "tidewater-old";
@@ -93,7 +93,12 @@ const NOTES: &[&str] = &[
 
 /// The day the invented data is for: the day at the club where it begins last, so nothing lies ahead of the day anywhere.
 pub fn day_at(now: DateTime<Utc>) -> NaiveDate {
-    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).min().unwrap_or_else(|| today_in("UTC", now))
+    days_at(now).into_iter().min().unwrap_or_else(|| today_in("UTC", now))
+}
+
+/// The day it is at each club. A copy tells the same as another one only while none of them changes.
+pub fn days_at(now: DateTime<Utc>) -> Vec<NaiveDate> {
+    CLUBS.iter().map(|(_, zone)| today_in(zone, now)).collect()
 }
 
 /// Puts all of Tidewater into this database.
@@ -127,6 +132,7 @@ pub async fn clubs(app: &App, people: usize, mistakes: bool, staff: bool) -> Res
     if !mistakes {
         Box::pin(demo_memberships::more(app, staff)).await?;
     }
+    demo_faces::add(&app.pool).await?;
     Box::pin(demo_desk::front_desk(app)).await?;
     Box::pin(billing::demo::fill(app)).await?;
     demo_desk::asks_about_bills(&app.pool).await?;
@@ -157,6 +163,7 @@ pub async fn large(pool: &PgPool, people: usize) -> Result<()> {
         include_str!("demo_large.sql")
     );
     sqlx::raw_sql(fixed(sql)).execute(&mut *db).await?;
+    demo_faces::add(pool).await?;
     sqlx::raw_sql("VACUUM (PARALLEL 0, ANALYZE)").execute(&mut *db).await?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { own } from "./own";
-import { test } from "./sign-in";
+import { choosePlan, test } from "./sign-in";
 
 type Club = { id: string; name: string; time_zone: string };
 const get = async <T>(page: Page, path: string) => (await (await page.request.get(path)).json()) as T;
@@ -121,7 +121,7 @@ test.describe("before the clubs are known", () => {
       await clubs.press(page.locator(".quick button").nth(1));
       await page.getByRole("button", { name: "Today", exact: true }).click();
       clubs.arrive();
-      await page.locator(".plans").getByText("One Club", { exact: true }).click();
+      await choosePlan(page, "One Club");
       expect((await asked).postDataJSON()).toMatchObject({ club_id: club.id, starts_on: dayAt(club.time_zone) });
     });
   });
