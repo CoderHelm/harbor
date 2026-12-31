@@ -133,6 +133,16 @@ impl From<sqlx::Error> for Error {
         // The database's own guard, whichever change ran into it.
         match e.as_database_error().and_then(|d| d.code()).as_deref() {
             Some("HB001") => return Error::conflict("Harbor always needs one administrator for every club. Make someone else one first."),
+            Some("HB002") => {
+                return Error::conflict(
+                    "This is the emergency administrator, who has to stay one while the company directory is needed. Name another under Sign-in first.",
+                );
+            }
+            Some("HB003") => {
+                return Error::conflict(
+                    "Staff or one of the roles need the company directory, and no other one is on. Change that under Sign-in and Roles first.",
+                );
+            }
             Some("55P03") => return Error::because(409, IN_USE, BUSY),
             _ => {}
         }

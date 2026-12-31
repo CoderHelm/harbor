@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::{Caller, overlap};
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::changes;
 use crate::people;
 
@@ -37,13 +37,15 @@ pub struct CompanyRow {
 /// Who sees what a company pays for its people: whoever changes memberships, and whoever sees the billing.
 pub(crate) const SEEN_BY: &[&str] = &["memberships.write", "billing.read"];
 
-/// `$1` holds the clubs whose people and memberships are counted. A company itself has no club.
-const ROWS: &str = "SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
+/// `$1` holds the clubs whose people and memberships are counted. A company itself has no club: what it agreed holds until
+/// the last day is over at every club, while what it pays for a membership goes by the day at that club.
+const ROWS: &str = "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+  SELECT c.id, c.version, c.name, c.contact_name, c.contact_email,
     (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND people.at_clubs(person_id, $1)) AS employees,
     (SELECT count(*) FROM people.company_employee WHERE company_id = c.id AND left_on IS NULL AND person_id IS NOT NULL AND people.at_clubs(person_id, $1)) AS members,
-    (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.company_id = c.id AND m.state <> 'ended' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))
-       AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) AS shares,
-    (SELECT count(*) FROM people.company_agreement WHERE company_id = c.id AND (ends_on IS NULL OR ends_on >= current_date)) AS agreements
+    (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.company_id = c.id AND m.state <> 'ended' AND ($1::uuid[] IS NULL OR m.club_id = ANY($1))
+       AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) AS shares,
+    (SELECT count(*) FROM people.company_agreement WHERE company_id = c.id AND (ends_on IS NULL OR ends_on >= (SELECT platform.today(NULL)))) AS agreements
   FROM people.company c";
 
 #[derive(Serialize, FromRow, ToSchema)]
@@ -155,9 +157,10 @@ async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Res
         .await?
         .ok_or_else(|| Error::not_found("company"))?;
     let agreements_list = sqlx::query_as(
-        "SELECT a.id, a.version, a.name, a.who_qualifies, a.plan_id, p.name AS plan, a.basis_points, a.family_allowed, a.starts_on, a.ends_on,
-           (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id WHERE s.agreement_id = a.id AND m.state <> 'ended' AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
-             AND s.starts_on <= current_date AND (s.ends_on IS NULL OR s.ends_on >= current_date)) AS used_by
+        "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+         SELECT a.id, a.version, a.name, a.who_qualifies, a.plan_id, p.name AS plan, a.basis_points, a.family_allowed, a.starts_on, a.ends_on,
+           (SELECT count(*) FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN day ON day.id = m.club_id WHERE s.agreement_id = a.id AND m.state <> 'ended' AND ($2::uuid[] IS NULL OR m.club_id = ANY($2))
+             AND s.starts_on <= day.today AND (s.ends_on IS NULL OR s.ends_on >= day.today)) AS used_by
          FROM people.company_agreement a LEFT JOIN catalog.plan p ON p.id = a.plan_id WHERE a.company_id = $1 ORDER BY a.ends_on DESC NULLS FIRST, a.starts_on DESC, a.id",
     )
     .bind(id)
@@ -165,10 +168,11 @@ async fn show(db: &mut PgConnection, id: Uuid, clubs: &Option<Vec<Uuid>>) -> Res
     .fetch_all(&mut *db)
     .await?;
     let people = sqlx::query_as(
-        "SELECT e.id, e.version, e.person_id, coalesce(p.first_name || ' ' || p.last_name, e.name) AS name, e.email, e.number, e.added_on, m.plan
+        "WITH day AS MATERIALIZED (SELECT id, platform.today(id) AS today FROM platform.club)
+         SELECT e.id, e.version, e.person_id, coalesce(p.first_name || ' ' || p.last_name, e.name) AS name, e.email, e.number, e.added_on, m.plan
          FROM people.company_employee e LEFT JOIN people.person p ON p.id = e.person_id
-         LEFT JOIN LATERAL (SELECT pl.name AS plan FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id AND ms.state <> 'ended' AND ($2::uuid[] IS NULL OR ms.club_id = ANY($2))
-           JOIN memberships.membership_share s ON s.membership_id = ms.id AND s.company_id = e.company_id AND (s.ends_on IS NULL OR s.ends_on >= current_date)
+         LEFT JOIN LATERAL (SELECT pl.name AS plan FROM memberships.membership_person mp JOIN memberships.membership ms ON ms.id = mp.membership_id AND ms.state <> 'ended' AND ($2::uuid[] IS NULL OR ms.club_id = ANY($2)) JOIN day ON day.id = ms.club_id
+           JOIN memberships.membership_share s ON s.membership_id = ms.id AND s.company_id = e.company_id AND (s.ends_on IS NULL OR s.ends_on >= day.today)
            JOIN catalog.plan pl ON pl.id = ms.plan_id WHERE mp.person_id = e.person_id LIMIT 1) m ON true
          WHERE e.company_id = $1 AND e.left_on IS NULL AND people.at_clubs(e.person_id, $2) ORDER BY lower(coalesce(p.last_name, e.name)), e.id LIMIT 5000",
     )
@@ -239,11 +243,13 @@ async fn changed(db: &mut PgConnection, actor: &Value, id: Uuid, data: Value) ->
     Ok(version)
 }
 
-/// Add a company.
+/// Add a company. Only a person can.
 #[utoipa::path(post, path = "/v1/companies", operation_id = "addCompany", tag = "Companies", request_body = NewCompany, responses((status = 201, body = Company), (status = 422, body = Problem)))]
-pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewCompany>) -> Result<Answer> {
+pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewCompany>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     let c = checked(&body)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/companies").await? {
         Begin::New(change) => change,
@@ -274,12 +280,14 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: Option<i32>) -> Resul
     }
 }
 
-/// Change a company's name or who to talk to there.
+/// Change a company's name or who to talk to there. Only a person can.
 #[utoipa::path(patch, path = "/v1/companies/{id}", operation_id = "changeCompany", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewCompany,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewCompany>) -> Result<Answer> {
+pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewCompany>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     let c = checked(&body)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/companies/{id} {expected}")).await? {
@@ -318,10 +326,12 @@ pub struct NewAgreement {
 /// Write down what a company agreed to pay, and for whom. Takes a person who just signed in.
 #[utoipa::path(post, path = "/v1/companies/{id}/agreements", operation_id = "addAgreement", tag = "Companies", params(("id" = Uuid, Path)), request_body = NewAgreement,
     responses((status = 201, body = Company), (status = 422, body = Problem)))]
-pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewAgreement>) -> Result<Answer> {
+pub async fn agree(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewAgreement>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let (name, who) = (words("name", &body.name, "Give the agreement a name")?, words("who_qualifies", &body.who_qualifies, "Say who qualifies")?);
     if !(1..=10_000).contains(&body.basis_points) {
         return Err(Error::invalid("basis_points", "The part the company pays is above 0% and up to 100%."));
@@ -372,18 +382,14 @@ pub struct AgreementChange {
 
 /// Change who qualifies or when an agreement ends. The part the company pays stays as it was agreed:
 /// for another one, end this and add a new one. Memberships under it lose the company's part on the
-/// day after a new, sooner last day. A later last day, or more memberships of family, takes a person who just signed in.
+/// day after a new, sooner last day. A later last day, or more memberships of family, takes a sign in from the last ten minutes. Only a person can.
 #[utoipa::path(patch, path = "/v1/company-agreements/{id}", operation_id = "changeAgreement", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = AgreementChange,
     responses((status = 200, body = Company), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_agreement(
-    State(app): State<App>,
-    caller: Caller,
-    Path(id): Path<Uuid>,
-    headers: HeaderMap,
-    Json(body): Json<AgreementChange>,
-) -> Result<Answer> {
+pub async fn change_agreement(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<AgreementChange>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     let who = words("who_qualifies", &body.who_qualifies, "Say who qualifies")?;
     if !(0..=20).contains(&body.family_allowed) {
         return Err(Error::invalid("family_allowed", "Choose from 0 to 20."));
@@ -468,12 +474,14 @@ pub struct ListAdded {
     pub already: usize,
 }
 
-/// Put people on a company's list. Those with an email Harbor knows are matched to their record.
+/// Put people on a company's list. Those with an email Harbor knows are matched to their record. Only a person can.
 #[utoipa::path(post, path = "/v1/companies/{id}/people", operation_id = "addEmployees", tag = "Companies", params(("id" = Uuid, Path)), request_body = EmployeeList,
     responses((status = 200, body = ListAdded), (status = 422, body = Problem)))]
-pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EmployeeList>) -> Result<Answer> {
+pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EmployeeList>) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
+    let Json(body) = body?;
     if body.people.is_empty() || body.people.len() > 5_000 {
         return Err(Error::invalid("people", "Add from 1 to 5,000 people at a time."));
     }
@@ -550,10 +558,11 @@ pub async fn add_people(State(app): State<App>, caller: Caller, Path(id): Path<U
 }
 
 /// Take someone off a company's list. The company stops paying its part tomorrow, for them and for
-/// family who only qualified through them.
+/// family who only qualified through them. Only a person can.
 #[utoipa::path(post, path = "/v1/company-people/{id}/leave", operation_id = "removeEmployee", tag = "Companies", params(("id" = Uuid, Path), ("If-Match" = String, Header)),
     responses((status = 200, body = Company), (status = 409, body = Problem), (status = 412, body = Problem)))]
 pub async fn remove_person(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+    caller.person()?;
     caller.need("people.write")?;
     caller.need("memberships.write")?;
     let expected = change::expected_version(&headers)?;

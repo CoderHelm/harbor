@@ -18,7 +18,7 @@ Each member pays the new price from their next payment on or after the day you c
 7. To spare somebody, press **Leave out** beside the name.
 8. Press **Plan the increase**. Or press **Drop it**, and nobody pays more.
 
-![A new price increase: the plan, the club, the new price, from when, and a reason](../images/increase-light.webp)
+![A new price increase: the plan, the club, the new price, from when, and a reason](../images/increase-wide-light.webp)
 
 Members with a price of their own are left out unless you tick **Also members with a price of their own**.
 

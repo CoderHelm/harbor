@@ -72,7 +72,10 @@ async fn an_answer_lost_at_the_reader_is_not_paid_again() -> Result<()> {
     w.proven().await
 }
 
-async fn is_back(w: &World) -> Result<()> {
+/// Harbor asks again for some seconds after the first request. It has given up by then, so that whatever it hears later comes
+/// from asking anew.
+async fn is_back(w: &World, payment: &str) -> Result<()> {
+    w.until_asked_to_the_end(payment).await?;
     w.bank(Event::ReaderSilent { device: DESK.into(), silent: false }).await
 }
 
@@ -82,7 +85,7 @@ async fn harbor_asks_a_reader_by_itself_what_became_of_a_payment() -> Result<()>
     let (mut w, reader) = somebody_owes().await?;
     w.at_reader(DESK, vec![AtReader::PaysAndIsGone { shopper: shopper(0) }]).await?;
     let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
-    is_back(&w).await?;
+    is_back(&w, &payment).await?;
     ensure!(w.is_open(&payment).await?, "Harbor knows already how it ended, so this story shows nothing");
     w.minutes(6)?;
     w.regular_work().await?;
@@ -109,7 +112,7 @@ async fn an_answer_that_many_ask_for_at_once_counts_once() -> Result<()> {
     w.notices_come(2);
     w.at_reader(DESK, vec![AtReader::PaysAndIsGone { shopper: shopper(0) }]).await?;
     let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
-    is_back(&w).await?;
+    is_back(&w, &payment).await?;
     w.all_ask_at_once(DESK, &payment).await?;
     let now = w.get(&format!("/v1/payments/{payment}")).await?;
     assert!(now["state"] == "paid" && now["look"].is_null(), "the reader said that it was paid: {now}");
@@ -146,7 +149,7 @@ async fn a_reader_that_forgot_and_is_asked_by_many_at_once_is_listed_once() -> R
     w.at_reader(DESK, vec![AtReader::PaysAndIsGone { shopper: shopper(0) }, pays()]).await?;
     let payment = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
     w.bank(Event::ReaderForgets { device: DESK.into() }).await?;
-    is_back(&w).await?;
+    is_back(&w, &payment).await?;
     w.all_ask_at_once(DESK, &payment).await?;
     let now = w.get(&format!("/v1/payments/{payment}")).await?;
     assert!(now["state"] == "unknown" && now["look"].is_string(), "nobody is told that the reader does not know it: {now}");

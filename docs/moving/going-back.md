@@ -20,6 +20,8 @@ Give a club, a few people or some classes back to your old system. You can do th
 
 Your old system is in charge again, and Harbor follows it as before.
 
+If Harbor is cut off in the middle, nothing is half done. It begins again by itself within ten minutes, or within an hour on a server that many teams share. After three tries it stops, and the start page and the switch say why. Press **Go on**. Harbor charges nobody meanwhile.
+
 ## Decide whether to go back
 
 **Go back** when the desk cannot work, when many members are wrong in the same way, or when nobody can explain what is happening.
@@ -39,6 +41,7 @@ The list has every payer of such a bill, with the number, what they pay and how 
 | What it says | What to do |
 | --- | --- |
 | Payments are still on their way for Ada Moss. | Wait for the answer of the bank. Otherwise your old system could take the same money again. |
+| Ada Moss pays for Cy Moss, who stays in Harbor. | Both systems would charge Ada. End that part in Harbor first, or let Cy go back first. |
 | Something changed on the list of shared bills since you read it. | Go through the list again, and tick it again. |
 | Harbor runs the whole club now. Go back with the club. | You cannot give back some people of a club that has switched. |
 | This move is closed, so there is no way back from here. | You can still [take everything out of Harbor](../taking-data-out.md). |

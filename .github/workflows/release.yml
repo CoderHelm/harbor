@@ -47,11 +47,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci && npm run build
         working-directory: web
+      # The program carries harbor.js, for club sites without React.
+      - run: npm ci && npm run build
+        working-directory: packages
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: 0.15.2
           use-cache: false
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-zigbuild@0.25.1
       - run: rustup toolchain install stable --profile minimal --target aarch64-unknown-linux-musl && rustup default stable
@@ -90,3 +93,37 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Harbor $GITHUB_REF_NAME" --generate-notes dist/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  # CloudFormation only takes a template from S3, so this is what the install page needs. See infra/releases/README.md.
+  template:
+    name: The template for CloudFormation
+    needs: publish
+    if: contains(vars.DEPLOYS, 'releases')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    concurrency:
+      group: releases-bucket
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the role in AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The release, signed by its own workflow
+        run: infra/fetch-release.sh "$GITHUB_REF_NAME" dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - run: node infra/releases/publish.mjs --dist dist

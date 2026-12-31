@@ -57,10 +57,15 @@ test("a link signs in once, and never stays in the address", async ({ browser })
 test("the overview leads to the people behind a number", async () => {
   await page.goto("/");
   await page.getByRole("link", { name: /owe money/ }).click();
-  await expect(page.getByRole("link", { name: "Owing", exact: true })).toHaveAttribute("aria-current", "page");
-  await page.locator(".row .lead a").first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Unpaid" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "page");
+  // A company can come first.
+  await page.locator('.row .lead a[href^="/members/"]').first().click();
   await page.getByRole("link", { name: "Open the full page" }).click();
-  await expect(page.getByLabel("Needs attention")).toContainText("Owes $");
+  await expect(page).toHaveURL(/\/members\/[^/]+\/payments$/);
+  await expect(page.getByRole("region", { name: "Balance" }).filter({ hasText: "Owes $" }).first()).toBeVisible();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Owes $");
 });
 
 test("anyone is found from the keyboard", async () => {
@@ -94,7 +99,8 @@ test("a person is added, put right and written about, and it is all on record", 
   await dialog.getByLabel("Note", { exact: true }).fill("Prefers mornings.");
   await dialog.getByRole("button", { name: "Save note" }).click();
   await expect(page.locator(".notes").getByText("Prefers mornings.")).toBeVisible();
-  await page.getByRole("link", { name: "History" }).click();
+  await page.getByRole("navigation", { name: "Member", exact: true }).getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name: "History", exact: true }).click();
   await expect(page.getByText("preferred name:")).toContainText("Wrenny");
   await page.goto("/activity");
   await expect(page.getByRole("row").filter({ hasText: "Wrote a note about" }).first()).toContainText(`Wren ${last}`);
@@ -113,7 +119,8 @@ test("files are checked before anything is saved, and every row is accounted for
   await expect(page.getByRole("heading", { name: /1 is refused/ })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("people.csv, line 3")).toBeVisible();
   await page.getByRole("button", { name: "Load 2 rows" }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "1 row was refused" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Every other row is accounted for.")).toBeVisible();
 });
 
 test("another system's files are matched, answered and loaded", async () => {
@@ -122,7 +129,7 @@ test("another system's files are matched, answered and loaded", async () => {
   await page.goto("/move");
   await page.getByTestId("files").setInputFiles([
     file("Client List.csv", `Client #,Client Name,Mail,DOB,Acct Bal\n${n}1,"Quill, Ada",ada${n}@example.com,02/13/1980,45.00\n${n}2,"Quill, Cy",cy${n}@example.com,07/04/1975,0.00\n`),
-    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,49.00\n`),
+    file("Active Contracts.csv", `Contract No,Client #,Package,Commenced,Contract Status,Paid Through,Monthly Rate\nK${n}1,${n}1,Quill Swim,01/15/2029,Active,02/14/2029,89.00\nK${n}2,${n}2,Quill Swim,03/01/2029,Snoozed,03/31/2029,49.00\n`),
   ]);
   const check = page.getByRole("button", { name: "Check every row" });
   await expect(check).toBeDisabled({ timeout: 20_000 });
@@ -147,7 +154,7 @@ test("everything can be taken out", async () => {
   await page.goto("/move");
   await page.getByRole("button", { name: "Make a copy" }).click();
   const download = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Download the zip" }).click({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Download the zip" }).click({ timeout: 30_000 });
   expect((await download).suggestedFilename()).toMatch(/\.zip$/);
 });
 

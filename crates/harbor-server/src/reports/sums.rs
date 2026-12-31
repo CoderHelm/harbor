@@ -57,7 +57,7 @@ pub async fn keep(app: &App, now: DateTime<Utc>) -> Result<usize> {
 }
 
 /// The older day to count once more in this hour. Every day that is kept has its turn, and no other.
-fn once_more(now: DateTime<Utc>) -> NaiveDate {
+pub fn once_more(now: DateTime<Utc>) -> NaiveDate {
     now.date_naive() - Duration::days(OVER + now.timestamp() / 3600 % (KEPT - OVER + 1))
 }
 

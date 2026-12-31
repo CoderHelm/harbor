@@ -132,6 +132,11 @@ pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
 }
 
 impl World {
+    /// Puts a last billed day back by hand, which the database refuses otherwise, for books from before it did.
+    pub async fn let_days_go_back(&self) {
+        sqlx::query("ALTER TABLE memberships.membership DISABLE TRIGGER keep_billed").execute(&self.pool).await.unwrap();
+    }
+
     pub async fn set(&self, part: Value) {
         let r = self.ask("POST", &format!("/v1/clubs/{}/billing", self.club), part).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
@@ -168,6 +173,30 @@ impl World {
         let id = self.looked(false).await;
         self.say_start(id).await;
         id
+    }
+
+    /// Waits until nobody is at a run of this club any more. The database takes a moment to notice that a program was killed, and a
+    /// try that finds somebody there does nothing. Whoever stays there is named.
+    pub async fn nobody_at_a_run(&self) {
+        let runs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM billing.run WHERE club_id = $1").bind(self.club).fetch_all(&self.pool).await.unwrap();
+        let keys: Vec<i64> = runs.iter().map(|run| harbor::db::lock_key(&format!("billing run {run}"))).collect();
+        let mut held = vec![];
+        for _ in 0..300 {
+            held = sqlx::query_scalar::<_, String>(
+                "SELECT concat_ws(' ', 'process', l.pid, a.state, 'since', a.state_change::time, 'with', a.query)
+                 FROM pg_locks l JOIN pg_database d ON d.oid = l.database LEFT JOIN pg_stat_activity a ON a.pid = l.pid
+                 WHERE d.datname = current_database() AND l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted AND (l.classid::bigint << 32 | l.objid::bigint) = ANY($1)",
+            )
+            .bind(&keys)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap();
+            if held.is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        panic!("somebody is still at a run after half a minute: {held:?}");
     }
 
     /// Works this month out.
@@ -239,8 +268,14 @@ impl World {
         sum
     }
 
-    /// What has to be true whatever happened: the ledger is even, and says the provider holds what it took.
+    /// What has to be true whatever happened, in the books and on the pages of somebody who is signed in.
     pub async fn sound(&self) {
+        self.books_are_sound().await;
+        self.clubs_are_told_right().await;
+    }
+
+    /// The ledger is even, and says the provider holds what it took. Nobody has to be signed in for it.
+    pub async fn books_are_sound(&self) {
         assert_eq!(self.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_line WHERE club_id = $1").await, 0, "the ledger is even");
         assert_eq!(
             self.number(
@@ -253,20 +288,75 @@ impl World {
         assert_eq!(
             self.number(
                 "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.club_id = $1 AND d.billed_by = 'harbor'
-                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
+                   AND d.amount_minor <> (SELECT coalesce(sum(l.net_minor + CASE WHEN d.prices_include_tax THEN l.tax_minor ELSE 0 END), 0) FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
+                     WHERE l.billed_days_id = d.id AND i.kind = 'invoice')"
             )
             .await,
             0,
             "the parts of all payers come to the whole, once"
         );
         assert_eq!(self.unnamed().await, 0, "everybody is billed, excused or listed");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND r.kind = 'bill' AND NOT i.changes @> '[{\"kind\": \"left_out\"}]'
+                   AND i.previous_minor + (SELECT coalesce(sum((x ->> 'amount_minor')::bigint), 0) FROM jsonb_array_elements(i.changes) x)
+                     <> (SELECT coalesce(sum((l ->> 'amount_minor')::bigint) FILTER (WHERE NOT coalesce((l ->> 'to_credit')::boolean, false)), 0) FROM jsonb_array_elements(i.lines) l)"
+            )
+            .await,
+            0,
+            "last month and all reasons come to this month, for every payer"
+        );
         assert_eq!(self.number("SELECT count(*) FROM billing.owing_off($1)").await, 0, "the list of who owes is what the ledger says");
+        assert_eq!(self.number("SELECT count(*) FROM billing.mend_open($1)").await, 0, "what is kept as open is what the settlements leave");
+        assert_eq!(
+            self.number(
+                "SELECT count(*) FROM billing.payment p WHERE p.club_id = $1 AND p.cause <> 'history' AND NOT EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.payment_id = p.id)
+                   AND ((p.state = 'declined' AND p.method_id IS NOT NULL) OR EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.state <> 'won'))
+                   AND NOT EXISTS (SELECT 1 FROM billing.unread_failure u WHERE u.payment_id = p.id)"
+            )
+            .await,
+            0,
+            "a failure that nobody read is on the list"
+        );
         // Invoice numbers run from one without a hole.
         assert_eq!(
             self.number("SELECT coalesce(max(number) - count(*), 0)::bigint FROM billing.invoice WHERE club_id = $1 AND kind = 'invoice'").await,
             0,
             "no number is missing"
         );
+    }
+
+    /// The pages over all clubs say what is found by reading everything.
+    pub async fn clubs_are_told_right(&self) {
+        let slow: Value = sqlx::query_scalar(include_str!("every_club.sql")).bind(vec![self.club]).fetch_one(&self.pool).await.unwrap();
+        let all = self.get("/v1/billing/clubs").await;
+        let line = all.as_array().unwrap().iter().find(|c| c["club_id"] == json!(self.club)).unwrap();
+        for (name, value) in slow.as_object().unwrap() {
+            assert_eq!(&line[name], value, "{name} of a club");
+        }
+        let page = self.get(&format!("/v1/billing/clubs/page?where=id:any:{}", self.club)).await;
+        let row = &page["rows"][0];
+        for (name, value) in row.as_object().unwrap() {
+            assert!(["id", "name", "waits"].contains(&name.as_str()) || &line[name] == value, "{name} on the page: {value}, {}", line[name]);
+        }
+        let books: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object('collected_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.kind IN ('payment', 'refund') AND l.entry_date >= date_trunc('month', now() AT TIME ZONE c.time_zone)::date), 0)::bigint,
+               'on_the_way_minor', coalesce(sum(l.amount_minor) FILTER (WHERE l.ledger_code IN ('clearing', 'undeposited')), 0)::bigint)
+             FROM billing.ledger_line l JOIN platform.club c ON c.id = $1 WHERE l.club_id = $1 AND l.ledger_code IN ('clearing', 'undeposited', 'bank', 'unmatched')",
+        )
+        .bind(self.club)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap();
+        assert_eq!(self.get(&format!("/v1/billing?club_id={}&sums=true", self.club)).await["sums"], books, "what the books say of the money");
+        // The numbers are the lists behind them.
+        let calls = self.get(&format!("/v1/billing/debts?club_id={}&filter=person", self.club)).await;
+        assert_eq!(calls["count"], line["needs_person"], "payers who need a call");
+        let look = self.get(&format!("/v1/payments?club_id={}&state=look&limit=200", self.club)).await["payments"].as_array().unwrap().len();
+        assert_eq!(Some(look as i64), line["look"].as_i64(), "payments to look at");
+        let named = row["left_out"].as_array().is_some_and(|l| !l.is_empty());
+        assert!(!named || row["waits"].as_i64() > Some(0), "a payer is named and not counted: {row}");
+        assert_eq!(self.number("SELECT billing.mend_banked($1)").await, 0, "the list of payments that are not in the bank is what the payouts say");
     }
 
     /// Memberships a finished run says nothing about.

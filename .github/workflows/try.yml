@@ -1,0 +1,58 @@
+name: A file that is being written
+
+on:
+  push:
+    branches: [try-first-parts-made-here]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  itself:
+    name: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt -p harbor-proof --check
+      - run: cargo clippy --locked -p harbor-proof --all-features --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked -p harbor-proof --lib
+        if: ${{ !cancelled() }}
+
+  stories:
+    name: server_${{ matrix.group }}
+    needs: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {group: companies, parts: companies_beside, filter: ""}
+          - {group: stuck_team, parts: teams, filter: takes_up_the_runs_of_both}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-server
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server --bin harbor
+      - run: crates/harbor-proof/run.sh "$FILTER"
+        env:
+          PROOF_PATH: server
+          PROOF_PARTS: ${{ matrix.parts }}
+          FILTER: ${{ matrix.filter }}
+          PROOF_LIMIT: "4200"

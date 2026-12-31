@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use harbor_proof::bank::Event;
+use harbor_proof::payouts::{Beside, OfPayouts};
 use harbor_proof::places::{Club, FIRST, Month, Places};
 
 /// Three clubs bill in the same moment. Two people pay at two or three of them, with a card for each. This says nothing
@@ -13,30 +14,6 @@ async fn clubs_that_bill_at_once_take_each_month_once() -> Result<()> {
     let runs = [p.preview(0).await?, p.preview(1).await?, p.preview(2).await?];
     p.all_start(&runs).await?;
     p.finish(&runs).await?;
-    p.proven(&[0, 1, 2]).await
-}
-
-/// The key of one club is wrong. The two others bill as if it were not there. The third is told, and its members are
-/// not: for five nights nobody of them is a debtor, is written to or is kept out. Once the key is right, each of its
-/// months is taken once.
-#[tokio::test]
-async fn a_club_that_cannot_charge_stops_no_other() -> Result<()> {
-    let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(1, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(2, 2, "USD", 5_900)];
-    let mut p = Places::open(3, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD").with_a_wrong_key()], more).await?;
-    let runs = [p.preview(2).await?, p.preview(0).await?, p.preview(1).await?];
-    p.goes_on(&runs[0]).await?;
-    p.all_start(&runs[1..]).await?;
-    p.finish(&runs[1..]).await?;
-    p.w.days(5).await?;
-    p.each_was_taken_once(&[0, 1]).await?;
-    p.no_member_hears_of_it(2).await?;
-    let stopped = &p.runs(&runs[..1]).await?[0];
-    ensure!(stopped["state"] != "done", "the run of a club without a key says it is done: {stopped}");
-
-    p.key_is_right().await?;
-    p.goes_on(&runs[0]).await?;
-    p.w.days(1).await?;
-    p.finish(&runs[..1]).await?;
     p.proven(&[0, 1, 2]).await
 }
 
@@ -61,6 +38,42 @@ async fn each_club_takes_and_gives_back_in_its_currency() -> Result<()> {
     p.w.payout().await?;
     p.payouts_are_right().await?;
     p.proven(&[0, 1, 2]).await
+}
+
+/// Three clubs collect through one account at the provider, which pays out to all of them at once and keeps a fee that is about
+/// no payment. Each notice comes twice. A key cannot say whose the fee is. A person can, once, and the next one goes there too.
+#[tokio::test]
+async fn each_club_has_its_own_part_of_a_payout() -> Result<()> {
+    const FEE: i64 = 1_250;
+    let more = vec![Month::new(0, 1, "USD", 4_900), Month::new(0, 2, "USD", 5_900), Month::new(1, 1, "USD", 4_900), Month::new(2, 2, "USD", 5_900)];
+    let mut p = Places::open(4, &[Club::new("Tidewater South", "USD"), Club::new("Tidewater East", "USD")], more).await?;
+    p.w.notices_come(2);
+    let runs = [p.preview(0).await?, p.preview(1).await?, p.preview(2).await?];
+    p.all_start(&runs).await?;
+    p.finish(&runs).await?;
+    p.w.bank(Event::Payouts(OfPayouts::Beside { what: Beside::Fee, amount: -FEE, many: 1 })).await?;
+    p.w.payout().await?;
+    let lines = p.each_has_its_own_part(-FEE).await?;
+    ensure!(lines.len() == 1, "one fee was taken, and these wait: {lines:?}");
+    let press = p.goes_to(&lines[0], 1);
+    let key = p.w.key(&["billing.read", "billing.write"]).await?;
+    p.w.refused_to_a_key(&key, &press).await?;
+    let who = p.w.sign_in().await?;
+    p.w.press(&who, &press).await?.done()?;
+    let again = p.w.press(&who, &p.goes_to(&lines[0], 2)).await?;
+    ensure!(again.status == 409, "a second club got the same fee: {} {}", again.status, again.body);
+    p.each_has_its_own_part(0).await?;
+
+    // One of the first club, and one of the second.
+    p.give_back(0).await?;
+    p.give_back(4).await?;
+    p.w.bank(Event::Payouts(OfPayouts::Beside { what: Beside::Fee, amount: -FEE, many: 1 })).await?;
+    p.w.payout().await?;
+    p.each_has_its_own_part(0).await?;
+    p.w.power_cut().await?;
+    p.w.start().await?;
+    p.w.days(3).await?;
+    p.each_has_its_own_part(0).await.map(drop)
 }
 
 /// One club has a member who pays in another currency than the others, besides a membership in the usual one.

@@ -2,11 +2,11 @@
 //! charged, or somebody is shown who and how much.
 
 use anyhow::{Context, Result, ensure};
-use harbor_proof::bank::Next;
+use harbor_proof::bank::{Next, State};
 use harbor_proof::beside::Stop;
 use harbor_proof::relay::Cut;
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, World, causes};
+use harbor_proof::world::{Member, PRICE, World, causes};
 use serde_json::json;
 
 fn members(n: usize) -> Vec<Member> {
@@ -120,8 +120,13 @@ async fn the_old_system_ran_after_its_last_files() -> Result<()> {
 async fn nobody_billed_the_month_before_the_club_changed_hands() -> Result<()> {
     let mut w = World::open_beside(members(2)).await?;
     w.until("2031-04-02", true).await?;
+    let from = w.now()?;
     w.hand_over(None, Stop::Really).await?;
     w.harbor_run().await?;
+    for n in 0..2 {
+        let taken = w.ended_since(n, from).await?;
+        ensure!(taken == [(State::Taken, PRICE)], "nobody billed April, and Harbor was to charge Ada{n} for all of it: {taken:?}");
+    }
     w.proven().await
 }
 
@@ -182,6 +187,29 @@ async fn somebody_said_it_was_off_and_it_was_not() -> Result<()> {
     w.until("2031-04-02", true).await?;
     w.old_run().await?;
     w.deliver().await?;
+    w.harbor_run().await?;
+    w.proven().await
+}
+
+/// The files Harbor was given can be from before the old system stopped, and then nobody knows whom it still charged. So a
+/// person says first that it stopped, and brings files that were made after that. Until then Harbor charges nobody.
+#[tokio::test]
+async fn nobody_confirms_with_files_from_before_the_old_system_stopped() -> Result<()> {
+    let mut w = World::open_beside(members(2)).await?;
+    let turn = w.switch(None).await?;
+    let early = w.database_time().await?;
+    w.follow().await?;
+    w.confirms_too_early(&turn, early, "Say first that your current system bills none of them any more").await?;
+    w.minutes(2)?;
+    w.all_are_off_there(&turn).await?;
+    w.confirms_too_early(&turn, early, "before billing stopped there").await?;
+    // They come after it, and were made before it.
+    w.follow().await?;
+    w.confirms_too_early(&turn, early, "before billing stopped there").await?;
+    w.until("2031-04-02", true).await?;
+    w.confirms_too_early(&turn, early, "").await?;
+    w.hand_over(None, Stop::Really).await?;
+    w.old_run().await?;
     w.harbor_run().await?;
     w.proven().await
 }

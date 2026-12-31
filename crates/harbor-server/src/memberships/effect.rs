@@ -7,6 +7,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::store::Record;
+use super::terms::PlanPrice;
 use super::words::{Names, amount, describe};
 use crate::billing::ahead::Ahead;
 
@@ -37,6 +38,8 @@ pub struct ExpectedPayment {
     /// What the sum is made of, line by line. They add up to it. A line that corrects days billed before says so in words, tax that
     /// is not in the prices is a line of its own, and so is credit that is used or left.
     pub parts: Vec<ExpectedPart>,
+    /// Tax that is in the sum already, where prices contain it. None when it is a line of its own, or when credit pays a part.
+    pub tax_included_minor: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, ToSchema)]
@@ -98,6 +101,8 @@ pub struct Effect {
     pub fee_minor: i64,
     /// Planned changes that will not happen any more.
     pub set_aside: Vec<Set>,
+    /// The published price it takes, when it takes one. Send it back as `shown` to save.
+    pub plan_price: Option<PlanPrice>,
 }
 
 fn moment(life: &Life, on: NaiveDate) -> Moment {
@@ -153,7 +158,7 @@ fn lost(before: &Life, after: &Life, what: &What, on: NaiveDate, r: &Record, nam
         out.push("Nobody on it can come in while it is frozen.".into());
         out.extend(before.addons_on(was).filter(|a| !a.while_frozen).map(|a| format!("{} stops during the freeze.", a.name)));
     }
-    if let Some(x) = before.extra_on(was).filter(|_| after.extra_on(was).is_none() || ended)
+    if let Some(x) = before.extra_on(was).filter(|x| after.extra_on(was) != Some(*x) || ended)
         && matches!(what, What::ChangePlan { .. } | What::TransferClub { .. } | What::Cancel { .. } | What::BuyOut { .. })
     {
         let until = x.to.map_or(String::new(), |t| format!(" until {t}"));
@@ -212,5 +217,6 @@ pub(super) fn of(
         paid_elsewhere_minor,
         fee_minor: fees(&after.life) - before.map_or(0, |b| fees(&b.life)),
         set_aside,
+        plan_price: None,
     }
 }

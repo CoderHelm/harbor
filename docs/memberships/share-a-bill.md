@@ -15,6 +15,8 @@ Two parents who live apart, or a company that pays a fixed amount, can pay one m
 4. Choose the first day and, if there is one, the last.
 5. Read what each one pays on the next bills, and press **Add**.
 
+![Adding a payer: who, how much, from when, and what each one pays on the next bill](../images/share-wide-light.webp)
+
 A part counts for each bill that begins between its days. If it begins in the middle of a month, it starts with the next bill. What was billed stays as it is.
 
 **Change** and **End** beside a payer work the same way. Every change stands at the end of the page, with the name of who made it.

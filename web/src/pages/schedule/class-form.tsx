@@ -77,7 +77,7 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const ready = Boolean(activity && day && /^\d{2}:\d{2}$/.test(time));
 
   const span = useSpan(club, day ?? "", day ?? "");
-  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
+  const hit = !weekly && ready && span.data ? clash(span.data, { id: "", turnover_minutes: here?.turnover_minutes ?? what?.turnover_minutes ?? 0, staff: lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false })) }, { start: minutesOf(`${day}T${time}`), minutes, space_id: space || null, staff: coach ? [coach] : [] }, lists.rooms) : null;
   const asked = useDeferredValue(JSON.stringify(pattern));
   const look = useQuery({ queryKey: ["schedule", "pattern-look", asked], enabled: weekly && ready && on.length > 0, queryFn: () => ask(api.POST("/v1/schedule/patterns", { body: JSON.parse(asked) as Schemas["NewPattern"] })), placeholderData: (before) => before, retry: false });
   const save = useChange<void, unknown>((_, key) => (weekly
@@ -86,8 +86,8 @@ export function ClassForm({ club, start, weekly: always, offering, onClose }: { 
   const error = save.error ?? (weekly ? look.error : null);
   return (
     <Dialog title={offering ? `Add to ${offering.name}` : "Add a class"} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form above" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(save.error, ...fields) && <Failed error={save.error} />}
           <Group>
             {!offering && <PickerField label="Class" empty="Choose a class" find={what_} value={activity ? [activity] : []} error={wrong(error, "activity_id")} onChange={([id = ""]) => setActivity(id)} />}
@@ -141,7 +141,7 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const later = all && pattern;
   const span = useSpan(s.club_id, day ?? "", day ?? "");
   const staff = coach === (lead?.instructor_id ?? "") && !reason ? undefined : staffOf(coach, reason, s.staff);
-  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead" }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
+  const hit = !later && day && span.data ? clash(span.data, { ...s, staff: [...s.staff, ...lists.coaches.map((c) => ({ instructor_id: c.id, name: c.name, role: "lead", away: false }))] }, { start: minutesOf(`${day}T${time}`), minutes: Number(length) || s.minutes, space_id: space || null, staff: [...(coach ? [coach] : []), ...s.staff.filter((x) => x.role === "assistant").map((x) => x.instructor_id)] }, lists.rooms) : null;
   const change = useMemo((): Omit<Schemas["PatternChange"], "dry_run"> => ({
     from: s.on_date,
     ...(time !== timeOf(s.starts_local) ? { at_time: time } : {}), ...(Number(length) !== s.minutes ? { minutes: Number(length) } : {}), ...(!s.offering_id && Number(places) !== s.capacity ? { capacity: Number(places) } : {}),
@@ -158,8 +158,8 @@ export function ChangeForm({ s, onClose }: { s: Session; onClose: () => void }) 
   const told = !later && s.state === "published" && s.taken + s.waiting > 0 && (`${day}T${time}` !== s.starts_local || Number(length) !== s.minutes || space !== (s.space_id ?? "") || staff);
   return (
     <Dialog title={`Change ${s.name}`} wide onClose={onClose}>
-      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
-        <form className="form" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
+      {lists.error ? <Failed error={lists.error} again={lists.again} /> : !lists.ready ? <FormWait above groups={[["Class", "Repeats", "Day", "Time"], ["Coach", "Room", "Places"]]} /> : (
+        <form className="form above" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
           {loose(error, ...fields) && <Failed error={error} />}
           <Group>
             <DateField label="Day" value={day} onChange={setDay} />

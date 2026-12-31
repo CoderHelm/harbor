@@ -3,6 +3,9 @@ import api, { ask } from "../api";
 import { ago } from "../format";
 import { Button, Facts, Failed, Loading, Now, Page, Section } from "../ui";
 
+const FEW = 5;
+const some = (clubs: string[]) => clubs.length > FEW + 1 ? `${clubs.slice(0, FEW).join(", ")} and ${clubs.length - FEW} other clubs` : clubs.join(", ");
+
 export function Updates() {
   const client = useQueryClient();
   const q = useQuery({
@@ -12,21 +15,25 @@ export function Updates() {
   const start = useMutation({ mutationFn: (version: string) => ask(api.POST("/v1/updates", { body: { version } })), onSuccess: () => client.setQueryData(["updates"], { ...q.data, state: "updating", target: q.data?.latest?.version }) });
   const u = q.data;
   const newer = u?.can_update && u.latest && u.latest.version !== u.running ? u.latest : undefined;
+  // What only somebody with rights in AWS can do.
+  const step = u?.state === "needs_rights" ? "releases-that-need-more-permission" : u?.state === "stuck" ? "the-stack-says-update_rollback_failed" : undefined;
   return (
     <Page title="Updates" about={u && (newer ? `Version ${newer.version} is ready.` : u.can_update ? "Harbor is up to date." : "This copy is updated by hand.")}>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !u ? <Loading rows={4} /> : (
         <>
           {start.error && <Failed error={start.error} />}
           {u.state === "updating" ? <Now title={`Updating to ${u.target}`}><p role="status">You can keep working. It takes about fifteen minutes, and is taken back if anything goes wrong.</p></Now>
-            : u.detail ? <Now problem title="The last update did not go through"><p role="status">{u.detail}</p></Now> : null}
+            : step ? <Now problem title={u.state === "stuck" ? "The last update couldn't be undone completely" : `${u.latest?.version ?? "The update"} needs an AWS administrator`}><p role="status">{u.detail} <a href={`https://harborforclubs.com/docs/updating/#${step}`}>See the steps</a></p></Now>
+            : u.detail ? <Now problem title={u.look_failed ? "Harbor couldn't check for a new release" : "The last update didn't work"}><p role="status">{u.detail}</p></Now> : null}
+          {!!u.time_zones?.unsure.length && <Now problem title="The clock is not certain everywhere"><p role="status">Harbor and its database do not agree on the time at {some(u.time_zones.unsure)}. Nothing is billed there until they do. Install the newest update. If there is none, <a href="https://github.com/CoderHelm/harbor/issues">open an issue</a>.</p></Now>}
           <Section title="Version">
-            <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
+            <Facts rows={[["Running", u.running], ["Last checked", u.checked_at && ago(u.checked_at)], ["Time zones", u.time_zones && `Rules of ${u.time_zones.release}`], ["How", u.can_update ? "Harbor looks for a new release every hour." : "It runs outside AWS. Get a newer release and start it again. Your data stays where it is."]]} />
           </Section>
           {newer && u.state !== "updating" && (
             <Section title={`New in ${newer.version}`}>
               {newer.notes && <p className="release">{newer.notes}</p>}
               <p className="quiet">Harbor keeps running while it updates. If requests start to fail in the ten minutes after, the update is taken back.</p>
-              <p><Button kind="main" busy={start.isPending} onClick={() => start.mutate(newer.version)}>Update to {newer.version}</Button></p>
+              {!step && <p><Button kind="main" busy={start.isPending} onClick={() => start.mutate(newer.version)}>Update to {newer.version}</Button></p>}
             </Section>
           )}
         </>
