@@ -142,7 +142,8 @@ pub(crate) static PEOPLE: List = List {
             .empty("o.owes IS NULL")
             .of("o.currency")
             .sort(&["coalesce(o.owes, 0)"])
-            .some("o.owes > 0"),
+            .some("o.owes > 0")
+            .ahead("o.owes > 0 AND r.id = ANY(ARRAY(SELECT person_id FROM billing.owing WHERE open_minor > 0 AND ({at}::uuid[] IS NULL OR club_id = ANY({at}))))"),
         JOINED,
         AGE,
         WAY,

@@ -251,6 +251,82 @@ for (const tell of [true, false]) test(`a new coach on one class ${tell ? "is to
   expect(sent.map((x) => x.body.tell_coaches)).toEqual([tell]);
 });
 
+test("a coach who covers is replaced by the new one, and not kept beside them", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const its = page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last(), id = await its.getAttribute("data-id");
+  const now = await page.evaluate(async (at) => (await (await fetch(at)).json()) as { staff: object[] }, `/v1/schedule/sessions/${id}`);
+  await page.route(`**/v1/schedule/sessions/${id}`, (route) => (route.request().method() === "GET" ? route.fulfill({ json: { ...now, staff: now.staff.map((x) => ({ ...x, role: "cover" })) } }) : route.fallback()));
+  await its.click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const look = page.getByRole("dialog", { name: /^Change / });
+  await look.getByLabel("Coach", { exact: true }).click();
+  await page.getByRole("option").first().click();
+  await expect(look.getByLabel(/^Tell the coaches/)).toHaveAccessibleName(/ and .+ see it under My day/);
+  await look.getByRole("button", { name: "Save changes" }).click();
+  await expect(look).toBeHidden();
+  expect(sent[0]!.body.staff).toEqual([expect.objectContaining({ role: "lead" })]);
+});
+
+for (const tell of [true, false]) test(`a new coach for a class and all that follow, coaches ${tell ? "told" : "not told"}`, async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day");
+  const its = page.locator(".cal-block:not(.cancelled)", { hasText: "Conditioning" }).last(), id = await its.getAttribute("data-id");
+  const s = await page.evaluate(async (at) => (await (await fetch(at)).json()) as { pattern_id: string }, `/v1/schedule/sessions/${id}`);
+  // The week that is open is covered by someone else. The weeks that follow are taken from the coach of the weekly class.
+  const theirs = { id: s.pattern_id, version: 3, weekdays: [3], staff: [{ instructor_id: "00000000-0000-4000-8006-000000000001", name: "Robin Weekly", role: "lead", away: false }] };
+  await page.route("**/v1/schedule/patterns?**", (route) => route.fulfill({ json: [theirs] }));
+  const bodies: Record<string, unknown>[] = [];
+  await page.route("**/v1/schedule/patterns/*", (route) => {
+    bodies.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ json: { pattern: null, made: [], changed: 8, booked: 41, cancelled: 0, gaps: [] } });
+  });
+  await its.click();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const look = page.getByRole("dialog", { name: /^Change / }), tick = look.getByLabel(/^Tell the coach/);
+  await look.getByLabel("This one and all that follow").check();
+  await expect(tick).toHaveCount(0);
+  await look.getByLabel("Coach", { exact: true }).click();
+  await page.getByRole("option").first().click();
+  await expect(look.getByText("8 classes change")).toBeVisible();
+  await expect(tick).toBeChecked();
+  await expect(look.getByText(/Robin Weekly/)).toBeVisible();
+  if (!tell) await tick.uncheck();
+  await look.getByRole("button", { name: "Save changes" }).click();
+  await expect(look).toBeHidden();
+  expect(bodies.filter((b) => b.dry_run).map((b) => "tell_coaches" in b)).not.toContain(true);
+  expect(bodies.filter((b) => !b.dry_run)).toEqual([expect.objectContaining({ dry_run: false, tell_coaches: tell, staff: [expect.objectContaining({ role: "lead" })] })]);
+  expect(sent).toEqual([]);
+});
+
+test("taking back many classes is one set, and what got no answer can be sent again, also on a phone", async ({ page }) => {
+  const sent = await start(page, "/schedule?view=day", phone);
+  const day = await page.evaluate(async () => (await (await fetch("/v1/schedule/uncovered?club_id=00000000-0000-4000-8000-000000000001&from=2027-01-13&to=2027-01-13")).json()) as { classes: Record<string, unknown>[]; total: number });
+  const classes = day.classes.map((c) => ({ ...c, cover_id: null }));
+  await page.route("**/v1/schedule/uncovered?**", (route) => route.fulfill({ json: { ...day, classes } }));
+  const tries: { key: string; id: string; set: { id: string; more: boolean }; tell: boolean }[] = [];
+  await page.route("**/v1/schedule/sessions/*", (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const body = route.request().postDataJSON() as { set: { id: string; more: boolean }; tell_coaches: boolean };
+    tries.push({ key: route.request().headers()["idempotency-key"]!, id: route.request().url().split("/").at(-1)!, set: body.set, tell: body.tell_coaches });
+    if (tries.length === 2) return route.fulfill({ status: 412, json: { detail: "Someone changed this." } });
+    return tries.length === 3 ? route.abort() : route.fallback();
+  });
+  await page.goto("/schedule?view=day&cover=yes");
+  await page.getByRole("button", { name: "Give all 5 to the first suggestion" }).click();
+  await page.getByRole("button", { name: "Give 5 classes" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const said = page.getByRole("status").filter({ hasText: "undone" });
+  await expect(said).toContainText("1 of 5 classes are undone. Harbor could not be reached.");
+  await page.getByRole("button", { name: "Undo the rest" }).click();
+  await expect(said).toContainText("4 of 5 classes are undone. Something has changed since for ");
+  await expect(page.getByRole("button", { name: "Undo the rest" })).toHaveCount(0);
+  expect(sent.filter((x) => x.method === "PATCH")).toHaveLength(4);
+  expect(tries[3]).toEqual(tries[2]);
+  expect(new Set(tries.map((x) => x.id)).size).toBe(5);
+  expect(new Set(tries.map((x) => x.set.id)).size).toBe(1);
+  expect(tries.map((x) => x.set.more)).toEqual([true, true, true, true, true, false]);
+  expect(tries.every((x) => x.tell)).toBe(true);
+});
+
 test("no tick stands where no coach can be told", async ({ page }) => {
   await start(page, "/schedule?view=day");
   const coaches = await page.evaluate(async () => (await (await fetch("/v1/instructors")).json()) as object[]);

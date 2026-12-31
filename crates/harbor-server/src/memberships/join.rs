@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{Months, NaiveDate, Utc};
-use harbor_core::membership::{Built, Cover, Life, Price, Published, Share, Term, What};
+use harbor_core::membership::{Built, Charge, Cover, Life, Price, Published, Share, Term, What};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::changes::{SELL, SetPrice, WRITE, account, agreement, by_hand, named, person_name, reason};
 use super::effect::{Outlook, outlook};
 use super::terms::{self, PlanPrice};
+use super::words::amount;
 use super::{Known, store};
 use crate::access::blocked;
 use crate::app::App;
@@ -50,6 +51,35 @@ pub struct NewMembership {
     /// Why they join, or how they found the club. Needed to save.
     #[serde(default)]
     pub reason: String,
+    /// The amount of the `joining_fee` its preview gave, in the smallest unit. Needed to save when there is one to pay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_joining_fee: Option<i64>,
+    /// Sells it without the fee on joining, and why. Only a person with `memberships.except` may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave_out_joining_fee: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct JoiningFee {
+    pub amount_minor: i64,
+    pub currency: String,
+    /// The name of the payer. They pay all of it, also when a company pays a part of the price.
+    pub paid_by: String,
+    /// Set when somebody chose to sell it without the fee.
+    pub left_out: bool,
+}
+
+impl JoiningFee {
+    /// Refuses to ask for a fee that is not the one on the screen.
+    fn was_shown(&self, shown: Option<i64>) -> Result<()> {
+        let now = amount(self.amount_minor, &self.currency);
+        let (kind, status, detail) = match shown {
+            Some(s) if s == self.amount_minor => return Ok(()),
+            Some(_) => ("price_changed", 409, format!("The joining fee is not the one that was shown any more. It is {now} now. Nothing was saved.")),
+            None => ("invalid", 422, format!("There is a joining fee of {now}. Look at it first, and send back what the preview gives.")),
+        };
+        Err(Error::Told(Box::new(Problem { kind: kind.into(), status, detail, field: Some("shown_joining_fee".into()) })))
+    }
 }
 
 /// What selling it would mean.
@@ -63,6 +93,8 @@ pub struct Quote {
     pub price_minor: i64,
     /// The plan's published price, also to see a price set by hand against. Send it back as `shown` to save.
     pub plan_price: PlanPrice,
+    /// What the plan asks for once, on the first bill. It is a part of `outlook.next_payment` too, unless it is left out.
+    pub joining_fee: Option<JoiningFee>,
     /// What the payer pays for the first period, which may be only the rest of a month.
     pub first_minor: i64,
     pub first_until: Option<NaiveDate>,
@@ -85,7 +117,16 @@ struct Ready {
     quote: Quote,
 }
 
-async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMembership) -> Result<Ready> {
+/// Whether another system bills this payer now. What is owed once on joining is then its business, also later.
+async fn billed_there(db: &mut PgConnection, club: Uuid, account: Uuid) -> Result<bool> {
+    let sql = "SELECT platform.runner($1, 'payments', person_id) = 'there' FROM billing.account WHERE id = $2";
+    Ok(sqlx::query_scalar::<_, Option<bool>>(sql).bind(club).bind(account).fetch_one(db).await?.unwrap_or(false))
+}
+
+/// The id a membership that is only looked at is known under.
+const NOT_SOLD: Uuid = Uuid::nil();
+
+async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMembership, id: Uuid) -> Result<Ready> {
     named(db, caller, may, "holder_id", ask.holder_id).await?;
     named(db, caller, may, "payer_id", ask.payer_id).await?;
     for p in &ask.covers {
@@ -137,7 +178,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
             warnings.push(format!("{name} is under 18 and nobody is recorded who can sign for them."));
         }
     }
-    person_name(db, ask.payer_id, "payer_id").await?;
+    let payer = person_name(db, ask.payer_id, "payer_id").await?;
     let account_id = account(db, ask.payer_id, ask.club_id, &terms.currency).await?;
     let (pays,): (bool,) = sqlx::query_as("SELECT EXISTS (SELECT 1 FROM billing.payment_method WHERE account_id = $1 AND is_default)")
         .bind(account_id)
@@ -172,6 +213,25 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
     for s in &shares {
         elsewhere::refuse(db, ask.club_id, account_id, Payer::Company(s.company_id)).await?;
     }
+    if let Some(why) = &ask.leave_out_joining_fee {
+        caller.person()?;
+        caller.need_at("memberships.except", ask.club_id)?;
+        if why.trim().is_empty() {
+            return Err(Error::invalid("leave_out_joining_fee", "Say why the fee is left out."));
+        }
+    }
+    let mut joining = terms.joining_minor.map(|amount_minor| JoiningFee {
+        amount_minor,
+        currency: terms.currency.clone(),
+        paid_by: payer,
+        left_out: ask.leave_out_joining_fee.is_some(),
+    });
+    if joining.is_some() && billed_there(db, ask.club_id, account_id).await? {
+        joining = None;
+        warnings.push("Another system bills this payer, so Harbor does not ask for the joining fee, also not later.".into());
+    }
+    let charge =
+        |f: &JoiningFee| Charge { on: starts_on, amount_minor: f.amount_minor, what: "joining".into(), change_id: id, tax_category: terms.joining_tax.clone() };
     let commitment = terms.commitment_from(starts_on);
     let life = Life {
         starts_on,
@@ -198,11 +258,12 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
             .collect(),
         addons: vec![],
         shares,
-        charges: vec![],
+        charges: joining.iter().filter(|f| !f.left_out).map(charge).collect(),
         free: vec![],
     };
     let first = harbor_core::membership::owed(&life, starts_on, starts_on, 1).into_iter().next();
-    let next = ahead::of(db, &Known { membership_id: Uuid::nil(), version: 1, billed_through: None, life: life.clone() }).await?.next;
+    let rules = super::rules::Rules::load(db, ask.plan_id, ask.club_id, &terms.currency, today, today).await?;
+    let next = ahead::of(db, &Known { membership_id: id, version: 1, billed_through: None, life: life.clone() }).await?.next;
     let quote = Quote {
         plan: terms.plan.clone(),
         cadence: terms.cadence.text().into(),
@@ -210,6 +271,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
         currency: terms.currency.clone(),
         price_minor: amount_minor,
         plan_price: list,
+        joining_fee: joining,
         first_minor: first.as_ref().map_or(0, |f| f.total()),
         first_until: first.as_ref().map(|f| f.to).filter(|t| *t < NaiveDate::MAX),
         company_minor: first.as_ref().map_or(0, |f| f.lines.iter().map(|l| l.company_minor).sum()),
@@ -217,7 +279,7 @@ async fn prepare(db: &mut PgConnection, caller: &Caller, may: &str, ask: &NewMem
         outlook: outlook(&life, starts_on, next),
         commitment_ends_on: commitment,
         notice_days: terms.notice_days,
-        cool_off_until: today + chrono::Duration::days(terms.cool_off_days),
+        cool_off_until: today + chrono::Duration::days(rules.leaving().cooling_days),
         warnings,
     };
     Ok(Ready { life, account_id, today, quote })
@@ -237,7 +299,7 @@ pub async fn preview(State(app): State<App>, caller: Caller, body: Sent<NewMembe
     let Json(body) = body?;
     caller.need_at("memberships.read", body.club_id)?;
     let mut tx = app.pool.begin().await?;
-    let ready = prepare(&mut tx, &caller, "memberships.read", &body).await?;
+    let ready = prepare(&mut tx, &caller, "memberships.read", &body, NOT_SOLD).await?;
     pass_on(&mut tx, &caller, &body, &ready.quote).await?;
     Ok(Json(ready.quote))
 }
@@ -262,7 +324,8 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     body.reason = reason(&body.reason)?;
     let mut change = reply::begin!(&app, &caller, &headers, &body, "POST /v1/memberships");
     let tx = &mut change.tx;
-    let ready = prepare(tx, &caller, SELL, &body).await?;
+    let id = Uuid::now_v7();
+    let ready = prepare(tx, &caller, SELL, &body, id).await?;
     if body.price.as_ref().is_some_and(|p| p.price_minor != ready.quote.plan_price.price_minor || p.price_reason != "list_price") {
         caller.need_at(WRITE, body.club_id)?;
     }
@@ -272,7 +335,10 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     if let Some(asked) = pass_on(tx, &caller, &body, &ready.quote).await? {
         return reply::finish(&app, change, &[asked]).await;
     }
-    let (life, id, actor) = (ready.life, Uuid::now_v7(), caller.actor());
+    if let Some(fee) = ready.quote.joining_fee.as_ref().filter(|f| !f.left_out) {
+        fee.was_shown(body.shown_joining_fee)?;
+    }
+    let (life, actor) = (ready.life, caller.actor());
     let state = life.state_on(ready.today).text();
     sqlx::query("INSERT INTO memberships.membership (id, account_id, plan_id, club_id, state, starts_on, commitment_ends_on, version) VALUES ($1, $2, $3, $4, $5, $6, $7, 0)")
         .bind(id)
@@ -295,7 +361,11 @@ pub async fn join(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     let built = Built { life, idle: vec![] };
     let version = store::write(tx, id, &built.life, None, ready.today).await?;
     let q = &ready.quote;
-    let mut after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason });
+    let left_out = q.joining_fee.as_ref().zip(body.leave_out_joining_fee.as_deref());
+    let says = left_out
+        .map(|(f, why)| format!("Without the joining fee of {} {}: {}", harbor_core::money::format(f.amount_minor, &f.currency), f.currency, why.trim()));
+    let mut after = json!({ "state": state, "plan": q.plan, "price_minor": q.price_minor, "currency": q.currency, "on": q.starts_on, "reason": body.reason,
+        "joining_fee_minor": q.joining_fee.as_ref().filter(|f| !f.left_out).map(|f| f.amount_minor), "says": says });
     if built.life.prices.iter().any(|p| !p.versions.is_empty()) {
         after["price_versions"] = json!(q.plan_price.versions);
     }

@@ -242,6 +242,10 @@ fn a_step_measures_what_it_adds_to_a_list() {
             let change = change.split(';').next().unwrap();
             let table = change.split_whitespace().next().unwrap();
             for column in change.split("ADD COLUMN ").skip(1).map(|c| c.split_whitespace().next().unwrap()).filter(|c| words.contains(c)) {
+                // The list of rules has a day of the same name. Those of a run and of an export are in no list.
+                if column == "asked_at" && ["billing.run", "platform.export_person"].contains(&table) {
+                    continue;
+                }
                 found += 1;
                 let measured = [format!("ANALYZE {table} ({column})"), format!("ANALYZE {table};")].iter().any(|a| step.sql.as_str().contains(a));
                 assert!(measured, "step {} adds {column} to {table}, which a list reads. End it with ANALYZE {table} ({column});", step.version);

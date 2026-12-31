@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::by_itself;
 use super::fees::Fee;
-use super::owed::{For, Owed};
+use super::owed::{For, Owed, Single};
 use super::runs;
 use super::settings::{self, Club};
 use crate::app::{App, Job};
@@ -41,6 +41,8 @@ pub(super) const SHARES: &str =
 const AFTER: &str = "A person confirmed the amount. Harbor bills them by itself once the run that is open now is over.";
 const NEXT: &str = "A person confirmed the amount. The next billing run bills them.";
 pub(super) const WRONG_FEE: &str = "A person said that this fee is wrong. Let it go or undo it on the page of the member, and Harbor bills the rest by itself.";
+pub(super) const WRONG_JOINING: &str =
+    "A person said that this joining fee is wrong. Let it go under Months not billed, and correct it on the plan. Harbor bills the rest by itself.";
 pub(super) const WRONG: &str = "A person said that this price is wrong. Undo it on the page of the member, and Harbor bills them by itself.";
 
 /// What an amount that is asked about is for.
@@ -51,6 +53,8 @@ pub enum Kind {
     Extra,
     /// A late cancel, a no show, a freeze or leaving early.
     Fee,
+    /// The fee of a plan on joining.
+    Joining,
     /// All that is billed later for days that were billed before.
     Corrected,
 }
@@ -163,7 +167,7 @@ pub(super) async fn raised(db: &mut PgConnection, club: &Club, now: &[Owed], dea
     let mut out = plans(db, club, &all, last).await?;
     extras(db, club, &all, last, &mut out).await?;
     corrected(db, club, now, dearer, &mut out).await?;
-    freezes_and_ends(db, club, &all, &mut out).await?;
+    single_fees(db, club, &all, &mut out).await?;
     fees(db, club, now, noted, last, &mut out).await?;
     Ok(out)
 }
@@ -337,7 +341,9 @@ async fn corrected(db: &mut PgConnection, club: &Club, now: &[Owed], dearer: &[(
 }
 
 const FREEZE: &str = "freeze fee";
+const FREEZE_ONCE: &str = "freeze fee once";
 const LEAVING: &str = "leaving early";
+const JOINING: &str = "joining fee";
 
 /// The fee of this one membership.
 fn own_fee(membership: Uuid, what: &str) -> Uuid {
@@ -347,7 +353,7 @@ fn own_fee(membership: Uuid, what: &str) -> Uuid {
 /// Somebody who may make exceptions typed this fee against the terms, with a reason. That is an answer for this membership.
 pub(crate) async fn decided(tx: &mut PgConnection, club: Uuid, membership: Uuid, what: &What, actor: &Value) -> Result<()> {
     let (about, fee) = match what {
-        What::Freeze { fee_minor, .. } => (FREEZE, *fee_minor),
+        What::Freeze { fee_minor, once_on, .. } => (if once_on.is_some() { FREEZE_ONCE } else { FREEZE }, *fee_minor),
         What::BuyOut { fee_minor, .. } => (LEAVING, *fee_minor),
         _ => return Ok(()),
     };
@@ -357,16 +363,22 @@ pub(crate) async fn decided(tx: &mut PgConnection, club: Uuid, membership: Uuid,
     said(tx, club, &[own_fee(membership, about)], &[fee], true, actor).await
 }
 
-/// Freezes that cost more than a month of the membership, and leaving early for more than what was left. They are refused when they are
-/// typed, so these are from before that, or a person went above it.
-async fn freezes_and_ends(db: &mut PgConnection, club: &Club, all: &[&Owed], out: &mut Found) -> Result<()> {
-    let (freeze, leaving) = (id_for(FREEZE), id_for(LEAVING));
-    let mut found: HashMap<(Uuid, Uuid), (&Owed, i64)> = HashMap::new();
+/// Freezes that cost more than the months they are for, leaving early for more than what was left, and joining for more than five months.
+/// A freeze and leaving are refused when they are typed, so those are from before that, or a person went above it.
+async fn single_fees(db: &mut PgConnection, club: &Club, all: &[&Owed], out: &mut Found) -> Result<()> {
+    let mut found: HashMap<(Uuid, &'static str), (&Owed, i64)> = HashMap::new();
     for &o in all {
         let month = |day| (a_year(o.plan_cadence, standing(o, day).unwrap_or(0)) + 11) / 12;
-        let (about, most) = match (o.what, o.left) {
-            (For::Plan, _) => (freeze, o.lines.iter().filter(|l| l.item == Item::Frozen && l.whole_minor > month(l.from)).map(|l| l.whole_minor).max()),
-            (For::Once(_), Some(left)) => (leaving, o.lines.iter().map(|l| l.whole_minor).max().filter(|fee| *fee > left)),
+        let above = |most: i64| o.lines.iter().map(|l| l.whole_minor).max().filter(|fee| *fee > most);
+        let (about, most) = match (o.what, o.fee) {
+            (For::Plan, _) => (FREEZE, o.lines.iter().filter(|l| l.item == Item::Frozen && l.whole_minor > month(l.from)).map(|l| l.whole_minor).max()),
+            (For::Once(_), Some(Single::Leaving(left))) => (LEAVING, above(left)),
+            (For::Once(_), Some(Single::Freeze(months))) => (FREEZE_ONCE, above(month(o.from).saturating_mul(months))),
+            (For::Once(_), Some(Single::Joining)) => {
+                // A plan that is paid once has no month. Joining it cannot cost more than the plan.
+                let most = if o.plan_cadence == Cadence::Once { standing(o, o.from).unwrap_or(0) } else { month(o.from).saturating_mul(TIMES) };
+                (JOINING, above(most))
+            }
             _ => continue,
         };
         if let Some(fee) = most.filter(|fee| *fee > 0) {
@@ -374,21 +386,26 @@ async fn freezes_and_ends(db: &mut PgConnection, club: &Club, all: &[&Owed], out
             one.1 = one.1.max(fee);
         }
     }
-    let own = |id: Uuid, about: Uuid| own_fee(id, if about == freeze { FREEZE } else { LEAVING });
-    let about: Vec<Uuid> = found.keys().map(|k| own(k.0, k.1)).chain([freeze, leaving]).collect();
+    let about: Vec<Uuid> = found.keys().flat_map(|k| [own_fee(k.0, k.1), id_for(k.1)]).collect();
     let said = right(db, club.id, &about).await?;
-    for ((id, about_id), (o, fee)) in found {
-        let own_id = own(id, about_id);
+    for ((id, what), (o, fee)) in found {
+        let (own_id, about_id) = (own_fee(id, what), id_for(what));
         if said.iter().any(|(about, amount)| *about == about_id && fee == *amount || *about == own_id && fee <= *amount) {
             *out.settled.entry(id).or_default() += fee;
             continue;
         }
         out.open.entry(id).or_default().push(RaisedPrice {
-            kind: Kind::Fee,
+            kind: if what == JOINING { Kind::Joining } else { Kind::Fee },
             membership_id: id,
             about_id,
             own_id,
-            name: if about_id == freeze { "A month of a freeze" } else { "Leaving early" }.into(),
+            name: match what {
+                FREEZE => "A month of a freeze",
+                FREEZE_ONCE => "A freeze",
+                JOINING => "The joining fee",
+                _ => "Leaving early",
+            }
+            .into(),
             price_minor: fee,
             was_minor: None,
             usual_minor: None,
@@ -732,7 +749,7 @@ async fn go_on(tx: &mut PgConnection, club: Uuid, run: Uuid, actor: &Value) -> R
            AND group_no NOT IN (SELECT group_no FROM billing.run_item WHERE run_id = $1 AND odd && '{large,raised}' AND confirmed_at IS NULL)",
     )
     .bind(run)
-    .bind([NOTE, SHARES, WRONG, WRONG_FEE, AFTER, NEXT].as_slice())
+    .bind([NOTE, SHARES, WRONG, WRONG_FEE, WRONG_JOINING, AFTER, NEXT].as_slice())
     .bind(note)
     .execute(&mut *tx)
     .await?
@@ -789,7 +806,11 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .bind(id)
         .bind(body.about_id)
         .bind(body.price_minor)
-        .bind(if asked.kind == "fee" { WRONG_FEE } else { WRONG })
+        .bind(match asked.kind.as_str() {
+            "fee" => WRONG_FEE,
+            "joining" => WRONG_JOINING,
+            _ => WRONG,
+        })
         .bind(NOTE)
         .execute(&mut **tx)
         .await?;

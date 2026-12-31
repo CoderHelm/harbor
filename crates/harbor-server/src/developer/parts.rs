@@ -182,7 +182,9 @@ pub struct FreezeOption {
     pub first_day: NaiveDate,
     pub least_days: i32,
     pub most_days: i32,
+    /// What it costs: for each month of the freeze, or for all of it with `fee_once`.
     pub fee: Option<Money>,
+    pub fee_once: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]

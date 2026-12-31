@@ -21,7 +21,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::desk::{HOLD, why_not};
 use crate::billing::{debts, invoices, payments};
-use crate::change::{self, Answer, audit, begin_change, event};
+use crate::change::{self, Answer, Change, audit, begin_change, event};
 use crate::connected::command;
 use crate::connected::door::{self, Asked, EntrySaid, Visit};
 use crate::demo_faces;
@@ -613,23 +613,56 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     if text.is_empty() || text.len() > 400 {
         return Err(Error::invalid("text", "Scan again."));
     }
+    let asked = ask_first(&app, &body).await?;
+    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
+    let (mut answer, visit) = scanned(&mut change.tx, &caller.actor(), &body, asked, true).await?;
+    if let Some(card) = answer.card.as_mut() {
+        as_seen_by(&mut change.tx, &caller, card).await?;
+    }
+    finish(&app, change, Answer::unversioned(StatusCode::OK, &answer)?, visit).await
+}
+
+/// Saves the answer to a scan, and then tells the current system of the visit where it has to know.
+pub async fn finish(app: &App, change: Change, answer: Answer, visit: Option<Uuid>) -> Result<Answer> {
+    let answer = change.finish(app, answer).await?;
+    if let Some(id) = visit {
+        command::soon(app, id).await?;
+    }
+    Ok(answer)
+}
+
+/// What is known about a scan before anything is written.
+pub struct AskedFirst {
+    club: Club,
+    /// The id of the desk in the current system, or empty.
+    place: String,
+    /// What read the code. A code from a phone is good at the desk that read it first.
+    reader: Uuid,
+    asked: Asked,
+}
+
+/// Another system may take a second to answer, so it is asked before anything here is held.
+pub async fn ask_first(app: &App, body: &Scan) -> Result<AskedFirst> {
     let mut db = app.pool.acquire().await?;
     let club = Club::read(&mut db, body.club_id).await?;
     let place = point_at(&mut db, body.point_id, club.id).await?.unwrap_or_default();
     drop(db);
-    // A code from a phone is good at the desk that read it first.
     let reader = body.point_id.unwrap_or(club.id);
-    // Another system may take a second to answer, so it is asked before anything here is held.
-    let mut asked = door::scan(&app, &club, door::At { reader, place: &place, gate: false }, text).await?;
-    let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
-    let tx = &mut change.tx;
-    let (now, actor, mut visit) = (Utc::now(), caller.actor(), None);
+    let asked = door::scan(app, &club, door::At { reader, place: &place, gate: false }, body.text.trim()).await?;
+    Ok(AskedFirst { club, place, reader, asked })
+}
+
+/// Reads what was scanned, and writes down that somebody came in or was refused. `sells` is at the desk, where the barcode of an item is looked for too, and not at a screen that stands apart.
+/// The id is what the current system is told about the visit.
+pub async fn scanned(tx: &mut PgConnection, actor: &Value, body: &Scan, first: AskedFirst, sells: bool) -> Result<(ScanAnswer, Option<Uuid>)> {
+    let AskedFirst { club, place, reader, mut asked } = first;
+    let (now, text, mut visit) = (Utc::now(), body.text.trim(), None);
     let first = match asked.found.take() {
         Some(found) => Some(found),
         None => who(tx, text, club.id, Some(reader), now).await?,
     };
     // The barcode of an item is looked for first where nobody has the number, so that it is not taken for a part of a card.
-    let item = if first.is_none() { stock::by_barcode(tx, text, club.id).await? } else { None };
+    let item = if sells && first.is_none() { stock::by_barcode(tx, text, club.id).await? } else { None };
     let found = match item {
         Some(item) => Err(item),
         None => Ok(read(tx, first, text, club.id, body.again || body.by_hand).await?),
@@ -639,6 +672,14 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         Ok(Found::Person(person, how)) => {
             hold(tx, person).await?;
             let mut card = card(tx, person, &club, now, &asked).await?;
+            // Nobody stands at a screen to take a photo, so it holds nobody back there.
+            if !sells && card.decision.reason == "photo" {
+                card.decision = asked.or(may_enter(tx, person, club.id, now).await?);
+            }
+            // The screen has no room to say that nobody answered, so there it is never a yes. The desk can still decide.
+            if !sells && card.decision.allowed && card.decision.reason == door::WITHOUT_ANSWER {
+                card.decision = EntryDecision::no("ask_desk", card.decision.words);
+            }
             let just_in = just_in(tx, person, club.id, body.point_id, now).await?;
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
                 "SELECT id, happened_at FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
@@ -646,9 +687,10 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
             .bind(person)
             .bind(club.id)
             .bind(now - chrono::Duration::seconds(SAME_VISIT_SECONDS))
-            .fetch_optional(&mut **tx)
+            .fetch_optional(&mut *tx)
             .await?;
-            let (entry, again) = match recent {
+            // Whoever is blocked since then is not let in a second time, however short the while.
+            let (entry, again) = match recent.filter(|_| card.decision.reason != "blocked") {
                 Some((id, _)) => (entry(tx, id).await?, true),
                 None => {
                     let d = card.decision.clone();
@@ -664,9 +706,9 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         note: None,
                         data_as_of: asked.data_as_of(),
                     };
-                    let made = record(tx, &actor, new).await?;
+                    let made = record(tx, actor, new).await?;
                     if made.let_in {
-                        visit = door::came_in(tx, &actor, Visit { entry: made.id, club: club.id, person, place: &place, at: made.happened_at }).await?;
+                        visit = door::came_in(tx, actor, Visit { entry: made.id, club: club.id, person, place: &place, at: made.happened_at }).await?;
                     }
                     (made, false)
                 }
@@ -679,7 +721,24 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         Ok(Found::Guest(id)) => {
             let guest = guest(tx, id).await?;
             match guest {
-                Some(g) if g.club_id == club.id => ScanAnswer { guest: Some(g), ..empty("guest") },
+                Some(g) if g.club_id == club.id && sells => ScanAnswer { guest: Some(g), ..empty("guest") },
+                // A guest is checked in by somebody at the desk, who is told that they are here.
+                Some(g) if g.club_id == club.id => {
+                    let decision = EntryDecision::no("guest", "Guests check in at the front desk.");
+                    let new = NewEntry {
+                        club: club.id,
+                        point: body.point_id,
+                        person: None,
+                        guest: Some(id),
+                        let_in: false,
+                        how: "guest",
+                        decision: &decision,
+                        overruled: false,
+                        note: None,
+                        data_as_of: None,
+                    };
+                    ScanAnswer { entry: Some(record(tx, actor, new).await?), guest: Some(g), ..empty("guest") }
+                }
                 _ => {
                     let decision = EntryDecision::no("other_club", "This guest pass is not for this club.");
                     let new = NewEntry {
@@ -694,7 +753,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         note: None,
                         data_as_of: None,
                     };
-                    ScanAnswer { entry: Some(record(tx, &actor, new).await?), words: Some(decision.words), ..empty("unknown") }
+                    ScanAnswer { entry: Some(record(tx, actor, new).await?), words: Some(decision.words), ..empty("unknown") }
                 }
             }
         }
@@ -716,7 +775,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                 note: None,
                 data_as_of: None,
             };
-            let entry = record(tx, &actor, new).await?;
+            let entry = record(tx, actor, new).await?;
             let card = match person {
                 // The card is no good, though the person may be.
                 Some(p) => Some(DeskCard { decision: decision.clone(), ..card(tx, p, &club, now, &Asked::default()).await? }),
@@ -733,14 +792,9 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         }
     };
     if let Some(card) = answer.card.as_mut() {
-        as_seen_by(tx, &caller, card).await?;
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
     }
-    let answer = change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await?;
-    if let Some(id) = visit {
-        command::soon(&app, id).await?;
-    }
-    Ok(answer)
+    Ok((answer, visit))
 }
 
 /// Of people with the same few letters no more are looked at than this.
@@ -1209,6 +1263,10 @@ const GUEST: &str =
 
 async fn guest(db: &mut PgConnection, id: Uuid) -> Result<Option<Guest>> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{GUEST} WHERE g.id = $1"))).bind(id).fetch_optional(db).await?)
+}
+
+pub async fn guests_of(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Guest>> {
+    Ok(sqlx::query_as(crate::db::fixed(format!("{GUEST} WHERE g.id = ANY($1)"))).bind(ids).fetch_all(db).await?)
 }
 
 async fn guests_this_month(db: &mut PgConnection, host: Uuid, today: NaiveDate) -> Result<i64> {

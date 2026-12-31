@@ -204,6 +204,7 @@ impl FromRequestParts<App> for Site {
 }
 
 /// An adult with a sign-in that still stands. No route for staff takes one.
+#[derive(Clone)]
 pub struct Member {
     pub id: Uuid,
     pub name: String,
@@ -224,6 +225,10 @@ impl Member {
     /// For what costs money, changes a membership or says who acts for whom: signed in a moment ago, and
     /// no other email that nobody has signed in with yet.
     pub async fn sure(&self, app: &App) -> Result<()> {
+        // The invented member of a demo copy never signed in, so there is no session. A real one always has its own.
+        if app.place.is_some() && self.session.is_nil() {
+            return Ok(());
+        }
         if self.proved_at < Utc::now() - PROOF_LASTS {
             return Err(Error::because(403, "prove_again", "Sign in once more to do this. It keeps somebody who has your phone from doing it."));
         }
@@ -263,9 +268,19 @@ impl Member {
 /// they are, and the key it is tied to.
 type Holder = (Uuid, String, Uuid, Vec<String>, Uuid, DateTime<Utc>, Option<String>);
 
+/// The invented member of one visitor's copy of the demo, put on a request by `hosted::front` after it has checked the
+/// visitor's cookie and token. Nothing a caller sends becomes one, and outside a copy it counts for nothing.
+#[derive(Clone)]
+pub(crate) struct Invented(pub(crate) Member);
+
 impl FromRequestParts<App> for Member {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
+        if app.place.is_some()
+            && let Some(Invented(member)) = parts.extensions.get::<Invented>()
+        {
+            return Ok(member.clone());
+        }
         let sent = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.split_once(' '));
         let (scheme, token) = sent.ok_or_else(Error::signed_out)?;
         let tied = scheme.eq_ignore_ascii_case("dpop");

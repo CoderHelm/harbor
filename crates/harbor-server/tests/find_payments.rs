@@ -30,7 +30,8 @@ async fn asked(w: &World, question: &str) -> Vec<String> {
     all
 }
 async fn found(w: &World, search: &str) -> Vec<String> {
-    asked(w, &format!("search={}", search.replace(' ', "%20").replace('$', "%24").replace('!', "%21"))).await
+    let text: String = search.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+    asked(w, &format!("search={text}")).await
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -83,6 +84,88 @@ async fn a_payment_is_found_by_whatever_somebody_has(pool: PgPool) {
         assert_eq!(w.desk.get(&format!("/v1/payments/page?{bad}")).await.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
     assert_eq!(w.get("/v1/payments/marks").await["marks"][0]["position"], 0);
+}
+
+/// Words that can be names are looked for together, and find what fits each of them by itself.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn several_words_find_what_each_of_them_finds(pool: PgPool) {
+    let w = world(app(pool), &["", "", "", "", ""]).await;
+    let names = [("Ada", "van der Berg"), ("José", "Núñez Berg"), ("Berg", "Moss"), ("Leo", "Moss"), ("100%", "Under_Score")];
+    for (account, (first, last)) in w.accounts.iter().zip(names) {
+        sqlx::query("UPDATE people.person p SET first_name = $2, last_name = $3 FROM billing.account a WHERE a.id = $1 AND p.id = a.person_id")
+            .bind(account)
+            .bind(first)
+            .bind(last)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    // "harbor" stands only in an address of Leo, and one company has the names of two people.
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) SELECT gen_random_uuid(), person_id, 'email', 'harbor@example.com', false FROM billing.account WHERE id = $1")
+        .bind(w.accounts[3])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let company: uuid::Uuid = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), 'Moss van Berg Ltd') RETURNING id)
+         INSERT INTO billing.account (id, company_id, club_id, currency) SELECT gen_random_uuid(), id, $1, 'USD' FROM c RETURNING id",
+    )
+    .bind(w.club)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    // A word can be a name and a reference, and two payments have the name of somebody else as theirs.
+    let paid =
+        [(w.accounts[0], "Moss"), (w.accounts[1], "Check 9"), (w.accounts[2], "Berg"), (w.accounts[3], "BERG"), (w.accounts[4], "Moss"), (company, "Wire 7")];
+    for (account, reference) in paid {
+        w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 4_200, "how": "check", "reference": reference, "more_than_owed": true }))
+            .await;
+    }
+    let words = [
+        "ada",
+        "van",
+        "der",
+        "berg",
+        "josé",
+        "jose",
+        "núñez",
+        "moss",
+        "leo",
+        "harbor",
+        "ltd",
+        "under",
+        "100%",
+        "under_score",
+        "harbor@example.com",
+        "nobody",
+        "4200",
+        "42.00",
+        "9",
+        "mo",
+        "BERG",
+        "!!",
+    ];
+    let mut alone = std::collections::HashMap::new();
+    for word in words {
+        alone.insert(word, found(&w, word).await);
+    }
+    let mut several = 0;
+    let mut asks: Vec<Vec<&str>> = words.iter().flat_map(|a| words.iter().map(|b| vec![*a, *b])).collect();
+    asks.extend([
+        vec!["ada", "van", "der", "berg"],
+        vec!["berg", "moss", "ada"],
+        vec!["moss", "berg", "van", "42.00"],
+        vec!["josé", "núñez", "berg", "9"],
+        vec!["leo", "berg", "moss"],
+    ]);
+    for ask in asks {
+        let each: Vec<String> = alone[ask[0]].iter().filter(|id| ask.iter().all(|word| alone[word].contains(id))).cloned().collect();
+        several += usize::from(!each.is_empty() && ask[0] != *ask.last().unwrap());
+        assert_eq!(found(&w, &ask.join(" ")).await, each, "{ask:?}");
+    }
+    assert!(several > 40, "{several}");
+    // Ada van der Berg paid with "Moss" as the reference, and Leo Moss with "BERG".
+    assert_eq!((found(&w, "ada moss").await.len(), found(&w, "leo berg").await.len(), found(&w, "moss berg").await.len()), (1, 1, 4));
 }
 
 /// Every payment stands under the one status its row says, and what somebody should look at is found besides.

@@ -13,8 +13,9 @@ const cards: Record<string, Case> = {
   "10000005": { ...needed, card: { age: 9, child: true } },
   "10000006": { card: { photo_declined: true, age: 9, child: true, born: "2017-03-02" } },
   "10000007": { card: { photo_declined: true, age: null, child: true } },
-  "10000009": { reason: "refused_there", words: "Harbour Cloud says: Membership ended." },
+  "10000011": { reason: "refused_there", words: "Harbour Cloud says: Membership ended." },
   "10000010": { reason: "not_asked", words: "Harbour Cloud is asked when they check in." },
+  "10000009": {},
 };
 /** The desk with these cards. `sent` is what was asked of Harbor to check somebody in. */
 async function open(page: Page) {
@@ -25,7 +26,7 @@ async function open(page: Page) {
     return r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#8fa3ad"/></svg>' });
   });
   const answer = (text: string) => {
-    const { reason = "ok", words = "One Club", card } = cards[text]!, p = who(Number(text.slice(-1))), [first, ...last] = p.name.split(" ");
+    const { reason = "ok", words = "One Club", card } = cards[text]!, p = who(Number(text.slice(-2))), [first, ...last] = p.name.split(" ");
     const decision = { allowed: reason === "ok", reason, words, plan: "One Club", until: null };
     const whole = { person_id: p.id, first_name: first, last_name: last.join(" "), goes_by: null, age: 34, child: false, born: null, photo: null, photo_declined: false, home_club: null, joined_on: "2024-03-02", phone: null, decision, classes: [], household: [], loans: [], payers: [], member_of: [], todos: [], guests_left: 2, visits_this_month: 9, last_in: null, ...card };
     const entry = { id: `scan-${text}`, happened_at: `${NOW}T22:52:00Z`, person_id: p.id, name: p.name, photo: null, point: "Front desk", let_in: decision.allowed, how: "card", reason, words, overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" };
@@ -37,14 +38,14 @@ async function open(page: Page) {
   });
   await page.route("**/v1/desk/entries", (route) => {
     if (route.request().method() !== "POST") return route.fallback();
-    const body = route.request().postDataJSON() as (typeof sent)[number], text = Object.keys(cards).find((t) => who(Number(t.slice(-1))).id === body.person_id)!;
+    const body = route.request().postDataJSON() as (typeof sent)[number], text = Object.keys(cards).find((t) => who(Number(t.slice(-2))).id === body.person_id)!;
     // The system that decides says yes at this moment, and then only the photo is missing.
     if (text === "10000010" && !body.photo && !state.photo) { state.yes = true; return route.fulfill({ status: 422, json: { type: "invalid", title: "Check this", status: 422, detail: "Take a photo first, or skip it for today.", field: "photo" } }); }
     sent.push(body);
     return route.fulfill({ status: 201, json: { ...answer(text).entry, id: "checked-in", let_in: true, how: "by_hand", reason: "ok", words: "One Club" } });
   });
   await page.route("**/v1/desk/people/*", (route) => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-1)!, text = Object.keys(cards).find((t) => who(Number(t.slice(-1))).id === id)!, { whole } = answer(text), last = sent.at(-1);
+    const id = new URL(route.request().url()).pathname.split("/").at(-1)!, text = Object.keys(cards).find((t) => who(Number(t.slice(-2))).id === id)!, { whole } = answer(text), last = sent.at(-1);
     return route.fulfill({ json: { ...whole, photo: state.photo || null, photo_declined: whole.photo_declined || last?.photo === "declined", decision: last || state.photo ? { ...whole.decision, allowed: true, reason: "ok", words: "One Club" } : state.yes ? { ...whole.decision, ...needed } : whole.decision } });
   });
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
@@ -107,7 +108,7 @@ test("a bill comes before the photo", async ({ page }) => {
 
 test("where another system says no, nobody is asked for a photo and none can be skipped", async ({ page }) => {
   const { sent } = await open(page);
-  await scan(page, "10000009");
+  await scan(page, "10000011");
   await expect(said(page)).toContainText("Can’t check in");
   await expect(said(page)).toContainText("Membership ended");
   await expect(said(page)).not.toContainText("Photo");
@@ -153,4 +154,17 @@ test("a parent decides for a child, and a child who comes alone is not photograp
   await page.keyboard.press("Escape");
   await scan(page, "10000007");
   await expect(page.locator(".by-choice")).toContainText("Ask a parent");
+});
+
+test("whoever a scan screen asked to stop for a photo is found at the desk, checked in", async ({ page }) => {
+  const { sent } = await open(page), { id, name } = who(9);
+  const came = { entry_id: "came", person_id: id, name, photo: null, happened_at: `${NOW}T22:51:00Z`, how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: true };
+  await page.route("**/v1/desk/floor?*", (r) => r.fulfill({ json: { waiting: [], sent: [], came_in: [{ ...came, photo_needed: true }, { ...came, entry_id: "other", person_id: who(2).id, name: who(2).name, photo_needed: false }], in_today: 2, card_lengths: [8], machines: 0, not_working: [] } }));
+  const rows = page.getByRole("region", { name: "Checked in" }).getByRole("button");
+  await expect(rows.first()).toContainText("Photo needed", { timeout: 15_000 });
+  await expect(rows.nth(1)).not.toContainText(/photo/i);
+  await rows.first().click();
+  await expect(said(page)).toContainText("Checked in");
+  await expect(page.getByRole("button", { name: "Take a photo" }).first()).toBeVisible();
+  expect(sent).toEqual([]);
 });

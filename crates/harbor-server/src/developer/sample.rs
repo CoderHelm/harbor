@@ -399,7 +399,7 @@ impl Parts for Sample {
             let Ok((_, state, notice_days, now)) = standing(db, membership).await else {
                 return Ok(ChangeOptions { note: Some("Ask the club to change this membership.".into()), ..Default::default() });
             };
-            let freeze = (state == "active").then(|| FreezeOption { first_day: now + Days::new(1), least_days: 14, most_days: 90, fee: None });
+            let freeze = (state == "active").then(|| FreezeOption { first_day: now + Days::new(1), least_days: 14, most_days: 90, fee: None, fee_once: false });
             Ok(ChangeOptions { freeze, cancel: Some(CancelOption { first_last_day: now + Days::new(notice_days as u64), notice_days }), note: None })
         })
     }

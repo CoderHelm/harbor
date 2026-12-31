@@ -19,10 +19,11 @@ use serde_json::json;
 use tokio::sync::OnceCell;
 use tower::ServiceExt;
 
-use super::{Limits, Place, Places, ROLES, Staff, ask_keeper};
+use super::{Limits, Place, Places, ROLES, Staff, ask_keeper, member};
 use crate::address::Address;
 use crate::app::{App, NOBODYS, dress, on, routes};
 use crate::auth::{self, Cookie, SAME_SITE_HEADER};
+use crate::developer::door::Invented;
 use crate::error::{Error, Result};
 use crate::{connectors, db, demo, demo_desk, signin, web};
 
@@ -81,6 +82,8 @@ pub fn router(demo: Arc<Demo>) -> Router {
         .route("/v1/demo", get(read).post(start))
         .route("/v1/demo/staff", post(switch))
         .route("/v1/demo/old-system.zip", get(old_system))
+        .route("/v1/demo/member", post(as_member))
+        .route("/v1/demo/pictures/{word}", get(member::picture))
         // Without a look at the database, so that asking does not wake it.
         .route("/v1/health", get(|| async { Json(json!({ "version": crate::version() })) }))
         // This one does look, once in a few seconds. A check from outside each minute keeps a sleeping database awake.
@@ -122,6 +125,10 @@ async fn pass_on(State(demo): State<Arc<Demo>>, mut request: Request) -> Result<
     }
     if !path.starts_with("/v1/") {
         return Ok(web::demo_page(request.uri()));
+    }
+    // Here and not as a route: a route would add the part of the address it matched to the ids the member's own routes read.
+    if path == "/v1/demo/me" || path.starts_with("/v1/demo/me/") {
+        return of_member(&demo, request).await;
     }
     let app = if matches!(path, "/v1/openapi.json" | "/v1/reference") || path.starts_with("/v1/pages/") {
         // The same for everyone, and read from no database.
@@ -251,7 +258,7 @@ async fn enter(demo: &Demo, headers: &HeaderMap, place: Place, role: &str, secre
             .execute(&mut *tx)
             .await?;
     }
-    let (token, _) = signin::start(&app, &mut tx, who, None, None, &signin::device(headers)).await?;
+    let (token, _) = signin::start(&app, &mut tx, who, None, Some(Utc::now()), &signin::device(headers)).await?;
     // A visitor has nothing to prove who they are with, so they are never asked to do it again.
     sqlx::query("UPDATE platform.staff_session SET proved_at = $2 WHERE token_hash = $1").bind(auth::hash(&token)).bind(ends_at).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -284,6 +291,29 @@ async fn switch(State(demo): State<Arc<Demo>>, headers: HeaderMap, Json(body): J
     same_site(&headers)?;
     let place = demo.find(&headers).await?.ok_or_else(Error::signed_out)?;
     enter(&demo, &headers, place, body.role()?, None).await
+}
+
+/// The copy this caller's cookie opens, with the secret in that cookie.
+async fn visited(demo: &Demo, headers: &HeaderMap) -> Result<(App, String)> {
+    same_site(headers)?;
+    let place = demo.find(headers).await?.ok_or_else(Error::signed_out)?;
+    let secret = cookie_named(headers, demo.cookie()).ok_or_else(Error::signed_out)?;
+    Ok((demo.places.app(place), secret))
+}
+
+/// Shows the visitor their copy as one of its members sees it. Whoever they are among the staff stays as it is.
+async fn as_member(State(demo): State<Arc<Demo>>, headers: HeaderMap) -> Result<Json<member::Visit>> {
+    let (app, secret) = visited(&demo, &headers).await?;
+    Ok(Json(member::enter(&app, &secret).await?))
+}
+
+/// What that member reads and does. The cookie says which copy it is, and the token that it is the member who asks.
+async fn of_member(demo: &Demo, mut request: Request) -> Result<Response> {
+    let (app, secret) = visited(demo, request.headers()).await?;
+    let me = member::known(&app, &secret, request.headers()).await?;
+    request.extensions_mut().insert(app.clone());
+    request.extensions_mut().insert(Invented(me));
+    Ok(on(member::routes(), app).oneshot(request).await.unwrap_or_else(|never| match never {}))
 }
 
 /// Files as another system might write them, to try a move with. Nobody in them is real.

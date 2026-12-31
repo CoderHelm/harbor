@@ -16,7 +16,7 @@ use crate::imports;
 use crate::schedule::bookings::{self, CancelBooking, Mark, NewBooking, Place};
 use crate::schedule::outside::{self, OutsideBooking, Ref};
 use crate::schedule::sessions::{self, Session};
-use crate::schedule::{By, rules};
+use crate::schedule::{By, optional, rules};
 
 /// The ids of a class and a person there.
 async fn both(db: &mut PgConnection, link: &Link, s: &Session, person: Uuid) -> Result<(String, String)> {
@@ -209,6 +209,6 @@ pub async fn here(tx: &mut PgConnection, command: &Command) -> Result<()> {
     let s = sessions::held(tx, &actor, asked.session_id).await?;
     match asked.state {
         Some(state) => bookings::mark(tx, &actor, &s, &Mark { booking_id: asked.booking_id, state }).await,
-        None => bookings::give_up(tx, &actor, &s, asked.booking_id, &asked.waive).await,
+        None => bookings::give_up(tx, &actor, &s, asked.booking_id, optional(&asked.waive)).await.map(drop),
     }
 }

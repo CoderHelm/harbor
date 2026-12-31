@@ -16,7 +16,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
 - **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something or see something sensitive works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
 
-A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
+A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a proof from the last ten minutes: a sign in for which the provider says when it asked, a password with the authenticator app, a one time link, or a passkey of Harbor's own. A provider that gives no time, and Google, prove nothing. A passkey needs the finger, the face or the PIN, works at one address, and lets nobody in. Added without a proof it counts after a day, or when another administrator with the right to manage staff allows it. Until then its owner and the administrators of all clubs see it above every page. Changes made with a session must also carry a header that another site cannot send.
 
 ## Protecting data
 
@@ -25,6 +25,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - The password for another system's database is asked for by the command or read from its environment. It is never an argument, never in a message and never sent to Harbor. A connection without encryption, or with a certificate that cannot be checked, is refused, and nothing turns that off.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
+- When the database rejects a row, its log names the rule and not what was in the row. Like every other log, it is kept for 90 days and deleted with the install.
 - Events carry ids only.
 - **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
 - **Machines** have their own key for one club. The allow list they keep for when the link is down holds card fingerprints and no names, is signed, and runs out within a day unless the club says otherwise.
@@ -101,6 +102,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Off unless asked for**, and refused where the database holds a real club or person. None of its routes exist in a normal install.
 - **A database for each visitor.** Which one a request or a job belongs to is decided in one place, from a secret cookie or a file name only the program writes. A session or API key of one copy is unknown in every other, and files are kept apart too.
 - **Who comes in cannot be changed.** Users, roles, sign-in, API keys and updates can be looked at. The program refuses every change to them, and the database of each copy does too.
+- **The member's side** is served by the demo alone. Every other install answers its pages and its routes with "not found". It shows one invented member, chosen by the program and never by the visitor. The page needs the cookie of the copy and a pass made from it, which it keeps in memory. That pass reads and changes only what belongs to this member and to the children they may act for. It is no session, so the routes of the staff do not know it.
 - **Nothing goes out.** A copy sends no events, email, text messages or webhooks, takes no updates and calls nobody. The messages it would send are written down to be read there, in a state that no sender looks at and without their links. How messages leave cannot be changed there. A link to sign works only together with the cookie of the copy it was made in.
 - **Papers stay in the copy.** One that is signed there is not locked and goes with the copy. Photos of members and files from outside are refused.
 - **The program that answers visitors cannot make or remove databases.** Another one does, and it alone may.

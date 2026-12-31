@@ -1,6 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef } from "react";
-import api, { ask, Failure, type Key } from "../../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import api, { ask, Failure, type Key, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { moment, momentIn } from "../../format";
 import { useKept } from "../../kept";
@@ -28,6 +28,10 @@ export function useOneClub() {
 export type Here = () => Promise<string | undefined>;
 export const pointsOf = (club?: string) => queryOptions({ queryKey: ["points", club], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/access/points", { params: { query: { club_id: club! } } })) });
 export const usePoints = (club?: string) => useQuery({ ...pointsOf(club), enabled: Boolean(club) });
+
+/** Which desk of the club this computer stands at. */
+export const POINT = "harbor-desk-point";
+export const desksOf = (all?: Schemas["Point"][]) => (all ?? []).filter((p) => p.kind === "desk");
 
 /** The photo, or the first letters of the name. The number changes with the photo, so a browser may keep it. */
 export function Face({ id, name, photo, large }: { id: string; name: string; photo?: number | null; large?: boolean }) {
@@ -75,4 +79,11 @@ export function save(file: Blob, name: string) {
   const url = URL.createObjectURL(file);
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The time where the club is. */
+export function Clock({ zone }: { zone: string }) {
+  const [now, setNow] = useState(() => new Date().toISOString());
+  useEffect(() => { const t = setInterval(() => setNow(new Date().toISOString()), 5_000); return () => clearInterval(t); }, []);
+  return <time className="desk-clock">{clockThere(now, zone)}</time>;
 }

@@ -44,7 +44,7 @@ A class type says once what a class is, such as Ride 45. The calendar and the us
 1. Press **Add a class type**.
 2. Give the name, the group, how long it takes and how many can come.
 3. Choose the booking rule, and what a coach needs.
-4. If only some memberships cover it, choose that. If there is an age, add it.
+4. If it takes a membership or a pack, choose **Classes** or **Coaching sessions** under **Covered by**. Every plan covers classes. A plan covers coaching sessions when **Coaching sessions are included** is ticked on it, under **Plans**. If there is an age, add it.
 
 If a class is different at one club, such as fewer places, fill in only what is different there.
 

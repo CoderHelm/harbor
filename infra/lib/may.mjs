@@ -7,7 +7,7 @@ const holds = {
   StringLike: (has, want) => has !== undefined && list(has).some((h) => want.some((w) => like(w, h))), "ForAllValues:StringLike": (has, want) => list(has ?? []).every((h) => want.some((w) => like(w, h))),
   // Without the key there is no value that could be another one, so this holds. That is how AWS reads it.
   "ForAllValues:StringNotEquals": (has, want) => list(has ?? []).every((h) => !want.includes(h)),
-  Null: (has, want) => String(has === undefined) === want[0],
+  Bool: (has, want) => String(has) === want[0], Null: (has, want) => String(has === undefined) === want[0],
 };
 holds.ArnLike = holds.ArnEquals = holds.StringLike;
 holds.ArnNotEquals = (has, want) => !holds.ArnEquals(has, want);

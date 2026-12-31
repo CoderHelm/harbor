@@ -389,6 +389,7 @@ async fn may(tx: &mut PgConnection, by: Option<&Caller>, s: &Session, b: &NewBoo
     }
     let asked = ask(tx, s, b.person_id, true).await?;
     let stop: Vec<&Refusal> = asked.refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();
+    // Only staff give a reason, so nobody else gets past what stands in the way.
     if stop.is_empty() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
         by.ok_or_else(|| Error::forbidden("Only somebody who is signed in can book past a closed plan."))?.person()?;
     }
@@ -439,6 +440,18 @@ pub(crate) async fn book(tx: &mut PgConnection, by: Option<&Caller>, actor: &By,
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
     audit(tx, actor, "booking.made", ("booking", id), Some(b.person_id), None, Some(about)).await
+}
+
+/// Books a place for somebody who asked for it themselves. What stands in the way comes back by its code, because its words
+/// are written for staff. The caller holds the session.
+pub(crate) async fn book_alone(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<std::result::Result<Uuid, Vec<Refusal>>> {
+    let refusals = ask(tx, s, b.person_id, true).await?.refusals;
+    if !refusals.is_empty() {
+        return Ok(Err(refusals));
+    }
+    let id = Uuid::now_v7();
+    book(tx, None, actor, s, b, id).await?;
+    Ok(Ok(id))
 }
 
 /// Book a place for a person.
@@ -582,14 +595,13 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return reply::finish(&app, change, &[asked]).await;
     }
     let s = sessions::held(tx, &actor, b.session_id).await?;
-    give_up(tx, &actor, &s, id, &body.waive).await?;
-    let after = place(tx, id).await?;
+    let after = give_up(tx, &actor, &s, id, optional(&body.waive)).await?;
     let answer = Answer::new(StatusCode::OK, after.version, &after)?;
     change.finish(&app, answer).await
 }
 
 /// Cancels a booking by the club's rules, and gives the place to the next in line. The caller holds the session.
-pub(crate) async fn give_up(tx: &mut PgConnection, actor: &By, s: &Session, id: Uuid, waive: &Option<String>) -> Result<()> {
+pub(crate) async fn give_up(tx: &mut PgConnection, actor: &By, s: &Session, id: Uuid, waive: Option<String>) -> Result<Place> {
     let b = place(tx, id).await?;
     if b.state == "cancelled" {
         return Err(Error::conflict("This booking was already cancelled."));
@@ -602,7 +614,6 @@ pub(crate) async fn give_up(tx: &mut PgConnection, actor: &By, s: &Session, id: 
     }
     let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
     let late = b.state == "booked" && Utc::now() > terms.free_until(s.starts_at);
-    let waive = optional(waive);
     let cost = if late && waive.is_none() { terms.late_cancel.as_str() } else { "none" };
     if cost != "lose_session" {
         refund(tx, id).await?;
@@ -624,7 +635,7 @@ pub(crate) async fn give_up(tx: &mut PgConnection, actor: &By, s: &Session, id: 
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "late": late, "penalty": after.penalty, "reason": waive });
     audit(tx, actor, "booking.cancelled", ("booking", id), Some(b.person_id), None, Some(about)).await?;
     promote(tx, actor, s.id).await?;
-    Ok(())
+    Ok(after)
 }
 
 /// Cancels everyone in a session the club called off. Nobody pays for that. Answers how many were told.

@@ -42,7 +42,7 @@ struct Row {
 impl Parts for OnlyReads {
     fn options<'a>(&'a self, _: &'a mut PgConnection, _: Uuid) -> Later<'a, ChangeOptions> {
         let fee = Some(Money { amount_minor: 1500, currency: "USD".into() });
-        let freeze = Some(FreezeOption { first_day: common::day(), least_days: 7, most_days: 60, fee });
+        let freeze = Some(FreezeOption { first_day: common::day(), least_days: 7, most_days: 60, fee, fee_once: false });
         let cancel = Some(CancelOption { first_last_day: common::day() + Days::new(30), notice_days: 30 });
         Box::pin(async move { Ok(ChangeOptions { freeze, cancel, note: None }) })
     }

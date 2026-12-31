@@ -19,6 +19,16 @@ export async function needsTheInventedApp(page: Page) {
   if (!all.some((c) => c.code === "harbour-cloud")) throw new Error("Harbor was started without the invented app. Start it from the top folder with HARBOR_CONNECTORS=crates/harbor-core/src/connectors/pretend, as .github/workflows/ci.yml does.");
 }
 
+/** Chooses a plan where it is sold: from the few that are shown, or by its name where there are many. */
+export async function choosePlan(page: Page, name: string) {
+  const few = page.locator(".plans").getByText(name, { exact: true }), many = page.getByLabel("Plan", { exact: true });
+  await few.or(many).first().waitFor();
+  if (await few.count()) return few.click();
+  await many.click();
+  await page.getByRole("combobox", { name: "Find: Plan" }).fill(name);
+  await page.getByRole("option").filter({ has: page.getByText(name, { exact: true }) }).click();
+}
+
 /** Goes to a page as somebody does with the mouse: opens its part of the menu, and presses its name. */
 export async function goTo(page: Page, area: string, name: string) {
   const menu = page.getByRole("navigation", { name: "Menu" }), its = menu.getByRole("link", { name, exact: true });

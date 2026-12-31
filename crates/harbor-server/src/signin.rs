@@ -28,6 +28,7 @@ use crate::list_kinds::KINDS;
 use crate::providers;
 use crate::setup;
 use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
+use crate::staff_passkeys::{self, PasskeyNotice, StaffPasskey};
 
 /// When the directory is asked again about someone who is signed in, and when an old answer no longer counts.
 const ASK_AFTER: Duration = Duration::minutes(40);
@@ -247,7 +248,7 @@ fn link_used_up(app: &App) -> &'static str {
 }
 
 /// Said to somebody who has to wait before the next try, in the words of the page and in `Retry-After`.
-fn wait_first(what: &str, seconds: i32) -> Response {
+pub(crate) fn wait_first(what: &str, seconds: i32) -> Response {
     let time = match seconds {
         ..=1 => "1 second".into(),
         2..=90 => format!("{seconds} seconds"),
@@ -257,7 +258,7 @@ fn wait_first(what: &str, seconds: i32) -> Response {
     ([(header::RETRY_AFTER, seconds.to_string())], problem).into_response()
 }
 const FROM_HERE: &str = "Too many people are signing in from this address at once.";
-const TOO_OFTEN: &str = "This was tried too often.";
+pub(crate) const TOO_OFTEN: &str = "This was tried too often.";
 
 /// Where the sign ins from one address are counted. The password page has a count of its own, so that the emergency
 /// administrator does not wait behind everybody who uses the directory.
@@ -616,7 +617,9 @@ async fn settle_arrival(
         None if !who.email_verified => return Err(Error::because(403, "refused", "Confirm your email address first, then sign in again.")),
         None => {}
     }
-    if attempt.purpose != "sign_in" && who.auth_time.is_some_and(|t| t < (attempt.created_at - Duration::minutes(1)).timestamp()) {
+    // Google cannot be made to ask again, so what it says about the time is never held against anybody.
+    let google = p.as_ref().is_some_and(|p| p.kind == "google");
+    if attempt.purpose != "sign_in" && !google && who.auth_time.is_some_and(|t| t < (attempt.created_at - Duration::minutes(1)).timestamp()) {
         return Err(Error::because(403, "refused", "The sign-in page let you through without asking who you are. Sign out there and try again."));
     }
     let known: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT id, staff_user_id FROM platform.staff_identity WHERE issuer = $1 AND subject = $2 FOR UPDATE")
@@ -643,10 +646,9 @@ async fn settle_arrival(
                 .execute(&mut *db)
                 .await?;
         }
-        // Coming in on a sign in that the provider remembered proves no more than that one did. Google cannot be made to ask
-        // again, so there it counts from now.
-        let google = p.as_ref().is_some_and(|p| p.kind == "google");
-        let said = who.auth_time.filter(|_| !google).and_then(|t| DateTime::from_timestamp(t, 0));
+        // Coming in on a sign in that the provider remembered proves no more than that one did, and one that does not say
+        // when it was proves nothing.
+        let said = who.auth_time.and_then(|t| DateTime::from_timestamp(t, 0));
         return start(app, db, staff, Some(identity), said, &device(headers)).await.map(Some);
     }
 
@@ -665,16 +667,9 @@ async fn settle_arrival(
                 return Err(Error::because(403, "refused", format!("That was another account. Use the one {} came in with.", session.name)));
             }
             keep_identity(db, session.staff, attempt.provider_id, who, sealed).await?;
-            // A new token, so one that was copied while the screen was locked is worth nothing.
-            let token = secret();
-            let (left,): (i64,) = sqlx::query_as(
-                "UPDATE platform.staff_session SET token_hash = $2, proved_at = now(), last_seen_at = now(), locked_at = NULL WHERE id = $1
-                 RETURNING GREATEST(extract(epoch FROM expires_at - now())::bigint, 0)",
-            )
-            .bind(session.id)
-            .bind(hash(&token))
-            .fetch_one(&mut *db)
-            .await?;
+            // It opens the screen either way. For more, the provider has to say that it asked just now.
+            let began = (attempt.created_at - Duration::minutes(1)).timestamp();
+            let (token, left) = proved(db, session.id, who.auth_time.is_some_and(|t| t >= began)).await?;
             audit(db, &actor, "session.proved_again", ("staff_user", session.staff), None, None, None).await?;
             Ok(Some((token, left)))
         }
@@ -770,13 +765,30 @@ async fn newcomer(app: &App, db: &mut PgConnection, way: &str, who: &Who) -> Res
     Err(Error::because(403, "refused", "Nobody has invited this address to Harbor. Ask an administrator."))
 }
 
+/// Opens the same session again under a new token, so one that was copied while the screen was locked is worth nothing.
+/// Gives it and how long it still lasts.
+pub(crate) async fn proved(db: &mut PgConnection, session: Uuid, just_now: bool) -> Result<(String, i64)> {
+    let token = secret();
+    let (left,): (i64,) = sqlx::query_as(
+        "UPDATE platform.staff_session SET token_hash = $2, proved_at = CASE WHEN $3 THEN now() ELSE proved_at END, last_seen_at = now(), locked_at = NULL WHERE id = $1
+         RETURNING GREATEST(extract(epoch FROM expires_at - now())::bigint, 0)",
+    )
+    .bind(session)
+    .bind(hash(&token))
+    .bind(just_now)
+    .fetch_one(db)
+    .await?;
+    Ok((token, left))
+}
+
 async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid>, who: &Who, sealed: Option<String>) -> Result<Uuid> {
     // A password account always has a second step. A directory may say so, or insist on it for Harbor.
     let two_step = provider.is_none() || who.amr.iter().any(|a| a == "mfa");
     let (id,): (Uuid,) = sqlx::query_as(
-        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed, two_step)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9 OR EXISTS (SELECT 1 FROM platform.sign_in_provider WHERE id = $3 AND proof_claim IS NOT NULL) OR NULL)
-         ON CONFLICT (issuer, subject) DO UPDATE SET provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups, two_step = excluded.two_step,
+        "INSERT INTO platform.staff_identity (id, staff_user_id, provider_id, issuer, subject, email, groups, sealed, two_step, says_when)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9 OR EXISTS (SELECT 1 FROM platform.sign_in_provider WHERE id = $3 AND proof_claim IS NOT NULL) OR NULL,
+           $10 AND NOT EXISTS (SELECT 1 FROM platform.sign_in_provider WHERE id = $3 AND kind = 'google'))
+         ON CONFLICT (issuer, subject) DO UPDATE SET says_when = excluded.says_when, provider_id = excluded.provider_id, email = excluded.email, groups = excluded.groups, two_step = excluded.two_step,
            -- some providers give a pass only the first time
            sealed = COALESCE(excluded.sealed, platform.staff_identity.sealed), checked_at = now(), asked = NULL, last_sign_in_at = now()
          RETURNING id",
@@ -790,6 +802,7 @@ async fn keep_identity(db: &mut PgConnection, staff: Uuid, provider: Option<Uuid
     .bind(&who.groups)
     .bind(sealed)
     .bind(two_step)
+    .bind(who.auth_time.is_some())
     .fetch_one(db)
     .await?;
     Ok(id)
@@ -818,8 +831,8 @@ pub(crate) fn device(headers: &HeaderMap) -> String {
     }
 }
 
-/// Starts a session for a staff member whose identity has been proven, just now or when the provider said. Gives its token
-/// and how long it lasts.
+/// Starts a session for a staff member. `proved` is when they showed who they are, and none when nobody said. Gives its
+/// token and how long it lasts.
 pub(crate) async fn start(
     app: &App,
     db: &mut PgConnection,
@@ -837,7 +850,7 @@ pub(crate) async fn start(
     let emergency = matches!(sign_in_rule::entry(db, staff, identity).await?, Entry::Emergency);
     let (hours,): (i32,) = sqlx::query_as(
         "INSERT INTO platform.staff_session (token_hash, staff_user_id, identity_id, device, emergency, expires_at, proved_at)
-         SELECT $1, $2, $3, $4, $5, now() + make_interval(hours => CASE WHEN $5 THEN LEAST(session_hours, $6) ELSE session_hours END), LEAST(now(), $7)
+         SELECT $1, $2, $3, $4, $5, now() + make_interval(hours => CASE WHEN $5 THEN LEAST(session_hours, $6) ELSE session_hours END), CASE WHEN $7 < now() THEN $7 WHEN $7 IS NOT NULL THEN now() END
          FROM platform.sign_in_setting RETURNING (extract(epoch FROM expires_at - now()) / 3600)::int",
     )
     .bind(hash(&token))
@@ -888,7 +901,7 @@ pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Jso
     if let Some(old) = Cookie::Session.read(&app, &headers) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL").bind(hash(&old)).execute(&mut *tx).await?;
     }
-    let (token, seconds) = start(&app, &mut tx, staff, None, None, &device(&headers)).await?;
+    let (token, seconds) = start(&app, &mut tx, staff, None, Some(Utc::now()), &device(&headers)).await?;
     tx.commit().await?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, Cookie::Session.set(&app, &token, seconds)?)]).into_response())
 }
@@ -901,7 +914,7 @@ struct Row {
     provider_id: Option<Uuid>,
     name: String,
     email: String,
-    proved_at: DateTime<Utc>,
+    proved_at: Option<DateTime<Utc>>,
     last_seen_at: DateTime<Utc>,
     locked_at: Option<DateTime<Utc>>,
     idle_minutes: i32,
@@ -962,7 +975,7 @@ pub struct Live {
     pub identity: Option<Uuid>,
     pub name: String,
     pub email: String,
-    pub proved_at: DateTime<Utc>,
+    pub proved_at: Option<DateTime<Utc>>,
     pub came: Came,
 }
 
@@ -1084,6 +1097,14 @@ pub struct Session {
     /// Until when the most serious actions need no new sign in.
     pub proved_until: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// How they can show who they are once more: `sign_in`, `passkey`, both or neither.
+    pub proves_by: Vec<String>,
+    /// When a passkey of theirs that waits begins to count.
+    pub passkey_from: Option<DateTime<Utc>>,
+    /// Passkeys that do not count yet, your own first: only yours, or everybody's for whoever looks after all staff. At most 25.
+    pub passkeys_waiting: Vec<PasskeyNotice>,
+    /// How many of them there are.
+    pub passkeys_waiting_count: i64,
     /// How this person signed in. Null for a one time link.
     pub way: Option<Way>,
     /// Whether this is the emergency administrator, who can only repair how staff sign in.
@@ -1127,6 +1148,10 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             permissions,
             idle_minutes: None,
             proved_until: None,
+            proves_by: vec![],
+            passkey_from: None,
+            passkeys_waiting: vec![],
+            passkeys_waiting_count: 0,
             expires_at: None,
             way: None,
             emergency,
@@ -1153,6 +1178,14 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 _ if by_link => None,
                 _ => Some(password_way()),
             };
+            // The emergency administrator comes in with a password, and only repairs how staff sign in.
+            let (proofs, (passkeys_waiting, passkeys_waiting_count)) = if emergency {
+                (staff_passkeys::Proofs { sign_in: true, ..Default::default() }, (vec![], 0))
+            } else {
+                let mut db = app.pool.acquire().await?;
+                let all = permissions.get("staff.manage") == Some(&None);
+                (staff_passkeys::proofs(&mut db, session).await?, staff_passkeys::waiting(&mut db, id, all, staff_passkeys::TOLD).await?)
+            };
             let setup = match permissions.get("settings.manage") {
                 // The emergency administrator only repairs how staff sign in.
                 Some(None) if !emergency => setup::left(&mut *app.pool.acquire().await?).await?,
@@ -1165,7 +1198,11 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 kind: "staff".into(),
                 permissions,
                 idle_minutes: Some(idle),
-                proved_until: Some(proved_at + PROOF_LASTS),
+                proved_until: proved_at.map(|at| at + PROOF_LASTS),
+                proves_by: [("sign_in", proofs.sign_in), ("passkey", proofs.passkey)].into_iter().filter(|(_, can)| *can).map(|(how, _)| how.into()).collect(),
+                passkey_from: proofs.passkey_from,
+                passkeys_waiting,
+                passkeys_waiting_count,
                 expires_at: Some(expires_at),
                 way,
                 emergency,
@@ -1268,6 +1305,8 @@ pub struct StaffProfile {
     pub ways: Vec<OwnWay>,
     /// Where to add a passkey to a password account, for someone who has one.
     pub add_passkey_url: Option<String>,
+    /// Passkeys of Harbor's own, which show that it is still you.
+    pub passkeys: Vec<StaffPasskey>,
     pub sessions: Vec<OpenSession>,
 }
 
@@ -1301,7 +1340,8 @@ pub async fn profile(State(app): State<App>, Someone(caller): Someone) -> Result
     .fetch_all(&app.pool)
     .await?;
     let add_passkey_url = app.sign_in.password.as_ref().filter(|_| ways.iter().any(|w| w.provider_id.is_none())).map(|p| p.add_passkey_url.clone());
-    Ok(Json(StaffProfile { name, email, roles, ways, add_passkey_url, sessions }))
+    let passkeys = staff_passkeys::of(&mut *app.pool.acquire().await?, staff).await?;
+    Ok(Json(StaffProfile { name, email, roles, ways, add_passkey_url, passkeys, sessions }))
 }
 
 /// Sign out somewhere else.

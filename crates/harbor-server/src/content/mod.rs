@@ -6,19 +6,23 @@
 
 mod check;
 pub mod demo;
+mod differences;
 mod draft;
 pub(crate) mod find;
 mod history;
 mod image;
 mod new_members;
 pub mod one_day;
-mod photos;
+pub(crate) mod photos;
 mod preview;
 pub(crate) mod prices;
 mod publish;
 mod published;
 mod read;
 mod release;
+mod rule_find;
+mod sentence;
+mod touched;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,6 +39,7 @@ use crate::auth::Caller;
 use crate::error::{Error, Result};
 
 pub use check::*;
+pub use differences::*;
 pub use draft::*;
 pub use find::*;
 pub use history::*;
@@ -46,6 +51,11 @@ pub use publish::*;
 pub use published::*;
 pub use read::*;
 pub use release::*;
+pub use rule_find::*;
+
+/// What somebody wrote or brought. The rules that every Harbor begins with are not among them until somebody changes them.
+pub(crate) const OWN: &str = r#"SELECT 1 FROM catalog.item i WHERE (EXISTS (SELECT 1 FROM catalog.draft d WHERE d.item_id = i.id)
+  OR EXISTS (SELECT 1 FROM catalog.version v WHERE v.item_id = i.id AND v.published_by <> '{"kind": "system", "name": "Harbor"}'))"#;
 
 pub type Kinds = BTreeMap<String, Kind>;
 
@@ -68,11 +78,16 @@ fn kind_of<'a>(kinds: &'a Kinds, code: &str) -> Result<&'a Kind> {
 
 /// Refuses to write a kind that has a home of its own now, and says where that is.
 fn still_written(kind: &str, ended: bool) -> Result<()> {
-    match (ended, kind) {
-        (false, _) => Ok(()),
-        (true, "message") => Err(Error::conflict("This is kept to read. Messages are written under Members, Messages.")),
-        (true, _) => Err(Error::conflict("This is kept to read. Papers are written under Members, Signatures.")),
-    }
+    let place = match (ended, kind) {
+        (false, _) => return Ok(()),
+        (_, "debt_policy") => "What happens when somebody owes is set under Billing, Setup.",
+        (_, "account_map") => "Accounts and tax are set under Billing, Setup.",
+        (_, "booking_policy") => "Booking rules are set under Schedule, Set up.",
+        (_, "message") => "Messages are written under Members, Messages.",
+        (_, "document" | "form" | "requirement") => "Papers are written under Members, Signatures.",
+        _ => "Nothing in Harbor follows it.",
+    };
+    Err(Error::conflict(format!("This is kept to read. {place}")))
 }
 
 /// The clubs whose records the caller sees, drafts too. None is every club. A key that only reads is for

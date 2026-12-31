@@ -773,3 +773,45 @@ async fn no_word_about_a_photo_opens_past_a_no_of_the_other_system(pool: PgPool)
     assert_eq!(checks_in(&f, &desk, json!("skipped"), None).await.body["reason"], json!("without_answer"));
     assert_eq!(unanswered(&f).await, 1);
 }
+
+/// What the screen says that stands apart from the desk, and the reason in the entry log, which staff read.
+async fn at_screen(f: &Front, text: &str) -> (Value, Option<String>) {
+    let got = f.boss.send("POST", "/v1/desk/screen/scan", Some(json!({ "club_id": f.club, "text": text }))).await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    let entry: Option<Uuid> = serde_json::from_value(got.body["entry_id"].clone()).unwrap();
+    let reason = sqlx::query_scalar("SELECT reason FROM access.entry WHERE id = $1").bind(entry).fetch_optional(&f.pool).await.unwrap();
+    (got.body, reason)
+}
+
+#[sqlx::test]
+async fn a_screen_asks_the_other_system_and_says_no_more_than_yes_or_no(pool: PgPool) {
+    let f = club(pool).await;
+    no_photo(&f.pool, f.ada).await;
+    // Nobody is there to take a photo, so its yes is enough, and the visit is written there too.
+    let (yes, reason) = at_screen(&f, "TW0007").await;
+    assert_eq!((&yes["answer"], &yes["first_name"], reason.as_deref()), (&json!("yes"), &json!("Ada"), Some("ok")), "{yes}");
+    assert_eq!(visits(&f, 1).await, 1);
+
+    let mut s = system();
+    s.memberships.clear();
+    f.faults(s, &[]).await;
+    sqlx::raw_sql("DELETE FROM access.asked; INSERT INTO access.entry_undone (entry_id, actor) SELECT id, '{}' FROM access.entry")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let (no, reason) = at_screen(&f, "TW0007").await;
+    assert_eq!((&no["answer"], &no["first_name"], reason.as_deref()), (&json!("no"), &Value::Null, Some("refused_there")), "{no}");
+}
+
+#[sqlx::test]
+async fn a_screen_never_says_yes_without_an_answer(pool: PgPool) {
+    let f = club(pool).await;
+    copied_plan(&f).await;
+    silent(&f).await;
+    // This club lets people in by the data in Harbor. The desk says so beside its yes, and the screen has no room for that.
+    let (no, reason) = at_screen(&f, "TW0007").await;
+    assert_eq!((&no["answer"], reason.as_deref()), (&json!("no"), Some("ask_desk")), "{no}");
+    assert_eq!(came_in(&f).await, 0);
+    let desk = scan(&f, "TW0007").await;
+    assert_eq!((says(&desk).0, says(&desk).1), (json!(true), json!("without_answer")), "{}", desk.body);
+}

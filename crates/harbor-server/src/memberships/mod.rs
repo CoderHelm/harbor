@@ -11,11 +11,14 @@ use crate::error::Result;
 
 pub mod changes;
 pub mod effect;
+pub mod exceptions;
 pub mod find;
+pub mod freezing;
 pub mod increases;
 pub mod join;
 pub mod on_offer;
 pub mod reading;
+mod rules;
 pub mod settle;
 pub(crate) mod store;
 pub mod terms;

@@ -439,7 +439,7 @@ async fn no_route_opens_for_the_login_or_the_key_of_another_team(pool: PgPool) {
     owner.jars.insert(format!("tidewater.{BASE}"), a.cookies_of("tidewater"));
     for v in [&mut owner, &mut session, &mut by_key] {
         for team in ["tidewater", "saltmarsh"] {
-            for path in ["/v1/demo", "/v1/demo/staff"] {
+            for path in ["/v1/demo", "/v1/demo/staff", "/v1/demo/member", "/v1/demo/me", "/v1/demo/me/bookings"] {
                 assert_eq!(v.at(team).post(path, json!({ "as": "administrator" })).await.status, 404, "{path} at {team}");
             }
         }
@@ -2559,7 +2559,12 @@ async fn invented_people_come_and_go_and_leave_nothing(pool: PgPool) {
     let images = a.get("/v1/content/images").await.body["images"].clone();
     let photo = format!("/v1/content/images/{}/320", images[0]["id"].as_str().unwrap());
     assert_eq!(a.get(&photo).await.status, 200);
-    assert_eq!((&b.get("/v1/content").await.body["items"], &b.get("/v1/content/images").await.body["images"]), (&json!([]), &json!([])));
+    let theirs = b.get("/v1/content").await.body["items"].as_array().unwrap().len();
+    assert_eq!(
+        (theirs, &b.get("/v1/content/images").await.body["images"]),
+        (before["catalog.item"].len(), &json!([])),
+        "the rules every organization begins with"
+    );
     assert_eq!(b.get(&photo).await.status, 404);
     // Nothing is sent to people who are not there, whatever happens to them.
     let looks = s.app("tidewater").await;

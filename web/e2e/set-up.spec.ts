@@ -134,7 +134,7 @@ test("the first club has a time zone, a currency and hours", async () => {
 test("a plan is written, approved by somebody else and gets a price", async () => {
   await opens("Plans and prices", "There is no plan yet.");
   await ada.getByRole("link", { name: "Write a plan" }).click();
-  await ada.getByRole("button", { name: "New plan" }).first().click();
+  await ada.getByRole("button", { name: "Add a plan" }).first().click();
   await ada.getByRole("dialog").getByLabel("Name").fill("One Club");
   await ada.getByRole("button", { name: "Start a draft" }).click();
   await expect(ada.getByRole("heading", { level: 1, name: "One Club" })).toBeVisible();
@@ -151,8 +151,7 @@ test("a plan is written, approved by somebody else and gets a price", async () =
   const { items } = await ask<{ items: { id: string }[] }>(ada, "GET", "/v1/content?kind=plan&limit=1");
   const plan = items[0]!.id;
   const price = await approved("price", { product: plan, amount: { amount_minor: 8900, currency: "EUR" } });
-  const account = await approved("account_map", { name: "Income", account: "4000", tax: "Services", kinds: ["plan"] });
-  const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price, account] });
+  const release = await ask<{ id: string; version: number }>(ada, "POST", "/v1/content/releases", { name: "Opening", add: [plan, price] });
   await ask(ada, "POST", `/v1/content/releases/${release.id}/publish`, undefined, release.version);
   await opens("Your data");
   await expect(row("Plans and prices")).toContainText("Done");

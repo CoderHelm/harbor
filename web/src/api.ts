@@ -36,8 +36,9 @@ export type Reply<T> = { data?: T; error?: unknown; response: Response };
 
 /** A club may still work in another system, which was asked and has not answered. Then nobody knows yet, and it is not a no. */
 function stillOpen(data: unknown) {
-  const all = [data].flat() as { about_id?: string; state?: string; detail?: string | null }[];
-  const said = all.find((r) => r?.about_id && r.state !== "done") ?? all.find((r) => r?.about_id);
+  // What staff asked for names what it is about, and what a member asked for names its result.
+  const all = ([data].flat() as { about_id?: string; result_id?: string; state?: string; detail?: string | null }[]).filter((r) => r?.about_id ?? r?.result_id);
+  const said = all.find((r) => r.state !== "done") ?? all[0];
   if (!said) return;
   // Done there is no failure either, but there is nothing here to show for it yet.
   const kind = said.state === "done" ? "done_there" : said.state === "refused" ? "refused" : "still_checking";

@@ -231,15 +231,19 @@ export function template({ version, files, source, helper, updater, mailer }) {
 
   // ----------------------------------------------------------------- database
   add("DatabaseSubnets", "AWS::RDS::DBSubnetGroup", { DBSubnetGroupDescription: "Harbor", SubnetIds: subnets, Tags: tags });
+  // A row that is refused is not written into the database's log, only which rule refused it.
+  add("DatabaseSettings", "AWS::RDS::DBClusterParameterGroup", {
+    DBClusterParameterGroupName: sub(`${NAME}-postgresql${POSTGRES.split(".")[0]}`), Description: "Harbor", Family: `aurora-postgresql${POSTGRES.split(".")[0]}`, Parameters: { log_error_verbosity: "terse" }, Tags: tags,
+  });
   add("Database", "AWS::RDS::DBCluster", {
     DBClusterIdentifier: sub(NAME), Engine: "aurora-postgresql", EngineVersion: POSTGRES,
     DatabaseName: when("FromSnapshot", ref("AWS::NoValue"), "harbor"), SnapshotIdentifier: when("FromSnapshot", ref("RestoreFromSnapshot")),
     MasterUsername: when("FromSnapshot", ref("AWS::NoValue"), "harbor_admin"), ManageMasterUserPassword: true,
     EnableIAMDatabaseAuthentication: true, EnableHttpEndpoint: true, StorageEncrypted: true,
     ServerlessV2ScalingConfiguration: { MinCapacity: ref("DatabaseMin"), MaxCapacity: ref("DatabaseMax"), SecondsUntilAutoPause: when("Sleeps", when("IsDemo", 600, 1800)) },
-    DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
+    DBClusterParameterGroupName: ref("DatabaseSettings"), DBSubnetGroupName: ref("DatabaseSubnets"), VpcSecurityGroupIds: [att("DatabaseGroup", "GroupId")],
     BackupRetentionPeriod: 35, DeletionProtection: when("HoldsMany", true), CopyTagsToSnapshot: true, EnableCloudwatchLogsExports: ["postgresql"], Tags: tags,
-  }, { DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
+  }, { DependsOn: "DatabaseLogDays", DeletionPolicy: "Snapshot", UpdateReplacePolicy: "Snapshot" });
   const instance = (id, name, rest = {}) => add(id, "AWS::RDS::DBInstance", {
     DBInstanceIdentifier: sub(`${NAME}-${name}`), DBClusterIdentifier: ref("Database"), DBInstanceClass: "db.serverless", Engine: "aurora-postgresql", PubliclyAccessible: false, PromotionTier: 1, Tags: tags,
   }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", ...rest });
@@ -324,6 +328,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow("lambda:GetAccountSettings", "*"),
       allow(["lambda:GetFunctionConcurrency", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency"], arn("lambda", `function:${NAME}-api`)),
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
+      allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
     toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
@@ -337,6 +342,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // Before anything that takes long, costs money or holds data, see lib/order.mjs. For another Stage the helper has another
   // name as well, and AWS itself refuses an update that names another function here.
   custom("Enough", { Kind: "enough", ...Object.fromEntries(["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"].map((name) => [name, ref(name)])) }, { DependsOn: "HelperRole" });
+  // RDS makes the database's log by itself and keeps it for ever, so CloudFormation cannot. Before the database, and gone after it.
+  custom("DatabaseLogDays", { Kind: "log-days", Log: sub(`/aws/rds/cluster/${NAME}/postgresql`), Days: 90 }, { DependsOn: "HelperRole" });
   // How many requests fit the database and the account. Looked at again with each release and each day.
   const fit = { Kind: "room", Wanted: ref("RequestsAtOnce"), Hosting: ref("Hosting"), Demo: ref("Demo"), Min: ref("DatabaseMin"), Max: ref("DatabaseMax"), Cluster: att("Database", "DBClusterArn"), Secret: att("Database", "MasterUserSecret.SecretArn") };
   custom("Room", { ...fit, Version: version }, { DependsOn: ["Api", "DatabaseUsers"] });
@@ -596,6 +603,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
     Name, Priority, OverrideAction: { None: {} }, Statement: { ManagedRuleGroupStatement: { VendorName: "AWS", Name: group } },
     VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: Name },
   });
+  const path = (PositionalConstraint, SearchString) => ({ ByteMatchStatement: { FieldToMatch: { UriPath: {} }, PositionalConstraint, SearchString, TextTransformations: [{ Priority: 0, Type: "NONE" }] } });
   add("Wall", "AWS::WAFv2::WebACL", {
     Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "all" }, Tags: tags,
     Rules: [
@@ -608,11 +616,13 @@ export function template({ version, files, source, helper, updater, mailer }) {
         Statement: { RateBasedStatement: { Limit: 30000, AggregateKeyType: "CUSTOM_KEYS", CustomKeys: [{ Header: { Name: "host", TextTransformations: [{ Priority: 0, Type: "LOWERCASE" }] } }] } },
       }),
       // A waiting page asks every few seconds, so this leaves room for a slow start and not for a script.
+      // The member's pages read from under the same path all the time, so only the limit for every address counts those.
       when("IsDemo", {
         Name: "new-visits", Priority: 3, Action: { Block: {} }, VisibilityConfig: { SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: "new-visits" },
-        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { ByteMatchStatement: {
-          FieldToMatch: { UriPath: {} }, PositionalConstraint: "STARTS_WITH", SearchString: "/v1/demo", TextTransformations: [{ Priority: 0, Type: "NONE" }],
-        } } } },
+        Statement: { RateBasedStatement: { Limit: 100, AggregateKeyType: "IP", ScopeDownStatement: { AndStatement: { Statements: [
+          path("STARTS_WITH", "/v1/demo"),
+          { NotStatement: { Statement: { OrStatement: { Statements: [path("EXACTLY", "/v1/demo/me"), path("STARTS_WITH", "/v1/demo/me/"), path("STARTS_WITH", "/v1/demo/pictures/")] } } } },
+        ] } } } },
       }),
     ],
   }, { Condition: "HasFirewall" });

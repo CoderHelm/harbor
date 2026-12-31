@@ -37,13 +37,15 @@ Under the classes stand the **Recent check-ins** of this person: when, through w
 
 Two short rising notes mean checked in, a soft low pair means look at the screen, and one dull click means scan again. The loudspeaker in the bar switches the sound off and on, on a phone it is under **More**. This computer keeps it.
 
+When somebody is refused at a door or at a [screen at the entrance](scan-mode.md), the desk makes the sound of a no too, unless another desk already sees to them.
+
 ## Leave the front desk
 
 The arrow at the top left leads to the page it names, such as **Overview**. If something is in the basket, Harbor asks first. Without a page outside the desk, there is no arrow.
 
 ## When there is a line
 
-Whoever has something to settle stands at the left under **At the desk**, the longest wait first. Press **Next in line**, or Enter, for the next one. When many wait, they stand together by reason. Once the member has paid or signed, the line says **Can check in**.
+Whoever has something to settle stands at the left under **At the desk**, with whoever came last on top. Press **Next in line**, or Enter, for the one who has waited longest. When many wait, they stand together by reason. Once the member has paid or signed, the line says **Can check in**.
 
 With two desks in one club, the other desk sees **With** and your first name beside the person you are seeing to, and gets somebody else. **Take over** is there for when a colleague is called away.
 

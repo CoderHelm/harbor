@@ -433,12 +433,16 @@ fn server(app: &App) -> App {
     App { work: Work::Here, ..app.clone() }
 }
 
+/// The regular work, round after round. One round leaves a run that somebody is still at.
 async fn ends(w: &World, run: Uuid) {
-    for _ in 0..1_200 {
-        if seen(w, run).await["state"] != "running" {
-            return;
+    for _ in 0..60 {
+        crate::common::program(&server(&w.app)).await.run(Job::Follow, None).await.unwrap();
+        for _ in 0..20 {
+            if seen(w, run).await["state"] != "running" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("nobody went on with the run: {:?}", items(w, run).await);
 }
@@ -478,7 +482,6 @@ async fn ends_or_asks(w: &World, run: Uuid) {
         .execute(&w.pool)
         .await
         .unwrap();
-    crate::common::program(&server(&w.app)).await.run(Job::Follow, None).await.unwrap();
     ends(w, run).await;
 }
 

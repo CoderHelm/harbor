@@ -198,7 +198,7 @@ async fn cancelling_goes_by_notice_and_commitment(pool: PgPool) {
 #[sqlx::test]
 async fn buying_out_costs_what_the_terms_say(pool: PgPool) {
     let c = open(pool).await;
-    sqlx::query("UPDATE memberships.policy SET buy_out_percent = 50").execute(&c.pool).await.unwrap();
+    ruled(&c.pool, "cancel_policy", None, json!({ "early_percent": 50 })).await;
     let id = c.old(SOLO, ADA, 4900, -200, Some(100)).await;
     let ask = json!({ "kind": "buy_out", "last_day": day(30) });
     let seen = c.desk.send("POST", &format!("/v1/memberships/{id}/changes/preview"), Some(ask.clone())).await.body;
@@ -693,7 +693,7 @@ async fn upcoming_and_timeline_say_what_was_and_will_be(pool: PgPool) {
 #[sqlx::test]
 async fn the_next_payment_is_what_the_month_then_owes(pool: PgPool) {
     let c = open(pool).await;
-    sqlx::query("UPDATE memberships.policy SET freeze_fee_minor = 1500").execute(&c.pool).await.unwrap();
+    ruled(&c.pool, "freeze_policy", Some("ordinary"), json!({ "monthly_fee": { "amount_minor": 1500, "currency": "USD" } })).await;
     let today: chrono::NaiveDate = day(0).parse().unwrap();
     let next = today.with_day0(0).unwrap() + chrono::Months::new(1);
     let (gone, whole) = (i64::from(today.day0()), (next - today.with_day0(0).unwrap()).num_days());
@@ -786,7 +786,7 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     let columns = json!({ "list": "price-increases", "columns": ["name", "club", "how", "effective_on", "status", "members", "more"] });
     let file = list_file(&c.app, &boss, columns).await;
     assert_eq!(file[0], ["Product", "Club", "Increase", "From", "Status", "Members", "More in all", "Currency", "Billed"]);
-    assert_eq!(file[1], ["Family", "Every club", "5% more", &day(40), "Not decided", "2", "12.90", "USD", "Monthly"]);
+    assert_eq!(file[1], ["Family", "All clubs", "5% more", &day(40), "Not decided", "2", "12.90", "USD", "Monthly"]);
     // One member's price is changed between looking and committing.
     c.made(&ids[0], json!({ "kind": "price", "price_minor": 12000, "price_reason": "staff_override" })).await;
     assert_eq!(c.post(&format!("{path}/commit"), Some(2), json!({})).await.status, 202);
@@ -807,6 +807,33 @@ async fn an_increase_is_looked_at_trimmed_and_then_reaches_each_once(pool: PgPoo
     assert_eq!(r.status, 409);
 }
 
+/// It comes into effect on its day at its own club, and one for every club once that day has come at all of them.
+#[sqlx::test]
+async fn an_increase_is_found_under_the_status_it_shows(pool: PgPool) {
+    let c = open(pool).await;
+    sqlx::raw_sql(
+        "UPDATE platform.club SET time_zone = CASE WHEN n % 2 = 0 THEN 'Pacific/Kiritimati' ELSE 'Pacific/Pago_Pago' END
+           FROM (SELECT id AS one, row_number() OVER (ORDER BY id) AS n FROM platform.club) x WHERE one = id;
+         INSERT INTO memberships.price_increase (id, plan_id, club_id, effective_on, how, amount, own_prices, reason, state, made_by)
+           SELECT gen_random_uuid(), p.id, c.id, platform.today(NULL) + n, 'by', 500, false, 'Yearly review', state, '{}'
+           FROM (SELECT id FROM catalog.plan ORDER BY id LIMIT 1) p, (SELECT id FROM platform.club UNION ALL SELECT NULL) c,
+             generate_series(-1, 3) n, unnest(ARRAY['draft', 'done']) state",
+    )
+    .execute(&c.pool)
+    .await
+    .unwrap();
+    let rows = async |ask: &str| c.desk.get(&format!("/v1/price-increases/page?limit=100{ask}")).await.body["rows"].as_array().unwrap().clone();
+    let all = rows("").await;
+    let of = |rows: &[Value], club: Option<&str>| rows.iter().filter(|r| r["club"].as_str() == club && r["status"] == "in_effect").count();
+    let clubs: std::collections::BTreeSet<Option<&str>> = all.iter().map(|r| r["club"].as_str()).collect();
+    let days: std::collections::BTreeSet<usize> = clubs.iter().map(|club| of(&all, *club)).collect();
+    assert!(days.len() > 1, "it is not the same day at every club: {days:?}");
+    for status in ["draft", "planned", "in_effect", "stands_still"] {
+        let shown: Vec<_> = all.iter().filter(|r| r["status"] == status).cloned().collect();
+        assert_eq!(rows(&format!("&where=status:any:{status}")).await, shown, "{status}");
+    }
+}
+
 /// A price increase for three members that a person committed, and that nobody is at.
 struct LeftIncrease {
     c: Club,
@@ -817,6 +844,7 @@ struct LeftIncrease {
 }
 
 const GO: Option<std::time::Duration> = None;
+const DONE: &str = "SELECT count(*) FROM memberships.price_increase WHERE state = 'done' AND NOT EXISTS (SELECT 1 FROM platform.job_try)";
 
 async fn left(pool: PgPool) -> LeftIncrease {
     let c = open(pool).await;
@@ -863,7 +891,19 @@ impl LeftIncrease {
     }
 
     async fn is_done(&self) {
-        self.until("the end", "SELECT count(*) FROM memberships.price_increase WHERE state = 'done' AND NOT EXISTS (SELECT 1 FROM platform.job_try)").await;
+        self.until("the end", DONE).await;
+    }
+
+    /// The regular work, round after round. One round leaves whatever finds no room, and all tests here share the few places of one program.
+    async fn looked_after_until(&self, sql: &'static str) {
+        for _ in 0..150 {
+            self.server.run(Job::Follow, GO).await.unwrap();
+            if self.c.count(sql).await > 0 {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        panic!("the regular work did not bring it to its end");
     }
 
     /// Every member is raised once, to the same price, and one message each goes out.
@@ -906,7 +946,7 @@ async fn an_increase_that_was_cut_off_goes_on_and_only_one_server_is_at_it(pool:
     l.time_passes().await;
     let (a, b) = tokio::join!(l.server.run(Job::Follow, GO), other.run(Job::Follow, GO));
     assert!(a.is_ok() && b.is_ok());
-    l.is_done().await;
+    l.looked_after_until(DONE).await;
     l.each_once().await;
 }
 
@@ -935,13 +975,14 @@ async fn goes_on_late(l: LeftIncrease, by_a_person: bool) {
         l.change("INSERT INTO platform.job_try (kind, job_id, tries, given_up_at, reason) SELECT 'price_increase', id, 3, now(), 'x' FROM memberships.price_increase WHERE state = 'scheduling'").await;
     }
     l.change("UPDATE memberships.price_increase SET committed_at = now() - interval '35 days' WHERE state = 'scheduling'").await;
+    let ended = "SELECT (count(*) = 0)::int::bigint FROM memberships.price_increase WHERE state = 'scheduling'";
     if by_a_person {
         assert_eq!(l.c.post(&format!("/v1/price-increases/{}/commit", l.id), Some(2), json!({})).await.status, 202);
         l.server.run(Job::PriceIncrease(l.id), GO).await.unwrap();
+        l.until("the end", ended).await;
     } else {
-        l.server.run(Job::Follow, GO).await.unwrap();
+        l.looked_after_until(ended).await;
     }
-    l.until("the end", "SELECT (count(*) = 0)::int::bigint FROM memberships.price_increase WHERE state = 'scheduling'").await;
     let shown = l.read().await;
     assert_eq!((shown["state"].as_str(), shown["done"].as_i64(), shown["left_out"].as_i64()), (Some("done"), Some(1), Some(2)), "{shown}");
     for why in ["Their day had come before Harbor got to them", "They would have had less notice than the club gives"] {
@@ -1012,8 +1053,7 @@ async fn a_member_somebody_else_holds_is_raised_once_they_let_go(pool: PgPool) {
     assert_eq!((shown["state"].as_str(), shown["done"].as_i64()), (Some("scheduling"), Some(2)));
     held.rollback().await.unwrap();
     l.time_passes().await;
-    l.server.run(Job::Follow, GO).await.unwrap();
-    l.is_done().await;
+    l.looked_after_until(DONE).await;
     l.each_once().await;
 }
 
@@ -1028,8 +1068,7 @@ async fn an_increase_that_failed_once_goes_on_by_itself(pool: PgPool) {
     assert_eq!((shown["state"].as_str(), shown["done"].as_i64(), l.tries().await), (Some("scheduling"), Some(1), Some(1)));
     l.change("DROP TRIGGER broken ON memberships.membership_change").await;
     l.time_passes().await;
-    l.server.run(Job::Follow, GO).await.unwrap();
-    l.is_done().await;
+    l.looked_after_until(DONE).await;
     l.each_once().await;
 }
 

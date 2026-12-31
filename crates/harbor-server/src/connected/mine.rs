@@ -22,6 +22,7 @@ use crate::developer::me::{acts_for, may};
 use crate::developer::parts::{Asker, ChangeAsk, ChangeEffect, ChangeOptions, FreezeOption, MemberBooking, Shared};
 use crate::error::{Error, Problem, Result};
 use crate::memberships::changes::{NewChange, Wanted};
+use crate::memberships::freezing::BY_THEMSELVES;
 use crate::memberships::store::{self, Row};
 use crate::schedule::bookings::{self, CancelBooking, NewBooking};
 use crate::schedule::full;
@@ -207,10 +208,12 @@ fn asks_for(ask: &ChangeAsk, day: NaiveDate) -> String {
 pub async fn change(tx: &mut PgConnection, by: &Asker<'_>, id: Uuid, ask: &ChangeAsk, last_day: NaiveDate) -> Result<Option<Command>> {
     let Some((link, row)) = membership(tx, by.person, id).await? else { return Ok(None) };
     let (on, change) = match ask {
-        ChangeAsk::Freeze { from, until } => (Some(*from), Wanted::Freeze { freeze_kind: "ordinary".into(), until: Some(*until), fee_minor: None }),
+        ChangeAsk::Freeze { from, until } => {
+            (Some(*from), Wanted::Freeze { freeze_kind: BY_THEMSELVES.into(), until: Some(*until), fee_minor: None, paper_seen: false })
+        }
         ChangeAsk::Cancel { .. } => (None, Wanted::Cancel { last_day: Some(last_day) }),
     };
-    let new = NewChange { on, reason: "The member asked for it online.".into(), waive: false, change };
+    let new = NewChange { on, reason: "The member asked for it online.".into(), reason_id: None, waive: false, change };
     own(members::change(tx, &link, &row, Some(by.person), &new, by.actor, Some(by.person)).await.map_err(told)?, by.person).map(Some)
 }
 
