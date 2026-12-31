@@ -86,7 +86,7 @@ function Change({ m, options, kind, onClose }: { m: Its; options: Options; kind:
   };
   const shows = effect.data && !effect.isFetching, day = from && date(from), here = dayAt(new Date(), zone);
   return (
-    <Dialog title={kind === "freeze" ? `Freeze ${m.plan}` : `End ${m.plan}`} onClose={onClose}>
+    <Dialog title={kind === "freeze" ? "Freeze membership" : "End membership"} onClose={onClose}>
       {kind === "freeze" ? (
         <>
           <div className="m-days">
