@@ -17,7 +17,7 @@ export function FreezeNow({ person, club, onClose, onDone }: { person: { id: str
   if (m) return <Form held={m} person={person} onClose={onClose} onDone={onDone} />;
   return (
     <Dialog title={`Freeze for ${person.first_name}`} onClose={onClose}>
-      {held.error ? <Failed error={held.error} again={() => held.refetch()} /> : !held.data ? <Loading rows={3} /> : <Empty title="No membership to freeze">Only one that is active now can be frozen.</Empty>}
+      {held.error ? <Failed error={held.error} again={() => held.refetch()} /> : !held.data ? <Loading rows={3} /> : <Empty title="No membership to freeze">Only an active membership can be frozen.</Empty>}
     </Dialog>
   );
 }

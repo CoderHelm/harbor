@@ -16,11 +16,11 @@ function why(e: unknown): Problem {
   switch (name) {
     // Chrome says apart when the computer refuses the browser itself.
     case "NotAllowedError": return { words: /by system/i.test(message)
-      ? "This computer does not let the browser use the camera. Allow it in the privacy settings of the computer, then try again."
-      : "This browser does not let Harbor use the camera. Press the sign beside the address, allow the camera, then try again." };
+      ? "Your computer is blocking the camera for this browser. Allow it in the computer's privacy settings, then try again."
+      : "Your browser is blocking the camera for Harbor. Click the icon next to the address, allow the camera, then try again." };
     case "NotFoundError": case "OverconstrainedError": return { words: "This device has no camera.", final: true };
     case "NotSupportedError": return { words: "This browser cannot use a camera. Open Harbor in another one.", final: true };
-    case "NotReadableError": return { words: "Another program is using the camera, or it does not answer. Close the other program, then try again." };
+    case "NotReadableError": return { words: "Another program may be using the camera, or the camera is not responding. Close other programs that use it, then try again." };
     default: return { words: "The camera could not be started. Try again." };
   }
 }
@@ -37,18 +37,18 @@ export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => 
     const off = () => { gone = true; clearTimeout(timer); for (const t of stream?.getTracks() ?? []) t.stop(); };
     const fail = (problem: Problem) => { off(); setOn(undefined); setProblem(problem); };
     const start = async () => {
-      if (!window.isSecureContext) return fail({ words: "The camera works only when the address of Harbor begins with https.", final: true });
+      if (!window.isSecureContext) return fail({ words: "The camera only works when Harbor's address starts with https.", final: true });
       setProblem(undefined);
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, ...wanted } });
       } catch (e) { return gone ? undefined : fail(why(e)); }
       if (gone) return off();
       const track = stream.getVideoTracks()[0]!, { facingMode, deviceId } = track.getSettings();
-      track.onended = () => { if (!gone) fail({ words: "The camera was switched off. Try again." }); };
+      track.onended = () => { if (!gone) fail({ words: "The camera turned off. Try again." }); };
       const library = await import("./codes").catch(() => undefined);
       const all = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === "videoinput");
       if (gone) return;
-      if (!library) return fail({ words: "The part that reads codes could not be loaded. Look at the network, then try again." });
+      if (!library) return fail({ words: "The code scanner could not load. Check your connection, then try again." });
       const other = all[(all.findIndex((d) => d.deviceId === deviceId) + 1) % all.length];
       // A phone has several cameras on its back, and somebody wants the other side.
       const next = all.length < 2 ? undefined : facingMode ? { facingMode: { ideal: facingMode === "user" ? "environment" : "user" } } : { deviceId: { exact: other!.deviceId } };
@@ -86,7 +86,7 @@ export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => 
       {problem ? <p role="alert">{problem.words}</p> : (
         <>
           <div className="camera scans"><video ref={video} autoPlay muted playsInline aria-label="Camera" className={on?.facing === "user" ? "mirror" : undefined} /></div>
-          <p className="quiet" role="status">{on ? "Hold the code of the card or the phone into the picture." : "Starting the camera"}</p>
+          <p className="quiet" role="status">{on ? "Hold the card or phone up to the camera." : "Starting the camera"}</p>
         </>
       )}
       <footer>
