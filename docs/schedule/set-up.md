@@ -22,7 +22,7 @@ A rule says when people can book and what it costs to change one's mind. Several
 | --- | --- |
 | Who may book | Everybody, members, or only staff |
 | Opens, days before | How far ahead a class can be booked |
-| Plus hours before | On top of the days. 1 day and 1 hour opens booking 25 hours before the class |
+| Plus hours before | On top of the days. With 1 day and 1 hour, booking for a class at 6:30 PM opens at 5:30 PM the day before |
 | Closes, minutes before | When booking stops |
 | Free to cancel, hours before | Until when a cancellation costs nothing |
 | Waitlist stops, minutes before | After this nobody is moved up by surprise |

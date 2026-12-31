@@ -343,7 +343,7 @@ async fn the_booking_rules_say_when_booking_opens_there(pool: PgPool) {
     sqlx::query("UPDATE platform.connected SET opens_by_rules = true").execute(&c.f.pool).await.unwrap();
     let said = look().await;
     let words: String = sqlx::query_scalar(
-        "SELECT to_char((s.starts_at - interval '25 hours') AT TIME ZONE k.time_zone, '\"Booking opens on \"YYYY-MM-DD\" at \"HH24:MI\".\"') FROM bookings.session s JOIN platform.club k ON k.id = s.club_id WHERE s.id = $1",
+        "SELECT to_char((((s.starts_at AT TIME ZONE k.time_zone) - interval '1 day') AT TIME ZONE k.time_zone - interval '1 hour') AT TIME ZONE k.time_zone, '\"Booking opens on \"YYYY-MM-DD\" at \"HH24:MI\".\"') FROM bookings.session s JOIN platform.club k ON k.id = s.club_id WHERE s.id = $1",
     )
     .bind(c.id)
     .fetch_one(&c.f.pool)

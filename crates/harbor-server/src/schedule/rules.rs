@@ -1,7 +1,7 @@
 //! What the schedule asks of the catalog, memberships and documents: who may book, when, and what it costs.
 //! No other file here reads their tables.
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -22,11 +22,22 @@ pub struct Terms {
     pub late_cancel: String,
     pub no_show: String,
     pub fee_minor: Option<i64>,
+    /// The clock of the club.
+    pub time_zone: String,
 }
 
 impl Terms {
-    pub fn opens(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
-        starts - Duration::days(self.opens_days.into()) - Duration::hours(self.opens_hours.into())
+    /// The same time of day some days earlier on the club's clock, and from there the hours. A day on which the clock changes is
+    /// still one day.
+    pub fn opens(&self, starts: DateTime<Utc>) -> Result<DateTime<Utc>> {
+        let zone = time::zone(&self.time_zone)?;
+        let day = time::local(zone, starts) - Days::new(self.opens_days.max(0).unsigned_abs().into());
+        Ok(time::moment(zone, day) - Duration::hours(self.opens_hours.into()))
+    }
+    /// When booking opens, as the club's clock shows it.
+    pub fn opens_words(&self, starts: DateTime<Utc>) -> Result<String> {
+        let opens = time::local(time::zone(&self.time_zone)?, self.opens(starts)?);
+        Ok(format!("Booking opens on {} at {}.", opens.date(), opens.format("%H:%M")))
     }
     pub fn closes(&self, starts: DateTime<Utc>) -> DateTime<Utc> {
         starts - Duration::minutes(self.closes_minutes.into())
@@ -43,20 +54,13 @@ impl Terms {
 
 pub async fn terms(db: &mut PgConnection, activity: Uuid, club: Uuid) -> Result<Terms> {
     Ok(sqlx::query_as(
-        "SELECT r.who, r.opens_days, r.opens_hours, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor
-         FROM bookings.activity_at a JOIN bookings.booking_rule r ON r.id = a.rule_id WHERE a.id = $1 AND a.club_id = $2",
+        "SELECT r.who, r.opens_days, r.opens_hours, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor, k.time_zone
+         FROM bookings.activity_at a JOIN bookings.booking_rule r ON r.id = a.rule_id JOIN platform.club k ON k.id = a.club_id WHERE a.id = $1 AND a.club_id = $2",
     )
     .bind(activity)
     .bind(club)
     .fetch_one(db)
     .await?)
-}
-
-/// When booking opens, on the club's clock.
-pub async fn opens_words(db: &mut PgConnection, s: &Session, terms: &Terms) -> Result<String> {
-    let (zone,): (String,) = sqlx::query_as("SELECT time_zone FROM platform.club WHERE id = $1").bind(s.club_id).fetch_one(db).await?;
-    let opens = time::local(time::zone(&zone)?, terms.opens(s.starts_at));
-    Ok(format!("Booking opens on {} at {}.", opens.date(), opens.format("%H:%M")))
 }
 
 /// What lets a person in.
@@ -163,4 +167,43 @@ pub async fn books_for(db: &mut PgConnection, holder: Uuid, person: Uuid) -> Res
     .fetch_one(db)
     .await?;
     Ok(may)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A class at 6:30 PM in New York, and what the club's clock shows when booking opens 1 day and 1 hour before it.
+    fn opens(starts: &str) -> (DateTime<Utc>, String) {
+        let terms = Terms {
+            who: "members".into(),
+            opens_days: 1,
+            opens_hours: 1,
+            closes_minutes: 0,
+            cancel_minutes: 60,
+            waitlist_cutoff_minutes: 60,
+            late_cancel: "nothing".into(),
+            no_show: "nothing".into(),
+            fee_minor: None,
+            time_zone: "America/New_York".into(),
+        };
+        let starts = starts.parse().unwrap();
+        (terms.opens(starts).unwrap(), terms.opens_words(starts).unwrap())
+    }
+
+    #[test]
+    fn booking_opens_at_the_same_time_of_day_when_the_clock_goes_forward() {
+        // The night before March 14, 2027 has one hour less.
+        let (at, words) = opens("2027-03-14T22:30:00Z");
+        assert_eq!(at, "2027-03-13T22:30:00Z".parse::<DateTime<Utc>>().unwrap());
+        assert_eq!(words, "Booking opens on 2027-03-13 at 17:30.");
+    }
+
+    #[test]
+    fn booking_opens_at_the_same_time_of_day_when_the_clock_goes_back() {
+        // The night before November 7, 2027 has one hour more.
+        let (at, words) = opens("2027-11-07T23:30:00Z");
+        assert_eq!(at, "2027-11-06T21:30:00Z".parse::<DateTime<Utc>>().unwrap());
+        assert_eq!(words, "Booking opens on 2027-11-06 at 17:30.");
+    }
 }

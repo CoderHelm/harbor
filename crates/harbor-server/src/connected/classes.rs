@@ -62,8 +62,8 @@ async fn compared(tx: &mut PgConnection, command: Uuid, would: impl AsyncFnOnce(
 pub async fn not_open(db: &mut PgConnection, link: &Link, s: &Session) -> Result<Option<String>> {
     if link.opens_by_rules {
         let terms = rules::terms(db, s.activity_id, s.club_id).await?;
-        if Utc::now() < terms.opens(s.starts_at) {
-            return rules::opens_words(db, s, &terms).await.map(Some);
+        if Utc::now() < terms.opens(s.starts_at)? {
+            return terms.opens_words(s.starts_at).map(Some);
         }
     }
     let again: Option<NaiveDateTime> = sqlx::query_scalar(

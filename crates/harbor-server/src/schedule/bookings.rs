@@ -132,8 +132,8 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
         no("closed", true, format!("The record of {name} is closed."));
     }
     if window && s.ends_at > now {
-        if now < terms.opens(s.starts_at) {
-            no("not_open", true, rules::opens_words(db, s, &terms).await?);
+        if now < terms.opens(s.starts_at)? {
+            no("not_open", true, terms.opens_words(s.starts_at)?);
         }
         if now > terms.closes(s.starts_at) {
             no("too_late", true, "Booking for this session has closed.".into());
