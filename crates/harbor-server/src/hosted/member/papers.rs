@@ -121,7 +121,7 @@ pub async fn signed(State(app): State<App>, me: Member) -> Result<Json<Vec<Signe
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "sign_for").await?;
     let rows = sqlx::query_as(fixed(format!(
-        "SELECT d.id, d.title, d.person_id, (d.created_at AT TIME ZONE coalesce(c.time_zone, 'UTC'))::date AS signed_on, d.signed_name AS signed_by, d.good_until,
+        "SELECT d.id, d.title, d.person_id, coalesce(platform.local(d.created_at, c.zone_moments, c.zone_offsets), d.created_at AT TIME ZONE 'UTC')::date AS signed_on, d.signed_name AS signed_by, d.good_until,
            NOT EXISTS (SELECT 1 FROM documents.withdrawal w WHERE w.document_id = d.id) AS counts, d.object_key IS NOT NULL AS has_file
          FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id WHERE {MINE} ORDER BY d.created_at DESC, d.id DESC LIMIT 200"
     )))
