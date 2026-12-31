@@ -124,7 +124,7 @@ test("a membership is sold, frozen, seen ahead and the freeze is undone", async 
   await expect(page.getByText(/^Undone by Grace Lin/)).toBeVisible();
 });
 
-test("whoever freezes by the rules at the desk is not let in, and the answer says until when", async ({ page }) => {
+test("whoever freezes by the rules at the desk cannot check in, and the answer says until when", async ({ page }) => {
   const person = await someone(page, "Firth");
   await sell(page, person);
   const club = await clubCalled(page, "Tidewater Harbour");
@@ -133,14 +133,14 @@ test("whoever freezes by the rules at the desk is not let in, and the answer say
   await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
   await page.getByRole("option", { name: person.last_name }).click();
   const card = page.getByRole("article", { name: `Wren ${person.last_name}` }), answer = card.locator(".answer-said");
-  await expect(answer).toHaveText(/^Let in/);
+  await expect(answer).toHaveText(/^Ready to check in/);
   await card.getByRole("button", { name: /^Freeze/ }).click();
   const box = page.getByRole("dialog");
   await box.getByRole("group", { name: "Reason" }).getByRole("radio").first().check();
   await box.getByRole("button", { name: /^Freeze to / }).click();
   await expect(box).toBeHidden();
-  await expect(answer).toHaveText(/^Don’t let in yetOne Club is frozen until .+\.$/);
-  await expect(card.getByRole("button", { name: /^Check in/ })).toHaveCount(0);
+  await expect(answer).toHaveText(/^Not checked in yetOne Club is frozen until .+\.$/);
+  await expect(card.getByRole("button", { name: /^Check in(?! anyway)/ })).toHaveCount(0);
   await accessible(page);
   await card.getByRole("button", { name: /^End the freeze/ }).click();
   await expect(box.getByRole("heading", { name: "What changes" })).toBeVisible();
@@ -283,10 +283,16 @@ const asks = {
     await page.getByRole("combobox", { name: "Scan a card or type a name" }).fill(person.last_name);
     await page.getByRole("option", { name: person.last_name }).click();
     const card = page.getByRole("article", { name: `Wren ${person.last_name}` });
-    await expect(card.getByText(blocked ? "Don’t let in" : /^Don’t let in( yet)?$/)).toBeVisible();
-    await expect(card.getByText("Unpaid damage")).toHaveCount(blocked ? 1 : 0);
+    await expect(card.getByText(blocked ? "Can’t check in" : /^(Can’t check in|Not checked in yet)$/)).toBeVisible();
+    // Why is between them and the club, so it is said once a manager asks for it.
+    await expect(card.getByText("Unpaid damage")).toHaveCount(0);
+    if (blocked) {
+      await expect(card.getByText("Please ask a manager.")).toBeVisible();
+      await card.getByRole("button", { name: "Why", exact: true }).click();
+      await expect(card.getByText("Unpaid damage")).toBeVisible();
+    }
     // Whoever is blocked is not let in with a reason either.
-    await expect(card.getByRole("button", { name: "Let in anyway" })).toHaveCount(blocked ? 0 : 1);
+    await expect(card.getByRole("button", { name: "Check in anyway" })).toHaveCount(blocked ? 0 : 1);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
   },
   async Booking(page: Page, person: Row, blocked: boolean) {

@@ -351,15 +351,15 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     let mut answer = match found {
         Found::Person(person, _) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
         Found::No(person_id, decision) => MachineAnswer { person_id, decision },
-        Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
+        Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests, please check in at the front desk.") },
     };
     // A door does not say which numbers are nearly right.
     if answer.person_id.is_none() && ["unknown", "not_read"].contains(&answer.decision.reason.as_str()) {
-        answer.decision.words = "This card was not read. Scan it again, or ask at the front desk.".into();
+        answer.decision.words = "Please scan your card again, or go to the front desk.".into();
     }
     // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
     if answer.decision.reason == "blocked" {
-        answer.decision.words = "Please ask at the front desk.".into();
+        answer.decision.words = "Please see the front desk.".into();
     }
     Ok(Json(answer))
 }

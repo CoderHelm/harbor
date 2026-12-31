@@ -49,8 +49,8 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
-| Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
-| Front desk, Check-ins | Who came in, and who was not let in | built |
+| Front desk | Scan, see, check in, sell, count the drawer | built |
+| Front desk, Check-ins | Who came in, and who was not checked in | built |
 | Front desk, Sales | Receipts, returns and cash drawers | built |
 | Front desk, Stock | What is sold, counts, deliveries and what is running low | built |
 | Members, Signatures | Who still has to sign, the texts, letters and what must be signed | built |

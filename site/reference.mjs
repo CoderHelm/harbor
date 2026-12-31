@@ -350,14 +350,14 @@ export const REFERENCE = [
     ] },
   ] },
   { name: "Front desk", resources: [
-    { slug: "entries", name: "Entries", object: "EntryRow", about: "Everyone who came in or was turned away at a desk or a door.", routes: [
-      ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this."],
+    { slug: "entries", name: "Entries", object: "EntryRow", about: "Everyone who came in or was not checked in at a desk or a door.", routes: [
+      ["scan", "Scan a code", "Reads a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this."],
       ["recordEntry", "Create an entry", "Lets a person in without a card, lets them in although Harbor says no, or turns them away. Only a person can do this."],
       ["undoEntry", "Undo an entry", "Takes back an entry made by mistake at the desk, within ten minutes. It stays in the log, marked, and no longer counts. Only a person can do this."],
-      ["listEntries", "List entries", "Lists who came in and who was refused, newest first, with cards that were not read or are nobody's."],
+      ["listEntries", "List entries", "Lists who came in and who was refused, newest first, with cards that were not read and cards nobody has."],
       ["pageEntries", "List entries by page", "Returns one page of who came in and who did not, with the filters and the order you ask for."],
       ["markEntries", "Get places in the list of entries", "Returns places spread over the list, for moving through it quickly."],
-      ["listReadings", "List how cards are read", "Counts for each desk and door how many scans were not read completely and how many cards were nobody's, the worst first."],
+      ["listReadings", "List how cards are read", "Counts for each desk and door how many scans were not read completely and how many cards nobody has, the worst first."],
       ["findAtDesk", "Search at the desk", "Finds people, today's guests and items while a name is being typed."],
       ["readDeskCard", "Get a person at the desk", "Returns what one club needs to serve a person, and nothing of another club."],
       ["readFloor", "Get who is at the desk", "Returns who was refused and waits at the desk, the longest first, and who came in today."],
@@ -1104,7 +1104,7 @@ export const SAMPLES = {
   "Scan.text": "TB-3001", "MachineCheck.text": "TB-3001", "ScanAnswer.again": false,
   "EntryRow.how": "card", "EntryRow.reason": "ok", "EntryRow.words": "Come in", "EntryRow.offline": false, "EntryRow.overruled": false, "EntryRow.undone": false, "EntryDecision.words": "Come in",
   "MachineEntry.how": "card", "MachineEntry.reason": "ok", "MachineEntry.words": "Come in", "MachineEntry.offline": false, "MachineEntry.sequence": 42, "EntriesTaken.sequence": 42,
-  "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.guests_left": 2,
+  "AtHome.name": "Emil Harrow", "AtHome.inside": false, "AtHome.reason": "ok", "FoundPerson.name": "June Harrow", "Payer.name": "June Harrow", "Payer.owes_minor": 17400, "Payer.credit_minor": 0, "Payer.overdue_minor": 4500, "Payer.overdue_since": "2030-01-01", "Todo.code": "note", "Todo.text": "Has a towel to collect", "DeskCard.visits_this_month": 6, "DeskCard.photo_from": "2029-03-14", "DeskCard.guests_left": 2,
   "FoundPerson.allowed": true, "FoundPerson.reason": "ok", "FoundPerson.words": "Come in", "FoundPerson.matched": "name", "FoundPerson.here_today": false, "DeskFound.total": 3, "DeskPlan.name": "One Club", "DeskPlan.cadence": "monthly", "DeskPlan.price_minor": 12900, "DeskPlan.sold_lately": 214, "DeskPlans.total": 40, "Loan.item": "Lock 14", "Loan.lent_at": "2030-01-15T17:52:00Z", "NewLoan.item": "Lock 14",
   "TodayClass.name": "Slow Yoga", "TodayClass.space": "Studio 1", "TodayClass.starts_local": "2030-01-15T18:30", "TodayClass.state": "booked",
   "InLine.name": "June Harrow", "InLine.reason": "owes", "InLine.words": "Overdue: 45.00 USD since 2030-01-01.", "InLine.since": "2030-01-15T17:48:00Z", "InLine.taken_by": "Jo Ek", "InLine.mine": true,
