@@ -63,7 +63,7 @@ fn reaches(reach: &Reach, club: Uuid) -> bool {
 async fn scope(db: &mut PgConnection, asked: Option<&str>, reaches_it: impl Fn(Uuid) -> bool) -> Result<Reach> {
     let Some(mut clubs) = lists::scope(db, asked, None).await? else { return Ok(None) };
     clubs.retain(|c| reaches_it(*c));
-    if clubs.is_empty() { Err(Error::invalid("scope", "This club doesn't exist.")) } else { Ok(Some(clubs)) }
+    if clubs.is_empty() { Err(Error::invalid("scope", "There is no such club here.")) } else { Ok(Some(clubs)) }
 }
 
 /// Everything in one answer is read at one moment, so a number and its parts belong together.
