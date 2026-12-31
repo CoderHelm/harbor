@@ -74,7 +74,7 @@ async function scan() {
 /** Whom the visitor is on the member's side. */
 const member = () => page.evaluate(async () => {
   const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
-  return await (await fetch("/v1/demo/me", { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json() as { id: string; last_name: string };
+  return await (await fetch("/v1/demo/me", { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json() as { id: string; first_name: string; last_name: string };
 });
 /** Nothing of the member is left in the browser: not in its stores, and in no cookie a page can read. */
 async function keepsNothing() {
@@ -319,10 +319,11 @@ test("a bill is paid with an invented card", async () => {
   await page.keyboard.press("Escape");
   const me = await member();
   await side("Side by side").click();
-  await page.goto(`/payments?search=${me.last_name}`);
+  await page.goto("/payments");
   await tab("Bills").click();
   await loaded();
-  const before = await page.locator("#main [data-row]").filter({ hasText: me.last_name }).count();
+  const newest = page.locator("#main [data-row]").first(), name = `${me.first_name} ${me.last_name}`;
+  await expect(newest).not.toContainText(name);
   let asked = 0;
   const counts = () => { asked++; };
   page.on("request", counts);
@@ -331,13 +332,14 @@ test("a bill is paid with an invented card", async () => {
   await phone.getByRole("dialog").getByRole("button", { name: /^Pay / }).click();
   await expect(phone.getByText("Everything is paid.")).toBeVisible();
   // The staff's list was open all the time, and has it now.
-  await expect(page.locator("#main [data-row]").filter({ hasText: me.last_name })).toHaveCount(before + 1, { timeout: 10_000 });
+  await expect(newest).toContainText(name, { timeout: 10_000 });
+  await expect(newest).toContainText("Mastercard ending 4444");
   await page.waitForTimeout(5_500);
   await loaded();
   test.info().annotations.push({ type: "requests", description: `${asked} for one payment on both sides, the later looks counted` });
   console.log(`requests: ${asked} for one payment on both sides`);
   page.off("request", counts);
-  await page.locator("#main [data-row]").filter({ hasText: me.last_name }).first().click();
+  await newest.getByRole("link", { name }).click();
   await expect(page.getByText("Asked for by the member")).toBeVisible();
   await page.screenshot({ path: "shots/side-payment-1440.png" });
   await side("Member").click();
