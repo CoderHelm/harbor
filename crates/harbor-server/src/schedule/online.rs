@@ -359,7 +359,8 @@ pub async fn book(tx: &mut PgConnection, by: &By, me: Uuid, person: Uuid, body: 
 
 /// Holds one booking and its club's schedule. The person is not needed: less is never too much.
 async fn held(tx: &mut PgConnection, id: Uuid) -> Result<(SpaceBooking, Uuid)> {
-    lock_schedule(tx, one(tx, id).await?.club_id).await?;
+    let club = one(tx, id).await?.club_id;
+    lock_schedule(tx, club).await?;
     let hold: Uuid = sqlx::query_scalar("SELECT hold_id FROM spaces.booking WHERE id = $1 FOR UPDATE").bind(id).fetch_one(&mut *tx).await?;
     Ok((one(tx, id).await?, hold))
 }

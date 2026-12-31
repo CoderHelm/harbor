@@ -40,13 +40,16 @@ Press the class. The panel shows the coach, the room, the deadline to cancel for
 
 You can also drag a class to another time, room or coach. Harbor shows what changes before it saves.
 
+When the time, the room or the coach changes, **Tell the coach** is ticked. The coach sees the change under **My day**, and gets a message when your club [sends messages](../messages/begin.md). Several classes changed at once are one message.
+
 To change many at once, press **Choose several** in a day or week, or tick them in **List**. Then move, copy or cancel them, or give them another room or coach.
 
 ## Cancel a class
 
 1. Open it and press **Cancel class**.
 2. Write the reason. People who are booked can read it.
-3. Press **Cancel class**.
+3. Leave **Tell the coach** ticked, unless the coach knows already.
+4. Press **Cancel class**.
 
 Everyone loses their spot, and sessions used from a pack are returned. If [messages](../messages/begin.md) are on for the club, Harbor tells everyone who was booked. If they are off, call or write to them yourself.
 

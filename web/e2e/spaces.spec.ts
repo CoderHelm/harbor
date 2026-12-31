@@ -65,8 +65,9 @@ test("a field is divided, and the calendar says why a half is not free", async (
   await expect(there).toContainText("Ride 45");
   for (const width of [1024, 1440, 1728, 2560]) { await page.setViewportSize({ width, height: 1000 }); await page.screenshot({ path: `shots/parts-day-${width}.png` }); }
   // It is one class, whatever it is drawn in. The widest screen has room to say so.
-  await expect(page.getByRole("status").filter({ hasText: /\b1 class\b/ })).toBeVisible();
+  await expect(page.getByRole("status").getByText("1 class", { exact: true })).toBeVisible();
   expect.soft(await problems(page)).toEqual([]);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await there.click();
   await expect(page.getByRole("complementary", { name: "Ride 45" })).toContainText(field.name);
   await page.goto(`/schedule?view=week&by=room&day=${day}&room=${its.map((s) => s.id).join(",")}&empty=all`);
