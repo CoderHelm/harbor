@@ -259,7 +259,7 @@ async fn look(db: &mut PgConnection, clubs: Option<&[Uuid]>, passed_over: bool) 
     }
     // What is asked of which run.
     let (mut days, mut runs, mut reach) = (Vec::new(), Vec::new(), Reach::default());
-    let mut fees: HashMap<Uuid, Uuid> = HashMap::new();
+    let mut fees: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
     for h in &held {
         for id in &h.memberships {
             if reach.asks(h.club_id, *id, h.month) {
@@ -268,7 +268,7 @@ async fn look(db: &mut PgConnection, clubs: Option<&[Uuid]>, passed_over: bool) 
             }
         }
         for id in &h.bookings {
-            fees.entry(*id).or_insert(h.run_id);
+            fees.entry((h.club_id, *id)).or_insert(h.run_id);
         }
     }
     let waits: HashSet<_> = kept.iter().flat_map(|k| &k.1).map(|o| (o.membership_id, o.what, o.from)).collect();
@@ -277,9 +277,9 @@ async fn look(db: &mut PgConnection, clubs: Option<&[Uuid]>, passed_over: bool) 
     let mut open: HashSet<(Uuid, Uuid)> =
         days.iter().zip(runs).zip(found).filter(|(_, found)| found.iter().any(owes)).map(|((d, run), _)| (run, d.2)).collect();
     if !fees.is_empty() {
-        let asked: Vec<Uuid> = fees.keys().copied().collect();
+        let asked: Vec<Uuid> = fees.keys().map(|k| k.1).collect();
         let found = fees::open(db, None::<Uuid>, Which { bookings: Some(&asked), ..Which::default() }).await?;
-        open.extend(found.iter().filter_map(|f| Some((*fees.get(&f.booking_id)?, f.booking_id))));
+        open.extend(found.iter().filter_map(|f| Some((*fees.get(&(f.club_id, f.booking_id))?, f.booking_id))));
     }
 
     // Who waits for which month at which club, with the memberships and bookings it is about.

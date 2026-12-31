@@ -6,10 +6,11 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{World, ago, change, club, end_of, left_out, membership, month, world};
-use chrono::{Days, NaiveDate};
-use common::{A_NEW_KEY, Browser, Client, app, list_file, with_key, with_person};
+use chrono::{Datelike, Days, NaiveDate, Utc};
+use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
 use harbor::billing::owed::{Before, billed_before};
 use harbor::db::migrate;
+use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use harbor_core::membership::{Cadence, What};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -132,6 +133,69 @@ async fn every_month_that_runs_left_out_is_named(pool: PgPool) {
         assert_eq!(listed(&w).await, left);
         assert_eq!(waits(&w).await.0, left.len().min(1) as i64);
     }
+    w.sound().await;
+}
+
+/// Whoever joins after the run of the month is billed by the next one. When they leave before it, nobody can be sure that it comes, so
+/// their days are listed until then.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_sold_after_a_run_are_listed_once_the_member_leaves(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    let (this, today) = (month().0, harbor::billing::settings::today("America/New_York"));
+    let id = membership(&w, 1).await;
+    let begins = async |day: NaiveDate| {
+        for sql in [
+            "UPDATE memberships.membership SET starts_on = $2 WHERE id = $1",
+            "UPDATE memberships.membership_price_line SET starts_on = $2 WHERE membership_id = $1",
+            "UPDATE memberships.membership_person SET starts_on = $2 WHERE membership_id = $1",
+        ] {
+            sqlx::query(sql).bind(id).bind(day).execute(&w.pool).await.unwrap();
+        }
+    };
+    through(&w, 1, None).await;
+    sqlx::query("DELETE FROM platform.import_record WHERE target_id = $1").bind(id).execute(&w.pool).await.unwrap();
+    let next = end_of(this) + Days::new(1);
+    begins(next).await;
+    w.billed().await;
+    begins(today).await;
+    assert_eq!(listed(&w).await, [], "the next run bills them");
+
+    let ask = NewChange { on: None, reason: "They move away".into(), waive: true, change: Wanted::Cancel { last_day: Some(today) } };
+    let mut tx = w.pool.begin().await.unwrap();
+    make_at(&mut tx, &actor(), id, &ask, Utc::now()).await.unwrap();
+    tx.commit().await.unwrap();
+    let up_to = |day: u32| PRICE * i64::from(day) / i64::from(end_of(this).day());
+    let one_day = up_to(today.day()) - up_to(today.day() - 1);
+    assert_eq!(listed(&w).await, [(this, w.accounts[1], one_day)]);
+
+    // The next run does come, and bills them although they are gone by then.
+    let run = w.looked_at(next, false).await;
+    w.say_start(run).await;
+    assert!(harbor::billing::runs::bill(&program(&w.app).await, run, None).await.unwrap());
+    assert_eq!(listed(&w).await, []);
+    let billed: i64 = sqlx::query_scalar("SELECT coalesce(sum(net_minor + tax_minor), 0)::bigint FROM billing.invoice_line WHERE membership_id = $1")
+        .bind(id)
+        .fetch_one(&w.pool)
+        .await
+        .unwrap();
+    assert_eq!(billed, one_day);
+    w.sound().await;
+}
+
+/// No run came for months. The next one is about the membership and no longer about an extra that was paid once.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn an_extra_that_no_run_reaches_any_more_is_listed(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    through(&w, 0, Some(ago(1) - Days::new(1))).await;
+    let on = ago(3) + Days::new(4);
+    let extra =
+        What::AddAddon { addon_id: Uuid::now_v7(), name: "Ten visits".into(), amount_minor: 2_000, cadence: Cadence::Once, until: None, while_frozen: false };
+    change(&w, 0, on, extra).await;
+    w.billed().await;
+    assert_eq!(listed(&w).await, [(ago(3), w.accounts[0], 2_000)]);
+    let path = address(&w, 0, ago(3), "bill").await;
+    assert_eq!(w.ask("POST", &path, json!({ "amount_minor": 2_000 })).await.status, StatusCode::CREATED);
+    assert_eq!((listed(&w).await, another_run(&w).await), (vec![], 0));
     w.sound().await;
 }
 
