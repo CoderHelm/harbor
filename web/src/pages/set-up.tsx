@@ -16,19 +16,19 @@ type Go = [to: string, words: string];
 /** The name of each step, and where it is done. A part of a step can be done somewhere else. */
 const known: Record<string, { name: string; to?: Go; parts?: Record<string, Go>; read?: Go }> = {
   address: { name: "Address and certificate" },
-  alarms: { name: "Alarms", read: ["https://harborforclubs.com/docs/alarms/", "What Harbor raises an alarm for"] },
+  alarms: { name: "Alarms", read: ["https://harborforclubs.com/docs/alarms/", "What Harbor sends alarms for"] },
   backups: { name: "Backups" },
   password: { name: "Your password", to: ["/account", "Open your account"] },
   administrator: { name: "A second administrator", to: ["/settings/staff/invite", "Invite an administrator"], parts: { users: ["/settings/staff", "Open Staff"] } },
   sign_in: { name: "Staff sign-in", to: ["/settings/sign-in", "Connect a provider"], parts: { ways: ["/settings/sign-in", "Open Sign in"] } },
-  club: { name: "Your first club", to: ["/settings/clubs/new", "Add a club"], parts: { hours: ["/settings/club-hours", "Write opening hours"] } },
+  club: { name: "Your first club", to: ["/settings/clubs/new", "Add a club"], parts: { hours: ["/settings/club-hours", "Add opening hours"] } },
   plans: { name: "Plans and prices", to: ["/plans", "Write a plan"], parts: { changes: ["/changes", "Open Approvals"], prices: ["/prices", "Set a price"] } },
   data: { name: "Your data", to: ["/move", "Bring your data"] },
   payments: { name: "Payment provider", to: ["/billing-setup/provider", "Open payment provider"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   test_payment: { name: "A test payment", to: ["/members/join", "Sell a membership"], parts: { payments: ["/payments", "Open Payments"] } },
-  billing: { name: "Monthly billing", to: ["/billing-setup", "Choose the billing day"], parts: { club: ["/settings/clubs/new", "Add a club"], runs: ["/billing", "Open Billing runs"] } },
+  billing: { name: "Monthly billing", to: ["/billing-setup", "Choose the billing day"], parts: { club: ["/settings/clubs/new", "Add a club"], runs: ["/billing", "Open Billing runs"], clubs: ["/billing-setup/days", "Choose the billing day"] } },
   doors: { name: "Desks and doors", to: ["/access/doors", "Add a desk or a door"], parts: { club: ["/settings/clubs/new", "Add a club"], machines: ["/access/machines", "Open Machines"] } },
-  pay_ways: { name: "Ways to pay", to: ["/sales?show=ways", "Choose ways to pay"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
+  pay_ways: { name: "Payment methods", to: ["/sales?show=ways", "Choose payment methods"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
   papers: { name: "Waivers and contracts", to: ["/documents/texts", "Write a text"], parts: { texts: ["/documents/texts", "Open Texts"], rules: ["/documents/rules", "Choose who signs"] } },
   messages: { name: "Messages to members", to: ["/messages/setup", "Set up messages"], parts: { club: ["/settings/clubs/new", "Add a club"] } },
 };
@@ -37,7 +37,7 @@ const groups: [name: string, codes: string[]][] = [
   ["Your front desk", ["doors", "pay_ways", "papers", "messages"]],
 ];
 const nameOf = (code: string) => known[code]?.name ?? code;
-const words: Record<string, string> = { done: "Done", todo: "To do", waiting: "Waiting", unknown: "Not known", not_yet: "Not possible yet" };
+const words: Record<string, string> = { done: "Done", todo: "To do", waiting: "Waiting", unknown: "Unknown", not_yet: "Not possible yet" };
 const goTo = (s: Step) => (s.part && known[s.code]?.parts?.[s.part]) || known[s.code]?.to;
 
 const Standing = ({ of: s }: { of: Step }) => s.later ? <>For later</> : s.state === "wrong" ? <Problem>Needs attention</Problem> : <>{words[s.state] ?? s.state}</>;
@@ -86,14 +86,14 @@ export function SetUp() {
   if (!q.data) return <Page title="Set up Harbor">{q.isFetched ? <Failed error={new Failure("The steps could not be loaded. Try again.", 0)} again={() => q.refetch()} /> : <Loading rows={8} />}</Page>;
   const { steps, next } = q.data;
   if (asked && !steps.some((s) => s.code === asked)) {
-    return <Page title="Set up Harbor"><Empty title="There is no such step here" action={<LinkButton to="/set-up">Go to the steps</LinkButton>} /></Page>;
+    return <Page title="Set up Harbor"><Empty title="This step doesn't exist" action={<LinkButton to="/set-up">Go to the steps</LinkButton>} /></Page>;
   }
   const put = steps.filter((s) => s.later).length;
   return (
-    <Page title="Set up Harbor" about={next ? `${howFar(steps)} Harbor checks each one by itself while this page is open.` : undefined}>
+    <Page title="Set up Harbor" about={next ? `${howFar(steps)} Harbor checks each step while this page is open.` : undefined}>
       {!next && (put
-        ? <Now title={`${many(put, "step")} for later`}><p>Everything else is done. Open a step to take it up again.</p></Now>
-        : <Now title="Harbor is set up"><p>This page is no longer in the menu. It comes back when a step needs somebody.</p></Now>)}
+        ? <Now title={`${many(put, "step")} for later`}><p>Everything else is done. Open a step to continue it.</p></Now>
+        : <Now title="Harbor is set up"><p>This page is no longer in the menu. It comes back if a step needs attention.</p></Now>)}
       <Guide key={asked} all={q.data} asked={asked} />
     </Page>
   );
@@ -163,7 +163,7 @@ function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; o
       <>
         <p>{said(s.found)}</p>
         {fromAws && <Checked at={all.checked_at} />}
-        {next && <div className="actions"><Button kind="main" onClick={() => onOpen(next)}>Go on: {nameOf(next)}</Button></div>}
+        {next && <div className="actions"><Button kind="main" onClick={() => onOpen(next)}>Next: {nameOf(next)}</Button></div>}
       </>
     );
   }
@@ -173,13 +173,13 @@ function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; o
       <p><strong>{said(s.found)}</strong></p>
       {s.mend && <p>{s.mend}</p>}
       {s.state !== "waiting" && values}
-      {!s.may && <p className="quiet">You may not do this yourself. {s.who} can.</p>}
+      {!s.may && <p className="quiet">Your role doesn't include this step. {s.who} can do it.</p>}
       {look.error && <Failed error={look.error} />}
       {leave.error && <Failed error={leave.error} />}
       <div className="actions">
         {s.may && go && <LinkButton kind="main" to={go[0]} state={{ setUp: s.code }}>{go[1]}</LinkButton>}
         {(!go || s.state === "waiting") && <Button busy={look.isPending} onClick={() => look.mutate()}>Check again</Button>}
-        <TextButton disabled={leave.isPending} onClick={() => leave.mutate(!s.later)}>{s.later ? "Take it up again" : "Leave for later"}</TextButton>
+        <TextButton disabled={leave.isPending} onClick={() => leave.mutate(!s.later)}>{s.later ? "Continue this step" : "Leave for later"}</TextButton>
         {read && <a className="link" href={read[0]} target="_blank" rel="noreferrer">{read[1]}</a>}
       </div>
       {fromAws && <Checked at={all.checked_at} />}
@@ -196,10 +196,10 @@ function Inside({ step: s, all, onOpen }: { step: Step; all: Schemas["Setup"]; o
 function Checked({ at }: { at?: string | null }) {
   const [now, setNow] = useState(Date.now), [since] = useState(Date.now);
   useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(tick); }, []);
-  const last = at ? `The last answer is from ${ago(at)}.` : "";
+  const last = at ? `Last answer: ${ago(at)}.` : "";
   return (
     <p className="quiet" role="status">
-      {at && now - Date.parse(at) < 150_000 ? `Checked ${ago(at)}.` : now - since < 150_000 ? `Harbor is asking AWS now. ${last}` : `AWS does not answer. ${last} Harbor asks again every minute.`}
+      {at && now - Date.parse(at) < 150_000 ? `Checked ${ago(at)}.` : now - since < 150_000 ? `Harbor is asking AWS now. ${last}` : `AWS is not responding. ${last} Harbor tries again every minute.`}
     </p>
   );
 }
@@ -212,7 +212,7 @@ export function SetUpToday() {
   const stay = steps.filter((s) => s.on_today && s.later);
   return (
     <>
-      {next && <Now title="Set up Harbor" label="Set up Harbor" action={<LinkButton kind="main" to="/set-up">Go on</LinkButton>}><p>{howFar(steps)} Next: {nameOf(next)}.</p></Now>}
+      {next && <Now title="Set up Harbor" label="Set up Harbor" action={<LinkButton kind="main" to="/set-up">Continue</LinkButton>}><p>{howFar(steps)} Next: {nameOf(next)}.</p></Now>}
       {stay.length > 0 && <Section title="Left for later"><List label="Left for later" rows={stay} id={(s) => s.code} to={(s) => `/set-up/${s.code}`} name={(s) => nameOf(s.code)} sub={(s) => s.found} columns={[{ name: "State", quiet: true, right: true, phone: true, cell: (s) => (s.state === "wrong" ? <Problem>Needs attention</Problem> : words[s.state]) }]} /></Section>}
     </>
   );
@@ -223,7 +223,7 @@ export function FirstDay({ name, beside }: { name: string; beside?: ReactNode })
   const all = useSetup(10_000).data;
   if (!all) return null;
   return (
-    <Page title={`Welcome to ${name}`} about="Harbor checks each step by itself, and any of them can wait. Nothing you bring in is saved until you have looked at it.">
+    <Page title={`Welcome to ${name}`} about="Harbor checks each step for you, and any step can wait. Nothing you import is saved until you have reviewed it.">
       {beside ? <Columns aside={beside}><Guide all={all} /></Columns> : <Guide all={all} />}
     </Page>
   );

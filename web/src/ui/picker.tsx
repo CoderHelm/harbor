@@ -105,8 +105,8 @@ function Finder({ at, label, find, value, onChange, many, known, typed, onClose,
       </ul>
       {q.error ? <p className="none problem" role="alert">{q.error.message}</p> : q.data && !ordered.length && <p className="none" role="status">Nothing matches "{search}".</p>}
       {many
-        ? <footer><span role="status">{value.length} chosen</span>{value.length > 0 && <button type="button" className="link" onClick={() => { onChange([], []); input.current?.focus(); }}>Clear</button>}<button type="button" className="button main small" onClick={() => onClose(true)}>Done</button></footer>
-        : (foot || q.data?.more) && <footer>{foot ?? <span>Type to see others</span>}</footer>}
+        ? <div className="finder-end"><span role="status">{value.length} chosen</span>{value.length > 0 && <button type="button" className="link" onClick={() => { onChange([], []); input.current?.focus(); }}>Clear</button>}<button type="button" className="button main small" onClick={() => onClose(true)}>Done</button></div>
+        : (foot || q.data?.more) && <div className="finder-end">{foot ?? <span>{text.trim() ? "Type more to see others" : "Type to see others"}</span>}</div>}
     </Pop>
   );
 }
@@ -119,7 +119,7 @@ function Opener({ label, empty, look, find, value, onChange, many, its = {}, wor
   const names = useNames(find, value, known);
   const chosen = value.flatMap((id) => names.of(id) ?? []);
   const text = !value.length ? <span className={many && empty !== "Choose" ? "answer" : "nothing"}>{empty}</span>
-    : !chosen.length ? <span className="nothing">{names.waits ? "\u2026" : "No longer there"}</span>
+    : !chosen.length ? <span className="nothing">{names.waits ? "\u2026" : "No longer available"}</span>
     : value.length === 1 ? <><span className="name">{chosen[0]!.name}</span>{chosen[0]!.detail && <span className="detail">{chosen[0]!.detail}</span>}</>
     : <><span className="name">{chosen.slice(0, 2).map((f) => f.name).join(", ")}</span>{value.length > 2 && <span className="detail">and {value.length - 2} more</span>}</>;
   return (

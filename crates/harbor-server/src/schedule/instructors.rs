@@ -20,6 +20,7 @@ use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::documents::{PICTURES, download, kind_of};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::coaches::CoachNews;
 
 const MAX_PHOTO: usize = 1_000_000;
 
@@ -754,11 +755,14 @@ pub async fn payroll(State(app): State<App>, caller: Caller, Query(q): Query<Per
 }
 
 /// The same as a file for payroll, one line for each session taught.
+/// Only for a person who signed in within the last ten minutes.
 #[utoipa::path(get, path = "/v1/payroll.csv", operation_id = "readPayrollFile", tag = "Instructors", params(Period),
-    responses((status = 200, content_type = "text/csv", body = String), (status = 422, body = Problem)))]
+    responses((status = 200, content_type = "text/csv", body = String), (status = 403, body = Problem), (status = 422, body = Problem)))]
 pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Query<Period>) -> Result<Response> {
     caller.need_at("schedule.write", q.club_id)?;
+    caller.proved_person()?;
     let rows = taught(&mut *app.pool.acquire().await?, &q).await?;
+    let count = rows.len();
     let mut out = csv::Writer::from_writer(Vec::new());
     let broken = |e: csv::Error| Error::Broken(e.into());
     out.write_record([
@@ -801,6 +805,7 @@ pub async fn payroll_file(State(app): State<App>, caller: Caller, Query(q): Quer
         .map_err(broken)?;
     }
     let bytes = out.into_inner().map_err(|e| Error::Broken(anyhow::anyhow!("{e}")))?;
+    change::fetched(&app, &caller, "payroll.fetched", q.club_id, json!({ "from": q.from, "to": q.to, "count": count })).await?;
     let name = format!("attachment; filename=\"payroll-{}-to-{}.csv\"", q.from, q.to);
     Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, name)], bytes).into_response())
 }
@@ -826,6 +831,8 @@ pub struct MyDay {
     pub covers: Vec<super::cover::Cover>,
     /// When they are away, from now on.
     pub away: Vec<Away>,
+    /// What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day.
+    pub news: Vec<CoachNews>,
 }
 
 /// An instructor's own day.
@@ -853,7 +860,7 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
             Some(date) => date,
             None => crate::db::today(&mut db, None).await?,
         };
-        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new() }));
+        return Ok(Json(MyDay { instructor, date, sessions: Vec::new(), busy_days: Vec::new(), covers: Vec::new(), away: Vec::new(), news: Vec::new() }));
     };
     let zone = site(&mut db, club).await?.zone;
     let date = q.date.unwrap_or_else(|| time::today(zone));
@@ -869,7 +876,8 @@ pub async fn my_day(State(app): State<App>, caller: Caller, Query(q): Query<DayF
         Some(i) => away_of(&mut db, who, reads_why(&caller, i)).await?,
         None => Vec::new(),
     };
-    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers, away }))
+    let news = if Some(who) == own { crate::messages::coaches::news(&mut db, caller.id()).await? } else { Vec::new() };
+    Ok(Json(MyDay { instructor, date, sessions, busy_days, covers, away, news }))
 }
 
 /// A session given to someone without a current qualification, and why.

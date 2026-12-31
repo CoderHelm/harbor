@@ -227,6 +227,15 @@ fn waiting(counts: &Value) -> Vec<(&str, Option<&str>, &str, i64)> {
     all
 }
 
+/// Loads what was looked at, whatever was left out of it.
+async fn put_in(w: &World, who: &Client, id: Uuid) {
+    let sum = who.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
+    let r = send(who, "POST", &format!("/v1/imports/{id}/load"), json!({ "overwrite": true, "files_sum": sum }), None).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    crate::common::program(&w.app).await.run(Job::Load(id), None).await.unwrap();
+    assert_eq!(who.get(&format!("/v1/imports/{id}")).await.body["state"], "done");
+}
+
 async fn loaded(w: &World, who: &Client, id: Uuid) -> Value {
     loaded_and(w, who, id, true).await
 }
@@ -704,6 +713,154 @@ async fn answers_are_for_the_files_somebody_looked_at(pool: PgPool) {
 }
 
 // ------------------------------------------------------------ what a program sends
+
+/// What the marked person is called, writes from and is called on.
+const MARKS: [&str; 3] = ["Mossa", "marked@example.com", "2025550187"];
+
+/// Everything a key can read of an import, and ask of it. None of it says whom it is about. Answers with what a person reads as reasons.
+async fn nobody_is_named(key: &Client, who: &Client, id: Uuid) -> String {
+    let at = format!("/v1/imports/{id}");
+    for path in
+        ["", "/problems", "/problems.csv", "/balances", "/mapping", "/mapping.json"].map(|p| format!("{at}{p}")).into_iter().chain(["/v1/imports".to_string()])
+    {
+        let r = key.get(&path).await;
+        let text = String::from_utf8(r.bytes).unwrap();
+        assert!(!MARKS.iter().any(|m| text.contains(m)), "{path}: {text}");
+    }
+    String::from_utf8(who.get(&format!("{at}/problems.csv")).await.bytes).unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_what_was_refused_and_not_whom_it_is_about(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let new = |id, person, billed: String| Row { payer: "K1", person, ..row(id, billed) };
+    let contacts = "id,person_id,kind,value\nE1,K1,email,marked@example.com\nE2,marked@example.com,phone,+12025550199\nE3,12025550187,email,ada@example.com\nE4,K1,phone,2025550187 Mossa\n";
+    let rows = [row("Ma0", before() - Months::new(1)), new("Mn1", "K1", String::new()), new("Mn2", "K2", before().to_string()), row("Ma9", before())];
+    let (id, counts) = sent(&w, &key, &files(&rows, &[("contacts", contacts.into())])).await;
+    // The number is enough to find the row, and a person sees the name beside it.
+    let numbers: BTreeSet<&str> = counts["waiting"].as_array().unwrap().iter().map(|d| d["number"].as_str().unwrap()).collect();
+    assert_eq!(numbers, ["Ma9", "Mn2"].into(), "{counts}");
+    assert!(counts["waiting"].as_array().unwrap().iter().all(|d| d["person"] == "" && d["payer"] == "" && d["numbers"]["payer"] != ""), "{counts}");
+    let told = nobody_is_named(&key, &who, id).await;
+    for sentence in [
+        "Harbor would charge for One Club of Cleo Mossa",
+        "Ada0 Mossa has One Club already",
+        "points at \"\"marked@example.com\"\"",
+        "points at \"\"12025550187\"\"",
+    ] {
+        assert!(told.contains(sentence), "{sentence}: {told}");
+    }
+    let reasons = String::from_utf8(key.get(&format!("/v1/imports/{id}/problems.csv")).await.bytes).unwrap();
+    assert!(reasons.contains("points at something that is not in people.csv") && reasons.contains("Harbor would charge for a new membership"), "{reasons}");
+    let r = send(&key, "POST", &format!("/v1/imports/{id}/load"), json!({}), None).await;
+    assert!(!MARKS.iter().any(|m| r.body.to_string().contains(m)), "{}", r.body);
+    put_in(&w, &who, id).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("The membership of Ada0 Mossa is billed up to"), "{told}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_what_would_change_and_not_for_whom(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let other = with(files(&[Row { payer: "K1", ..row("Ma0", before()) }], &[]), &[(MS, "129.00", "139.00")]);
+    let (id, counts) = sent(&w, &key, &other).await;
+    let its =
+        |what: &str| counts["waiting"][0]["differs"].as_array().and_then(|all| all.iter().find(|c| c["what"] == what)).unwrap_or_else(|| panic!("{counts}"));
+    assert_eq!((&its("price")["before"], &its("price")["now"]), (&json!("129.00 USD"), &json!("139.00 USD")));
+    // Of the payer only the new number.
+    assert_eq!((&its("payer")["before"], &its("payer")["now"]), (&json!(""), &json!("K1")));
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("This changes what Harbor charges for Ada0 Mossa") && told.contains("who pays was Ada0 Mossa and is Ben Mossa now"), "{told}");
+
+    // Where the other system still charges it is only told.
+    sqlx::query("INSERT INTO platform.run_by (id, club_id, area, runner) VALUES (gen_random_uuid(), $1, 'payments', 'there')")
+        .bind(w.club)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let (id, _) = sent(&w, &key, &other).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("This changes the membership of Ada0 Mossa"), "{told}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_that_nobody_was_billed_and_not_who(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.billed().await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let rows = [row("Ma0", "never"), row("Ma9", before()), row("Ma9", "marked@example.com")];
+    let balances = format!("id,person_id,club_id,amount,currency,as_of\nB1,Pa0,Ca,marked@example.com,USD,{0}\nB2,K1,Ca,2025550187 Mossa,USD,{0}\n", before());
+    let (id, _) = sent(&w, &key, &files(&rows, &[("balances", balances)])).await;
+    let path = format!("/v1/imports/{id}");
+    let never = async |by: &Client| by.get(&path).await.body["never_billed"][0].clone();
+    let (shown, kept) = (never(&who).await, never(&key).await);
+    assert_eq!((&shown["id"], &shown["payer"]), (&json!("Ma0"), &json!("Ada0 Mossa")));
+    assert_eq!((&kept["id"], &kept["payer"], &kept["amount_minor"]), (&json!("Ma0"), &json!(""), &shown["amount_minor"]));
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("If Ada0 Mossa was billed for it") && told.contains("billed through marked@example.com"), "{told}");
+    let reasons = String::from_utf8(key.get(&format!("{path}/problems.csv")).await.bytes).unwrap();
+    for sentence in ["billed_through says never, and nobody has said that this is right.", "There are several rows for one membership"] {
+        assert!(reasons.contains(sentence), "{sentence}: {reasons}");
+    }
+
+    put_in(&w, &who, id).await;
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("Ada0 Mossa: the balance \"\"marked@example.com\"\" cannot be read"), "{told}");
+
+    // The same for a balance that waits for somebody to decide.
+    sqlx::query(
+        "INSERT INTO platform.balance_out (id, source, key, batch_id, old_id, payer_file, payer_key, club_key, currency, amount_text, file, line, cause, why)
+         SELECT gen_random_uuid(), source, 'b9', id, 'B9', 'people', 'Pa0', 'Ca', 'USD', 'marked@example.com', 'balances', 4, 'amount is not an amount.', 'amount says marked@example.com.'
+         FROM platform.import_batch WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    nobody_is_named(&key, &who, id).await;
+    let lost = who.get(&format!("{path}/balances")).await.body;
+    assert_eq!((&lost[0]["payer"], &lost[0]["amount_text"]), (&json!("Ada0 Mossa"), &json!("marked@example.com")), "{lost}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_key_reads_the_headings_of_a_spreadsheet_and_no_row(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let (key, who) = (with_key(&w.app, ALL).await, with_person(&w.app, ALL).await);
+    let text = "Member ID,First Name,Last Name,Email,Phone,Since,Kind\n1,Ada,Mossa,marked@example.com,2025550187,2030-01-15,Mossa\n1,Ada,Mossa,marked@example.com,2025550187,2030-02-15,Mossa\n";
+    let started = send(&key, "POST", "/v1/imports", json!({ "files": [{ "name": "members.csv", "size": text.len() }] }), None).await;
+    let id: Uuid = started.body["id"].as_str().unwrap().parse().unwrap();
+    w.app.files.put(&format!("imports/{id}/0"), text.as_bytes().to_vec()).await.unwrap();
+    send(&key, "POST", &format!("/v1/imports/{id}/check"), json!({}), None).await;
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    nobody_is_named(&key, &who, id).await;
+
+    let path = format!("/v1/imports/{id}/mapping");
+    let seen = who.get(&path).await.body;
+    assert!(MARKS.iter().all(|m| seen["tables"].to_string().contains(m)), "{seen}");
+    let headings = |of: &Value| of["tables"][0]["columns"].as_array().unwrap().iter().map(|c| c["heading"].clone()).collect::<Vec<_>>();
+    assert_eq!(headings(&key.get(&path).await.body), headings(&seen));
+    let mut recipe = seen["recipe"].clone();
+    recipe["defaults"] = json!({ "club": "Tidewater a", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
+    recipe["source"] = json!("tidewater-old");
+    recipe["tables"][0]["columns"]["Since"] = json!("joined_on");
+    recipe["tables"][0]["columns"]["Kind"] = json!("status");
+    let tried = async |by: &Client| send(by, "POST", &format!("{path}/try"), recipe.clone(), None).await.body;
+    let (shown, kept) = (tried(&who).await, tried(&key).await);
+    assert!(shown["examples"].to_string().contains("Ada Mossa") && shown["unknown"][0]["value"] == "Mossa", "{shown}");
+    assert!(kept["unknown"][0]["field"] == "status" && !MARKS.iter().any(|m| kept.to_string().contains(m)), "{kept}");
+
+    recipe["tables"][0]["columns"].as_object_mut().unwrap().remove("Kind");
+    let saved = send(&key, "PUT", &path, recipe, None).await;
+    assert_eq!(saved.status, StatusCode::ACCEPTED, "{}", saved.body);
+    crate::common::program(&w.app).await.run(Job::Check(id), None).await.unwrap();
+    let told = nobody_is_named(&key, &who, id).await;
+    assert!(told.contains("Ada Mossa is on an earlier row too"), "{told}");
+    let reasons = String::from_utf8(key.get(&format!("/v1/imports/{id}/problems.csv")).await.bytes).unwrap();
+    assert!(reasons.contains("This row has another joining day."), "{reasons}");
+}
 
 /// Everything that says what somebody pays.
 async fn pays(w: &World) -> Vec<String> {

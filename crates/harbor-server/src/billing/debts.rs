@@ -425,8 +425,11 @@ pub struct Debt {
 
 impl Debt {
     fn say(&mut self) {
-        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| c.told(self.kind == "bank").into());
         self.cannot_charge = self.not_tried.as_deref().map(|why| if why == "there" { said_paid::EITHER } else { failures::says(why) }.into());
+        self.to_say = self.cause.as_deref().and_then(Cause::named).map(|c| match c {
+            Cause::Disputed if self.last_state.as_deref() == Some("returned") => failures::given_back(Some("it is owed".into()), self.cannot_charge.is_some()),
+            _ => c.told(self.kind == "bank").into(),
+        });
     }
 }
 

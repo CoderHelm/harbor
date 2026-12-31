@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -139,7 +139,7 @@ fn waiting() -> String {
 }
 
 /// How many payers only an older run left out, and how many months nobody was billed for, for each club that has some.
-fn found(open: &HashMap<Uuid, StillOpen>) -> serde_json::Value {
+fn found(open: &HashMap<Uuid, StillOpen>) -> Value {
     let of = |o: &StillOpen| json!({ "older": o.older, "months": o.runs.iter().map(|l| l.payers).sum::<i64>() });
     open.iter().map(|(club, o)| (club.to_string(), of(o))).collect::<serde_json::Map<_, _>>().into()
 }
@@ -228,7 +228,7 @@ pub struct ClubBillingPage {
 
 const WAITS: &str = "(w.needs_person + w.write_offs + w.unanswered + w.look + w.decide + w.unmatched + w.stopped + w.late + w.left_over)";
 
-static CLUBS: LazyLock<List> = LazyLock::new(|| {
+pub(crate) static CLUBS: LazyLock<List> = LazyLock::new(|| {
     let kept = |sql: String| -> &'static str { sql.leak() };
     let sort = |sql: String| -> &'static [&'static str] { vec![kept(sql)].leak() };
     let fields = vec![
@@ -267,6 +267,83 @@ async fn asked(app: &App, ask: &Ask, mine: Option<Vec<Uuid>>) -> Result<(Asked, 
     Ok((asked.with(found(&open)), open))
 }
 
+/// What stands at each of these clubs, without its runs. None is every club.
+async fn lines(db: &mut PgConnection, clubs: Option<&[Uuid]>, open: &HashMap<Uuid, StillOpen>) -> Result<Vec<ClubBillingRow>> {
+    let sql = format!(
+        "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.answer_soon, w.waits_long, w.unmatched, w.stopped, w.late, w.to_deposit, w.to_deposit_minor,
+           {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
+         FROM platform.club r JOIN ({}) w ON w.club_id = r.id",
+        waiting().replace("{clubs}", "$1").replace("{found}", "$2")
+    );
+    Ok(sqlx::query_as(fixed(sql)).bind(clubs).bind(found(open)).fetch_all(db).await?)
+}
+
+/// These clubs in their order, each with its newest run and whoever was left out.
+async fn whole(db: &mut PgConnection, mut every: Vec<ClubBillingRow>, open: &mut HashMap<Uuid, StillOpen>, ids: Vec<Uuid>) -> Result<Vec<ClubBillingRow>> {
+    let mut rows: Vec<ClubBillingRow> = ids.iter().filter_map(|id| every.iter().position(|c| c.id == *id).map(|n| every.swap_remove(n))).collect();
+    let mut runs = runs::newest(db, Some(ids)).await?;
+    for row in &mut rows {
+        row.left_out = open.remove(&row.id).unwrap_or_default().runs;
+        row.run = runs.iter().position(|r| r.club_id == row.id).map(|n| runs.swap_remove(n));
+    }
+    Ok(rows)
+}
+
+/// What the list has to know of these clubs before it is asked.
+pub(crate) async fn known(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<Value> {
+    Ok(found(&tries::still_open(db, clubs).await?))
+}
+
+/// The same rows for a file.
+pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let mut open = tries::still_open(&mut *db, Some(ids)).await?;
+    let every = lines(&mut *db, Some(ids), &open).await?;
+    let rows = whole(db, every, &mut open, ids.to_vec()).await?.into_iter().map(|c| {
+        let month = |day: NaiveDate| day.format("%Y-%m").to_string();
+        let run = c.run.as_ref();
+        // One that Harbor starts by itself only waits for somebody when something is wrong.
+        let state = run.map(|r| match r.state.as_str() {
+            "ready" if r.by_itself && r.due_at.is_some() => {
+                if r.stopped.is_some() || r.needs_approval && r.approved_by.is_none() { "waits" } else { "starts" }
+            }
+            other => other,
+        });
+        let first = [
+            (c.stopped, "billing run waits for a person", "billing runs wait for a person"),
+            (c.answer_soon, "dispute to answer within three days", "disputes to answer within three days"),
+            (c.waits_long, "payer has waited for more than a week", "payers have waited for more than a week"),
+            (c.needs_person, "payer needs a call", "payers need a call"),
+            (c.decide, "payment to decide on", "payments to decide on"),
+            (c.write_offs, "write off to approve", "write offs to approve"),
+            (c.unanswered, "charge has no answer from the provider", "charges have no answer from the provider"),
+            (c.look, "payment to look at", "payments to look at"),
+            (c.unmatched, "line in a payout that does not match", "lines in payouts that do not match"),
+            (c.late, "payment in no payout yet", "payments in no payout yet"),
+            (run.and_then(|r| r.left_over).unwrap_or(0).into(), "payer to look at in the newest run", "payers to look at in the newest run"),
+        ];
+        let first = first.iter().filter(|w| w.0 > 0).map(|(n, one, more)| format!("{n} {}", if *n == 1 { one } else { more }));
+        let left = c.left_out.iter().map(|l| format!("{} not billed for {}", if l.payers == 1 { "1 payer was".into() } else { format!("{} payers were", l.payers) }, month(l.month)));
+        let first: Vec<String> = left.chain(first).collect();
+        let needs: Vec<&str> = c
+            .missing
+            .iter()
+            .map(|m| match m.as_str() {
+                "provider" => "a payment provider",
+                "address" => "an address for invoices",
+                _ => "a decision about monthly billing",
+            })
+            .collect();
+        let mut months: Vec<String> = c.left_out.iter().map(|l| month(l.month)).collect();
+        months.dedup();
+        json!({
+            "name": c.name, "currency": c.currency, "waits": c.waits, "first": first.join(", "), "month": run.map(|r| month(r.period_start)), "state": state,
+            "payers": run.map(|r| r.payers), "total_minor": run.map(|r| r.total_minor), "not_billed": c.left_out.iter().map(|l| l.payers).sum::<i64>(), "months": months.join(", "),
+            "unmatched": c.unmatched, "late": c.late, "last_payout_on": c.last_payout_on, "to_deposit_minor": c.to_deposit_minor, "needs": needs.join(", "),
+        })
+    });
+    Ok(rows.collect())
+}
+
 /// The billing of many clubs, a page at a time. Those where something waits for somebody come first.
 #[utoipa::path(get, path = "/v1/billing/clubs/page", operation_id = "pageBillingClubs", tag = "Billing", params(Ask),
     responses((status = 200, body = ClubBillingPage), (status = 422, body = Problem)))]
@@ -274,26 +351,15 @@ pub async fn page(State(app): State<App>, caller: Caller, ask: Ask) -> Result<Js
     let mine = caller.clubs("billing.read")?;
     let (asked, mut open) = asked(&app, &ask, mine).await?;
     let (ids, place) = asked.page(&app.pool).await?;
+    let mut db = app.pool.acquire().await?;
     // All of them at once, since the first page also says what they come to together.
-    let sql = format!(
-        "SELECT r.id, r.name, r.currency::text AS currency, {WAITS} AS waits, w.needs_person, w.write_offs, w.unanswered, w.look, w.decide, w.answer_soon, w.waits_long, w.unmatched, w.stopped, w.late, w.to_deposit, w.to_deposit_minor,
-           {LAST_PAYOUT} AS last_payout_on, {MISSING} AS missing
-         FROM platform.club r JOIN ({}) w ON w.club_id = r.id",
-        waiting().replace("{clubs}", "$1").replace("{found}", "$2")
-    );
-    let mut every: Vec<ClubBillingRow> = sqlx::query_as(fixed(sql)).bind(asked.clubs().cloned()).bind(found(&open)).fetch_all(&app.pool).await?;
+    let every = lines(&mut db, asked.clubs().map(Vec::as_slice), &open).await?;
     let all = place.total.is_some().then(|| ClubsTogether {
         clubs: every.len() as i64,
         to_match: every.iter().map(|c| c.unmatched + c.late).sum(),
         not_ready: every.iter().filter(|c| !c.missing.is_empty()).count() as i64,
     });
-    let mut rows: Vec<ClubBillingRow> = ids.iter().filter_map(|id| every.iter().position(|c| c.id == *id).map(|n| every.swap_remove(n))).collect();
-    let mut db = app.pool.acquire().await?;
-    let mut runs = runs::newest(&mut db, Some(ids)).await?;
-    for row in &mut rows {
-        row.left_out = open.remove(&row.id).unwrap_or_default().runs;
-        row.run = runs.iter().position(|r| r.club_id == row.id).map(|n| runs.swap_remove(n));
-    }
+    let rows = whole(&mut db, every, &mut open, ids).await?;
     Ok(Json(ClubBillingPage { rows, all, place }))
 }
 

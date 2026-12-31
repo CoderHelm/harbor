@@ -48,8 +48,8 @@ The words that Harbor's screens and these pages use, and what each one means.
 
 | Word | What it means |
 | --- | --- |
-| Check first | Something has to be settled before somebody comes in. Staff may let them in with a reason |
-| Entry | One time that somebody came in or was turned away |
+| Not checked in yet | Something has to be settled before somebody comes in. Staff may check them in with a reason |
+| Entry | One time that someone checked in or was not checked in |
 | Guest | Somebody a member brings, on a pass for one day |
 | Drawer | The cash of one desk, from opening it to counting it |
 | Hold | Nothing of somebody's papers is deleted until it ends |

@@ -37,7 +37,7 @@ const all: Col<Staff>[] = [
 /** The day that lies 90 days back. */
 const longAgo = () => new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
 const viewsOf = (directory: boolean): View[] => [
-  { id: "all", name: "All" }, { id: "invited", name: "Invited", where: ["status:any:invited"], order: ["status", "email", "last_seen"] }, { id: "waiting", name: "No role yet", where: ["status:any:waiting"], order: ["status", "email", "last_seen"] }, { id: "off", name: "Turned off", where: ["status:any:off"] },
+  { id: "all", name: "All" }, { id: "invited", name: "Invited", empty: "No open invitations", where: ["status:any:invited"], order: ["status", "email", "last_seen"] }, { id: "waiting", name: "No role yet", empty: "No one is waiting for a role", where: ["status:any:waiting"], order: ["status", "email", "last_seen"] }, { id: "off", name: "Turned off", where: ["status:any:off"] },
   { id: "every", name: "All clubs", where: ["every_club:is:yes", "status:any:active"], later: true }, { id: "step", name: "Without two step", where: ["two_step:is:no", "status:any:active"], later: true }, { id: "unseen", name: "Not seen for 90 days", where: ["status:any:active", `last_seen:to:${longAgo()}`], sort: "last_seen", order: ["last_seen", "role", "club", "signs_in", "email"], later: true },
   ...(directory ? [{ id: "directory", name: "Waiting for the directory", where: ["waits_for_directory:is:yes"], order: ["role", "signs_in", "email", "last_seen"], later: true }] : []),
 ];

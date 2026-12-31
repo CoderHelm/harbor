@@ -20,6 +20,7 @@ use crate::outside::check_url;
 use crate::people;
 use crate::schedule::time;
 
+pub mod coaches;
 pub mod editor;
 pub mod facts;
 pub mod kinds;

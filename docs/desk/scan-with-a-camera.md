@@ -37,14 +37,16 @@ It is looked at on this device only. Harbor gets the code that was read and noth
 
 | What you see | What to do |
 | --- | --- |
-| Harbor may not use the camera | Open the settings of the browser for this page, allow the camera, and press **Try again** |
-| This device has no camera | Plug one in and press **Try again**, or type the number of the card |
-| The camera does not answer | Close the other program that uses it, such as a video call, and press **Try again** |
+| This browser does not let Harbor use the camera | Press the sign beside the address, allow the camera, and press **Try again** |
+| This computer does not let the browser use the camera | Allow it in the privacy settings of the computer, and press **Try again** |
+| This device has no camera | Plug one in and open the camera again, or type the number of the card |
+| This browser cannot use a camera | Open Harbor in another browser |
+| Another program is using the camera | Close it, such as a video call, and press **Try again** |
 | The camera works only when the address of Harbor begins with https | Open Harbor at its https address |
 | The picture is there, and nothing is read | Turn up the light of the phone, hold the code flat, and move it slowly away until it is sharp |
 | There is no camera beside the search | This browser cannot use a camera. Bring it up to date, or use another one |
 
 ## Next steps
 
-- [Let somebody in](let-somebody-in.md)
+- [Check somebody in](let-somebody-in.md)
 - [Connect scanners and doors](../running/scanners-and-doors.md)

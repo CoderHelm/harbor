@@ -1,26 +1,32 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { todayAt, useClub, useToday } from "../../club";
+import { dayAt, todayAt, useClub, useToday } from "../../club";
 import { count, date, every, many, money } from "../../format";
 import { everywhere, useMay, useSession } from "../../session";
+import { useGoAfter } from "../../kept";
 import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, Loading, MoneyField, Page, Search, Section, TextButton, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { price, seen, usePlans } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
 
 type Row = Schemas["IncreaseRow"];
-export const standings: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", planned: "Planned", in_effect: "In effect" };
+export const standings: Record<string, string> = { draft: "Not decided", scheduling: "Being planned", stands_still: "Stands still", planned: "Planned", in_effect: "In effect" };
 export const how = (r: Row) => (r.how === "percent" ? `${r.amount / 100}% more` : r.currency ? (r.how === "to" ? `To ${money(r.amount, r.currency)}` : `${money(r.amount, r.currency)} more`) : "");
+/** The day it was made at its club. One for every club was made on the earliest day at any of them, as in the file of the list. */
+export function MadeOn({ of: r }: { of: Row }) {
+  const { clubs } = useClub();
+  return <>{date(dayAt(r.created_at, clubs, clubs.find((c) => c.id === r.club_id)))}</>;
+}
 /** The day it is for has come, so it is no longer only planned. */
 function useStanding() {
   const { clubs } = useClub();
-  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.name === r.club)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : standings[r.state] ?? r.state);
+  return (r: Row) => (r.state === "done" && r.effective_on <= todayAt(clubs, clubs.find((c) => c.id === r.club_id)) ? "In effect" : r.state === "done" ? "Planned" : r.state === "dropped" ? "Dropped" : r.stands_still ? standings.stands_still : standings[r.state] ?? r.state);
 }
 
 export function New({ onClose }: { onClose: () => void }) {
-  const go = useNavigate();
+  const go = useGoAfter();
   const { clubs, id } = useClub();
   const plans = usePlans();
   const [planId, setPlan] = useState("");
@@ -41,10 +47,10 @@ export function New({ onClose }: { onClose: () => void }) {
   const save = useSave((key) => ask(api.POST("/v1/price-increases", { headers: key, body: { plan_id: planId, club_id: club || null, effective_on: from!, how: kind, amount: amount!, own_prices: own, reason } })), (made) => go(`/price-increases/${made.id}`));
   const wrong = wrongIn(save);
   return (
-    <Ask title="New price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
+    <Ask title="Add a price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
       <div className="two">
         <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.usual_minor != null && p.currency ? `, ${price(p.usual_minor, p.currency, p.billing_cadence)}` : ""}</option>)}</Choose>
-        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">Every club</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+        {clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       </div>
       <div className="two">
         <Choose label="How" value={kind} onChange={(e) => setKind(e.target.value)}><option value="to">A new price</option><option value="by">A sum more</option><option value="percent">A percentage more</option></Choose>
@@ -65,7 +71,7 @@ export function Increase() {
   const [text, setText] = useState("");
   const search = useDeferredValue(text.trim());
   const [state, setState] = useState(""), standing = useStanding();
-  const q = useQuery({ queryKey: ["increases", id], queryFn: () => ask(api.GET("/v1/price-increases/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.state === "scheduling" ? 1500 : false) });
+  const q = useQuery({ queryKey: ["increases", id], queryFn: () => ask(api.GET("/v1/price-increases/{id}", { params: { path: { id } } })), refetchInterval: (x) => (x.state.data?.state === "scheduling" && !x.state.data.stands_still ? 1500 : false) });
   const people = useInfiniteQuery({
     queryKey: ["increases", id, "people", search, state, q.data?.state, q.data?.version], initialPageParam: undefined as string | undefined, placeholderData: keepPreviousData, enabled: q.data !== undefined,
     queryFn: ({ pageParam }) => ask(api.GET("/v1/price-increases/{id}/members", { params: { path: { id }, query: { search: search || undefined, state: state || undefined, after: pageParam, limit: 50 } } })),
@@ -92,7 +98,7 @@ export function Increase() {
           ["Together", `${money(r.more_minor, currency)} more ${every[r.cadence] ?? ""}`],
           ["Left out", r.left_out > 0 && r.left_out_because.map((l) => <div key={l.why}>{count(l.count)}: {l.why}</div>)],
           ["Could not be planned", r.refused > 0 && count(r.refused)],
-          ["Club", r.club ?? "Every club"], ["Reason", r.reason], ["By", `${r.by}, ${date(r.created_at.slice(0, 10))}`],
+          ["Club", r.club ?? "All clubs"], ["Reason", r.reason], ["By", <>{r.by}, <MadeOn of={r} /></>],
         ]} />
       </Section>
       <Section title="Members">
@@ -109,6 +115,7 @@ export function Increase() {
         )}
       </Section>
       {error && <Failed error={error} />}
+      {r.stands_still && <Finish actions={writes && <Button kind="blue" busy={commit.isPending} onClick={() => commit.mutate()}>Go on</Button>}>{r.stands_still}</Finish>}
       {draft && (
         <Finish actions={<><Button busy={drop.isPending} onClick={() => drop.mutate()}>Drop it</Button><Button kind="blue" busy={commit.isPending} disabled={r.waiting === 0} onClick={() => commit.mutate()}>Plan the increase</Button></>}>
           {many(r.waiting, "member")} will pay more from their next payment on or after {date(r.effective_on)}. Any one of them can be undone until then.

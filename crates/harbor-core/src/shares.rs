@@ -183,8 +183,10 @@ fn both<T: Copy + Ord>(one: (&Side<T>, i64), other: (&Side<T>, i64), day: NaiveD
     sums.into_iter().filter(|(_, s)| *s != (0, 0)).map(|(who, (a, b))| (who, a, b)).collect()
 }
 
-/// The key in `Known` for memberships whose payers were loaded from this source before.
+/// The key in `Known` for shared memberships where files of this source said so before.
 pub const SHARED: &str = "memberships shared";
+/// The key in `Known` for every shared membership, also where somebody shared it in Harbor.
+pub const SHARED_HERE: &str = "memberships shared in Harbor";
 /// The key in `Known` that is there when the folder holds only what changed.
 pub const CHANGES: &str = "only changes";
 
@@ -671,12 +673,12 @@ pub(crate) fn settle(
     known: &Known,
     harbors: bool,
     problems: &mut Vec<Problem>,
-) -> (Vec<Unsettled>, Vec<Unbilled>, HashSet<String>) {
+) -> (Vec<Unsettled>, Vec<Unbilled>, [HashSet<String>; 2]) {
     let broken = std::mem::take(&mut seen.broken);
     let mut left: Vec<Unbilled> = Vec::new();
     let has_file = filled(files, FILE);
     let changes = known.contains_key(CHANGES);
-    let shared = known.get(SHARED);
+    let shared = |id: &str| [SHARED, SHARED_HERE].map(|k| known.get(k).is_some_and(|s| s.contains(id)));
     let mut unsettled = Vec::new();
     let mut found = Vec::new();
     let mut warned = Vec::new();
@@ -684,13 +686,14 @@ pub(crate) fn settle(
     let mut own_rows: HashSet<String> = HashSet::new();
     let mut agreed: HashSet<String> = HashSet::new();
     let mut left_as_is: BTreeSet<String> = BTreeSet::new();
+    let mut made_here: BTreeSet<String> = BTreeSet::new();
     let mut twice: HashMap<&str, Vec<&Again>> = HashMap::new();
     for a in &seen.twice {
         twice.entry(a.id.as_str()).or_default().push(a);
     }
     let paid_again: HashSet<&str> = broken.iter().filter(|u| u.prices != [0]).map(|u| u.id.as_str()).collect();
     // What the later rows of one membership say, so that all of them are looked at and answered as one.
-    let mut alike: HashMap<u64, String> = HashMap::new();
+    let mut alike: HashMap<u64, (String, String)> = HashMap::new();
     {
         let about = About::read(files);
         for r in rows(files, "memberships") {
@@ -751,9 +754,11 @@ pub(crate) fn settle(
             if let Some((cause, reason)) = reason {
                 let message = format!("{reason} {}", told_payers(r, mine, &own_payer, &price));
                 if two {
-                    alike.extend(again.iter().map(|t| (t.line, message.clone())));
+                    alike.extend(again.iter().map(|t| (t.line, (message.clone(), cause.clone()))));
                 }
-                found.push(problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), message));
+                let one = problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), message);
+                // The full one repeats what the rows say, whatever stands there.
+                found.push(Problem { kind: two.then(|| cause.clone()), ..one });
                 if is_paid(&about, r) || two && paid {
                     let mut u = unbilled(&about, r);
                     if two {
@@ -771,8 +776,13 @@ pub(crate) fn settle(
                 });
                 continue;
             }
-            if mine.is_empty() && (!has_file || changes) && shared.is_some_and(|s| s.contains(id)) {
-                left_as_is.insert(id.into());
+            if mine.is_empty() && (!has_file || changes) {
+                let [by_files, at_all] = shared(id);
+                if by_files {
+                    left_as_is.insert(id.into());
+                } else if at_all {
+                    made_here.insert(id.into());
+                }
             }
             if mine.iter().any(|x| pays_of(x) == Pays::Rest && payer_of(x) != Some(own)) {
                 continue;
@@ -791,10 +801,17 @@ pub(crate) fn settle(
             );
             warned.push(problem(Severity::Warning, "memberships", None, None, message));
         }
+        if !made_here.is_empty() {
+            let message = format!(
+                "Somebody shared the bill of these in Harbor, and the files name one payer: {}. Harbor keeps the parts as they are.",
+                named(made_here.iter().map(String::as_str))
+            );
+            warned.push(problem(Severity::Warning, "memberships", None, None, message));
+        }
     }
     for p in problems.iter_mut().filter(|p| p.file == "memberships" && p.column.as_deref() == Some("id")) {
-        if let Some(message) = p.line.and_then(|line| alike.remove(&line)) {
-            (p.column, p.message) = (Some("payer_person_id".into()), message);
+        if let Some((message, cause)) = p.line.and_then(|line| alike.remove(&line)) {
+            (p.column, p.message, p.kind, p.value) = (Some("payer_person_id".into()), message, Some(cause), None);
         }
     }
     let gone: HashSet<&str> = unsettled.iter().map(|u| u.id.as_str()).collect();
@@ -852,7 +869,7 @@ pub(crate) fn settle(
     // On top of the report, before every other row that was refused.
     problems.splice(0..0, found);
     problems.append(&mut warned);
-    (unsettled, left, left_as_is.into_iter().collect())
+    (unsettled, left, [left_as_is, made_here].map(|s| s.into_iter().collect()))
 }
 
 /// Whether Harbor can keep these as an agreement with a company, which bills to the day. That holds one

@@ -14,6 +14,7 @@ A list with `/page` in its address takes the same questions, whatever is in it.
 | Members | `/v1/people/page` |
 | Who owes | `/v1/unpaid/page` |
 | Products, prices and rules | `/v1/content/page` |
+| Rules for freezes, leaving, changing plan and exceptions | `/v1/rules/page` |
 | What everything costs | `/v1/prices/page` |
 | Club hours | `/v1/club-hours/page` |
 | Staff | `/v1/staff/page` |
@@ -100,7 +101,7 @@ Everything a club sells, asks for and says is in one list. Name the kinds you wa
 | --- | --- |
 | **`name`** | Only to sort by. A price has the name of what it is for |
 | **`kind`** | `any`, `none`: the codes of `/v1/content/kinds`, such as `plan`, `price` or `freeze_policy` |
-| **`state`** | `any`, `none`: `live`, `later` when its day has not come, `draft` when it was never published, `gone` when it is not offered any more |
+| **`state`** | `any`, `none`: `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was published before Harbor followed it, `gone` when it is not offered any more |
 | `draft` | `any`, `none`, `empty`: how far its draft is, `writing`, `asked`, `sent_back` or `approved` |
 | `club_id` | `any`, `none`: for this club or for every club |
 | **`club`** | Only to sort by. What is for every club comes first |
@@ -112,6 +113,23 @@ Everything a club sells, asks for and says is in one list. Name the kinds you wa
 | **`changed_at`** | `from`, `to` |
 
 The price of a product is the one of the club in `scope`. Without `scope` it is the one that counts at most clubs.
+
+### Rules
+
+What each rule says is in `says`, in words. Kinds of freeze and reasons are in this list too. Name the kinds you want, such as `where=kind:any:freeze_policy`.
+
+| Field | Operators |
+| --- | --- |
+| **`name`**, **`club`**, **`plans`**, **`freeze_kind`**, **`changed_by`** | Only to sort by. What is for every club or plan comes first |
+| **`kind`** | `any`, `none`: `freeze_policy`, `cancel_policy`, `plan_change`, `exception_rule`, `freeze_kind`, `reason` |
+| **`state`** | `any`, `none`: `live`, `later`, `draft`, `not_applied`, `gone` |
+| `draft` | `any`, `none`, `empty`: `writing`, `asked`, `sent_back` or `approved` |
+| **`asked_at`** | `from`, `to`, `empty`: since when it waits for a second person |
+| `club_id`, `plan_id` | `any`, `none`: for this one or for every one |
+| **`days_a_year`**, **`max_days`**, **`times_a_year`**, **`second_days`** | `over`, `under`, `empty`: a rule without a limit has none |
+| **`cooling_days`** | `over`, `under` |
+| **`amount`** | `over`, `under`, `empty`: the fee for a freeze, or from what amount an exception needs a second person |
+| **`changed_at`** | `from`, `to` |
 
 ### What everything costs
 
@@ -214,7 +232,7 @@ One row for each club that is not closed.
 | **`created`** | `from`, `to` |
 | **`name`**, **`club`** | Only to sort by |
 | **`effective_on`** | `from`, `to` |
-| `status` | `any`, `none`: `draft`, `scheduling`, `planned`, and `in_effect` from its day on |
+| `status` | `any`, `none`: `draft`, `scheduling`, `stands_still`, `planned`, and `in_effect` from its day on |
 | `club_id` | `any`, `none`, `empty`: it is for every club |
 | `plan_id` | `any`, `none` |
 
@@ -239,6 +257,7 @@ One row for each club that is not closed.
 | Field | Operators |
 | --- | --- |
 | **`on`** | `from`, `to`: the day it was made, on the clock of its club |
+| **`paid_twice`** | Only to sort by. `sort=-paid_twice,-on` begins with money that came twice and waits for a decision |
 | `status` | `any`, `none`: `paid` for what is still paid, `refunded` in whole or in part, `taken_back` by the bank or disputed, `declined`, `open` for ones without an answer, `look` for ones a person should look at |
 | `club_id` | `any`, `none` |
 | `how` | `any`, `none`: `card`, `bank`, `cash`, `check`, `wire` |
@@ -285,7 +304,7 @@ A shared view can ask for something that you may not see, such as a club you do 
 
 ## Write a list to a file
 
-Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `invoices`, `staff`, `instructors`, `content`, `prices`, `club-hours`, `desk/entries` or `stock`.
+Send the question to `/v1/list-exports` as JSON. `list` is `people`, `unpaid`, `invoices`, `payments`, `companies`, `membership-changes`, `price-increases`, `billing/clubs`, `staff`, `instructors`, `content`, `prices`, `club-hours`, `desk/entries` or `stock`. `lists` in the answer of `/v1/session` names those you may use.
 
 ```http
 POST /v1/list-exports
@@ -299,15 +318,38 @@ The answer is `202` with a `job_id`. Read `/v1/jobs/{job_id}` until its `state` 
 - A column that needs a permission you do not have at all of these clubs is not in the file, such as what members owe. `columns_left_out` names it.
 - Text that a spreadsheet would run as a formula has a `'` in front of it. That includes phone numbers that start with `+`. Amounts and numbers stay numbers.
 - Harbor reads your permissions again when it writes the file and when you open it.
-- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices`, `club-hours` and `stock` need none.
+- A file about people needs a sign in within the last ten minutes, once to ask for it and once to open it. Without one the answer is `403` with the type `prove_again`. `content`, `prices`, `price-increases`, `billing/clubs`, `club-hours` and `stock` need none.
 - `/v1/jobs/{job_id}/link` gives an address that a browser can download the file from. It is good for one minute.
 
-Views, exports and jobs belong to a person who signed in. An API key is answered with `403`.
+## Do one thing to many rows
+
+`GET /v1/bulk` names what you may do. `club-hours.day` gives clubs other hours on one day. First look, and nothing changes:
+
+```http
+POST /v1/bulk/club-hours.day
+{ "select": { "ids": ["0190a000-0000-7000-8000-000000000001"] }, "set": { "on": "2030-12-24", "closed": true, "why": "Christmas Eve" }, "dry_run": true }
+```
+
+The answer says how many rows were chosen (`count`), for how many it can be done (`can`), and why the others are left out (`cannot`). `rows` shows the first ones as they are and as they will be. Send `show` with the `key` of a reason to see the rows it holds for.
+
+Then send the same without `dry_run`, with the `mark` of that answer. Harbor does exactly what it showed. If anything has changed since, the answer is `409` with `look_again`, and nothing was done. A mark lasts an hour and works once.
+
+Up to 100 rows are done before the answer. More go on as a job in parts of 100, and 10,000 is the most. `/v1/jobs/{id}/problems` lists the rows that could not be done, and why.
+
+For `club-hours.day`, `set` has `on`, and either `closed` or both `opens` and `closes`. `why` is what members read. You need `content.write` and `content.publish` at each club.
+
+Views, exports, jobs and work on many rows belong to a person who signed in. An API key is answered with `403`.
 
 | List | Columns |
 | --- | --- |
 | Members | `name`, `status`, `owes`, `plan`, `club`, `needs`, `phone`, `email`, `joined`, `age`, `company` |
 | Who owes | `name`, `club`, `owes`, `late_days`, `why`, `card`, `tries`, `told_on`, `phone`, `email`, `plan`, `invoices` |
+| Invoices and credit notes | `name`, `payer`, `club`, `status`, `open`, `total`, `due_on`, `issued_on` |
+| Payments | `name`, `club`, `on`, `how`, `reference`, `status`, `why`, `refunded`, `amount` |
+| Companies | `name`, `until`, `contact`, `email`, `people`, `memberships` |
+| Planned changes of memberships | `name`, `club`, `kind`, `text`, `on`, `by`, `reason`, `plan` |
+| Price increases | `name`, `club`, `how`, `effective_on`, `status`, `members`, `more`, `reason`, `by`, `created` |
+| Billing of each club | `name`, `waits`, `first`, `month`, `state`, `payers`, `total`, `not_billed`, `months`, `to_match`, `last_payout`, `to_deposit`, `missing`, `currency` |
 | Staff | `name`, `email`, `status`, `roles`, `last_seen`, `two_step` |
 | Coaches | `name`, `status`, `clubs`, `qualifications`, `next_week` |
 | Records | `name`, `kind`, `price`, `club`, `members`, `billed`, `starts_on`, `ends_on`, `changes_on`, `summary`, `state`, `changed_at`, `changed_by` |

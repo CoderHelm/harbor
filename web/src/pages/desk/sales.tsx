@@ -34,7 +34,7 @@ const all = (at: ReturnType<typeof useWhen>): Col<Row>[] => [
   { key: "amount", name: "Amount", width: 120, right: true, sort: "amount", cell: (s) => money(s.amount_minor, s.currency), phone: "right" },
   { key: "reason", name: "Reason", width: 200, off: true, cell: (s) => s.reason },
 ];
-const views: View[] = [{ id: "all", name: "All" }, { id: "returns", name: "Returns", where: ["kind:any:return"], without: ["kind"], order: ["created_at", "person", "items", "reason"] }, { id: "payments", name: "Payments", where: ["kind:any:payment"], without: ["kind", "items"] }];
+const views: View[] = [{ id: "all", name: "All" }, { id: "returns", name: "Returns", empty: "No returns yet", where: ["kind:any:return"], without: ["kind"], order: ["created_at", "person", "items", "reason"] }, { id: "payments", name: "Payments", where: ["kind:any:payment"], without: ["kind", "items"] }];
 const drawersTab = { name: "Cash drawers", to: "/sales?show=drawers" }, differsTab = { name: "Did not add up", to: "/sales?show=differs" }, waysTab = { name: "Ways to pay", to: "/sales?show=ways" };
 const without = (what: Record<string, string>, key: string) => Object.fromEntries(Object.entries(what).filter(([k]) => k !== key));
 
@@ -88,7 +88,7 @@ function SalePanel({ id, club, onClose }: { id: string; club: Club; onClose: () 
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.list_minor != null && <small>Member price, usually {money(l.list_minor, h.currency)}</small>}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
-          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p, n) => <span key={n}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}</span>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
+          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p, n) => <div key={n}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}{s.payments.length > 1 && `, ${money(p.amount_minor, h.currency)}`}</div>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
         </>
       )}
       {returning && s && <Return sale={s} club={club} onClose={() => setReturning(false)} />}

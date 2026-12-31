@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect as soon, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
 import { world } from "./open";
-import { answer } from "./world";
+import { answer, clubs, regionRows } from "./world";
 
 // The app with an organization of 250 clubs and a million members. The answers are invented, so only the pages are tried here.
 test.setTimeout(150_000);
@@ -29,6 +29,24 @@ test("the keys walk through the list and the panel follows", async ({ page }) =>
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/members\/p\d+$/);
+});
+
+test("whoever types and goes on at once is not brought back to the list", async ({ page }) => {
+  await world(page);
+  // The moment the search waits for ends exactly when the address has changed and the list is still on the screen.
+  await page.addInitScript(() => {
+    const wait = window.setTimeout.bind(window), push = history.pushState.bind(history), due: (() => void)[] = [];
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 180 ? due.push(run) : wait(run, ms, ...rest))) as typeof window.setTimeout;
+    history.pushState = (...to) => { push(...to); for (const run of due.splice(0)) run(); };
+  });
+  await page.goto("/members");
+  const first = page.locator(".row .lead a").first();
+  await expect(first).toBeVisible();
+  await first.click();
+  await page.getByRole("searchbox", { name: "Search people" }).fill("a");
+  await panel(page).getByRole("link", { name: "Open the full page" }).click();
+  await expect(page.locator(".row")).toHaveCount(0);
   await expect(page).toHaveURL(/\/members\/p\d+$/);
 });
 
@@ -113,7 +131,7 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   // One that says nothing of them is not asked for them either.
   const asked: string[] = [];
   page.on("request", (r) => { if (/\/v1\/(bulk|views)/.test(r.url())) asked.push(r.url()); });
-  await page.route("**/v1/session", (r) => { const { has: _, ...body } = answer("GET", r.request().url(), null).body as { has: unknown }; return r.fulfill({ json: body }); });
+  await page.route("**/v1/session", (r) => { const { has: _, lists: __, ...body } = answer("GET", r.request().url(), null).body as { has: unknown; lists: unknown }; return r.fulfill({ json: body }); });
   await page.goto("/owed?own=1&search=mateo");
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(page.locator(".pick")).toHaveCount(0);
@@ -122,6 +140,38 @@ test("a server that cannot do things to many shows no button for it", async ({ p
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(0);
   expect(asked).toEqual([]);
+});
+
+test("views are asked for only where the server keeps them", async ({ page }) => {
+  await world(page);
+  const asked: string[] = [];
+  page.on("request", (r) => { if (r.url().includes("/v1/views")) asked.push(new URL(r.url()).searchParams.get("list")!); });
+  await page.route("**/v1/session", (r) => { const body = answer("GET", r.request().url(), null).body as { lists: string[] }; return r.fulfill({ json: { ...body, lists: body.lists.filter((l) => l !== "payments") } }); });
+  for (const [at, offers] of [["/payments", 0], ["/companies", 1]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(offers);
+  }
+  expect(asked).toEqual(["companies"]);
+});
+
+test("the pages with a line for each club show only the saved views they can", async ({ page }) => {
+  await world(page);
+  const asked: string[] = [], said = { shared: false, mine: true, left_out: [], version: 1 };
+  page.on("request", (r) => { if (r.url().includes("/v1/views")) asked.push(new URL(r.url()).searchParams.get("list")!); });
+  await page.route("**/v1/views?*", (r) => r.fulfill({ json: [{ ...said, id: "a", name: "Payouts of mine", query: "where=to_match:empty:no&sort=-last_payout" }, { ...said, id: "b", name: "Months of mine", query: "where=not_billed:empty:no&search=tide" }] }));
+  for (const [at, here, not] of [["/matching", "Payouts of mine", "Months of mine"], ["/unbilled", "Months of mine", "Payouts of mine"]] as const) {
+    await page.goto(at);
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+    await page.getByRole("navigation", { name: "Views" }).getByRole("button").click();
+    await expect(page.getByText(here)).toHaveCount(1);
+    await expect(page.getByText(not)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "Export these rows" })).toHaveCount(1);
+  }
+  expect(new Set(asked)).toEqual(new Set(["billing/clubs"]));
 });
 
 test("what is done right after typing stays when the search comes", async ({ page }) => {
@@ -334,7 +384,7 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
   await world(page);
   await page.goto("/plans/pack");
   await expect(page).toHaveURL(/\/plans\?view=pack$/);
-  await expect(page.getByRole("button", { name: "New session pack" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a session pack" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("link")).toHaveText(["Plans", "Session packs", "Services", "All"]);
   for (const [path, heads] of [["/plans", ["Name", "Price", "Clubs", "Members", "Billed a month"]], ["/plans?view=all", ["Name", "Type", "Price", "Clubs", "Last change"]], ["/prices/all", ["Product", "Price", "Clubs", "Status"]]] as const) {
     await page.goto(path);
@@ -360,13 +410,13 @@ test("a product, its price and its clubs are columns, and each kind is a view", 
 test("an empty list has one button for the first of it", async ({ page }) => {
   await world(page);
   await page.goto("/discounts");
-  const add = page.getByRole("button", { name: "New discount", exact: true });
+  const add = page.getByRole("button", { name: "Add a discount", exact: true });
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
   await expect(add).toHaveCount(1);
   await page.route((url) => url.pathname === "/v1/content/page", (route) => route.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
   await page.reload();
   await expect(page.locator(".state").getByRole("heading", { name: "No discounts yet" })).toBeVisible();
-  await expect(page.locator(".state").getByRole("button", { name: "New discount" })).toBeVisible();
+  await expect(page.locator(".state").getByRole("button", { name: "Add a discount" })).toBeVisible();
   await expect(add).toHaveCount(1);
 });
 
@@ -387,6 +437,66 @@ test("one holiday is set for several clubs at once", async ({ page }) => {
   await dialog.getByRole("button", { name: "Set for 11 clubs" }).click();
   await expect(dialog).toHaveCount(0);
   expect(sent.map((s) => s.set)).toEqual([{ on: "2027-01-01", closed: true, why: null }]);
+});
+
+for (const all of [false, true]) test(`work on ${all ? "all rows that match" : "chosen rows"} waits for a fresh sign in, and then goes out once`, async ({ page }) => {
+  await world(page);
+  let proved = false;
+  const sent: { key?: string; body: unknown; done: boolean }[] = [];
+  await page.route("**/v1/bulk/club-hours.day", (r) => {
+    const body = r.request().postDataJSON();
+    if (body.dry_run) return r.fallback();
+    sent.push({ key: r.request().headers()["idempotency-key"], body, done: proved });
+    return proved ? r.fallback() : r.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({ type: "prove_again", detail: "Sign in again to do this." }) });
+  });
+  await page.goto("/settings/club-hours");
+  await row(page, 1).locator(".pick").click();
+  if (all) await page.getByRole("button", { name: /^Choose all/ }).click();
+  else await row(page, 3).locator(".pick").click();
+  const chosen = page.getByRole("region", { name: "Chosen rows" }).getByRole("status"), before = await chosen.textContent();
+  await page.getByRole("button", { name: "Set a different day" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Set a different day" }), box = page.getByRole("dialog").filter({ hasNotText: "Set a different day" });
+  await dialog.getByLabel("Day", { exact: true }).fill("1/1/2027");
+  await dialog.getByLabel("Day", { exact: true }).press("Tab");
+  const go = dialog.getByRole("button", { name: /^Set for/ });
+  await go.click();
+  await expect(box).toBeVisible();
+  // Whoever closes it has changed nothing, and has the same rows chosen.
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(dialog.getByText("Nothing was changed. This needs a fresh sign in.")).toBeVisible();
+  await expect(chosen).toHaveText(before!);
+  expect(sent).toHaveLength(1);
+  await go.click();
+  await expect(box).toBeVisible();
+  proved = true;
+  await page.evaluate(() => { const c = new BroadcastChannel("harbor-sign-in"); c.postMessage("again"); c.close(); });
+  await expect(dialog).toHaveCount(0);
+  expect(sent.filter((s) => s.done)).toHaveLength(1);
+  expect(sent).toHaveLength(3);
+  expect(sent[0]!.key).toBeTruthy();
+  for (const s of sent) expect([s.key, s.body]).toEqual([sent[0]!.key, sent[0]!.body]);
+  expect(Object.keys((sent[0]!.body as { select: object }).select).includes("except")).toBe(all);
+});
+
+test("a view with nothing in it says so, and only a search or a filter can be cleared", async ({ page }) => {
+  await world(page);
+  await page.route((url) => url.pathname === "/v1/club-hours/page", (r) => r.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.goto("/settings/club-hours?view=missing");
+  const clear = page.getByRole("button", { name: "Clear search and filters" });
+  await expect(page.locator(".state").getByRole("heading", { name: "No club is missing its hours" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search clubs" }).fill("harbour");
+  await expect(page.locator(".state").getByRole("heading", { name: "No clubs match" })).toBeVisible();
+  await clear.click();
+  // The view stays, and only what was typed is gone.
+  await expect(page.locator(".state").getByRole("heading", { name: "No club is missing its hours" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  // One without words of its own.
+  await page.route((url) => url.pathname === "/v1/invoices/page", (r) => r.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.goto("/invoices?view=written_off");
+  await expect(page.locator(".state").getByRole("heading", { name: "No invoices here" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
 });
 
 test("prices are one row a product, and the clubs without one are named", async ({ page }) => {
@@ -413,7 +523,7 @@ test("prices are one row a product, and the clubs without one are named", async 
   for (const c of await clubs.allTextContents()) expect(c).toContain("Lakeside");
   await panel.getByLabel("Find a club").fill("");
   await panel.getByRole("button", { name: /^Add a price for / }).first().click();
-  await expect(page.getByRole("dialog", { name: "New price" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Add a price" })).toBeVisible();
   await expect(page.getByRole("dialog").getByLabel("Price")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "All prices" }).click();
@@ -426,14 +536,37 @@ test("what is for every club stands above what is for some of them", async ({ pa
   await world(page);
   for (const path of ["/rules", "/kept"]) {
     await page.goto(path);
-    await expect(page.locator(".row:not(.wait)").first()).toContainText("Every club");
+    await expect(page.locator(".row:not(.wait)").first()).toContainText("All clubs");
   }
+});
+
+test("every kind of rule has a list of its own, and what rules name opens from the menu beside it", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/rules");
+  const views = page.getByRole("navigation", { name: "Views" }), head = (name: string) => page.getByRole("columnheader", { name, exact: true });
+  await expect(views.getByRole("link")).toHaveText(["Freezes", "Changing plan", "Leaving", "Exceptions"]);
+  for (const name of ["Kind", "Plans", "Limit in a year", "Fee", "Status", "In review", "Last change"]) await expect(head(name)).toBeVisible();
+  await expect(page.locator(".how-many")).toHaveText(/^300 rules$/);
+  await expect(page.getByRole("button", { name: "Add a freeze rule" })).toBeVisible();
+  const asked = page.waitForRequest((r) => r.url().includes("/v1/rules/page") && r.url().includes("sort=-days_a_year"));
+  await head("Limit in a year").getByRole("button").first().click();
+  await head("Limit in a year").getByRole("button").first().click();
+  await asked;
+  await views.getByRole("link", { name: "Leaving" }).click();
+  await expect(head("Leaving early")).toBeVisible();
+  await page.locator(".right-tools").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Reasons" }).click();
+  await expect(page.locator(".row:not(.wait)").first()).toContainText("Health");
+  await expect(page.getByRole("button", { name: "Add a reason" })).toBeVisible();
+  await page.goto("/rules/cancel_policy");
+  await expect(page).toHaveURL(/\/rules\?view=cancel_policy$/);
+  expect(await problems(page)).toEqual([]);
 });
 
 test("the panel of a club shows its whole week, and sets hours where there are none", async ({ page }) => {
   await world(page);
   await page.goto("/settings/club-hours");
-  await expect(page.getByRole("button", { name: "New club hours" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add club hours" })).toHaveCount(0);
   await row(page, 1).locator(".lead a").click();
   const panel = page.locator(".panel");
   for (const day of ["Monday", "Sunday"]) await expect(panel.getByText(day, { exact: true }).first()).toBeVisible();
@@ -443,7 +576,7 @@ test("the panel of a club shows its whole week, and sets hours where there are n
   await expect(row(page, 1)).toContainText("Not set");
   await row(page, 1).locator(".lead a").click();
   await panel.getByRole("button", { name: "Set hours" }).click();
-  await expect(page.getByRole("dialog", { name: "New club hours" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Add club hours" })).toBeVisible();
 });
 
 test("every line of the overview leads to the list with its filter on, and to as many people as it says", async ({ page }) => {
@@ -490,7 +623,7 @@ test("the overview says what is overdue at each club, and each row opens that cl
   await page.goto("/?view=balances&page=10");
   const last = table.locator(".row");
   await expect(last.nth(-3).locator('[data-col="overdue"]')).toContainText("€");
-  for (const says of ["Billed in your other system", "Nobody has said who bills"]) {
+  for (const says of ["Billed in your other system", "Billing not set"]) {
     const row = last.filter({ hasText: says });
     await expect(row).toHaveCount(1);
     await expect(row).not.toContainText(/[$€£]/);
@@ -500,7 +633,7 @@ test("the overview says what is overdue at each club, and each row opens that cl
   // On a phone the words stand below the name, which is there whole.
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 900 });
-  const phone = last.filter({ hasText: "Nobody has said who bills" });
+  const phone = last.filter({ hasText: "Billing not set" });
   await expect(phone).toHaveCount(1);
   expect(await phone.locator(".lead a").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   // A laptop has no room for the frozen ones.
@@ -558,6 +691,42 @@ test("a sum that takes long comes after the rows, and is never shown as nothing"
   await row(page, 1).locator(".lead a").click();
   await expect(panel(page)).toBeVisible();
   expect((await foot.boundingBox())!.height).toBe(tall);
+});
+
+const shown = (page: Page) => page.getByRole("button", { name: /^Shown: / });
+for (const width of [1440, 390]) test(`a region is chosen at the top and holds for the overview and the lists, ${width} wide`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await world(page, { role: "administrator" });
+  // The Northeast lies in the East, which has one club of its own.
+  await page.route("**/v1/regions", (r) => r.fulfill({ json: [{ id: "region-0", name: "Northeast", inside: "region-9", clubs: regionRows[0]!.clubs.slice(1) }, { id: "region-9", name: "East", inside: null, clubs: regionRows[0]!.clubs.slice(0, 1) }] }));
+  const asked: string[] = [];
+  page.on("request", (r) => { const u = new URL(r.url()); if (/\/(overview|unusual|clubs\/page|people\/page)$/.test(u.pathname)) asked.push(u.searchParams.get("scope") ?? "every club"); });
+  await page.goto("/");
+  await shown(page).click();
+  await expect(page.getByRole("option", { name: /^Northeast/ })).toContainText(`${regionRows[0]!.clubs.length - 1} clubs, in East`);
+  await expect(page.getByRole("option", { name: /^East/ })).toContainText(`${regionRows[0]!.clubs.length} clubs`);
+  expect(await problems(page)).toEqual([]);
+  asked.length = 0;
+  await page.getByRole("option", { name: /^Northeast/ }).click();
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
+  await expect(page.locator(".how-many").first()).toHaveText(`${regionRows[0]!.clubs.length} clubs`);
+  await page.goto("/members");
+  await expect(row(page, 0)).toBeVisible();
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
+  // Nothing asks about every club while the regions are on their way.
+  expect([...new Set(asked)]).toEqual(["region:region-0"]);
+});
+
+test("a page that cannot show a region says so and offers none", async ({ page }) => {
+  await world(page, { role: "administrator", at: "region-0" });
+  await page.goto("/coaches/cover");
+  await expect(shown(page)).toHaveAccessibleName(`Shown: All ${clubs.length} clubs. Change`);
+  await shown(page).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(page.getByRole("option", { name: /^Northeast/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.goto("/members");
+  await expect(shown(page)).toHaveAccessibleName("Shown: Northeast. Change");
 });
 
 test("an overdue invoice says for how long, and the foot what is not paid", async ({ page }) => {
@@ -656,6 +825,18 @@ test("a key takes its rights from the same table, and a long list of clubs is se
   await page.getByRole("button", { name: "Done" }).click();
   await expect(clubs).toHaveText("Tidewater Harbour, Tidewater Quayside");
   expect(await problems(page)).toEqual([]);
+});
+
+test("the switch says how to see the clubs it leaves out", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/");
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  const foot = page.locator(".finder-end"), find = page.getByRole("combobox", { name: /^Find: / });
+  await expect(foot).toHaveText("Type to see others");
+  await find.fill("tidewater");
+  await expect(foot).toHaveText("Type more to see others");
+  await find.fill("quayside");
+  await expect(foot).toHaveCount(0);
 });
 
 test("a tick stands on the middle of the first line of its words", async ({ page }) => {
@@ -830,4 +1011,26 @@ test("an amount is asked for in the currency its filter names", async ({ page })
   await page.goto("/invoices?view=overdue");
   await expect(page.locator(".row .lead a").first()).toBeVisible();
   expect(asked.at(-1)!.join()).not.toContain("currency");
+});
+
+test("a joining fee that was not billed is decided apart from the days of its month", async ({ page }) => {
+  await world(page, { role: "administrator", at: "club-0-3" });
+  const both = { membership_id: "m-1", month: "2026-11-01", club_id: "club-0-3", account_id: "a-1", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", from: "2026-11-09", currency: "USD", run_id: null, cannot_bill: null, raised: [], large: false };
+  await page.route((url) => url.pathname === "/v1/billing/unbilled", (route) => route.fulfill({ json: { count: 2, months: [{ ...both, joining_fee: false, to: "2026-11-30", amount_minor: 9460 }, { ...both, joining_fee: true, to: "2026-11-09", amount_minor: 5000 }] } }));
+  await page.goto("/unbilled");
+  await expect(row(page, 1)).toContainText("$94.60");
+  await expect(row(page, 2)).toContainText("One Club, joining fee");
+  await page.screenshot({ path: "shots/big-not-billed-1440.png" });
+  await row(page, 2).getByRole("link").first().click();
+  const box = page.getByRole("dialog", { name: "The joining fee is not billed" });
+  await expect(box.getByRole("button", { name: "Bill $50.00" })).toBeVisible();
+  await page.screenshot({ path: "shots/big-not-billed-fee-1440.png" });
+  await box.getByRole("button", { name: "Do not bill the joining fee" }).click();
+  await page.getByLabel("Reason").fill("On us");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/v1/billing/unbilled/m-1/2026-11-01/let-go"));
+  await page.route("**/v1/billing/unbilled/**", (route) => route.fulfill({ json: { membership_id: "m-1", month: "2026-11-01", amount_minor: 5000 } }));
+  await page.getByRole("button", { name: "Do not bill the joining fee" }).click();
+  expect((await sent).postDataJSON()).toEqual({ amount_minor: 5000, joining_fee: true, reason: "On us" });
+  await expect(page.getByText("The joining fee will not be billed.")).toBeVisible();
+  expect(await problems(page)).toEqual([]);
 });

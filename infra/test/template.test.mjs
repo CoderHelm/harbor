@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
+import { may } from "../lib/may.mjs";
 import { where } from "../lib/where.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
@@ -60,8 +61,11 @@ test("an install for one organization holds nothing made for many teams", () => 
   const many = only("HoldsMany", "SendsFromItsName", "MakesDatabases", "IsDemo");
   assert.ok(many.includes("TeamFilesRole") && many.includes("Operator") && many.includes("Sender"));
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], many), []);
-  // The limit on its roles is the same as before, since an update may not change it.
-  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|Bypass|CreateUserPool/));
+  const limit = where(t.Resources.Boundary, "HoldsOne");
+  assert.ok(!JSON.stringify(limit).match(/harbor_team|Bypass|CreateUserPool/));
+  // The one role that something here can take is the one for an update.
+  const takes = limit.Properties.PolicyDocument.Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("sts:")));
+  assert.deepEqual(takes.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-update/${Stage}/*" }]]]);
 });
 
 test("a server with many teams has no accounts of its own, never sleeps and is not lost by mistake", () => {
@@ -135,7 +139,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
     if (v["Fn::Sub"]) return [v["Fn::Sub"]].flat()[0].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "123456789012").replaceAll("${Stage}", "hosted").replaceAll(/\$\{[^}]+\}/g, "0a1b2c3d4e5f");
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, filled(x)]));
   };
-  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases"))).length;
+  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases", "AwayFromEdge"))).length;
   for (const kind of ["HoldsOne", "HoldsMany"]) {
     const boundary = long(t.Resources.Boundary.Properties.PolicyDocument, kind);
     assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
@@ -160,6 +164,14 @@ test("the function that calls providers marks a question before it asks, where n
   assert.ok(!may("s3:DeleteObject").includes("/payments/begun/*"));
   const announced = t.Resources.Files.Properties.NotificationConfiguration.QueueConfigurations;
   assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
+});
+
+test("a notice that could not be read is kept for a month, and put back by the function that reads it", () => {
+  const may = (action) => statements(t.Resources.TellerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) for (const folder of ["notices", "payments/asks"]) assert.ok(may(action).includes(`/${folder}/*`), `${action} ${folder}`);
+  const rules = t.Resources.Files.Properties.LifecycleConfiguration.Rules;
+  assert.equal(rules.find((r) => r.Prefix === "notices/").ExpirationInDays, 30);
+  assert.ok(!text(t.Resources.Files.Properties.NotificationConfiguration).includes("notices/"));
 });
 
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
@@ -212,9 +224,7 @@ test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);
   for (const a of ["iam:PutRolePolicy", "iam:CreatePolicyVersion", "iam:DeleteRolePermissionsBoundary", "iam:SetDefaultPolicyVersion"]) assert.ok(actions.includes(a), a);
-  // CloudFormation deletes a stack through the role that updated it, so that role has to outlast the stack.
   for (const id of ["DeployRole", "Boundary"]) {
-    assert.equal(t.Resources[id].DeletionPolicy, "RetainExceptOnCreate", id);
     assert.equal(t.Resources[id].Properties.RoleName ?? t.Resources[id].Properties.ManagedPolicyName, undefined, id);
   }
   const make = statements(t.Resources.DeployRole).find((s) => [s.Action].flat().includes("iam:CreateRole"));
@@ -246,6 +256,17 @@ test("the database and the files outlive the stack", () => {
   // Kept when an install is deleted, and not when it never finished.
   assert.equal(t.Resources.Files.DeletionPolicy, "RetainExceptOnCreate");
   assert.equal(t.Resources.Files.UpdateReplacePolicy, "Retain");
+  assert.equal(t.Resources.People.UpdateReplacePolicy, "Retain", "the list of staff is kept as well");
+});
+
+test("the log of the database holds no rows, and is kept no longer than the others", () => {
+  const db = t.Resources.Database;
+  assert.deepEqual(t.Resources[db.Properties.DBClusterParameterGroupName.Ref].Properties.Parameters, { log_error_verbosity: "terse" });
+  // Set before the database writes its first line, and in an install that has the log already.
+  assert.ok(db.DependsOn.includes("DatabaseLogDays"));
+  const { Log, Days } = t.Resources.DatabaseLogDays.Properties;
+  assert.equal(Log["Fn::Sub"], `/aws/rds/cluster/${db.Properties.DBClusterIdentifier["Fn::Sub"]}/postgresql`);
+  assert.deepEqual([...new Set(of("AWS::Logs::LogGroup").map(([, g]) => g.Properties.RetentionInDays))], [Days]);
 });
 
 test("a bucket left by an earlier install is never in the way of a new one", () => {
@@ -307,8 +328,32 @@ test("only the program that looks after teams reaches the copies of them", () =>
   assert.deepEqual(reach, ["KeeperRole"]);
 });
 
+test("the limit already leaves room for a firewall in another region, by this install's own names, and no function has it yet", () => {
+  const limit = (...yes) => where(t.Resources.Boundary.Properties.PolicyDocument, ...yes);
+  const reach = (...yes) => limit(...yes).Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("wafv2:")));
+  assert.deepEqual(reach("HoldsOne"), [], "in us-east-1 CloudFormation makes it");
+  const there = reach("HoldsOne", "AwayFromEdge");
+  assert.ok(there.length > 0);
+  for (const s of there) for (const a of [s.Action].flat()) if (a !== "wafv2:ListWebACLs") assert.ok(s.Resource.every((r) => /:us-east-1:\$\{AWS::AccountId\}:global\/(webacl\/harbor-\$\{Stage\}\/|managedruleset\/)/.test(r["Fn::Sub"])), a);
+  // What AWS cannot narrow by a name is only for a service that asks in the function's name.
+  const open = limit("HoldsOne", "AwayFromEdge").Statement.filter((s) => [s.Action].flat().includes("logs:PutResourcePolicy"));
+  assert.deepEqual(open.map((s) => s.Condition), [{ Bool: { "aws:ViaAWSService": "true" } }]);
+  for (const [id, role] of of("AWS::IAM::Role")) if (id !== "DeployRole") assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+});
+
+test("the limit lets a function look after its own list of staff on every kind of install, and no other", () => {
+  const people = "arn:aws:cognito-idp:us-east-1:111122223333:userpool/x", tag = (name) => ({ "aws:ResourceTag/harbor:install": name });
+  for (const kind of [["HoldsOne"], ["HoldsMany"], ["HoldsOne", "AwayFromEdge"], ["HoldsMany", "AwayFromEdge"]]) {
+    const limit = JSON.parse(text(where(t.Resources.Boundary.Properties.PolicyDocument, ...kind)), (_, v) => (typeof v?.["Fn::Sub"] === "string" ? v["Fn::Sub"].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "111122223333").replaceAll("${Stage}", "prod") : v));
+    for (const action of ["AdminCreateUser", "AdminDisableUser", "AdminEnableUser", "AdminUserGlobalSignOut", "AdminSetUserMFAPreference"]) {
+      assert.ok(may(limit, `cognito-idp:${action}`, people, tag("harbor-prod")), `${action} ${kind}`);
+      assert.ok(!may(limit, `cognito-idp:${action}`, people, tag("harbor-other")) && !may(limit, `cognito-idp:${action}`, people), `${action} ${kind}`);
+    }
+  }
+});
+
 test("whatever a role is given, the boundary allows", () => {
-  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany").Action].flat());
+  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany", "HoldsOne", "AwayFromEdge").Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
@@ -496,6 +541,15 @@ test("only this install's own bounces reach its courier", () => {
   for (const id of ["Jobs", "Events", "UpdateRequests"]) assert.equal(t.Resources[`${id}Policy`].Properties.PolicyDocument.Statement.length, 1);
 });
 
+test("a message that rests until something is due does not ring the alarm about late ones", () => {
+  const source = readFileSync(new URL("../../crates/harbor-server/src/aws.rs", import.meta.url), "utf8");
+  const [, minutes] = source.match(/const LONGEST_REST: i64 = (\d+) \* 60;/);
+  const [late] = watching("ApproximateAgeOfOldestMessage", { "Fn::GetAtt": ["Outgoing", "QueueName"] });
+  assert.ok(minutes * 60 + t.Resources.Outgoing.Properties.VisibilityTimeout < late[1].Properties.Threshold);
+  const mayStore = text(statements(t.Resources.CourierRole).filter((s) => s.Action === "s3:PutObject").map((s) => s.Resource));
+  assert.ok(mayStore.includes("/outgoing/*wake-*.json"), mayStore);
+});
+
 test("a question for a payment provider is not picked up again while it is still being asked", () => {
   const longest = t.Resources.Teller.Properties.Timeout;
   assert.ok(longest >= 180, "a member at a card reader is given time");
@@ -503,7 +557,7 @@ test("a question for a payment provider is not picked up again while it is still
 });
 
 test("an install fits its requests to its account by itself, and never fails for it", () => {
-  const { Api, Room, RoomCheck, Enough, Database } = t.Resources;
+  const { Api, Room, RoomCheck, Enough } = t.Resources;
   assert.equal(t.Parameters.RequestsAtOnce.Default, "auto");
   // CloudFormation would stop where the account has no room, so for one organization only the helper sets a limit.
   assert.equal(where(Api.Properties, "HoldsOne").ReservedConcurrentExecutions, undefined);
@@ -521,8 +575,44 @@ test("an install fits its requests to its account by itself, and never fails for
   assert.deepEqual(Object.keys(read).toSorted(), Object.keys(Room.Properties).filter((k) => !["Kind", "Version", "ServiceToken", "ServiceTimeout"].includes(k)).toSorted());
   // With many teams the account is asked before there is a database, so the helper cannot wait for one.
   assert.equal(Enough.Condition, undefined, "the database waits for it in every install");
-  assert.equal(Database.DependsOn, "Enough");
   for (const id of ["Helper", "HelperRole", "HelperLog", "Enough"]) assert.ok(!JSON.stringify(t.Resources[id]).includes('["Database",'), id);
+});
+
+/** What a value names: with whatever stands behind a condition, or only what holds in every install. */
+function namesIn(value, always) {
+  if (Array.isArray(value)) return value.flatMap((v) => namesIn(v, always));
+  if (!value || typeof value !== "object") return [];
+  if (always && value["Fn::If"]) return [];
+  const inText = [value["Fn::Sub"]].flat().filter((v) => typeof v === "string").flatMap((v) => [...v.matchAll(/\$\{(\w+)/g)].map((m) => m[1]));
+  return [value.Ref, value["Fn::GetAtt"]?.[0], ...inText, ...Object.values(value).flatMap((v) => namesIn(v, always))].filter((n) => t.Resources[n]);
+}
+const follow = (id, next) => { const seen = new Set(), look = [id]; while (look.length) for (const n of next(look.pop())) if (!seen.has(n)) { seen.add(n); look.push(n); } return seen; };
+
+test("what an install is made with is compared before anything else of it is touched", () => {
+  const { Enough } = t.Resources;
+  for (const name of ["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"]) assert.deepEqual(Enough.Properties[name], { Ref: name });
+  // The check runs on these, so they alone come before it. None holds anything.
+  const before = follow("Enough", (id) => [...[t.Resources[id].DependsOn ?? []].flat(), ...namesIn(t.Resources[id].Properties)]);
+  assert.deepEqual([...before].toSorted(), ["Boundary", "Helper", "HelperLog", "HelperRole"]);
+  // Everything else waits for it, in every kind of install: by way of a thing that is not in all of them would not do.
+  for (const id of Object.keys(t.Resources)) {
+    if (id === "Enough" || before.has(id)) continue;
+    const waitsFor = follow(id, (at) => (at !== id && t.Resources[at].Condition ? [] : [...[t.Resources[at].DependsOn ?? []].flat(), ...namesIn(t.Resources[at].Properties, true)]));
+    assert.ok(waitsFor.has("Enough"), `${id} does not wait for the check`);
+  }
+});
+
+test("the check can tell an update from its way back, and asks for no right that a pipeline would have to give", () => {
+  const asks = (...yes) => where(t.Resources.HelperRole.Properties.Policies, ...yes).flatMap((p) => p.PolicyDocument.Statement).filter((s) => [s.Action].flat().includes("cloudformation:DescribeStacks"));
+  assert.deepEqual(asks("UpdatesItself").map((s) => s.Resource), [[{ Ref: "AWS::StackId" }]]);
+  assert.deepEqual(asks(), []);
+});
+
+test("another AdminEmail takes nobody's sign-in away", () => {
+  const { FirstAdmin, Alerts } = t.Resources;
+  assert.deepEqual(FirstAdmin.Properties.Username, { Ref: "AdminEmail" }, "AWS makes another account for another address");
+  assert.equal(FirstAdmin.UpdateReplacePolicy, "Retain", "and leaves the one before");
+  assert.deepEqual(Alerts.Properties.Subscription[0].Endpoint, { Ref: "AdminEmail" });
 });
 
 test("the helper may limit the web function and no other", () => {

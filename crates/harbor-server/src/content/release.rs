@@ -380,7 +380,7 @@ pub async fn publish_release(State(app): State<App>, caller: Caller, Path(id): P
     if set.is_empty() {
         return Err(Error::conflict("There is nothing in this release yet."));
     }
-    let on = go(tx, &caller, &set, before.starts_on, Some(id), Some(id)).await?;
+    let on = go(tx, &caller, &set, before.starts_on, Some(id), None).await?;
     let actor = caller.actor();
     sqlx::query("UPDATE catalog.release SET starts_on = $2, published_at = now(), published_by = $3, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
@@ -436,7 +436,7 @@ pub async fn calendar(State(app): State<App>, caller: Caller, Query(q): Query<Be
     let mut db = app.pool.acquire().await?;
     let kinds = by_code(&mut db).await?;
     let sql = format!(
-        "SELECT {}, v.retires, (SELECT name FROM catalog.release WHERE id = v.release_id) AS release FROM catalog.standing_version v WHERE v.starts_on BETWEEN $1 AND $2 ORDER BY v.starts_on, v.title, v.id",
+        "SELECT {}, v.retires, (SELECT name FROM catalog.release WHERE id = v.release_id) AS release FROM catalog.standing_version v WHERE v.starts_on BETWEEN $1 AND $2 AND v.id NOT IN (SELECT version_id FROM catalog.not_applied) ORDER BY v.starts_on, v.title, v.id",
         catalog::COLUMNS
     );
     #[derive(FromRow)]
@@ -452,8 +452,8 @@ pub async fn calendar(State(app): State<App>, caller: Caller, Query(q): Query<Be
     let known = names(&mut db, &starting.iter().map(|s| &s.version).chain(&ending).flat_map(|v| ids_in(&v.values)).collect::<Vec<_>>()).await?;
     let mut out = Vec::new();
     let mut put = |v: &catalog::Version, on: NaiveDate, what: &str, release: Option<String>| -> Result<()> {
-        if overlaps(&allowed, &v.clubs) {
-            let kind = kind_of(&kinds, &v.kind)?;
+        let kind = kind_of(&kinds, &v.kind)?;
+        if !kind.ended && overlaps(&allowed, &v.clubs) {
             out.push(Coming {
                 on,
                 what: what.into(),

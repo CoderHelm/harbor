@@ -631,14 +631,16 @@ async fn look_after(app: &App, minutes: i32) {
 }
 
 /// It brings new clubs with memberships, so it waits until a person has looked at it.
-async fn a_person_loads(pool: &PgPool, boss: &Client, batch: Uuid) {
+async fn a_person_loads(boss: &Client, batch: Uuid) {
+    let path = format!("/v1/imports/{batch}");
     for _ in 0..600 {
-        if state(pool, batch).await != "checking" {
+        let import = boss.get(&path).await.body;
+        // Checked, and Harbor has said that it does not load this by itself.
+        if import["state"] != "checking" && import["loads_itself"] != true {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let path = format!("/v1/imports/{batch}");
     let import = boss.get(&path).await.body;
     assert_eq!((&import["state"], import["needs_person"].as_array().unwrap().len()), (&json!("ready"), 2), "{import}");
     let r = boss.send("POST", &format!("{path}/load"), Some(json!({ "files_sum": import["files_sum"] }))).await;
@@ -674,7 +676,7 @@ async fn a_delivery_whose_check_was_lost_is_checked_and_loaded_later(pool: PgPoo
     sqlx::query("SELECT pg_advisory_unlock($1)").bind(key).execute(&mut *other).await.unwrap();
 
     look_after(&works, 21).await;
-    a_person_loads(&pool, &boss, batch).await;
+    a_person_loads(&boss, batch).await;
     look_after(&works, 21).await;
     assert_eq!(ends(&pool, batch).await, "done");
     works.run(Job::Follow, None).await.unwrap();
@@ -699,7 +701,7 @@ async fn a_load_that_was_lost_half_way_carries_on_and_brings_nothing_twice(pool:
     let (loses, works, boss) = loses_jobs(&pool).await;
     let batch = arrives(&loses, 0).await;
     loses.run(Job::Check(batch), None).await.unwrap();
-    a_person_loads(&pool, &boss, batch).await;
+    a_person_loads(&boss, batch).await;
     assert_eq!(state(&pool, batch).await, "loading");
     // Its time is up after the first rows, and what it hands back is lost.
     loses.run(Job::Load(batch), Some(std::time::Duration::ZERO)).await.unwrap();
@@ -741,7 +743,7 @@ async fn a_check_that_is_lost_three_times_is_failed_and_can_be_pressed_again(poo
 
     // Lost once more. The count began again.
     look_after(&works, 21).await;
-    a_person_loads(&pool, &boss, batch).await;
+    a_person_loads(&boss, batch).await;
     look_after(&works, 21).await;
     assert_eq!(ends(&pool, batch).await, "done");
 }
@@ -5810,4 +5812,28 @@ before_the_confirmation! {
     a_later_file_changes_nothing_for_a_payer_who_waits_for_the_confirmation By::Part, false;
     a_program_changes_nothing_for_a_payer_who_waits_for_the_confirmation By::Key, false;
     a_regular_update_changes_nothing_for_a_payer_who_waits_for_the_confirmation By::Folder, false;
+}
+
+/// While others have every connection but one, a look for deliveries still gets to its end.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_look_for_deliveries_needs_one_connection_at_a_time(pool: PgPool) {
+    let app = app(pool.clone());
+    let boss = someone(&app, ALL).await;
+    let choice = json!({ "every_minutes": 5, "full_every_days": 1, "shrink_percent": 20, "stopped": false });
+    assert_eq!(boss.send("PUT", "/v1/feeds/old", Some(choice)).await.status, 200);
+    let at = harbor::moves::feeds::put(&app, "old", &clubs(&[]), true, Some(Utc::now())).await.unwrap();
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+        .unwrap();
+    let short = App { pool: one.clone(), ..app.clone() };
+    harbor::moves::feeds::look(&short).await.unwrap();
+    let taken: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.import_batch WHERE name = $1").bind(at).fetch_one(&pool).await.unwrap();
+    assert_eq!(taken, 1);
+    // Its lock is free again at once.
+    let free = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+    assert_eq!(sqlx::query_scalar::<_, i64>(free).fetch_one(&pool).await.unwrap(), 0);
+    one.close().await;
 }

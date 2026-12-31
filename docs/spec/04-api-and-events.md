@@ -118,6 +118,7 @@ A preview of a sale, of a change of plan or of a move that takes the price of th
 | `membership.change_made` | A change was made or planned. `data` has its `kind` and `effective_on` |
 | `membership.change_applied` | Its day came |
 | `membership.change_undone`, `membership.change_passed_over` | It was undone, or the membership had ended by then |
+| `membership.exception_waits`, `membership.exception_answered` | A change that goes far against the rules was asked for, and a second person said yes or no. Until then nothing about the membership changes |
 | `membership.state_changed` | From and to `pending`, `active`, `frozen` or `ended`, with the day |
 | `membership.month_billed`, `membership.month_not_billed` | A month that no run bills any more was billed by hand, with the `invoice_ids`, or somebody decided not to bill it |
 | `membership.days_in_question` | Files of another system call days paid that Harbor has not billed, or has billed too. `data` has the last of these days, `to` |
@@ -142,11 +143,14 @@ A reader that keeps its own copy of members needs `person.merged`.
 
 ### Events about the schedule
 
+An event with `tell` set to false sends no message: whoever did it chose to tell nobody. It is written, logged and handed to webhooks all the same. Without the field the messages go as they are switched on.
+
 | Event | Written when |
 | --- | --- |
 | `session.created`, `session.published`, `session.changed`, `session.cancelled` | A session is planned, opened, moved or called off |
 | `booking.made`, `booking.waiting`, `booking.promoted`, `booking.cancelled` | Somebody has a place, waits, moves up, or gives it back. A session that is called off writes one `booking.cancelled` for each person |
 | `session.covered` | A session was given to somebody else. With `instructor_id`, and `instead_of` for whoever could not teach it. `took_it` says that the coach took it by themselves. Those settled at once share `part_of` |
+| `cover.settled` | Classes that needed somebody else were settled together, in one request or in several parts, and the last part is through. `part_of` is the one of their events, `count` how many. Tell coaches from this one, not from each class. When a page is closed halfway it comes 5 minutes after the newest part |
 | `booking.session_changed` | The time, room or instructor changed for somebody booked. One for each person, with what changed |
 | `booking.attended`, `booking.missed` | Somebody came or did not |
 | `booking.fee_waived` | The fee for a late cancel or a no show was let go. With `credit_note_id` when it was billed already |

@@ -79,7 +79,7 @@ async fn understand(db: &mut PgConnection, caller: &Caller, body: &ListExportAsk
     if let Some(both) = &both
         && !looked_at.map_or(!both.is_empty(), |l| l.iter().any(|c| both.contains(c)))
     {
-        return Err(Error::forbidden("Your role lets you see this list and not take it out of Harbor. Ask an administrator if you need it."));
+        return Err(Error::forbidden("Your role lets you see this list but not export it. Ask an administrator if you need to."));
     }
     let left_out = sqlx::query_scalar(
         "SELECT count(*) FROM platform.club WHERE state <> 'closed' AND ($1::uuid[] IS NULL OR id = ANY($1)) AND NOT ($2::uuid[] IS NULL OR id = ANY($2))",
@@ -98,7 +98,7 @@ async fn understand(db: &mut PgConnection, caller: &Caller, body: &ListExportAsk
         sort: some(&body.sort),
         ..Ask::default()
     };
-    let asked = kind.list(caller, at.as_deref().or(both.as_deref()), &ask).read(&mut *db, &ask, both).await?;
+    let asked = kind.read(&mut *db, caller, at.as_deref().or(both.as_deref()), &ask, both.clone()).await?;
     let clubs = asked.clubs().map(Vec::as_slice);
     if let Some(wrong) = body.columns.iter().find(|c| !kind.columns.iter().any(|k| k.key == *c)) {
         let mut all: Vec<&str> = kind.columns.iter().map(|c| c.key).collect();
@@ -215,7 +215,7 @@ async fn write_in(app: &App, job: &Held, deadline: Option<Instant>, path: &PathB
             return Ok(());
         }
         if deadline.is_some_and(|d| d <= Instant::now()) {
-            return Err(went_wrong("This is too much for one file. Choose fewer rows, for example those of one club."));
+            return Err(went_wrong("There are too many rows for one file. Choose fewer, for example one club."));
         }
     }
     drop(tx);
@@ -248,7 +248,7 @@ async fn write_in(app: &App, job: &Held, deadline: Option<Instant>, path: &PathB
         return Ok(());
     }
     // What was typed to search may be somebody's name, and this log is never edited. So it only says that words were searched for.
-    let filter = json!({ "list": kind.list.name, "name": name, "where": body.filters, "searched": body.search.is_some_and(|s| !s.trim().is_empty()),
+    let filter = json!({ "list": (kind.list)().name, "name": name, "where": body.filters, "searched": body.search.is_some_and(|s| !s.trim().is_empty()),
         "columns": columns.iter().map(|c| c.title).collect::<Vec<_>>(), "count": done, "clubs_left_out": left_out });
     audit(&mut tx, &caller.actor(), "list.exported", ("long_job", job.id), None, None, Some(filter)).await?;
     Ok(tx.commit().await?)

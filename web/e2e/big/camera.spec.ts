@@ -11,7 +11,7 @@ async function desk(page: Page, { cameras = [{ deviceId: "back", facing: "enviro
   await world(page, { role: "front-desk", at: "club-0-3" });
   await page.route("**/v1/desk/scan", (route) => {
     scan?.((route.request().postDataJSON() as { text: string }).text);
-    return route.fulfill({ json: { kind: "unknown", again: false, words: "Nothing matches that code.", card: null, guest: null, item: null, entry: null } });
+    return route.fulfill({ json: { kind: "unknown", again: false, words: "Card not recognized.", card: null, guest: null, item: null, entry: null } });
   });
   await page.addInitScript(({ cameras, fails }) => {
     const trial: Trial = { tracks: [], asked: [], cameras, fails };
@@ -138,21 +138,33 @@ test("the back camera comes first, and one button changes the side", async ({ pa
   await expect(dialog(page).getByRole("button", { name: "Other camera" })).toHaveCount(0);
 });
 
-test("the desk says why there is no picture, and tries again", async ({ page }) => {
+test("the desk says why there is no picture, and offers to try again where that helps", async ({ page }) => {
   await desk(page, { fails: "NotAllowedError" });
   await button(page).click();
   const said = dialog(page).getByRole("alert");
-  await expect(said).toHaveText("Harbor may not use the camera. Allow it in the settings of this browser, then try again.");
+  await expect(said).toHaveText("This browser does not let Harbor use the camera. Press the sign beside the address, allow the camera, then try again.");
   expect(await problems(page)).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "shots/camera-refused-390.png" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: "shots/camera-refused-1440.png" });
-  for (const [name, words] of [["NotFoundError", "This device has no camera."], ["NotReadableError", "The camera does not answer. Another program may be using it."]] as const) {
+  const again = dialog(page).getByRole("button", { name: "Try again" });
+  for (const [name, words] of [["NotReadableError", "Another program is using the camera, or it does not answer. Close the other program, then try again."], ["AbortError", "The camera could not be started. Try again."]] as const) {
     await page.evaluate((n) => { window.trial.fails = n; }, name);
-    await dialog(page).getByRole("button", { name: "Try again" }).click();
+    await again.click();
     await expect(said).toHaveText(words);
   }
+  for (const [name, words] of [["NotFoundError", "This device has no camera."], ["NotSupportedError", "This browser cannot use a camera. Open Harbor in another one."]] as const) {
+    await page.evaluate((n) => { window.trial.fails = n; }, name);
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    await button(page).click();
+    await expect(said).toHaveText(words);
+    await expect(again).toHaveCount(0);
+    await page.screenshot({ path: `shots/camera-${name}.png` });
+  }
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await page.evaluate(() => { window.trial.fails = "NotAllowedError"; });
+  await button(page).click();
   await page.evaluate(() => { window.trial.fails = undefined; });
   await dialog(page).getByRole("button", { name: "Try again" }).click();
   await ready(page);
@@ -166,6 +178,7 @@ test("without https the desk says so, and without a camera interface there is no
   await desk(page);
   await button(page).click();
   await expect(dialog(page).getByRole("alert")).toHaveText("The camera works only when the address of Harbor begins with https.");
+  await expect(dialog(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
   const other = await context.newPage();
   await other.addInitScript(() => { Object.defineProperty(navigator, "mediaDevices", { value: undefined }); });
   await world(other, { role: "front-desk", at: "club-0-3" });

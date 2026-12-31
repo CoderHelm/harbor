@@ -138,7 +138,8 @@ pub(crate) static PEOPLE: List = List {
             .empty("o.owes IS NULL")
             .of("o.currency")
             .sort(&["coalesce(o.owes, 0)"])
-            .some("o.owes > 0"),
+            .some("o.owes > 0")
+            .ahead("o.owes > 0 AND r.id = ANY(ARRAY(SELECT person_id FROM billing.owing WHERE open_minor > 0 AND ({at}::uuid[] IS NULL OR club_id = ANY({at}))))"),
         JOINED,
         AGE,
         WAY,
@@ -468,17 +469,17 @@ pub struct Attention {
     pub count: i64,
 }
 
-/// How many the list finds for each of them, at `club` or at all the caller looks after. It is the question of the list itself, so a number and what is behind it are one count.
+/// How many the list finds for each of them, at the clubs of `at` or at all the caller looks after. It is the question of the list itself, so a number and what is behind it are one count.
 /// Who has no way to pay is counted at the club where they are at home, as in the list of clubs.
-pub async fn attention(db: &mut PgConnection, caller: &Caller, club: Option<Uuid>) -> Result<Vec<Attention>> {
+pub async fn attention(db: &mut PgConnection, caller: &Caller, at: Option<(String, Vec<Uuid>)>) -> Result<Vec<Attention>> {
     let mut q = QueryBuilder::new("");
     let mut asked = Vec::new();
     for (code, list, filter) in ATTENTION {
         let mut filters: Vec<String> = Some(*filter).filter(|f| !f.is_empty()).map(String::from).into_iter().collect();
-        if let ("no_payment_method", Some(club)) = (*code, club) {
-            filters.push(format!("club_id:any:{club}"));
+        if let ("no_payment_method", Some((kind @ ("club" | "region"), id))) = (*code, at.as_ref().and_then(|(scope, _)| scope.split_once(':'))) {
+            filters.push(format!("{kind}_id:any:{id}"));
         }
-        let ask = Ask { scope: club.map(|c| format!("club:{c}")), filters: filters.clone(), ..Ask::default() };
+        let ask = Ask { scope: at.as_ref().map(|(scope, _)| scope.clone()), filters: filters.clone(), ..Ask::default() };
         // Whoever does not see the billing gets no number about money.
         let mine = match (list.name, caller.clubs("people.read"), caller.clubs("billing.read")) {
             ("unpaid", _, Ok(bills)) => bills,
@@ -486,7 +487,7 @@ pub async fn attention(db: &mut PgConnection, caller: &Caller, club: Option<Uuid
             ("people", Ok(people), _) if !about_money(&ask) => people,
             _ => continue,
         };
-        if club.is_none_or(|c| mine.as_ref().is_none_or(|m| m.contains(&c))) {
+        if at.as_ref().is_none_or(|(_, clubs)| mine.as_ref().is_none_or(|m| clubs.iter().any(|c| m.contains(c)))) {
             q.push(if asked.is_empty() { "SELECT ARRAY[(" } else { "), (" });
             list.read(&mut *db, &ask, mine).await?.counts(&mut q);
             let filter = if list.name == "unpaid" { "owes:empty:no" } else { *filter };

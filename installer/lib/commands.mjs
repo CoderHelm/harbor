@@ -158,7 +158,7 @@ async function install(io, o) {
   }
 
   const release = await io.fetchRelease(o.version ?? "latest");
-  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
+  io.say(`\nStep 3 of 3: check\n  Harbor     ${release.version}, signed on ${signingDay(release.signed)}\n  Account    ${at.account}\n  Region     ${at.region}\n  Stack      ${at.name}\n  First admin ${email}${o.restore ? `\n  Starts from ${o.restore}` : ""}`);
   io.say("  AWS charges your account for what Harbor uses. Prices: https://aws.amazon.com/rds/aurora/pricing/");
   Object.assign(parameters, namesOf(release.template));
   if (!await yes(io, o, "Install")) { io.say("Nothing was made."); return 1; }
@@ -200,7 +200,13 @@ async function status(io, o) {
 }
 
 /** Things that hold data. An update that would replace or remove one is never applied. */
-const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool"]);
+const HOLDS_DATA = new Set(["AWS::RDS::DBCluster", "AWS::S3::Bucket", "AWS::Cognito::UserPool", "AWS::SecretsManager::Secret"]);
+/** A change after which the servers of the database start again. */
+const restarts = (c) => /^AWS::RDS::DB(Cluster)?ParameterGroup$/.test(c.ResourceType)
+  || (/^AWS::RDS::DB(Cluster|Instance)$/.test(c.ResourceType) && (c.Details ?? []).some((d) => ["EngineVersion", "DBInstanceClass"].includes(d.Target?.Name)));
+
+/** In plain words, and the same everywhere: the day as it was in UTC. */
+const signingDay = (at) => at.toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });
 
 async function update(io, o) {
   const at = await where(io, o);
@@ -241,7 +247,7 @@ export async function change(io, at, stack, release, { sure, role, given = {} })
     const changes = made.Changes.map((c) => c.ResourceChange);
     const lost = changes.filter((c) => HOLDS_DATA.has(c.ResourceType) && (c.Action === "Remove" || (c.Action === "Modify" && c.Replacement === "True")));
     if (lost.length) { await drop(); throw new Error(`This update would replace ${lost.map((c) => c.LogicalResourceId).join(", ")}, which holds your data, so it was not applied.`); }
-    io.say(`Harbor ${output(stack, "Version")} to ${release.version}: ${changes.length} changes. It keeps running, and is taken back if requests start to fail within ten minutes.`);
+    io.say(`Harbor ${output(stack, "Version")} to ${release.version}${release.signed ? `, signed on ${signingDay(release.signed)}` : ""}: ${changes.length} changes. ${changes.some(restarts) ? "The database restarts, so for a moment Harbor does not answer. Otherwise it keeps running" : "It keeps running"}, and is taken back if requests start to fail within ten minutes.`);
     if (!await sure()) { await drop(); return undefined; }
     await io.aws(["cloudformation", "execute-change-set", ...on], { region: at.region });
     await io.wait(5);
@@ -255,22 +261,12 @@ async function uninstall(io, o) {
   io.say(`This deletes ${at.name} in ${at.region}, account ${at.account}. Nobody can use it any more.\nA last snapshot of the database is kept, and so are the files unless you set KeepFilesOnDelete to false.`);
   // Deleting is typed out by a person, also with --yes.
   if (await io.ask(`Type ${at.name} to delete it`) !== at.name) { io.say("Nothing was deleted."); return 1; }
-  const [role, boundary, database] = await Promise.all(["DeployRole", "Boundary", "Database"].map(async (id) => (await partOf(io, stack.StackId, id, at.region))?.PhysicalResourceId));
+  const database = (await partOf(io, stack.StackId, "Database", at.region))?.PhysicalResourceId;
   await io.aws(["cloudformation", "delete-stack", "--stack-name", stack.StackId], { region: at.region });
   io.say("Deleting. This usually takes 15 to 25 minutes.");
   // A deleted stack is found only by its full id.
   const after = await settle(io, stack.StackId, at.region);
   if (after.StackStatus !== "DELETE_COMPLETE") throw new Error(`Some of it could not be deleted. Run this again, or look at the stack in the AWS console.\n${await why(io, stack.StackId, at.region)}`);
-  // The stack was deleted through this role, so it could not go with it.
-  try {
-    if (role) {
-      await io.aws(["iam", "delete-role-policy", "--role-name", role, "--policy-name", "deploy"]);
-      await io.aws(["iam", "delete-role", "--role-name", role]);
-    }
-    if (boundary) await io.aws(["iam", "delete-policy", "--policy-arn", boundary]);
-  } catch (error) {
-    io.say(`  The update role ${role} and its limit ${boundary} are left over and harmless. Delete them in the IAM console. AWS said: ${error.message}`);
-  }
   const kept = await io.aws(["rds", "describe-db-cluster-snapshots", "--db-cluster-identifier", database ?? at.name, "--snapshot-type", "manual"], { region: at.region }).catch(() => ({}));
   const last = (kept.DBClusterSnapshots ?? []).toSorted((a, b) => String(a.SnapshotCreateTime).localeCompare(String(b.SnapshotCreateTime))).at(-1)?.DBClusterSnapshotIdentifier;
   io.say(last ? `Deleted. Your database is kept as ${last}.\nTo start again from it: npx -y github:CoderHelm/harbor install --name ${at.stage} --region ${at.region} --restore ${last}`

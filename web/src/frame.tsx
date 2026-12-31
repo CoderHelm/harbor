@@ -10,7 +10,7 @@ import { among, type Found } from "./lists";
 import { Palette } from "./palette";
 import { StepsLeft } from "./pages/set-up";
 import { signOut } from "./pages/sign-in";
-import { useScope } from "./scope";
+import { type Region, useScope, useShowsRegions } from "./scope";
 import { may, type Session } from "./session";
 import { applyTheme, type Theme, theme } from "./theme";
 import { type Action, command, Icon, type IconName, Keys, lettersOf, Menu, PickerButton, Toasts } from "./ui";
@@ -76,7 +76,7 @@ export function Frame({ session, above, alone, still, children }: { session: Ses
             {settings ? <SettingsMenu area={settings} here={here} back={areas[0]?.pages[0]?.to ?? "/"} folded={folded} /> : <AreaMenu areas={areas} here={here} folded={folded} />}
             <footer>
               {!settings && areas.some((a) => a.name === "Settings") && <Link className="area" to="/settings" title="Settings"><Icon name="settings" /><span>Settings</span></Link>}
-              <button type="button" className="area fold" aria-pressed={folded} aria-label={folded ? "Unfold the menu" : "Fold the menu"} title={folded ? "Unfold the menu" : undefined} onClick={fold}><Icon name="fold" /><span>Fold the menu</span></button>
+              <button type="button" className="area fold" aria-pressed={folded} aria-label={folded ? "Expand the menu" : "Collapse the menu"} title={folded ? "Expand the menu" : undefined} onClick={fold}><Icon name="fold" /><span>Collapse the menu</span></button>
             </footer>
           </nav>
           {children}
@@ -133,29 +133,30 @@ function SettingsMenu({ area, here, back, folded }: { area: Area; here?: Place; 
       <ul className="areas settings">
         {parts.map((part) => { const its = shown.filter((p) => p.part === part); return its.length > 0 && <li key={part}><span className="part">{part}</span><ul>{its.map((p) => item(p, here))}</ul></li>; })}
       </ul>
-      {!shown.length && <p className="none" role="status">No setting is called "{text}".</p>}
+      {!shown.length && <p className="none" role="status">No settings match "{text}".</p>}
     </>
   );
 }
 
 const LATEST = "harbor-scopes";
+const none: Region[] = [];
 /** What is shown everywhere: every club, a region or one club. The last ones used stand first. A page that can only show one club says its name here, and offers the clubs. */
 function ScopeSwitch() {
   const scope = useScope();
-  const { regions, all: clubs } = scope;
-  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole ? everyClub : scope.name);
+  const { all: clubs } = scope, regional = useShowsRegions(), regions = regional ? scope.regions : none, outside = scope.kind === "region" && !regional;
+  const shown = useShown(), only = shown.one ? shown.club : undefined, whole = shown.every !== undefined && scope.kind === "club", everyClub = clubs.length > 1 ? `All ${count(clubs.length)} clubs` : "All clubs", name = only?.name ?? (whole || outside ? everyClub : scope.name);
   const rows = useMemo(() => {
     const zone = (z: string) => z.split("/").at(-1)!.replaceAll("_", " ");
     const all: Found[] = [
       { id: "all", name: everyClub },
-      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: many(r.clubs.length, "club"), group: "regions" })),
-      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.clubs.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
+      ...regions.map((r) => ({ id: `region:${r.id}`, name: r.name, detail: [many(r.clubs.length, "club"), r.inside && `in ${r.inside}`].filter(Boolean).join(", "), group: "regions" })),
+      ...clubs.map((c) => ({ id: `club:${c.id}`, name: c.name, detail: [regions.find((r) => r.own.includes(c.id))?.name ?? zone(c.time_zone), c.currency].join(", "), group: "clubs" })),
     ];
     const last = JSON.parse(localStorage.getItem(LATEST) ?? "[]") as string[];
     const first = clubs.length > 8 ? last.flatMap((id) => all.find((r) => r.id === id) ?? []).map((r) => ({ ...r, group: "recent" })) : [];
     return [...first, ...all.filter((r) => !first.some((f) => f.id === r.id))].filter((r) => !only || r.id.startsWith("club:"));
   }, [clubs, regions, scope.param, only?.id]);
-  const now = only ? `club:${only.id}` : scope.kind === "all" || whole ? "all" : `${scope.kind}:${scope.id}`;
+  const now = only ? `club:${only.id}` : scope.kind === "all" || whole || outside ? "all" : `${scope.kind}:${scope.id}`;
   // Here the bar names a club that nobody chose, because the page cannot show all of them.
   const single = only && scope.kind !== "club" ? "One club at a time" : undefined;
   const words = <span className="scope-name">{name || "\u00a0"}{single && <>{" "}<small>{single}</small></>}</span>;
@@ -177,12 +178,12 @@ function ScopeSwitch() {
 
 /** Shown while something goes on, and until its file is taken. */
 function RunningWork({ session }: { session: Session }) {
-  return may(session, ["export.read"]) ? <WorkButton /> : null;
+  return may(session, ["export.read", "content.publish"]) ? <WorkButton /> : null;
 }
 function WorkButton() {
   const { work } = useWork(), on = work.filter(going).length, n = work.filter(wants).length;
   if (!on && !n) return null;
-  const words = [on && `${on} going on`, n && `${n} to look at`].filter(Boolean).join(", ");
+  const words = [on && `${on} running`, n && `${n} to review`].filter(Boolean).join(", ");
   return <Link className="icon-button" to="/running" title={`Running work, ${words}`} aria-label={`Running work, ${words}`}><Icon name="jobs" />{n > 0 ? <span className="mark-count" aria-hidden="true">{n}</span> : <span className="mark-dot" aria-hidden="true" />}</Link>;
 }
 
@@ -198,7 +199,7 @@ function Approvals({ session }: { session: Session }) {
 function Account({ session }: { session: Session }) {
   const client = useQueryClient();
   const [now, setNow] = useState<Theme>(theme);
-  const colors: [Theme, string][] = [["system", "Colors of this device"], ["light", "Light"], ["dark", "Dark"]];
+  const colors: [Theme, string][] = [["system", "Same as this device"], ["light", "Light"], ["dark", "Dark"]];
   const items: Action[] = [
     { name: "Your account", to: "/account", note: session.email || session.name },
     ...colors.map(([t, word], n) => ({ name: word, line: n === 0, on: t === now, do: () => { applyTheme(t); setNow(t); } })),

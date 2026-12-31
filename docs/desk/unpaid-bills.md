@@ -8,9 +8,9 @@ also: owe debt overdue balance door check first block entry unpaid suspend acces
 
 # Speak about overdue bills at the door
 
-When a bill has stayed unpaid for two weeks, the desk says **Check first** in place of **Checked in**, with the sum and the day, such as "Overdue: $45.00 since December 1".
+When a bill has stayed unpaid for two weeks, the desk says **Not checked in yet** in place of **Checked in**, with the sum and the day, such as "Payment overdue, $45.00 since Dec 1".
 
-Staff can take the payment there, or press **Let in anyway** and write why. The reason stays with their name. A door without staff stays closed and sends the person to the desk. Paying ends it at once.
+Staff can take the payment there, or press **Check in anyway** and write why. The reason stays with their name. A door without staff stays closed and sends the person to the desk. Paying ends it at once.
 
 ## Choose another day
 

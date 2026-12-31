@@ -14,12 +14,9 @@ const panel = (page: Page) => page.locator("#beside .panel");
 async function open(page: Page, { at, path = "/", hold = 0, role = "administrator", also }: { at?: string; path?: string; hold?: number; role?: Role; also?: () => Promise<void> } = {}) {
   await world(page, { role, at });
   const may = roles[role].at, seen = clubs.filter((c) => !may || may.includes(c.id));
-  await page.route((url) => url.pathname.startsWith("/v1/reports") || url.pathname === "/v1/regions", async (route) => {
+  await page.route((url) => url.pathname.startsWith("/v1/reports"), async (route) => {
     const url = new URL(route.request().url());
     if (hold) await new Promise((done) => setTimeout(done, hold));
-    // The server has no regions yet, so nothing on the page may ask for one.
-    if (url.pathname === "/v1/regions") return route.fulfill({ status: 404, json: {} });
-    if (url.searchParams.get("scope")?.startsWith("region:")) return route.fulfill({ status: 422, json: {} });
     // As the server does, for a split that would read too many classes one by one.
     if (url.searchParams.get("by") === "coach" && !url.searchParams.has("scope") && url.searchParams.get("days") === "28")
       return route.fulfill({ status: 422, json: { type: "invalid", title: "Invalid", status: 422, field: "scope", detail: "These are too many classes to split this way. Choose one club or a shorter time." } });
@@ -60,7 +57,7 @@ test("the clubs are sorted by a number, found by a name and compared with a year
   // Without choosing an order, what is unusual stands first and the largest change after it.
   await expect(first).toContainText("Tidewater Market Hall");
   await expect(page.getByRole("button", { name: "Largest change first" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("columnheader", { name: "Region" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Region" })).toBeVisible();
   await page.getByRole("columnheader", { name: "Club" }).getByRole("button").first().click();
   await expect(first).not.toContainText("Tidewater Market Hall");
   await page.getByRole("columnheader", { name: "Cancelled" }).getByRole("button").first().click();
@@ -80,7 +77,7 @@ test("one club has what waits under its numbers, and says when it was closed", a
   await expect(tile(page, "Joined")).toContainText("Closed on Dec 15");
   const waits = await page.getByRole("region", { name: "Needs attention" }).boundingBox(), numbers = await tile(page, "Joined").boundingBox();
   expect(waits!.y).toBeGreaterThan(numbers!.y);
-  for (const name of ["Price", "Starts", "Sold by", "Came by"]) await expect(page.getByRole("columnheader", { name })).toBeVisible();
+  for (const name of ["Price", "Starts", "Sold by", "Source"]) await expect(page.getByRole("columnheader", { name })).toBeVisible();
   await tile(page, "Class attendance").click();
   await expect(page.getByRole("columnheader", { name: "Late cancellations" })).toBeVisible();
 });
@@ -110,15 +107,46 @@ test("what waits is counted for the club that is chosen", async ({ page }) => {
   await expect.poll(owing).toBeLessThan(all / 100);
 });
 
+test("a region holds for the day, what waits, the balances and every report", async ({ page }) => {
+  // The last question about every club, so that none is still to come when the region is chosen.
+  const last = page.waitForRequest(/\/v1\/reports\/unusual/);
+  await open(page);
+  await last;
+  const waits = page.getByRole("region", { name: "Needs attention" }), own = clubs.filter((c) => c.region === 0).length;
+  const owing = async () => big(await waits.getByRole("link", { name: /owes? money/ }).locator("b").textContent());
+  const all = await owing();
+  const wants: string[] = []; page.on("request", (r) => { const u = new URL(r.url()); if (/^\/v1\/(reports\/(?!numbers)|overview|clubs\/page)/.test(u.pathname)) wants.push(u.searchParams.get("scope") ?? `everywhere at ${u.pathname}`); });
+  await page.getByRole("button", { name: /^Shown: / }).click();
+  await page.getByRole("option", { name: /^Northeast/ }).click();
+  await expect(page.getByText(`${own} clubs`, { exact: true })).toBeVisible();
+  await expect.poll(owing).toBeLessThan(all / 5);
+  // Who has no way to pay is counted where they are at home, and the list says so.
+  const noWay = waits.getByRole("link", { name: /no payment method/ });
+  if (!(await noWay.isVisible())) await waits.getByRole("button", { name: /^Show all/ }).click();
+  const without = await noWay.locator("b").textContent();
+  await noWay.click();
+  await expect(page.getByRole("button", { name: "Region Northeast" })).toBeVisible();
+  await expect(page.locator(".how-many")).toHaveText(`${without} people`);
+  await page.goBack();
+  await tile(page, "Joined").click();
+  await expect(panel(page).getByRole("heading").first()).toHaveText("Northeast");
+  for (const path of ["/?view=balances", "/reports/members", "/reports/attendance", "/reports/coaches"]) {
+    await page.goto(path);
+    await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName("Shown: Northeast. Change");
+    await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
+  }
+  expect([...new Set(wants)]).toEqual(["region:region-0"]);
+});
+
 test("a club that stands still between two systems comes first, with the way to its switch", async ({ page }) => {
   const still = { move_id: "move-1", turn_id: "turn-1", club: "Tidewater North", state: "switching", rehearsal: false, since: "2026-12-23T14:00:00Z" };
   await world(page, { role: "administrator" });
   await page.route("**/v1/overview*", (route) => route.fulfill({ json: { ...(answer("GET", route.request().url(), null, "administrator").body as object), stands_still: [still, { ...still, turn_id: "turn-2", club: "Tidewater South", state: "returning" }] } }));
   await page.goto("/");
   const lines = page.getByRole("list", { name: "Needs attention" }).getByRole("listitem");
-  await expect(lines.nth(0)).toContainText("Tidewater North stands still on the way to Harbor");
+  await expect(lines.nth(0)).toContainText("Tidewater North is stuck while switching to Harbor");
   await expect(lines.nth(0).getByRole("link")).toHaveAttribute("href", "/move/club/move-1/switch/turn-1");
-  await expect(lines.nth(1)).toContainText("Tidewater South stands still on the way back");
+  await expect(lines.nth(1)).toContainText("Tidewater South is stuck while switching back");
 });
 
 test("the balances stand beside the day, only for whoever sees the billing", async ({ page }) => {
@@ -276,8 +304,8 @@ test("the line is read by keyboard and as a table, and dates are chosen", async 
   const last = big(await says.locator("b").first().textContent());
   await page.keyboard.press("Escape");
   await expect(says).toBeHidden();
-  await page.getByRole("button", { name: "As a table" }).click();
-  const rows = page.getByRole("region", { name: "The line as a table" }).locator("tbody tr");
+  await page.getByRole("button", { name: "Show as table" }).click();
+  const rows = page.getByRole("region", { name: "Chart as a table" }).locator("tbody tr");
   await expect(rows).toHaveCount(28);
   expect(big(await rows.last().locator("td").first().textContent())).toBe(last);
   await page.getByRole("button", { name: /^Dates/ }).click();
@@ -351,8 +379,8 @@ test("who joined and left is read by keyboard and as a table, by week when it is
   await chart.focus();
   await page.keyboard.press("End");
   await expect(chart.getByRole("status")).toContainText(/joined.*left.*memberships at the end/);
-  await page.getByRole("button", { name: "As a table" }).click();
-  await expect(page.getByRole("region", { name: "The line as a table" }).locator("tbody tr")).toHaveCount(12);
+  await page.getByRole("button", { name: "Show as table" }).click();
+  await expect(page.getByRole("region", { name: "Chart as a table" }).locator("tbody tr")).toHaveCount(12);
   await expect(page.getByText(/The changes count only clubs that had memberships then: \d+ of 250 clubs\./)).toBeVisible();
   await page.getByRole("searchbox", { name: "Search clubs" }).fill("market hall");
   await page.keyboard.press("Enter");
@@ -368,7 +396,7 @@ test("a split that cannot show every span says so where the days are chosen, and
   await expect(page).toHaveURL(/days=28/);
   await page.getByRole("button", { name: /^Dates/ }).click();
   await expect(page.getByRole("menuitemradio")).toHaveText(["Last 7 days", "Last 4 weeks"]);
-  await expect(page.getByRole("menuitem", { name: "Choose dates" })).toContainText("Rooms are read class by class. For these clubs that works for up to 4 weeks.");
+  await expect(page.getByRole("menuitem", { name: "Choose dates" })).toContainText("For these clubs, this report can cover up to 4 weeks at a time.");
   await page.keyboard.press("Escape");
   await split.getByRole("button", { name: /^Coach/ }).click();
   await expect(page).toHaveURL(/days=7/);
@@ -386,7 +414,7 @@ test("how long members stay is said by the month they joined, and never before t
   for (const [n, not] of [[0, 5], [1, 5], [2, 4], [25, 0]] as const) await expect(rows.nth(n).getByText("Not over yet")).toHaveCount(not);
   const [joined, first] = await rows.nth(25).locator("td").evaluateAll((its) => its.map((x) => x.textContent ?? ""));
   expect(big(first!.split("%")[0])).toBe(Math.round((big(first!.split("%")[1]) / big(joined)) * 100));
-  await expect(page.getByText(/78,000 memberships brought in from another system are not counted/)).toBeVisible();
+  await expect(page.getByText(/78,000 memberships imported from another system are not counted/)).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
   await page.getByRole("button", { name: "By plan" }).click();
   await expect(page).toHaveURL(/days=84/);

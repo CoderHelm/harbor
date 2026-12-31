@@ -1,19 +1,34 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import api, { read, sure } from "../api";
 import { ago, count, many } from "../format";
 import { going, lookAgain, useWork, type Work } from "../jobs";
 import { useKept } from "../kept";
-import { Button, Empty, Failed, List, Loading, Page, toast } from "../ui";
+import { Button, Empty, Failed, List, Loading, Page, TextButton, toast } from "../ui";
 
 const DAY = 24 * 60 * 60 * 1000;
 
 function Far({ of: w }: { of: Work }) {
-  if (w.state === "failed") return <span className="problem">{w.problem}</span>;
-  if (w.state === "waiting") return <span className="quiet">Waiting to begin</span>;
-  if (w.state === "done") return <>{many(w.done, "row")}{w.clubs_left_out > 0 && <small>Without {many(w.clubs_left_out, "club")} your role does not let you export</small>}</>;
+  if (w.state === "failed") return <><span className="problem">{w.problem}</span>{w.kind === "bulk" && w.total !== null && <small>{`${count(w.done)} of ${many(w.total, "row")} done before that`}</small>}</>;
+  if (w.state === "waiting") return <span className="quiet">Waiting to start</span>;
+  if (w.kind === "bulk" && w.state === "done") return <>{`${count(w.done)} done`}{w.failed > 0 && <Not of={w} />}</>;
+  if (w.state === "done") return <>{many(w.done, "row")}{w.clubs_left_out > 0 && <small>{many(w.clubs_left_out, "club")} left out, because your role doesn't include exports there</small>}</>;
   // The number of all rows can be an estimate, so it is never less than what is done.
-  const all = Math.max(w.total ?? 0, w.done);
-  return <><progress value={w.done} max={all || 1} aria-label={w.name} /><small>{all ? `${count(w.done)} of about ${many(all, "row")}` : many(w.done, "row")}</small></>;
+  const past = w.done + w.failed, all = Math.max(w.total ?? 0, past);
+  return <><progress value={past} max={all || 1} aria-label={w.name} /><small>{all ? `${count(past)} of ${w.kind === "export" ? "about " : ""}${many(all, "row")}` : many(past, "row")}</small></>;
+}
+
+/** The rows it was not done to, each with why. */
+function Not({ of: w }: { of: Work }) {
+  const [open, setOpen] = useState(false);
+  const q = useQuery({ queryKey: ["jobs", w.id, "problems"], queryFn: () => read<{ id: string; name: string; why: string }[]>(`/v1/jobs/${w.id}/problems`), enabled: open });
+  return (
+    <>
+      <small className="problem">{count(w.failed)} failed</small>
+      <TextButton aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide them" : "Show which"}</TextButton>
+      {open && (q.error ? <small className="problem">{q.error.message}</small> : q.data ? <ul className="not-done">{q.data.map((r) => <li key={r.id}><b>{r.name}</b> {r.why}</li>)}{w.failed > q.data.length && <li>The first {count(q.data.length)} of {count(w.failed)}.</li>}</ul> : <small>One moment</small>)}
+    </>
+  );
 }
 
 function Act({ of: w }: { of: Work }) {
@@ -43,11 +58,11 @@ const until = (w: Work) => {
 export function Running() {
   const q = useWork();
   return (
-    <Page title="Running work" about="What you asked for that takes a while. You can close this page, and it goes on.">
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.work.length ? <Empty title="Nothing is going on">A list you export comes here, and its file stays for a day.</Empty> : (
+    <Page title="Running work" about="Exports and other work that takes a while. You can close this page, and the work continues.">
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.work.length ? <Empty title="Nothing is running">Lists you export appear here, and each file stays for a day. Changes to many rows at once appear here too.</Empty> : (
         <List label="Running work" rows={q.work} id={(w) => w.id} name={(w) => w.name} sub={(w) => (w.file ? until(w) : `Asked for ${ago(w.created_at)}`)} columns={[
-          { name: "How far", wraps: true, cell: (w) => <Far of={w} /> },
-          { name: "What you can do", quiet: true, phone: true, cell: (w) => <Act of={w} /> },
+          { name: "Progress", wraps: true, cell: (w) => <Far of={w} /> },
+          { name: "Actions", quiet: true, phone: true, cell: (w) => <Act of={w} /> },
         ]} />
       )}
     </Page>

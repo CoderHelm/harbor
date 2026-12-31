@@ -158,7 +158,7 @@ pub fn problems(kind: &Kind, values: &Values) -> Vec<Wrong> {
         if let (Some(a), Some(b)) = (values.get(low).and_then(Value::as_i64), values.get(high).and_then(Value::as_i64))
             && b < a
         {
-            out.push(Wrong { field: high.into(), message: "This is less than the lowest one.".into() });
+            out.push(Wrong { field: high.into(), message: "The highest value is below the lowest.".into() });
         }
     }
     out

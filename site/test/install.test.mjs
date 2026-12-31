@@ -76,7 +76,7 @@ test("only a version is taken from the list of releases, and nothing when it doe
 test("the site may ask the list of releases, and no other bucket", () => {
   const header = readFileSync(new URL("../infra/template.yaml", import.meta.url), "utf8").match(/connect-src ([^;]+);/)[1].split(" ");
   assert.deepEqual(header.filter((s) => s.includes("amazonaws")), [ADDRESS]);
-  assert.match(readFileSync(new URL("../pages/privacy.md", import.meta.url), "utf8"), /asks Amazon S3 .+ so S3 sees your network address/);
+  assert.match(readFileSync(new URL("../pages/privacy.md", import.meta.url), "utf8"), /asks Amazon S3 .+ so S3 sees your IP address/);
 });
 
 test("the page offers what the template knows, and holds no email field", () => {
@@ -86,4 +86,14 @@ test("the page offers what the template knows, and holds no email field", () => 
   for (const day of template.UpdateDay.AllowedValues) assert.ok(page.includes(`<option value="${day}"`), day);
   assert.ok(REGIONS.some(([id]) => id === REGION));
   assert.doesNotMatch(page, /type="email"|name="email"/);
+});
+
+test("each question says whether its answer can be changed later, and the docs say how", () => {
+  const says = Object.fromEntries([...page.matchAll(/<fieldset><legend>([^<]+)<\/legend>(.*?)<\/fieldset>/gs)].map(([, title, inside]) => [title, /cannot be changed later/.test(inside) ? "never" : /can change (it|this) later/.test(inside) ? "later" : "nothing"]));
+  assert.deepEqual(says, { Region: "never", Address: "later", Size: "later", "Standby copy": "later", Updates: "later", Name: "never" });
+  const docs = readFileSync(new URL("../../docs/install.md", import.meta.url), "utf8").split("## Change a setting later")[1].split("\n## ")[0], [later, never] = docs.split("These stay as they were");
+  for (const name of ["Hostname", "HostedZone", "DomainCertificateArn", "DatabaseMin", "Standby", "AutoUpdate", "UpdateDay", "UpdateHour", "UpdateTimezone", "Firewall", "AdminEmail"]) assert.ok(template[name] && later.includes(`\`${name}\``), name);
+  // Exactly what the install refuses.
+  const refused = Object.keys(build({ version: "v1.2.3", program: "a".repeat(64) }).Resources.Enough.Properties).filter((name) => template[name]);
+  for (const name of refused) assert.ok(never.includes(`\`${name}\``) && /cannot be changed later/.test(template[name].Description), name);
 });

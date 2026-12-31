@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask } from "../api";
-import { useClub } from "../club";
-import { useMay } from "../session";
 import { count } from "../format";
+import { useScope, useShowsRegions } from "../scope";
+import { useMay } from "../session";
 import { LinkButton } from "../ui";
 import { Largest, nobodySaid, notCharged, runByQuery, SayWho } from "./billing/nobody";
 import "./moving-payments.css";
@@ -17,10 +17,10 @@ export function useWhoCharges(on = true) {
 
 /** One line for each club whose members Harbor does not charge yet. Without it, a month that looks calm could be one nobody was billed for. */
 export function WhoCharges() {
-  const { clubs, id } = useClub(), [all, setAll] = useState(false), enabled = useMay("billing.read");
+  const scope = useScope(), clubs = scope.all, regional = useShowsRegions(), [all, setAll] = useState(false), enabled = useMay("billing.read");
   const nobody = useQuery({ ...silentQuery, enabled });
   const q = useQuery({ ...runByQuery, enabled });
-  const at = (club: string) => !id || club === id;
+  const at = (club: string) => scope.kind === "all" || (scope.kind === "region" && !regional) || scope.clubs.some((c) => c.id === club);
   const silent = (nobody.data ?? []).filter((n) => at(n.club_id));
   const there = !nobody.data ? [] : (q.data ?? []).filter((r) => r.area === "payments" && r.runner === "there" && at(r.club_id) && !silent.some((n) => n.club_id === r.club_id));
   const name = (club: string) => clubs.find((c) => c.id === club)?.name ?? "this club";
@@ -30,9 +30,9 @@ export function WhoCharges() {
         <div key={n.club_id} className="who-charges"><p><strong>{nobodySaid(n)}.</strong> {notCharged(n)}</p><SayWho of={n} /></div>
       )} />
       {there.length > 1 && !all ? (
-        <div className="who-charges"><p>The other system still charges the members of {count(there.length)} clubs, and Harbor charges none of them.</p><button type="button" className="link" onClick={() => setAll(true)}>Show them</button></div>
+        <div className="who-charges"><p>The other system still charges the members of {count(there.length)} clubs. Harbor doesn't charge them.</p><button type="button" className="link" onClick={() => setAll(true)}>Show them</button></div>
       ) : there.map((r) => (
-        <div key={r.club_id} className="who-charges"><p>The other system still charges the members of {name(r.club_id)}, and Harbor charges none of them.</p><LinkButton small to={r.move_id ? `/move/club/${r.move_id}` : "/move"}>{r.move_id ? "Go to the move" : "Start the move"}</LinkButton></div>
+        <div key={r.club_id} className="who-charges"><p>The other system still charges the members of {name(r.club_id)}, and Harbor doesn't charge them.</p><LinkButton small to={r.move_id ? `/move/club/${r.move_id}` : "/move"}>{r.move_id ? "Go to the move" : "Start the move"}</LinkButton></div>
       ))}
     </div>
   );

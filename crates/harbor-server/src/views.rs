@@ -72,13 +72,13 @@ pub struct ListViewChange {
 
 /// What this person can ask of the list, and the fields that had to go.
 fn usable(kind: &Kind, caller: &Caller, query: &str) -> Result<(String, Vec<String>)> {
-    let mine = caller.clubs(kind.right)?;
+    let mine = kind.mine(caller)?;
     let (mut out, mut left_out) = (url::form_urlencoded::Serializer::new(String::new()), Vec::new());
     for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match &*name {
             "where" => {
                 let field = value.split(':').next().unwrap_or_default().to_string();
-                let kept = Some(value.to_string()).filter(|v| kind.list.takes(v) && kind.may_ask(caller, v, mine.as_deref()));
+                let kept = Some(value.to_string()).filter(|v| (kind.list)().takes(v) && kind.may_ask(caller, v, mine.as_deref()));
                 match kept.and_then(|v| their_clubs(v, mine.as_deref())) {
                     Some((filter, whole)) => {
                         out.append_pair("where", &filter);
@@ -89,7 +89,7 @@ fn usable(kind: &Kind, caller: &Caller, query: &str) -> Result<(String, Vec<Stri
                     None => left_out.push(field),
                 }
             }
-            "sort" if value.split(',').all(|f| kind.may_ask(caller, f, mine.as_deref())) && kind.list.sorts(&value) => {
+            "sort" if value.split(',').all(|f| kind.may_ask(caller, f, mine.as_deref())) && (kind.list)().sorts(&value) => {
                 out.append_pair("sort", &value);
             }
             "sort" => left_out.push(value.split(',').next().unwrap_or_default().trim_start_matches('-').to_string()),
@@ -133,7 +133,7 @@ fn named(name: &str) -> Result<String> {
 }
 
 fn may_share(caller: &Caller) -> Result<()> {
-    caller.need("settings.manage").map_err(|_| Error::forbidden("A shared view is for everybody, so your role has to include the settings of every club."))
+    caller.need("settings.manage").map_err(|_| Error::forbidden("Everyone sees a shared view, so your role has to include settings at every club."))
 }
 
 impl Row {
@@ -152,7 +152,7 @@ impl Row {
 #[utoipa::path(get, path = "/v1/views", operation_id = "listViews", tag = "Lists", params(ListViewFind), responses((status = 200, body = Vec<ListView>), (status = 422, body = Problem)))]
 pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<ListViewFind>) -> Result<Json<Vec<ListView>>> {
     let me = caller.person()?;
-    caller.clubs(kind(&q.list)?.right)?;
+    kind(&q.list)?.mine(&caller)?;
     let rows: Vec<Row> = sqlx::query_as("SELECT * FROM platform.list_view WHERE list = $1 AND (shared OR made_by = $2) ORDER BY shared, lower(name), id")
         .bind(&q.list)
         .bind(me)
@@ -208,7 +208,7 @@ async fn theirs(tx: &mut PgConnection, caller: &Caller, id: Uuid) -> Result<Row>
     let me = caller.person()?;
     let row: Option<Row> =
         sqlx::query_as("SELECT * FROM platform.list_view WHERE id = $1 AND (shared OR made_by = $2) FOR UPDATE").bind(id).bind(me).fetch_optional(tx).await?;
-    let row = row.filter(|r| kind(&r.list).and_then(|k| caller.clubs(k.right)).is_ok()).ok_or_else(|| Error::not_found("view"))?;
+    let row = row.filter(|r| kind(&r.list).and_then(|k| k.mine(caller)).is_ok()).ok_or_else(|| Error::not_found("view"))?;
     if row.shared {
         may_share(caller)?;
     }

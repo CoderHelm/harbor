@@ -510,6 +510,32 @@ async fn ten_thousand_are_looked_up_once_each_with_a_stop_and_two_at_once(pool: 
     assert_eq!((looks.len() as i64, looks.values().max()), (MORE + 1, Some(&1)), "nobody was asked about twice");
 }
 
+/// The program stopped while it waited for an answer. The work of each minute goes on, and leaves a question that may still be answered alone.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_lookup_that_was_cut_off_goes_on_by_itself(pool: PgPool) {
+    let m = moved(app(pool), files(3), 3).await;
+    m.done("POST", &m.at("proving"), json!({ "action": "start" })).await;
+    let app = crate::common::program(&App { work: Work::Here, ..m.app.clone() }).await;
+    let stands = async || m.get(&m.at("proving")).await["last"]["state"].as_str().unwrap().to_string();
+    for (minutes, asked) in [(14, 0), (16, 3)] {
+        sqlx::query("UPDATE billing.proof_item SET state = 'asked', ask_id = $1, asked_at = now() - $2 * interval '1 minute'")
+            .bind(Uuid::now_v7())
+            .bind(minutes)
+            .execute(&m.pool)
+            .await
+            .unwrap();
+        app.run(Job::Follow, None).await.unwrap();
+        for _ in 0..if asked == 0 { 40 } else { 600 } {
+            if stands().await == "done" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!((stands().await == "done", m.fake.books.lock().unwrap().looks.len()), (asked > 0, asked), "after {minutes} minutes");
+    }
+    assert_eq!(m.findings().await, list(&[("matched", 3)]));
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_provider_that_is_down_stops_the_lookup_and_nobody_is_called_missing(pool: PgPool) {
     let m = moved(app(pool), files(3), 3).await;
@@ -580,7 +606,14 @@ async fn days_the_old_system_billed_are_never_corrected(pool: PgPool) {
     m.first_run().await;
     // Somebody writes down a freeze that covers the end of last month and the first ten days of this one.
     let (first, _) = month();
-    let what = harbor_core::membership::What::Freeze { until: Some(first + Days::new(9)), code: "ordinary".into(), fee_minor: 0, extends: false, note: None };
+    let what = harbor_core::membership::What::Freeze {
+        until: Some(first + Days::new(9)),
+        code: "ordinary".into(),
+        fee_minor: 0,
+        once_on: None,
+        extends: false,
+        note: None,
+    };
     sqlx::query(
         "INSERT INTO memberships.membership_change (id, membership_id, number, kind, effective_on, details, reason, state, made_by)
          SELECT gen_random_uuid(), id, 1, $1, $2, $3, 'Asked at the desk', 'scheduled', '{\"kind\": \"staff\"}' FROM memberships.membership",
@@ -811,6 +844,33 @@ async fn a_settlement_report_is_matched_to_the_line(pool: PgPool) {
         json!({ "reason": "https://example.com/settlement_detail_report_batch_8.csv" }),
     );
     assert_eq!(m.notice(&[away]).await, StatusCode::BAD_REQUEST);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_of_stored_cards_needs_a_person_and_a_fresh_sign_in(pool: PgPool) {
+    let m = moved(app(pool), files(3), 0).await;
+    let key = common::with_key(&m.app, billing_help::EVERYTHING).await;
+    let signed_in = async |minutes: i32, path: &str| {
+        sqlx::query("UPDATE platform.staff_session SET proved_at = now() - make_interval(mins => $1)").bind(minutes).execute(&m.pool).await.unwrap();
+        m.desk.get(path).await
+    };
+    let downloads = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action IN ('payment_methods.fetched', 'cards_to_move.fetched') AND subject_id = $1 AND after ->> 'count' = '3' AND after ->> 'name' = (SELECT name FROM platform.club WHERE id = $1)")
+            .bind(m.club)
+            .fetch_one(&m.pool)
+            .await
+            .unwrap()
+    };
+    for (before, path) in ["proving/methods.csv", "moving/to-send.csv"].map(|p| m.at(p)).iter().enumerate() {
+        let before = before as i64;
+        assert_eq!(key.get(path).await.status, StatusCode::FORBIDDEN, "{path}");
+        let old = signed_in(11, path).await;
+        assert_eq!((old.status, &old.body["type"]), (StatusCode::FORBIDDEN, &json!("prove_again")), "{path}");
+        assert_eq!(downloads().await, before, "{path}");
+        let file = signed_in(0, path).await;
+        assert_eq!((file.status, String::from_utf8(file.bytes).unwrap().lines().count()), (StatusCode::OK, 4), "{path}");
+        assert_eq!(downloads().await, before + 1, "{path}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

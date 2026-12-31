@@ -29,8 +29,8 @@ export function Coach() {
   const [doing, setDoing] = useState<"edit" | "holds" | "hours" | "away" | "rate">();
   const today = useToday(q.data?.club_ids[0]);
   const drop = useChange((held: string, key) => ask(api.POST("/v1/instructor-qualifications/{id}/end", { params: { path: { id: held } }, headers: key })), () => "Qualification removed.");
-  const back = useChange((away: string, key) => ask(api.POST("/v1/instructor-away/{id}/end", { params: { path: { id: away } }, headers: key })), () => "Time away taken back.");
-  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such coach" action={<LinkButton to="/coaches">Go to coaches</LinkButton>} /></Page>;
+  const back = useChange((away: string, key) => ask(api.POST("/v1/instructor-away/{id}/end", { params: { path: { id: away } }, headers: key })), () => "Time away removed.");
+  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="This coach doesn't exist" action={<LinkButton to="/coaches">Go to coaches</LinkButton>} /></Page>;
   if (q.error) return <Page title="Coach"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Coach"><Loading rows={8} /></Page>;
   const i = q.data, failed = drop.error ?? back.error;
@@ -47,11 +47,11 @@ export function Coach() {
         {i.has_photo && <img className="portrait" src={`/v1/instructors/${i.id}/photo?v=${i.version}`} alt={i.name} />}
         {i.bio && <Aside title="About"><p>{i.bio}</p></Aside>}
         <Aside title="Bookable hours">
-          {i.hours.length ? <ul>{i.hours.map((h) => <li key={h.club_id + h.weekday + h.from}>{weekdayName(h.weekday)}, {h.from} to {h.to}{i.club_ids.length > 1 && <small>{nameOf(h.club_id)}</small>}</li>)}</ul> : <p className="quiet">None, so nobody can book their time</p>}
+          {i.hours.length ? <ul>{i.hours.map((h) => <li key={h.club_id + h.weekday + h.from}>{weekdayName(h.weekday)}, {h.from} to {h.to}{i.club_ids.length > 1 && <small>{nameOf(h.club_id)}</small>}</li>)}</ul> : <p className="quiet">None, so members can't book time with them</p>}
           {writes && <TextButton onClick={() => setDoing("hours")}>Change hours</TextButton>}
         </Aside>
         <Aside title="Away">
-          {i.away.length ? <ul>{i.away.map((a) => <li key={a.id}>{awayWords(a, zone)}<small>{a.reason && `${a.reason}. `}{writes && <TextButton onClick={() => back.mutate(a.id)}>Take back</TextButton>}</small></li>)}</ul> : <p className="quiet">Nothing planned</p>}
+          {i.away.length ? <ul>{i.away.map((a) => <li key={a.id}>{awayWords(a, zone)}<small>{a.reason && `${a.reason}. `}{writes && <TextButton onClick={() => back.mutate(a.id)}>Remove</TextButton>}</small></li>)}</ul> : <p className="quiet">Nothing planned</p>}
           {writes && <TextButton onClick={() => setDoing("away")}>Mark as away</TextButton>}
         </Aside>
       </>}>
@@ -60,11 +60,11 @@ export function Coach() {
             { name: "Room", cell: (s) => s.space ?? "No room" }, { name: "Booked", phone: true, right: true, cell: (s) => (s.state === "planned" ? "Planned" : places(s)) },
           ]} /> : <p className="quiet">None planned.</p>}
         </Section>
-        <Section title="May teach" aside={writes && <TextButton onClick={() => setDoing("holds")}>Add a qualification</TextButton>}>
-          {i.qualifications.length ? <List label="May teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `only at ${nameOf(h.club_id)}` : clubs.length > 1 && "all clubs"].filter(Boolean).join(", ")} columns={[
-            { name: "Valid", phone: true, cell: (h) => (!h.expires_on ? "Does not run out" : h.expires_on < today ? <Problem>Ran out on {date(h.expires_on)}</Problem> : h.expires_on <= shift(today, 30) ? <Problem>Until {date(h.expires_on)}</Problem> : `Until ${date(h.expires_on)}`) },
-            { name: "Do", quiet: true, right: true, cell: (h) => writes && <Button small aria-label={`Remove ${h.name}`} onClick={() => drop.mutate(h.id)}>Remove</Button> },
-          ]} /> : <p className="quiet">Nothing recorded, so they can only teach classes that need no qualification.</p>}
+        <Section title="Can teach" aside={writes && <TextButton onClick={() => setDoing("holds")}>Add a qualification</TextButton>}>
+          {i.qualifications.length ? <List label="Can teach" first="Qualification" rows={i.qualifications} id={(h) => h.id} name={(h) => h.name} sub={(h) => [h.level > 1 && `Level ${h.level}`, h.club_id ? `only at ${nameOf(h.club_id)}` : clubs.length > 1 && "all clubs"].filter(Boolean).join(", ")} columns={[
+            { name: "Valid", phone: true, cell: (h) => (!h.expires_on ? "Doesn't expire" : h.expires_on < today ? <Problem>Expired on {date(h.expires_on)}</Problem> : h.expires_on <= shift(today, 30) ? <Problem>Until {date(h.expires_on)}</Problem> : `Until ${date(h.expires_on)}`) },
+            { name: "Actions", quiet: true, right: true, cell: (h) => writes && <Button small aria-label={`Remove ${h.name}`} onClick={() => drop.mutate(h.id)}>Remove</Button> },
+          ]} /> : <p className="quiet">No qualifications yet, so they can only teach classes that don't need one.</p>}
         </Section>
         {i.rates && <Section title="Pay" aside={<TextButton onClick={() => setDoing("rate")}>Set a rate</TextButton>}>
           {i.rates.length ? <List label="Pay" first="For" rows={i.rates} id={(r) => r.id} name={(r) => r.activity ?? "Everything they teach"} sub={(r) => `From ${date(r.starts_on)}`} columns={[{ name: "Rate", right: true, phone: true, cell: (r) => `${money(r.amount_minor, r.currency)} ${r.basis === "hour" ? "an hour" : "a class"}` }]} /> : <p className="quiet">No rate yet.</p>}
@@ -92,16 +92,16 @@ export function Profile({ i, onClose }: { i?: Detail; onClose: () => void }) {
     const made = i ? await ask(api.PUT("/v1/instructors/{id}", { params: { path: { id: i.id }, header: match(i.version) }, headers: key, body })) : await ask(api.POST("/v1/instructors", { headers: key, body }));
     if (!photo) return true;
     return (await fetch(`/v1/instructors/${made.id}/photo`, { method: "PUT", headers: { "x-harbor-request": "1", "content-type": photo.type }, body: photo })).ok;
-  }, (whole) => { onClose(); return !whole ? "Saved, but not the photo. Use a JPEG, PNG or WebP of at most one megabyte." : i ? "Changes saved." : `${name} is added.`; });
+  }, (whole) => { onClose(); return !whole ? "Saved without the photo. Use a JPEG, PNG or WebP file up to 1 MB." : i ? "Changes saved." : `${name} is added.`; });
   return (
     <Dialog title={i ? `Edit ${i.name}` : "Add a coach"} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error, "name", "club_ids", "staff_email") && <Failed error={save.error} />}
         <Field label="Name" value={name} error={wrong(save.error, "name")} autoComplete="off" onChange={(e) => setName(e.target.value)} />
-        <Area label="About them" optional hint="People who book can read it." value={bio} onChange={(e) => setBio(e.target.value)} />
+        <Area label="About them" optional hint="People who book can read this." value={bio} onChange={(e) => setBio(e.target.value)} />
         <Field label="Photo" optional type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPhoto(e.target.files?.[0])} />
         <fieldset className="which"><legend>Teaches at</legend>{clubs.map((c) => <Tick key={c.id} label={c.name} checked={at.includes(c.id)} onChange={(e) => setAt(e.target.checked ? [...at, c.id] : at.filter((x) => x !== c.id))} />)}{wrong(save.error, "club_ids") && <p className="wrong">{wrong(save.error, "club_ids")}</p>}</fieldset>
-        <Field label="Email they sign in with" optional type="email" hint={i?.staff_user_id ? "They can sign in already. Fill this in only to change it." : "With it they see their own day."} value={email} error={wrong(save.error, "staff_email")} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
+        <Field label="Email they sign in with" optional type="email" hint={i?.staff_user_id ? "They can sign in already. Fill this in only to change it." : "Lets them sign in and see their own day."} value={email} error={wrong(save.error, "staff_email")} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
         {i && <Tick label="No longer teaches" checked={left} onChange={(e) => setLeft(e.target.checked)} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>{i ? "Save changes" : "Add coach"}</Button></footer>
       </form>
@@ -125,8 +125,8 @@ function HoldsForm({ i, onClose }: { i: Detail; onClose: () => void }) {
           <Choose label="Qualification" value={what} onChange={(e) => setWhat(e.target.value)}><option value="">Choose one</option>{kinds.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Choose>
           <Field label="Level" inputMode="numeric" value={level} onChange={(e) => setLevel(e.target.value.replace(/\D/g, ""))} />
         </div>
-        {clubs.length > 1 && <Choose label="Counts at" value={club} onChange={(e) => setClub(e.target.value)}><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
-        <DateField label="Runs out on" optional hint="After this day they are only put on a class with a reason." value={until} onChange={setUntil} />
+        {clubs.length > 1 && <Choose label="Valid at" value={club} onChange={(e) => setClub(e.target.value)}><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+        <DateField label="Expires on" optional hint="After this day, assigning them to a class needs a reason." value={until} onChange={setUntil} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!what}>Add</Button></footer>
       </form>
     </Dialog>
@@ -141,7 +141,7 @@ function HoursForm({ i, onClose }: { i: Detail; onClose: () => void }) {
   const mine = clubs.filter((c) => i.club_ids.includes(c.id));
   const more = () => { const last = rows.at(-1); setRows([...rows, { club_id: last?.club_id ?? i.club_ids[0]!, weekday: Math.min(7, (last?.weekday ?? 0) + 1), from: last?.from ?? "09:00", to: last?.to ?? "12:00" }]); };
   return (
-    <Dialog title={`When people can book ${i.name}`} wide onClose={onClose}>
+    <Dialog title={`Bookable hours for ${i.name}`} wide onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {save.error && <Failed error={save.error} />}
         {!rows.length && <p className="quiet">No hours yet.</p>}

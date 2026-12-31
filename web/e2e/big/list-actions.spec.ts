@@ -7,6 +7,7 @@ test.setTimeout(300_000);
 const expect = soon.configure({ timeout: 90_000 });
 const said = (body: unknown, status = 200) => ({ status, contentType: "application/json", body: JSON.stringify(body) });
 const more = async (page: Page, name: string) => { await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name }).click(); };
+const line = (page: Page, n: number) => page.locator(`[aria-rowindex="${n + 1}"]`);
 const view = { id: "v1", list: "people", name: "Frozen in the north", shared: false, mine: true, query: "where=status%3Aany%3Afrozen&sort=name", left_out: [] as string[], version: 4 };
 
 test("an export says what the file will hold before it is written, and asks for what is seen", async ({ page }) => {
@@ -69,12 +70,12 @@ test("the copy of everything is offered only to whom it opens", async ({ page })
 test("running work shows how far it is, the file and what went wrong", async ({ page }) => {
   await world(page);
   await page.goto("/members");
-  await page.getByRole("link", { name: "Running work, 1 going on, 2 to look at" }).click();
+  await page.getByRole("link", { name: "Running work, 1 running, 2 to review" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Running work" })).toBeVisible();
   const row = (name: string) => page.getByRole("table", { name: "Running work" }).locator("tbody tr").filter({ has: page.getByRole("rowheader", { name }) });
   await expect(row("Members")).toContainText("412,000 of about 998,000 rows");
   await expect(row("Members").getByRole("button")).toHaveCount(0);
-  await expect(row("Unpaid")).toContainText("Without 3 clubs your role does not let you export");
+  await expect(row("Unpaid")).toContainText("3 clubs left out, because your role doesn't include exports there");
   await page.route("**/v1/jobs/j2/link", (r) => r.fulfill(said({ url: "/v1/jobs/j2/file" })));
   await page.route("**/v1/jobs/j2/file", (r) => r.fulfill({ contentType: "text/csv", headers: { "content-disposition": 'attachment; filename="unpaid-2026-12-24.csv"' }, body: "Name\n" }));
   const file = page.waitForEvent("download");
@@ -104,16 +105,76 @@ test("a file about people waits for a fresh sign in, and then comes by itself", 
   await expect(box).toHaveCount(0);
 });
 
+test("work on many rows says which were not done, and why", async ({ page }) => {
+  await world(page);
+  const its = { kind: "bulk", problem: null, clubs_left_out: 0, created_at: new Date().toISOString(), finished_at: new Date().toISOString(), file: null, fetched: false };
+  await page.route("**/v1/jobs", (r) => r.fulfill(said([{ ...its, id: "b1", name: "Hours on one day", state: "done", done: 229, failed: 1, total: 230 }])));
+  await page.route("**/v1/jobs/b1/problems", (r) => r.fulfill(said([{ id: "c1", name: "Tidewater Foundry", why: "Has a draft" }])));
+  await page.goto("/members");
+  await page.getByRole("link", { name: "Running work, 1 to review" }).click();
+  const row = page.getByRole("table", { name: "Running work" }).locator("tbody tr");
+  await expect(row).toContainText("229 done");
+  await expect(row).toContainText("1 failed");
+  await row.getByRole("button", { name: "Show which" }).click();
+  await expect(row.getByRole("listitem")).toHaveText("Tidewater Foundry Has a draft");
+  expect(await problems(page)).toEqual([]);
+});
+
+test("when something changed since the look, it is shown again before anything is done", async ({ page }) => {
+  await world(page);
+  const marks: string[] = [];
+  let looks = 0;
+  await page.route("**/v1/bulk/unpaid.remind", async (r) => {
+    const body = r.request().postDataJSON();
+    if (body.dry_run) { looks++; return r.fallback(); }
+    marks.push(body.mark);
+    return marks.length === 1 ? r.fulfill(said({ type: "look_again", status: 409, detail: "This has changed since you looked. Look at it again, and then do it." }, 409)) : r.fulfill(said({ job_id: "b1" }, 202));
+  });
+  await page.goto("/owed?view=late");
+  await line(page, 1).locator(".pick").click();
+  await line(page, 5).locator(".pick").click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Send a reminder" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Send a reminder" }), send = dialog.getByRole("button", { name: /^Send to/ });
+  await send.click();
+  await expect(dialog.getByRole("alert")).toHaveText("This has changed since you looked. Look at it again, and then do it.");
+  await expect.poll(() => looks).toBe(2);
+  await send.click();
+  await expect(dialog).toHaveCount(0);
+  expect(marks).toHaveLength(2);
+});
+
+for (const [what, at, button, path, name] of [
+  ["the payroll", "/coaches/pay", "Download for payroll", "/v1/payroll.csv", /^payroll-\d{4}-\d\d-\d\d-to-\d{4}-\d\d-\d\d\.csv$/],
+  ["the cards on file", "/moving-payments/cards", "Download as a spreadsheet", "/proving/methods.csv", /^stored-methods\.csv$/],
+  ["the list of cards to move", "/moving-payments/new-cards", "Download the list to send", "/moving/to-send.csv", /^cards-to-move\.csv$/],
+] as const) test(`${what} comes as a file after a fresh sign in`, async ({ page }) => {
+  await world(page, { role: "administrator", at: "club-0-3" });
+  await page.route((url) => url.pathname.endsWith("/proving"), (r) => r.fulfill(said({ last: null, findings: [{ finding: "several", count: 2 }] })));
+  await page.route((url) => url.pathname.endsWith("/proving/methods"), (r) => r.fulfill(said([])));
+  let proved = false;
+  await page.route((url) => url.pathname.endsWith(path), (r) => r.fulfill(proved ? { contentType: "text/csv", body: "id\n" } : said({ type: "prove_again", detail: "Sign in again to do this." }, 403)));
+  await page.route((url) => url.pathname.endsWith("/method-links"), (r) => r.fulfill(said([])));
+  await page.goto(at);
+  await page.getByRole("button", { name: button }).click();
+  const box = page.getByRole("dialog");
+  await expect(box).toBeVisible();
+  const file = page.waitForEvent("download");
+  proved = true;
+  await page.evaluate(() => { const c = new BroadcastChannel("harbor-sign-in"); c.postMessage("again"); c.close(); });
+  expect((await file).suggestedFilename()).toMatch(name);
+  await expect(box).toHaveCount(0);
+});
+
 test("the button for running work goes when nothing goes on and every file was taken", async ({ page }) => {
   await world(page);
   let work: unknown[] = [{ id: "j1", kind: "export", name: "Members", state: "running", done: 0, total: 5, problem: null, clubs_left_out: 0, created_at: "2026-12-23T22:50:00Z", finished_at: null, file: null, fetched: false }];
   await page.route("**/v1/jobs", (r) => r.fulfill(said(work)));
   await page.goto("/members");
   const button = page.getByRole("link", { name: /^Running work/ }), done = { ...(work[0] as object), state: "done", done: 5, finished_at: "2026-12-23T22:51:00Z", file: "/v1/jobs/j1/file" };
-  await expect(button).toHaveAccessibleName("Running work, 1 going on");
+  await expect(button).toHaveAccessibleName("Running work, 1 running");
   work = [done];
   await page.clock.runFor(6000);
-  await expect(button).toHaveAccessibleName("Running work, 1 to look at");
+  await expect(button).toHaveAccessibleName("Running work, 1 to review");
   work = [{ ...done, fetched: true }];
   await page.reload();
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();

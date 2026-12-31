@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{World, month, world};
-use common::{Browser, app};
+use common::{Browser, app, list_file};
 use harbor::billing::provider::{About, Payout, PayoutLine};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -30,7 +30,8 @@ async fn asked(w: &World, question: &str) -> Vec<String> {
     all
 }
 async fn found(w: &World, search: &str) -> Vec<String> {
-    asked(w, &format!("search={}", search.replace(' ', "%20").replace('$', "%24").replace('!', "%21"))).await
+    let text: String = search.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+    asked(w, &format!("search={text}")).await
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -61,7 +62,8 @@ async fn a_payment_is_found_by_whatever_somebody_has(pool: PgPool) {
 
     let number = w.get(&format!("/v1/payments/{id}")).await["paid"][0]["number"].as_str().unwrap().to_string();
     assert_eq!(found(&w, &number).await, std::slice::from_ref(&id));
-    let line = PayoutLine { line_ref: "1".into(), kind: "payment".into(), provider_ref: first.2, payment_ref: None, gross_minor: 12_900, fee_minor: 0 };
+    let line =
+        PayoutLine { what: None, line_ref: "1".into(), kind: "payment".into(), provider_ref: first.2, payment_ref: None, gross_minor: 12_900, fee_minor: 0 };
     let payout = Payout { provider_ref: "po_77".into(), arrived_on: month().0, net_minor: 12_900, currency: "USD".into(), lines: vec![line] };
     assert_eq!(w.notice(About::Payouts(vec![payout]), "1").await, StatusCode::OK);
     assert_eq!(found(&w, "po_77").await, [first.0.to_string()]);
@@ -82,6 +84,88 @@ async fn a_payment_is_found_by_whatever_somebody_has(pool: PgPool) {
         assert_eq!(w.desk.get(&format!("/v1/payments/page?{bad}")).await.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
     }
     assert_eq!(w.get("/v1/payments/marks").await["marks"][0]["position"], 0);
+}
+
+/// Words that can be names are looked for together, and find what fits each of them by itself.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn several_words_find_what_each_of_them_finds(pool: PgPool) {
+    let w = world(app(pool), &["", "", "", "", ""]).await;
+    let names = [("Ada", "van der Berg"), ("José", "Núñez Berg"), ("Berg", "Moss"), ("Leo", "Moss"), ("100%", "Under_Score")];
+    for (account, (first, last)) in w.accounts.iter().zip(names) {
+        sqlx::query("UPDATE people.person p SET first_name = $2, last_name = $3 FROM billing.account a WHERE a.id = $1 AND p.id = a.person_id")
+            .bind(account)
+            .bind(first)
+            .bind(last)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+    }
+    // "harbor" stands only in an address of Leo, and one company has the names of two people.
+    sqlx::query("INSERT INTO people.person_contact (id, person_id, kind, value, is_primary) SELECT gen_random_uuid(), person_id, 'email', 'harbor@example.com', false FROM billing.account WHERE id = $1")
+        .bind(w.accounts[3])
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let company: uuid::Uuid = sqlx::query_scalar(
+        "WITH c AS (INSERT INTO people.company (id, name) VALUES (gen_random_uuid(), 'Moss van Berg Ltd') RETURNING id)
+         INSERT INTO billing.account (id, company_id, club_id, currency) SELECT gen_random_uuid(), id, $1, 'USD' FROM c RETURNING id",
+    )
+    .bind(w.club)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    // A word can be a name and a reference, and two payments have the name of somebody else as theirs.
+    let paid =
+        [(w.accounts[0], "Moss"), (w.accounts[1], "Check 9"), (w.accounts[2], "Berg"), (w.accounts[3], "BERG"), (w.accounts[4], "Moss"), (company, "Wire 7")];
+    for (account, reference) in paid {
+        w.done("POST", "/v1/payments", json!({ "account_id": account, "amount_minor": 4_200, "how": "check", "reference": reference, "more_than_owed": true }))
+            .await;
+    }
+    let words = [
+        "ada",
+        "van",
+        "der",
+        "berg",
+        "josé",
+        "jose",
+        "núñez",
+        "moss",
+        "leo",
+        "harbor",
+        "ltd",
+        "under",
+        "100%",
+        "under_score",
+        "harbor@example.com",
+        "nobody",
+        "4200",
+        "42.00",
+        "9",
+        "mo",
+        "BERG",
+        "!!",
+    ];
+    let mut alone = std::collections::HashMap::new();
+    for word in words {
+        alone.insert(word, found(&w, word).await);
+    }
+    let mut several = 0;
+    let mut asks: Vec<Vec<&str>> = words.iter().flat_map(|a| words.iter().map(|b| vec![*a, *b])).collect();
+    asks.extend([
+        vec!["ada", "van", "der", "berg"],
+        vec!["berg", "moss", "ada"],
+        vec!["moss", "berg", "van", "42.00"],
+        vec!["josé", "núñez", "berg", "9"],
+        vec!["leo", "berg", "moss"],
+    ]);
+    for ask in asks {
+        let each: Vec<String> = alone[ask[0]].iter().filter(|id| ask.iter().all(|word| alone[word].contains(id))).cloned().collect();
+        several += usize::from(!each.is_empty() && ask[0] != *ask.last().unwrap());
+        assert_eq!(found(&w, &ask.join(" ")).await, each, "{ask:?}");
+    }
+    assert!(several > 40, "{several}");
+    // Ada van der Berg paid with "Moss" as the reference, and Leo Moss with "BERG".
+    assert_eq!((found(&w, "ada moss").await.len(), found(&w, "leo berg").await.len(), found(&w, "moss berg").await.len()), (1, 1, 4));
 }
 
 /// Every payment stands under the one status its row says, and what somebody should look at is found besides.
@@ -143,6 +227,32 @@ async fn a_status_finds_what_the_rows_say(pool: PgPool) {
         there.sort_unstable();
         assert_eq!(here, there, "{status}");
     }
+
+    // A file says the same of each, in words, and finds as many.
+    let boss = Browser::staff(&w.app, "boss@example.com", &[("Administrator", None)]).await;
+    let columns = ["name", "status", "why", "refunded", "amount"];
+    let file = async |ask: Value| list_file(&w.app, &boss, ask).await;
+    let its = file(json!({ "list": "payments", "columns": columns })).await;
+    assert_eq!(its[0], ["Payer", "Status", "What happened", "Refunded", "Amount", "Currency"]);
+    let said = page["rows"].as_array().unwrap().iter().map(|p| {
+        let word = match p["standing"].as_str().unwrap() {
+            "partly_refunded" => "Partly refunded",
+            "not_collected" => "Not collected yet",
+            "taken_back" => "Taken back",
+            "sent" => "Being charged",
+            "pending" => "On its way",
+            "refunded" => "Refunded",
+            "disputed" => "Disputed",
+            "declined" => "Declined",
+            _ => "Paid",
+        };
+        let back = format!("{:.2}", p["refunded_minor"].as_i64().unwrap() as f64 / 100.0);
+        [p["payer"].as_str().unwrap(), word, p["in_short"].as_str().unwrap_or_default(), &back, "129.00", "USD"].map(String::from).to_vec()
+    });
+    assert_eq!(its[1..], said.collect::<Vec<_>>());
+    for (ask, n) in [("status:any:look", 4), ("status:any:taken_back", 2), ("status:any:refunded,declined", 3)] {
+        assert_eq!(file(json!({ "list": "payments", "where": [ask] })).await.len(), 1 + n, "{ask}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -171,7 +281,19 @@ async fn nobody_finds_a_payment_of_another_club(pool: PgPool) {
         assert_eq!(clerk.get(&format!("/v1/payments/marks?{question}")).await.status, StatusCode::OK, "{question}");
     }
     assert_eq!(clerk.get(&format!("/v1/payments/page?scope=club:{}", there.club)).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // The words of a search are read for a file as for the page, and hold to the same clubs.
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Takes out', ARRAY['billing.read', 'export.read'])").execute(&here.pool).await.unwrap();
+    let takes = Browser::staff(&here.app, "omar@example.com", &[("Takes out", Some(vec![here.club]))]).await;
+    for (search, n) in [("129.00", 1), ("4242", 1), ("moss", 1), (there.last(0).await.2.unwrap().as_str(), 0)] {
+        let file = list_file(&here.app, &takes, json!({ "list": "payments", "search": search, "columns": ["name", "club", "how", "on"] })).await;
+        assert_eq!(file.len(), 1 + n, "{search}");
+        assert!(file[1..].iter().all(|r| r[2].contains("4242") && r[3].len() == 10), "{file:?}");
+    }
+    assert_eq!(clerk.post("/v1/list-exports", json!({ "list": "payments" })).await.status, StatusCode::FORBIDDEN);
+    let kept = clerk.post("/v1/views", json!({ "list": "payments", "name": "Declined", "query": "where=status:any:declined&sort=-on" })).await;
+    assert_eq!(kept.status, StatusCode::CREATED, "{}", kept.body);
     let desk = Browser::staff(&here.app, "jo@example.com", &[("Front desk", Some(vec![here.club]))]).await;
+    assert_eq!(desk.get("/v1/views?list=payments").await.status, StatusCode::FORBIDDEN);
     for part in ["page", "marks"] {
         assert_eq!(desk.get(&format!("/v1/payments/{part}")).await.status, StatusCode::FORBIDDEN, "{part}");
     }
