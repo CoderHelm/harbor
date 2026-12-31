@@ -4,6 +4,7 @@
 mod common;
 mod town;
 
+use std::slice;
 use std::time::{Duration as Time, Instant};
 
 use chrono::Datelike;
@@ -319,16 +320,16 @@ async fn a_booking_keeps_the_start_it_was_made_for_and_who_gave_it_up(pool: PgPo
     let first = book(p[0]).await;
     book(p[1]).await;
     assert_eq!(book(p[2]).await["state"], "waiting");
-    assert_eq!(changes(&t, p[0]).await, [none.clone()]);
+    assert_eq!(changes(&t, p[0]).await, slice::from_ref(&none));
 
     // However often it moves, the start they booked stays, also for whoever waits. Back at that start, nothing is left.
     moves(at(5, "18:00")).await;
     moves(at(6, "19:00")).await;
     for who in &p[..3] {
-        assert_eq!(changes(&t, *who).await, [five.clone()]);
+        assert_eq!(changes(&t, *who).await, slice::from_ref(&five));
     }
     moves(at(5, "17:00")).await;
-    assert_eq!(changes(&t, p[2]).await, [none.clone()]);
+    assert_eq!(changes(&t, p[2]).await, slice::from_ref(&none));
 
     // Given up and booked again after a move, the new time is the one they booked.
     moves(at(5, "18:00")).await;
