@@ -29,16 +29,16 @@ test("a session ends while its last good answer is still on the way, and the pag
   await expect(page).not.toHaveURL("/sign-in");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   let arrives = () => {};
-  const late = new Promise<void>((go) => { arrives = go; }), answered = new Promise<void>((done) => {
+  const late = new Promise<void>((go) => { arrives = go; }), answered = new Promise<number>((done) => {
     void page.route("**/v1/session", async (route) => {
       const response = await route.fetch();
-      done();
+      done(response.status());
       await late;
       await route.fulfill({ response });
     }, { times: 1 });
   });
   await page.goto("/members");
-  await answered;
+  expect(await answered, "the answer that is held back is a good one").toBe(200);
   await expect(page.getByRole("heading", { level: 1, name: "Members" })).toBeVisible();
   await others("/v1/session");
   expect((await context.request.delete("/v1/session", { headers: { "x-harbor-request": "1" } })).ok()).toBe(true);
