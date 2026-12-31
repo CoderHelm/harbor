@@ -283,7 +283,7 @@ async fn days_another_system_billed_never_wait(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_frozen_or_ended_membership_that_owes_nothing_never_waits(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "good"]).await;
-    let freeze = What::Freeze { until: Some(end_of(ago(2))), code: "ordinary".into(), fee_minor: 0, extends: false, note: None };
+    let freeze = What::Freeze { until: Some(end_of(ago(2))), code: "ordinary".into(), fee_minor: 0, once_on: None, extends: false, note: None };
     change(&w, 0, ago(2), freeze).await;
     for n in 0..2 {
         through(&w, n, Some(ago(2) - Days::new(1))).await;

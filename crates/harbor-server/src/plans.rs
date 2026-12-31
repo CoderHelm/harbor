@@ -4,6 +4,7 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::FromRow;
+use sqlx::types::Json as Stored;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -88,6 +89,13 @@ pub async fn add_club(State(app): State<App>, caller: Caller, headers: HeaderMap
     c.finish(&app, answer).await
 }
 
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct PlanTermsAt {
+    pub clubs: Vec<Uuid>,
+    pub commitment_months: Option<i32>,
+    pub notice_days: Option<i32>,
+}
+
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct Plan {
     pub id: Uuid,
@@ -96,6 +104,9 @@ pub struct Plan {
     pub billing_cadence: String,
     pub commitment_months: Option<i32>,
     pub notice_days: Option<i32>,
+    /// Other terms at some clubs. What is missing in one is as above.
+    #[schema(value_type = Vec<PlanTermsAt>)]
+    pub at_clubs: Stored<Vec<PlanTermsAt>>,
     pub people_covered: i32,
     /// Memberships on it today, frozen ones included.
     pub live: i64,
@@ -130,7 +141,7 @@ pub async fn plans(State(app): State<App>, caller: Caller, Query(at): Query<AtCl
          n AS (SELECT plan_id, count(*) FILTER (WHERE state IN ('active', 'frozen')) AS live, count(*) FILTER (WHERE state = 'frozen') AS frozen,
                  count(*) FILTER (WHERE state = 'ended') AS ended FROM memberships.membership
                WHERE $1::uuid[] IS NULL OR club_id = ANY($1) GROUP BY plan_id)
-         SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.people_covered,
+         SELECT p.id, p.name, p.description, p.billing_cadence, p.commitment_months, p.notice_days, p.at_clubs, p.people_covered,
            coalesce(n.live, 0) AS live, coalesce(n.frozen, 0) AS frozen, coalesce(n.ended, 0) AS ended, u.amount_minor AS usual_minor, u.currency::text AS currency,
            (SELECT min(r.source_key) FROM platform.import_record r WHERE r.target_id = p.id AND r.file = 'plans') AS old_id
          FROM catalog.plan p LEFT JOIN n ON n.plan_id = p.id
