@@ -188,13 +188,17 @@ impl Around {
         }
         out
     }
+    /// Said under an email only where a club named the mailbox it reads.
+    pub fn may_answer(&self) -> &'static str {
+        if self.rule.as_ref().is_some_and(|r| r.replies.is_some()) { " You can reply to this email." } else { "" }
+    }
     pub fn common(&self) -> Values {
         let mut v = Values::new();
         if let Some(c) = &self.club {
             v.insert("club", tame(&c.name));
             v.insert("today", crate::documents::long(c.today()));
         }
-        v.insert("why_you", format!("You are getting this from {}.", tame(&self.house)));
+        v.insert("why_you", format!("You are getting this from {}.{}", tame(&self.house), self.may_answer()));
         if let Some(p) = self.rule.as_ref().and_then(|r| r.phone.clone()) {
             v.insert("phone", p);
         }
@@ -357,7 +361,7 @@ async fn why_you(db: &mut PgConnection, kind: &Live, facts: &Facts, around: &Aro
         None => match (facts.values.get("host"), kind.about) {
             (Some(host), _) => format!("{host} invited you to {house}"),
             (None, About::Guest) => format!("you are a guest at {house}"),
-            _ => return Ok(format!("You are getting this from {house}.")),
+            _ => return Ok(format!("You are getting this from {house}.{}", around.may_answer())),
         },
         Some(person) => {
             let member: bool = sqlx::query_scalar(
@@ -379,7 +383,7 @@ async fn why_you(db: &mut PgConnection, kind: &Live, facts: &Facts, around: &Aro
             }
         }
     };
-    Ok(format!("You are getting this because {because}."))
+    Ok(format!("You are getting this because {because}.{}", around.may_answer()))
 }
 
 async fn one_message(tx: &mut PgConnection, kind: &Live, facts: &Facts, around: &Around, e: Option<&Happened>, channel: &str, r: &Reader) -> Result<usize> {

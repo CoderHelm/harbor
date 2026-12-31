@@ -664,10 +664,10 @@ fn sender(from: &str, shared: Option<&str>) -> String {
 async fn email(ses: &aws_sdk_sesv2::Client, set: &str, parcel: &Parcel, team: Option<uuid::Uuid>, shared: Option<&str>) -> Outcome {
     use aws_sdk_sesv2::types::{Body, Content, Destination, EmailContent, Message, MessageHeader, MessageTag};
     let started = Instant::now();
-    let Way::Email { from, to, subject, text, html, headers } = &parcel.way else { return parcel.outcome(End::Never, None, None, None, started) };
+    let Way::Email { from, to, subject, text, html, headers, replies } = &parcel.way else { return parcel.outcome(End::Never, None, None, None, started) };
     let (from, answers) = match (team, shared) {
-        (None, _) => (sender(from, None), None),
-        (Some(_), Some(shared)) => (sender(from, Some(shared)), Some(address_in(from).to_string())),
+        (None, _) => (sender(from, None), replies.clone()),
+        (Some(_), Some(shared)) => (sender(from, Some(shared)), Some(replies.clone().unwrap_or_else(|| address_in(from).to_string()))),
         (Some(_), None) => return parcel.outcome(End::Never, None, Some("This server has no address to send from.".into()), None, started),
     };
     let content = |t: &str| Content::builder().data(t).charset("UTF-8").build();

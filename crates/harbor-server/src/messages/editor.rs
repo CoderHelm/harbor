@@ -715,7 +715,7 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
         About::Guest => "you are a guest at",
         _ => "you are a member of",
     };
-    values.insert("why_you", format!("You are getting this because {because} {}.", facts::tame(&around.house)));
+    values.insert("why_you", format!("You are getting this because {because} {}.{}", facts::tame(&around.house), around.may_answer()));
     values.insert("link_sign", "https://example.com/sign".into());
     // A page nobody set yet still shows its button here, so the text can be judged.
     let mut links: HashMap<String, String> = LINKS.iter().map(|l| (l.0.to_string(), "https://example.com".to_string())).collect();

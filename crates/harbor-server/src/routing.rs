@@ -340,10 +340,12 @@ async fn messages_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bo
         holds: Option<Value>,
         barred: bool,
         notice: bool,
+        replies: Option<String>,
     }
     let mut tx = app.pool.begin().await?;
     let due: Vec<Due> = sqlx::query_as(
-        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred, m.notice FROM messages.message m JOIN messages.adapter a ON a.id = m.adapter_id
+        "SELECT m.id, m.person_id, m.channel, m.address, m.subject, m.body, m.tries, a.kind, a.settings, m.html, m.news, m.stop_code, m.holds, m.has_link AND a.links_by IS NULL AS barred, m.notice, r.replies FROM messages.message m
+         JOIN messages.adapter a ON a.id = m.adapter_id LEFT JOIN messages.club_rule r ON r.club_id = m.club_id
          WHERE m.state = 'waiting' AND m.due_at <= $2 AND (a.switched_on OR m.notice) ORDER BY m.due_at LIMIT $1 FOR UPDATE OF m SKIP LOCKED",
     )
     .bind(AT_ONCE)
@@ -398,6 +400,9 @@ async fn messages_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bo
         };
         let way = if m.kind == "webhook" {
             let mut body = json!({ "id": m.id, "channel": m.channel, "to": m.address, "subject": m.subject, "text": m.body, "html": m.html });
+            if m.channel == "email" {
+                body["reply_to"] = json!(m.replies);
+            }
             if !stop.is_empty() {
                 body["headers"] = stop.iter().cloned().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<_, _>>().into();
             }
@@ -405,7 +410,7 @@ async fn messages_due(app: &App, until: DateTime<Utc>) -> Result<Vec<(Parcel, bo
             let at = Utc::now().timestamp();
             Way::Http { url: text("url"), headers: headers(m.id, sign(&[&text("secret")], at, &body)), body }
         } else {
-            Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body, html: m.html, headers: stop }
+            Way::Email { from: text("from"), to: m.address, subject: m.subject, text: m.body, html: m.html, headers: stop, replies: m.replies }
         };
         out.push((Parcel { id: m.id, number: m.tries + 1, is_message: true, began, way }, m.kind == "outbox"));
     }

@@ -1,6 +1,6 @@
 {
   "welcome": {
-    "subject": "Welcome to {{club}}, {{first_name}}",
+    "subject": "Welcome to {{club}}, {{for_whom}}",
     "preview": "Three things to do before your first visit.",
     "body": [
       "Hello {{first_name}},",
@@ -9,7 +9,7 @@
       "[Finish your account](account)",
       "See you soon at {{club}}."
     ],
-    "sms": "Welcome to {{club}}, {{first_name}}. Stop by the front desk on your first visit and we will show you around."
+    "sms": "Welcome to {{club}}, {{for_whom}}. Stop by the front desk on your first visit and we will show you around."
   },
   "birthday": {
     "subject": "Happy birthday, {{first_name}}",
@@ -66,7 +66,7 @@
       "| First day | {{starts_on}}",
       "| Commitment until | {{commitment_ends_on}}",
       "[See your membership](account)",
-      "If anything looks wrong, reply to this email or stop by the front desk and we will fix it."
+      "If anything looks wrong, call us or stop by the front desk and we will fix it."
     ],
     "sms": "Your {{plan}} membership at {{club}} starts on {{starts_on}}. See you soon."
   },
@@ -81,7 +81,7 @@
       "| Price | {{price}}",
       "| Club | {{club}}",
       "[See your membership](account)",
-      "If you did not ask for this change, reply to this email or stop by the front desk."
+      "If you did not ask for this change, call us or stop by the front desk."
     ],
     "sms": "Your {{club}} membership has changed. You are now on the {{plan}} plan."
   },
@@ -922,7 +922,7 @@
     "subject": "Under every message",
     "preview": "",
     "body": [
-      "{{why_you}} You can reply to this email.",
+      "{{why_you}}",
       "@address",
       "[Unsubscribe from {{club}} news](stop)"
     ],

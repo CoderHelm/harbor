@@ -129,7 +129,10 @@ async fn a_message_goes_once_to_the_one_who_agreed(pool: PgPool) {
     assert_eq!(got.len(), 1);
     let sent: Value = serde_json::from_str(&got[0].2).unwrap();
     assert_eq!(sent["to"], "ada@example.com");
-    assert!(sent["text"].as_str().unwrap().contains("Ada") && sent["html"].as_str().unwrap().starts_with("<!DOCTYPE html>"));
+    assert!(sent["text"].as_str().unwrap().contains("Hello Ada") && sent["html"].as_str().unwrap().starts_with("<!DOCTYPE html>"));
+    assert!(sent["subject"].as_str().unwrap().ends_with(", Leo"), "the one it is about is named: {}", sent["subject"]);
+    assert_eq!(sent["reply_to"], "hello@example.com");
+    assert!(sent["text"].as_str().unwrap().contains("You can reply to this email."));
 
     // No means no, even for what was waiting already.
     let consent = |agreed: bool| json!({ "channel": "email", "purpose": "service", "agreed": agreed, "how": "Said at the desk" });
@@ -163,6 +166,8 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
     let id: Uuid = p.one("SELECT id FROM messages.message WHERE kind = 'welcome'").await;
     let parcel: Value = serde_json::from_slice(&p.app.files.get(&format!("outgoing/{id}-1.json")).await.unwrap().unwrap()).unwrap();
     assert_eq!((&parcel["way"]["email"]["to"], &parcel["way"]["email"]["from"]), (&json!("ada@example.com"), &json!("Tidewater <desk@example.com>")));
+    assert_eq!(parcel["way"]["email"]["replies"], "hello@example.com");
+    assert!(parcel["way"]["email"]["subject"].as_str().unwrap().ends_with(", Ada"));
     let state = async || p.one::<String>("SELECT state FROM messages.message WHERE kind = 'welcome'").await;
     assert_eq!(state().await, "sending");
     // The function outside begins to send it.
@@ -202,4 +207,42 @@ async fn a_link_to_sign_is_written_to_the_signer_and_kept_by_nobody(pool: PgPool
     let letter = String::from_utf8(p.app.files.get(&format!("outbox/{id}.json")).await.unwrap().unwrap()).unwrap();
     assert!(letter.contains(&token) && letter.contains("ada@example.com"));
     assert!(!p.one::<String>("SELECT concat(body, html) FROM messages.message").await.contains(&token));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn where_answers_go_is_for_a_person_of_the_club_to_say(pool: PgPool) {
+    let p = place(pool).await;
+    p.sends().await;
+    let set = async |who: &Client, replies: Value| {
+        let mut rule = who.get(&format!("/v1/message-rules?club_id={}", p.club)).await.body;
+        rule["replies"] = replies;
+        who.send("PUT", "/v1/message-rules", Some(rule)).await
+    };
+    let key = common::with_key(&p.app, &["messages.send", "settings.manage"]).await;
+    let writer = common::with_person(&p.app, &["messages.send"]).await;
+    for who in [&key, &writer] {
+        assert_eq!(set(who, json!("mine@example.com")).await.status, 403);
+        assert_eq!(set(who, json!("hello@example.com")).await.status, 200, "the rest is changed as before");
+    }
+    assert_eq!(set(&p.staff, json!("Office@example.com")).await.body["replies"], "office@example.com");
+    let line: Value = p
+        .one(
+            "SELECT jsonb_build_array(before->'replies', after->'replies') FROM platform.audit_log WHERE action = 'message_rules.set' ORDER BY occurred_at DESC LIMIT 1",
+        )
+        .await;
+    assert_eq!(line, json!(["hello@example.com", "office@example.com"]));
+    assert_eq!(set(&p.staff, Value::Null).await.body["field"], "replies");
+    // Nothing is written to it.
+    assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE address ILIKE '%office@%'").await, 0);
+
+    // A club that sent before there was such an address keeps sending, and may change the rest.
+    sqlx::query("UPDATE messages.club_rule SET replies = NULL").execute(&p.app.pool).await.unwrap();
+    assert_eq!(set(&p.staff, Value::Null).await.status, 200);
+    let (r, url) = receiver().await;
+    p.made("/v1/message-adapters", json!({ "name": "Own sender", "kind": "webhook", "channel": "email", "url": url })).await;
+    happens(&p, "person.created", p.ada).await;
+    go(&p).await;
+    let sent: Value = serde_json::from_str(&r.got.lock().unwrap()[0].2).unwrap();
+    assert_eq!((&sent["to"], &sent["reply_to"]), (&json!("ada@example.com"), &Value::Null));
+    assert!(!sent["text"].as_str().unwrap().contains("reply to this email"), "nobody is asked to write to a mailbox nobody named");
 }

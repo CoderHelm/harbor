@@ -16906,6 +16906,8 @@ export interface components {
              */
             most_a_day: number;
             phone?: string | null;
+            /** @description Where the club reads what members answer to an email. A club names one before it begins to send. Only a person can change it. */
+            replies?: string | null;
             /** @description The address as it stands under every message. */
             postal?: string | null;
             /**

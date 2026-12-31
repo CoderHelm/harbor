@@ -520,7 +520,7 @@ async fn sending(db: &PgPool) -> anyhow::Result<()> {
         .execute(db)
         .await?;
     sqlx::query(
-        "INSERT INTO messages.club_rule (club_id, sends_from, postal, phone) SELECT id, now() - interval '200 days', (12 + 30 * row_number() OVER (ORDER BY id)) || ' Harbor Street, New York, NY 10004', '+1 212 555 0134' FROM platform.club",
+        "INSERT INTO messages.club_rule (club_id, sends_from, postal, phone, replies) SELECT id, now() - interval '200 days', (12 + 30 * row_number() OVER (ORDER BY id)) || ' Harbor Street, New York, NY 10004', '+1 212 555 0134', 'hello@tidewater.example.com' FROM platform.club",
     )
     .execute(db)
     .await?;

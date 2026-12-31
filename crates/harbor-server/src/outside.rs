@@ -45,6 +45,9 @@ pub enum Way {
         html: Option<String>,
         /// Such as the two that let a mailbox stop news by itself.
         headers: Vec<(String, String)>,
+        /// Where an answer goes. Without one it goes to `from`.
+        #[serde(default)]
+        replies: Option<String>,
     },
 }
 

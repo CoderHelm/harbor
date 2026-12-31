@@ -1949,6 +1949,26 @@ test("messages about prices planned before a club began to send wait for a perso
   await expect(box).toHaveCount(0);
 });
 
+test("a new address for replies is saved once someone has said that it is read", async () => {
+  await page.goto("/messages/setup");
+  const own = page.getByRole("region", { name: "Tidewater Foundry" });
+  await expect(own).toContainText("hello@tidewater.example.com");
+  await own.getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog"), address = dialog.getByLabel("Address for replies"), save = dialog.getByRole("button", { name: "Save" });
+  await address.fill("");
+  await save.click();
+  await expect(dialog).toContainText("Add the address that members reply to first.");
+  await address.fill("front.desk@tidewater.example.com");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Confirm that someone reads this mailbox.");
+  await axe();
+  await pictures("replies");
+  await dialog.getByLabel("Someone at the club reads this mailbox").check();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(own).toContainText("front.desk@tidewater.example.com");
+});
+
 test("a webhook is added, and its secret is shown once", async () => {
   await page.goto("/webhooks");
   await page.getByRole("button", { name: "Add an address" }).click();

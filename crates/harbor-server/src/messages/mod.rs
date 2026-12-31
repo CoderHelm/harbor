@@ -287,9 +287,11 @@ pub struct ClubRule {
     /// The address as it stands under every message.
     pub postal: Option<String>,
     pub phone: Option<String>,
+    /// Where the club reads what members answer to an email. A club names one before it begins to send. Only a person can change it.
+    pub replies: Option<String>,
     pub version: i32,
 }
-const CLUB_RULE: &str = "club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone, version";
+const CLUB_RULE: &str = "club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone, replies, version";
 
 pub async fn club_rule(db: &mut PgConnection, club: Uuid) -> Result<ClubRule> {
     let own = sqlx::query_as(crate::db::fixed(format!("SELECT {CLUB_RULE} FROM messages.club_rule WHERE club_id = $1"))).bind(club).fetch_optional(db).await?;
@@ -304,6 +306,7 @@ pub async fn club_rule(db: &mut PgConnection, club: Uuid) -> Result<ClubRule> {
         language: None,
         postal: None,
         phone: None,
+        replies: None,
         version: 0,
     }))
 }
@@ -522,6 +525,7 @@ mod tests {
             language: None,
             postal: None,
             phone: None,
+            replies: None,
             version: 1,
         };
         let go = |q: &ClubRule, at: &str| after_quiet(q, &club, at.parse().unwrap()).to_rfc3339();

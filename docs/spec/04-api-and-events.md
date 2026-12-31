@@ -168,6 +168,8 @@ Every message Harbor can send is a **kind**, such as `booking_made`. `GET /v1/me
 - **News** needs a yes, and carries the two headers of RFC 8058, so that a mailbox can stop it with one press. A text message needs a yes too. Everything else by email is about what somebody has, and goes unless they said no.
 - **Some days ahead**, Harbor writes an event of its own: `membership.freeze_ends_soon`, `membership.commitment_ends_soon`, `membership.price_changes_soon`, `booking.starts_soon`, `enrolment.starts_soon`, `payment_method.ends_soon`, `document.runs_out_soon` and `sign_link.waiting`. On the day itself it writes `person.birthday`, for adults with a membership and once a club switched that message on. Webhooks can listen to these as well.
 
+For an email, a program of your own gets `reply_to`: the address in `replies` of `/v1/message-rules`. Send the email with it as the reply address, because the text tells members they can reply. It is `null` while the club has not named one, and the text then says nothing about replies. Only a person with `settings.manage` can change the address, not a key.
+
 A program of your own that sends messages tells Harbor what came back with `POST /v1/message-adapters/{id}/word`: `came_back`, `complained`, `stop`, `start` or `help`. The body is signed with the secret of that way out, in the same form as a webhook.
 
 ### Texts that begin on a day

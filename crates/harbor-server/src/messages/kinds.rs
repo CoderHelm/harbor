@@ -392,6 +392,7 @@ const PAYMENT: &[Word] = &[
     w("parts", "Installments and their dates", "$63.00 on April 1, May 1 and June 1"),
     w("who_paid", "Who paid", "Ada Moss"),
 ];
+const PERSON: &[Word] = &[w("for_whom", "Who it is for", "Leo")];
 const CODE: &[Word] = &[w("code", "Code", "318 204"), w("minutes", "Minutes until it expires", "10")];
 const DAY: &[Word] = &[w("to_do", "What needs attention, one on each line", "4 members have a paper to sign")];
 const FRAME: &[Word] = &[
@@ -410,7 +411,7 @@ const STAFF_WORDS: &[Word] = &[w("role", "Role", "Front desk")];
 pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
     let own: &[&[Word]] = match about {
         About::Frame => &[FRAME],
-        About::Person => &[],
+        About::Person => &[PERSON],
         About::Membership => &[PLAN],
         About::Price => &[PLAN, PRICE],
         About::Booking => &[CLASS],

@@ -3,7 +3,7 @@ import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { date, dayOf } from "../../format";
 import { useEverywhere, useMay } from "../../session";
-import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, toast } from "../../ui";
+import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { ChooseClub } from "../choose-club";
 import { Sure, useChange, useOneClub, when } from "./common";
 import { sayTime } from "../schedule/plan";
@@ -14,8 +14,11 @@ export function ClubSending() {
   const { club } = useOneClub();
   const rule = useQuery({ queryKey: ["message-rules", club?.id], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/message-rules", { params: { query: { club_id: club!.id } } })) });
   const [open, setOpen] = useState<"edit" | "begin" | "stop">();
-  const close = () => setOpen(undefined), sets = useMay("settings.manage");
+  // An address that is new here is only saved once somebody has said that it is read.
+  const [replies, setReplies] = useState<string>(), [unread, setUnread] = useState(false);
+  const close = () => { setOpen(undefined); setReplies(undefined); setUnread(false); }, sets = useMay("settings.manage");
   const save = useChange((body: Schemas["MessageRule"], key) => ask(api.PUT("/v1/message-rules", { headers: key, body })), { fresh: ["message-rules", "messages"], done: () => { close(); toast("Saved."); } });
+  const fresh = (now?: string | null) => Boolean(replies?.trim()) && replies!.trim().toLowerCase() !== now;
   const r = rule.data, short = (t: string) => t.slice(0, 5);
   if (!club) return <ChooseClub>Each club decides from when and at what hours it writes to its members.</ChooseClub>;
   if (rule.error) return <Section title="Sending"><Failed error={rule.error} again={() => rule.refetch()} /></Section>;
@@ -24,20 +27,23 @@ export function ClubSending() {
     <Section title={club.name} aside={sets && <TextButton onClick={() => setOpen("edit")}>Change</TextButton>}>
       <Facts rows={[
         ["Messages to members", r.sends_from ? <>Sent since {date(dayOf(r.sends_from))} {sets && <TextButton onClick={() => setOpen("stop")}>Stop</TextButton>}</> : <>Nothing is sent yet {sets && <Button small onClick={() => setOpen("begin")}>Start</Button>}</>],
-        ["Address in the footer", r.postal ?? "Not added yet"], ["Phone", r.phone],
+        ["Address in the footer", r.postal ?? "Not added yet"], ["Address for replies", r.replies ?? (r.sends_from ? <Problem>Not added yet. Replies may go to a mailbox that nobody reads.</Problem> : "Not added yet")], ["Phone", r.phone],
         ["Quiet hours", r.quiet_from === r.quiet_until ? "None" : `${sayTime(short(r.quiet_from))} to ${sayTime(short(r.quiet_until))}`],
         ["Daily limit", `${r.most_a_day} per person. The rest are combined into one message the next morning.`],
         ["Notice before a price change", `${r.price_days} days`],
       ]} />
       {open === "edit" && (
         <Dialog title={`Messages from ${club.name}`} onClose={close}>
-          <form onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(), at = (n: string) => `${get(n).slice(0, 5)}:00`; save.go({ ...r, postal: get("postal") || undefined, phone: get("phone") || undefined, language: get("language") || undefined, quiet_from: at("from"), quiet_until: at("until"), most_a_day: Number(get("most")), price_days: Number(get("price_days")) }); }} noValidate>
+          <form onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(), at = (n: string) => `${get(n).slice(0, 5)}:00`; if (fresh(r.replies) && !form.has("read")) return setUnread(true); save.go({ ...r, postal: get("postal") || undefined, phone: get("phone") || undefined, replies: get("replies") || undefined, language: get("language") || undefined, quiet_from: at("from"), quiet_until: at("until"), most_a_day: Number(get("most")), price_days: Number(get("price_days")) }); }} noValidate>
             <Area label="Address" name="postal" rows={2} hint="Shown at the bottom of every message" defaultValue={r.postal ?? ""} error={save.wrong("postal")} />
+            <Field label="Address for replies" name="replies" type="email" value={replies ?? r.replies ?? ""} onChange={(e) => setReplies(e.target.value)} hint="Members’ replies to an email go here" error={save.wrong("replies")} />
+            {fresh(r.replies) && <Tick label="Someone at the club reads this mailbox" name="read" onChange={() => setUnread(false)} />}
+            {unread && <p role="alert"><Problem>Confirm that someone reads this mailbox.</Problem></p>}
             <Field label="Phone" name="phone" type="tel" optional defaultValue={r.phone ?? ""} />
             <Language label="Language" name="language" empty="The language of every club" value={r.language ?? ""} />
             <div className="two"><Field label="Quiet from" type="time" name="from" defaultValue={short(r.quiet_from)} /><Field label="Quiet until" type="time" name="until" defaultValue={short(r.quiet_until)} hint="Use the same time twice for no quiet hours" /></div>
             <div className="two"><Field label="Daily limit" type="number" name="most" min={1} max={50} defaultValue={r.most_a_day} error={save.wrong("most_a_day")} /><Field label="Days of notice before a price change" type="number" name="price_days" min={1} max={365} defaultValue={r.price_days} error={save.wrong("price_days")} /></div>
-            {save.error && !["postal", "most_a_day", "price_days"].some(save.wrong) && <Failed error={save.error} />}
+            {save.error && !["postal", "replies", "most_a_day", "price_days"].some(save.wrong) && <Failed error={save.error} />}
             <footer><Button onClick={close}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>Save</Button></footer>
           </form>
         </Dialog>

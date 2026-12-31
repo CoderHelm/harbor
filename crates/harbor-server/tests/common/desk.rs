@@ -205,7 +205,7 @@ impl Place {
     }
     pub fn rule(&self) -> Value {
         json!({ "club_id": self.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30,
-            "postal": "12 Harbor Street, New York, NY 10004", "version": 0 })
+            "postal": "12 Harbor Street, New York, NY 10004", "replies": "hello@example.com", "version": 0 })
     }
     pub async fn if_match(&self, version: i32, method: &str, path: &str, body: Value) -> super::Reply {
         let mut c = Client::new(&self.app);

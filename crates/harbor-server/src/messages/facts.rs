@@ -152,7 +152,9 @@ async fn person(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
         Some(c) => Some(c),
         None => home_club(db, id).await?,
     };
-    Ok(Some(Facts::new(club, To::Person(id), Some(id))))
+    let mut f = Facts::new(club, To::Person(id), Some(id));
+    f.say("for_whom", first_name(db, id).await?);
+    Ok(Some(f))
 }
 
 /// A membership is written about once, to the one who pays for it, however many it covers.

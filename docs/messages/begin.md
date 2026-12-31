@@ -13,7 +13,7 @@ A new club sends nothing. After these steps, your members get messages about boo
 
 1. Open **Members**, **Messages**, **Setup**.
 2. Under **Ways to send** press **Add one**. Email goes through Amazon SES. Text messages, or email through another service, go through your own program.
-3. Under the name of your club press **Change**. Enter the address and phone number shown at the bottom of every message, and the quiet hours.
+3. Under the name of your club press **Change**. Enter the address and phone number shown at the bottom of every message, the address for replies, and the quiet hours. **Start** needs both addresses.
 4. Under **Where buttons lead** press **Change**. Write the pages of your website for booking, paying and the account.
 5. Open **What is sent**, choose a message and press **Send me a test**.
 6. Go back to **Setup** and press **Start**.
@@ -22,6 +22,8 @@ A new club sends nothing. After these steps, your members get messages about boo
 > If another system still sends messages to these members, turn it off first. Otherwise they get everything twice.
 
 Prices you planned before you pressed **Start** wait for your OK, so nobody is surprised by an old decision. **Messages** shows how many there are. Press **Look at them**, then **Send them** or **Do not send**. Members are notified automatically about prices you plan later.
+
+**Address for replies** is the mailbox where your club reads what members write back. Harbor asks you to confirm that someone reads it, and then ends each email with "You can reply to this email." If your club already sends messages without one, they keep going out, without that sentence. **Setup** shows that the address is missing.
 
 Each club begins on its own day. **Stop** ends it, and messages that are waiting are not sent either.
 

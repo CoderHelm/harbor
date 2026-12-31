@@ -139,6 +139,10 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     }
     let short = |v: &Option<String>| v.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(|v| v.chars().take(300).collect::<String>());
     let (postal, phone) = (short(&body.postal), short(&body.phone));
+    let replies = match short(&body.replies) {
+        Some(typed) => Some(harbor_core::check::email(&typed).ok_or_else(|| Error::invalid("replies", "Enter one email address, such as hello@example.com."))?),
+        None => None,
+    };
     let mut change = begin_change!(app, caller, headers, body, "PUT /v1/message-rules");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
@@ -158,11 +162,19 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     if sends_from.is_some() && postal.is_none() {
         return Err(Error::invalid("postal", "Add the club's address first. It is shown at the bottom of every message."));
     }
+    if before.replies != replies {
+        caller.need_at("settings.manage", body.club_id)?;
+        caller.person()?;
+    }
+    // A club that sent before there was an address for replies keeps sending without one.
+    if sends_from.is_some() && replies.is_none() && (before.sends_from.is_none() || before.replies.is_some()) {
+        return Err(Error::invalid("replies", "Add the address that members reply to first. Someone at the club has to read it."));
+    }
     let saved: Option<ClubRule> = sqlx::query_as(crate::db::fixed(format!(
-        "INSERT INTO messages.club_rule (club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 WHERE $10 = 0 OR EXISTS (SELECT 1 FROM messages.club_rule WHERE club_id = $1)
+        "INSERT INTO messages.club_rule (club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone, replies)
+         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11 WHERE $10 = 0 OR EXISTS (SELECT 1 FROM messages.club_rule WHERE club_id = $1)
          ON CONFLICT (club_id) DO UPDATE SET sends_from = excluded.sends_from, quiet_from = excluded.quiet_from, quiet_until = excluded.quiet_until, most_a_day = excluded.most_a_day,
-           price_days = excluded.price_days, language = excluded.language, postal = excluded.postal, phone = excluded.phone, version = messages.club_rule.version + 1, updated_at = now()
+           price_days = excluded.price_days, language = excluded.language, postal = excluded.postal, phone = excluded.phone, replies = excluded.replies, version = messages.club_rule.version + 1, updated_at = now()
            WHERE messages.club_rule.version = $10 RETURNING {CLUB_RULE}"
     )))
     .bind(body.club_id)
@@ -175,6 +187,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(postal)
     .bind(phone)
     .bind(body.version)
+    .bind(replies)
     .fetch_optional(&mut **tx)
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;

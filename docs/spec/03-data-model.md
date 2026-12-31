@@ -181,7 +181,7 @@ A course, a camp or a league season is an `offering` that people enroll in. An e
 | Table | One row is | |
 | --- | --- | --- |
 | `adapter`, `sender_check` | How messages leave, and what the domain of a sender said about SPF, DKIM and DMARC | built |
-| `setup`, `club_rule` | Where buttons lead, and for each club when it began to send, its address, quiet hours and limit for a day | built |
+| `setup`, `club_rule` | Where buttons lead, and for each club when it began to send, its address, the mailbox for replies, quiet hours and limit for a day | built |
 | `kind_rule`, `own_kind` | What was chosen for a kind of message, and the kinds a club made for events of its choice | built |
 | `text_version` | A draft or a published text of a kind, by club and language, with the day it begins. A published one is never edited | built |
 | `text_called_off` | A published text that was called off before its day. Papers have the same table | built |

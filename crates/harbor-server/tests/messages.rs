@@ -66,6 +66,12 @@ async fn a_club_sends_nothing_until_it_begins_and_then_nothing_old(pool: PgPool)
     rule["postal"] = Value::Null;
     assert_eq!(p.staff.send("PUT", "/v1/message-rules", Some(rule.clone())).await.body["field"], "postal");
     rule["postal"] = json!("1 Pier Road");
+    // Nor without an address for replies that is one.
+    for none in [Value::Null, json!(" "), json!("front desk"), json!("a@example.com, b@example.com")] {
+        rule["replies"] = none;
+        assert_eq!(p.staff.send("PUT", "/v1/message-rules", Some(rule.clone())).await.body["field"], "replies");
+    }
+    rule["replies"] = json!("Hello@Example.com");
     let writer = with_key(&p.app, &["messages.send"]).await;
     assert_eq!(writer.send("PUT", "/v1/message-rules", Some(rule.clone())).await.status, 403);
     sql(&p, "INSERT INTO platform.import_batch (id, name, state, started_by) VALUES (gen_random_uuid(), 'Move', 'loading', '{}')").await;
@@ -752,7 +758,7 @@ async fn a_class_is_reminded_of_once_and_only_while_it_is_still_so(pool: PgPool)
     for who in &people {
         t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": who })).await;
     }
-    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "version": 0 });
+    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "replies": "hello@example.com", "version": 0 });
     assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
     // As if all of it had been arranged three days ago, for a class in 24 hours.
     for q in [
@@ -788,7 +794,7 @@ async fn a_changed_class_is_told_to_each_member_as_it_is_for_them(pool: PgPool) 
     for (n, person) in people.iter().enumerate() {
         email(db, *person, &format!("member{n}@example.com")).await;
     }
-    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "version": 0 });
+    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "replies": "hello@example.com", "version": 0 });
     assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
     let lead = |n: usize| json!({ "instructor_id": t.coaches[n], "role": "lead" });
     let helps = |n: usize| json!({ "instructor_id": t.coaches[n], "role": "assistant" });
