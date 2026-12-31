@@ -59475,6 +59475,24 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you cancel several sessions one after another: what holds them together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out."
           }
         }
       },
@@ -61454,7 +61472,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`cover_given`, `cover_lost`, `cover_off` or `cover_taken`."
+            "description": "`cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`."
           },
           "said_at": {
             "type": "string",
@@ -79719,6 +79737,13 @@
             ],
             "format": "int32"
           },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out."
+          },
           "timing": {
             "type": [
               "string",
@@ -81638,7 +81663,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message\nabout all its sessions. Nobody is told when it is left out."
           },
           "weekdays": {
             "type": [
@@ -81677,6 +81702,13 @@
           "reason": {
             "type": "string",
             "description": "Told to everyone booked after it."
+          },
+          "tell_coaches": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out."
           }
         }
       },
@@ -90664,7 +90696,7 @@
               "boolean",
               "null"
             ],
-            "description": "Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out."
+            "description": "Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out."
           },
           "tell_members": {
             "type": [
