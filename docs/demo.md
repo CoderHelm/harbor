@@ -70,6 +70,7 @@ This shows the same clubs to one invented member, who has a family membership at
 | Page | What a visitor can do |
 | --- | --- |
 | Classes | Find and book a class, for the member or for a child, and join a waitlist |
+| Courts and fields | See when a court or a part of the sports hall is free, book it and cancel it |
 | Bookings | Cancel a booking or leave a waitlist |
 | Door code | Show the member's code for the door |
 | Family | See the children and what they have booked |

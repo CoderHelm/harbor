@@ -28,6 +28,20 @@ If two bookings would be in each other's way, Harbor lists them. Move or cancel 
 
 A class on the whole counts for the whole in the reports, and not again for each part.
 
+### Let members book a room by themselves
+
+Do this for a court, a lane or a field. Every room starts without it, and you decide for each one, also for each part of a divided room. Members book it free of charge.
+
+1. Open **Rooms**, choose the room and press **Let members book it**.
+2. Give the hours of the day, and tick how long a booking can be.
+3. Choose how many days ahead members can book, and how many bookings one person can have ahead and on one day. These count for all rooms of the club together.
+4. Say until how many hours before the start a member can cancel. After that only your staff can.
+5. Press **Save changes**.
+
+Members need a membership that opens the club at that time. They see when a room is free, and never who has it at the other times.
+
+When you change this later, or switch it off, what is booked already stays. The form says how many bookings that is.
+
 ## Booking rules
 
 A rule says when people can book and what it costs to change one's mind. Several classes can use the same rule.
