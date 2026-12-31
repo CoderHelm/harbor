@@ -56,7 +56,7 @@ pub struct PartOf {
 }
 
 /// Who pays which part of what is owed, by the rules of a billing run. The parts come to the whole.
-pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed], before: Before<'_>) -> Result<Vec<PartOf>> {
+pub(crate) async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed], before: Before<'_>) -> Result<Vec<PartOf>> {
     let club = settings::as_it_is(db, club).await?;
     parts_by(db, &club, owed, NewPayers::Named, before).await
 }

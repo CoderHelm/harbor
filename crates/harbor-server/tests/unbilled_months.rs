@@ -195,7 +195,8 @@ async fn days_an_import_opens_are_listed_at_once(pool: PgPool) {
         let files = club_files("a", &["good", "good"], billed, ends_on);
         let asked = run_folder(&w.app, &files, "again", true, &actor()).await.unwrap();
         // Harbor charges both, so the file changes nothing before a person says yes.
-        let choices = json!({ "choices": ["Ma0", "Ma1"].map(|number| json!({ "number": number, "other": null, "same": false })) });
+        let choices = ["Ma0", "Ma1"].map(|number| json!({ "number": number, "other": null, "same": false }));
+        let choices = json!({ "choices": choices });
         let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", asked.id), Some(choices)).await;
         assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
         program(&w.app).await.run(Job::Check(asked.id), None).await.unwrap();
