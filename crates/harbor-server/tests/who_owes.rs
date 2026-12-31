@@ -352,7 +352,8 @@ async fn what_the_old_system_took_shows_after_the_regular_work(pool: PgPool) {
     let turn = Uuid::now_v7();
     // The club has switched, and the last payment of this payer in the old system is still open.
     for sql in [
-        "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) SELECT gen_random_uuid(), club_id, 'payments', 'here', now() - interval '1 hour' FROM billing.account WHERE id = $2 AND $1 IS NOT NULL",
+        "INSERT INTO platform.run_by (id, club_id, area, runner, charge_from) SELECT gen_random_uuid(), club_id, 'payments', 'here', now() - interval '1 hour' FROM billing.account WHERE id = $2 AND $1 IS NOT NULL
+         ON CONFLICT ON CONSTRAINT run_by_club_id_area_activity_id_key DO UPDATE SET runner = excluded.runner, charge_from = excluded.charge_from",
         "INSERT INTO platform.move (id, name, club_id, size, switch_on, billing_day) SELECT $1, 'Tidewater', club_id, 'small', current_date, 1 FROM billing.account WHERE id = $2",
         "INSERT INTO platform.move_turn (id, move_id, what, name, state, snapshot_key, started_by, switched_at) SELECT $1, $1, 'club', 'All', 'switched', 'x', '{}', now() FROM billing.account WHERE id = $2",
         "INSERT INTO platform.last_charge (id, turn_id, account_id, settled, reason, said_by) VALUES (gen_random_uuid(), $1, $2, false, 'The bank has not answered', '{}')",
