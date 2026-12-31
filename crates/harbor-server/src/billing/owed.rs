@@ -720,7 +720,8 @@ pub(crate) async fn given_back(tx: &mut PgConnection, club: Uuid, people: Option
 /// what a person let go stays so.
 async fn list_given_back(tx: &mut PgConnection, days: Uuid, from: NaiveDate, to: NaiveDate) -> Result<()> {
     let waiting: Vec<(Uuid, NaiveDate, NaiveDate)> = sqlx::query_as(
-        "SELECT m.id, m.first_day, m.last_day FROM billing.missed_days m JOIN billing.billed_days d ON d.membership_id = m.membership_id AND d.addon_id IS NOT DISTINCT FROM m.addon_id
+        "SELECT m.id, m.first_day, m.last_day FROM billing.missed_days m JOIN billing.billed_days d ON d.membership_id = m.membership_id
+           AND coalesce(d.addon_id, d.membership_id) = coalesce(m.addon_id, m.membership_id)
          WHERE d.id = $1 AND m.settled_at IS NULL AND m.change_id IS NULL AND m.given_back IS NULL AND m.first_day <= $3 AND m.last_day >= $2 ORDER BY m.first_day FOR UPDATE OF m",
     )
     .bind(days)

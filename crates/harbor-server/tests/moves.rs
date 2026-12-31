@@ -3461,11 +3461,12 @@ async fn days_of_an_extra_that_were_given_back_and_are_owed_again_are_listed_too
     let found = fay.listed().await.expect("the days are listed");
     assert_eq!((&found["from"], &found["to"], &found["amount_minor"]), (&json!(next(11)), &json!(next(last_day())), &json!(of(8_000) + of(1_000))));
     let last = last_day();
-    assert_eq!(fay.rows().await, [(11, last, false, true, false), (11, last, true, true, false)]);
+    // The extra came after the run of its month and was listed then. The ten days of it that are on a bill ask for nothing more.
+    assert_eq!(fay.rows().await, [(11, last, false, true, false), (1, 10, true, false, false), (11, last, true, true, false)]);
     assert_eq!(fay.decide("bill", of(8_000) + of(1_000)).await.status, 409);
     assert_eq!(fay.decide("let-go", of(8_000) + of(1_000)).await.status, 200);
     assert_eq!(fay.listed().await, None);
-    assert_eq!(fay.rows().await, [(11, last, false, true, true), (11, last, true, true, true)]);
+    assert_eq!(fay.rows().await, [(11, last, false, true, true), (1, 10, true, false, false), (11, last, true, true, true)]);
 }
 
 /// A row that waits already for some of the days, or that a person decided about, never keeps a club from going back.

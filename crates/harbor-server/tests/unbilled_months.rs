@@ -190,17 +190,10 @@ async fn days_an_import_opens_are_listed_at_once(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     let first = month().0;
     let last = first + Days::new(9);
-    let boss = with_person(&w.app, &["imports.run"]).await;
     let import = async |billed: NaiveDate, ends_on: Option<NaiveDate>| {
         let files = club_files("a", &["good", "good"], billed, ends_on);
-        let asked = run_folder(&w.app, &files, "again", true, &actor()).await.unwrap();
-        // Harbor charges both, so the file changes nothing before a person says yes.
-        let choices = ["Ma0", "Ma1"].map(|number| json!({ "number": number, "other": null, "same": false }));
-        let choices = json!({ "choices": choices });
-        let said = boss.send("POST", &format!("/v1/imports/{}/arrivals", asked.id), Some(choices)).await;
-        assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.body);
-        program(&w.app).await.run(Job::Check(asked.id), None).await.unwrap();
-        let done = run_folder(&w.app, &files, "again", true, &actor()).await.unwrap();
+        // The same system sends them again, so they are the memberships that are here.
+        let done = run_folder(&w.app, &files, "a", true, &actor()).await.unwrap();
         assert_eq!(done.state, "done", "{:?} {:?}", done.failure, done.counts);
         let last: Vec<Option<NaiveDate>> =
             sqlx::query_scalar("SELECT DISTINCT ends_on FROM memberships.membership WHERE club_id = $1").bind(w.club).fetch_all(&w.pool).await.unwrap();
