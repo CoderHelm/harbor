@@ -6251,6 +6251,257 @@
         ]
       }
     },
+    "/v1/billing/shared-fees/{id}": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Change which club a kind of fee goes to from now on, or end that. What is in the books already stays there.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "changeSharedFee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeFee"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivenTo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/shared-lines/{id}/club": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say which club a line of a shared payout belongs to. It takes the right to bill at every club of the account, and only a person can say it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "giveSharedLine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiveLine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivenTo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/shared-payouts": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "List the payouts of provider accounts that several clubs share. Only for somebody who may bill at every club of the account.\nEverybody else sees the part of their own club with `readMatching`.",
+        "operationId": "listSharedPayouts",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedPayouts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/splits": {
       "post": {
         "tags": [
@@ -58593,6 +58844,25 @@
           }
         }
       },
+      "ChangeFee": {
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The club that gets such fees from now on. Without one, somebody is asked for each of them again."
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
       "ChangeLine": {
         "type": "object",
         "required": [
@@ -66916,6 +67186,27 @@
           }
         }
       },
+      "GiveLine": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "note"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_now_on": {
+            "type": "boolean",
+            "description": "For a fee that names no payment: such fees go to this club from now on. It never counts for any other line."
+          },
+          "note": {
+            "type": "string",
+            "description": "How you know that it belongs there."
+          }
+        }
+      },
       "GivenAgreement": {
         "type": "object",
         "required": [
@@ -66986,6 +67277,26 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "GivenTo": {
+        "type": "object",
+        "description": "Which club has it now.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -72005,6 +72316,7 @@
         "type": "object",
         "required": [
           "payouts",
+          "reading",
           "problems",
           "reports",
           "late",
@@ -72051,6 +72363,13 @@
             "items": {
               "$ref": "#/components/schemas/PayoutLine"
             }
+          },
+          "reading": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayoutReport"
+            },
+            "description": "Payout reports that are not in the books to their end yet."
           },
           "reports": {
             "type": "boolean",
@@ -81181,6 +81500,39 @@
           }
         }
       },
+      "PayoutReport": {
+        "type": "object",
+        "description": "A payout report that is not in the books to its end yet. Each payout of it that is in is there whole.",
+        "required": [
+          "id",
+          "provider",
+          "arrived_at",
+          "payouts",
+          "late"
+        ],
+        "properties": {
+          "arrived_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "late": {
+            "type": "boolean",
+            "description": "It should have been read long ago, so somebody has to look why it was not."
+          },
+          "payouts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many payouts are in it."
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
       "PayoutRow": {
         "type": "object",
         "required": [
@@ -90153,6 +90505,223 @@
             "items": {
               "$ref": "#/components/schemas/SharedBill"
             }
+          }
+        }
+      },
+      "SharedFee": {
+        "type": "object",
+        "description": "Which club a kind of fee goes to from now on.",
+        "required": [
+          "id",
+          "provider",
+          "what",
+          "club_id",
+          "club",
+          "note",
+          "made_at",
+          "club_ids"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The clubs that share the account."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "made_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        }
+      },
+      "SharedLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "gross_minor",
+          "fee_minor",
+          "can_repeat"
+        ],
+        "properties": {
+          "can_repeat": {
+            "type": "boolean",
+            "description": "Whether the choice of a club can count for such fees from now on."
+          },
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gross_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`payment`, `refund`, `dispute`, `fee` or `other`."
+          },
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "what": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's own word for a fee."
+          }
+        }
+      },
+      "SharedPart": {
+        "type": "object",
+        "required": [
+          "payout_id",
+          "club_id",
+          "club",
+          "net_minor"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "net_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payout_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SharedPayout": {
+        "type": "object",
+        "description": "A payout as it stands at the bank, with what each club got of it.",
+        "required": [
+          "id",
+          "provider",
+          "provider_ref",
+          "arrived_on",
+          "net_minor",
+          "currency",
+          "waiting",
+          "waiting_minor",
+          "club_ids",
+          "parts",
+          "lines"
+        ],
+        "properties": {
+          "arrived_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The clubs that share the account, which are the ones a line can belong to."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedLine"
+            },
+            "description": "The first 50 lines that wait."
+          },
+          "net_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedPart"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_ref": {
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many lines are in no club's books yet, and what they come to."
+          },
+          "waiting_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SharedPayouts": {
+        "type": "object",
+        "required": [
+          "payouts",
+          "fees"
+        ],
+        "properties": {
+          "fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedFee"
+            }
+          },
+          "payouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedPayout"
+            },
+            "description": "The latest 60, the ones with something that waits first."
           }
         }
       },

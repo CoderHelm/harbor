@@ -138,6 +138,7 @@ async fn a_payment_is_late_only_where_payouts_are_reported(pool: PgPool) {
 
     let (a, b) = (w.last(0).await.2, w.last(1).await.2);
     let line = |n: &str, provider_ref: Option<String>| PayoutLine {
+        what: None,
         line_ref: n.into(),
         kind: "payment".into(),
         provider_ref,
@@ -178,6 +179,7 @@ async fn the_program_itself_keeps_the_list_of_what_is_not_in_the_bank(pool: PgPo
         net_minor: 12_555,
         currency: "USD".into(),
         lines: vec![PayoutLine {
+            what: None,
             line_ref: n.into(),
             kind: "payment".into(),
             provider_ref: Some(provider_ref.into()),
