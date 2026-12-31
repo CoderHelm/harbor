@@ -113,7 +113,7 @@ async fn who_can_change_it(pool: PgPool) {
     let desk = with_person(&p.app, &["desk.use"]).await;
     assert_eq!(saves(&desk, Some(p.club), 1, json!({})).await.status, 403);
     assert_eq!(desk.get(PATH).await.status, 403);
-    assert_eq!(saves(&p.by_key().await, Some(p.club), 1, json!({})).await.status, 403);
+    assert_eq!(saves(&p.by_key().await.staff, Some(p.club), 1, json!({})).await.status, 403);
 }
 
 /// A club can show less on a scan screen, and nothing it sets shows more.
