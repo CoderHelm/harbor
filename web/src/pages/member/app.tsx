@@ -33,7 +33,9 @@ const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const
 
 /** What a member of the club sees. The club's name and color lead, and Harbor's own stay out of it. */
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
-  const visit = useVisit(), { pathname } = useLocation(), main = useRef<HTMLElement>(null), first = useRef(true);
+  // Beside the staff's page the main part is theirs. A page has one.
+  const Main = phone ? "div" : "main";
+  const visit = useVisit(), { pathname } = useLocation(), main = useRef<HTMLDivElement>(null), first = useRef(true);
   useEffect(() => {
     if (phone) main.current?.scrollTo(0, 0); else window.scrollTo(0, 0);
     if (first.current) first.current = false;
@@ -55,7 +57,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
         <nav aria-label="Pages">{[...tabs.slice(0, 4), ...rest].map(([to, name]) => <NavLink key={to} to={to} end={to === "/my"}>{name}</NavLink>)}</nav>
         <NavLink to="/my/messages" className="m-mail" aria-label="Messages"><Drawn name="messages" /></NavLink>
       </header>
-      <main ref={main} id={phone ? "member" : "main"} tabIndex={-1}>
+      <Main ref={main} className="m-main" id={phone ? "member" : "main"} tabIndex={-1}>
         {!phone && <Offline />}
         {visit.error ? <Failed error={visit.error} again={() => visit.refetch()} /> : !visit.data ? <Waits rows={4} tall /> : (
           <Routes>
@@ -73,7 +75,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
             <Route path="*" element={<><h1 tabIndex={-1}>Page not found</h1><Nothing>There is nothing at this address.</Nothing><LinkButton to="/my">Go to the first page</LinkButton></>} />
           </Routes>
         )}
-      </main>
+      </Main>
       <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={pathname === to || (to === "/my/account" && below.includes(pathname)) ? "page" : undefined}><Drawn name={icon} /><span>{name}</span></Link>)}</nav>
       <Toasts by="member" />
     </div>
