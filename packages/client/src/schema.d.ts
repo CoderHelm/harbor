@@ -14498,6 +14498,7 @@ export interface components {
         };
         FreezeOption: {
             fee?: components["schemas"]["Money"] | null;
+            fee_once: boolean;
             /** Format: date */
             first_day: string;
             /** Format: int32 */
