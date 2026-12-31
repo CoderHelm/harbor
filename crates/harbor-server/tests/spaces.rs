@@ -184,7 +184,7 @@ async fn a_booking_made_while_the_floor_is_divided_is_seen(pool: PgPool) {
     first.commit().await.unwrap();
     let refused = second.await.unwrap().unwrap_err();
     assert!(refused.contains("space_in_one_use"), "{refused}");
-    assert_eq!(t.number("SELECT count(*) FROM spaces.piece_use").await, 3, "two pieces of the whole and one of the half");
+    assert_eq!(t.number("SELECT count(*) FROM spaces.piece_use").await, 2, "the one piece they share, for each of them");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -375,8 +375,9 @@ async fn a_copy_keeps_every_floor_apart(pool: PgPool) {
 async fn a_class_on_the_whole_is_counted_once(pool: PgPool) {
     let f = Field::new(pool).await;
     f.books(&f.whole, "10:00").await;
+    f.t.made("/v1/schedule/sessions", f.t.session(&at(3, "12:00"), json!({ "space_id": f.whole, "publish": false }))).await;
     let day = &at(3, "10:00")[..10];
     let read = f.t.get(&format!("/v1/schedule?club_id={}&from={}&to={day}", f.t.club, today())).await;
-    assert_eq!((read["sessions"].as_array().unwrap().len(), &read["sessions"][0]["space"]), (1, &json!("Field 1")));
+    assert_eq!((read["sessions"].as_array().unwrap().len(), &read["sessions"][0]["space"]), (2, &json!("Field 1")));
     assert_eq!((&read["holds"], &read["planned"]), (&json!([]), &json!(1)));
 }
