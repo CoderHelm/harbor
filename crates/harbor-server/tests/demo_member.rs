@@ -405,6 +405,15 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409);
     let shown = a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(30)).await;
     assert_eq!(shown.status, 200, "{:?}", shown.body);
+    // Nobody else pays a part of it, so the price on the page is what this member pays.
+    let shared: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM billing.split WHERE membership_id = $1) + (SELECT count(*) FROM memberships.membership_share WHERE membership_id = $1)",
+    )
+    .bind(uuid(&plan["id"]))
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    assert_eq!(shared, 0);
     assert_eq!(a.get(&format!("/memberships/{id}/options")).await, options);
     let saved = a.mine("POST", &format!("/memberships/{id}/changes"), freeze(30)).await;
     assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));

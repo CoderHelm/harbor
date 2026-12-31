@@ -164,17 +164,19 @@ test("a paper is signed inside the member's pages, and nothing of its link is le
   await works("sign");
   if (await agree.isVisible()) await agree.click();
   const done = page.getByRole("heading", { level: 1, name: "Signed. Thank you." }), name = page.getByLabel("Your full name");
+  // Which paper it is: its title, whom it is for, and "1 of 2" when there are several.
+  const at = async () => (await page.locator(".sign > :is(h1, .quiet, .sign-for)").allTextContents()).join(" ");
   for (let n = 0; n < 6; n++) {
     await expect(name.or(done)).toBeVisible();
     if (await done.isVisible()) break;
     if (n === 0) await works("sign-paper");
-    const title = await page.getByRole("heading", { level: 1 }).textContent(), at = await page.locator(".sign .quiet").first().textContent().catch(() => "");
+    const now = await at();
     for (const ways of await page.locator("fieldset.ways").all()) await ways.getByRole("radio").last().check();
     for (const field of await page.locator(".sign form :is(textarea, input:not([type=radio], [type=checkbox], [name=name]))").all()) if (!(await field.inputValue())) await field.fill("None");
     await name.fill("Ana Moss");
     for (const tick of await page.getByRole("checkbox").all()) await tick.check();
     await page.locator(".sign form").getByRole("button", { name: /^Sign/ }).click();
-    await expect.poll(async () => (await done.isVisible()) || (await page.getByRole("heading", { level: 1 }).textContent()) !== title || (await page.locator(".sign .quiet").first().textContent()) !== at).toBe(true);
+    await expect.poll(at).not.toBe(now);
   }
   await expect(done).toBeVisible();
   await keepsNothing();
