@@ -280,6 +280,9 @@ pub static KINDS: &[Kind] = &[
         .needs(&["classes", "coach"])
         .only(|d| d["took_it"] != true)
         .urgent(),
+    kind("cover_off", STAFF, "Taken off a class", "When a coach is taken off a class and no other coach is put on it", "session.covered", About::Cover)
+        .needs(&["classes"])
+        .urgent(),
     kind(
         "cover_taken",
         STAFF,

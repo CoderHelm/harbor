@@ -1,9 +1,9 @@
 //! What there is to say about something that happened: who hears of it, and the words to fill in.
 //! Health answers, whole card numbers and birth dates are never among them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use harbor_core::paying::{Cause, Next};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection};
@@ -77,10 +77,24 @@ pub fn money(minor: i64, currency: &str) -> String {
     }
 }
 
+/// How a day and a time are written in a country.
+fn written(country: &str) -> (&'static str, &'static str) {
+    if ["US", "CA", "AU", "NZ", "PH", "IN"].contains(&country) { ("%B %-d", "%-I:%M %p") } else { ("%-d %B", "%H:%M") }
+}
+
 /// A day and a time on the club's clock.
 pub(super) fn moment(club: &Club, country: &str, when: DateTime<Utc>) -> String {
-    let how = if ["US", "CA", "AU", "NZ", "PH", "IN"].contains(&country) { "%A, %B %-d at %-I:%M %p" } else { "%A, %-d %B at %H:%M" };
-    club.clock(when).format(how).to_string()
+    let (day, at) = written(country);
+    club.clock(when).format(&format!("%A, {day} at {at}")).to_string()
+}
+
+/// What comes back every week, such as "every Monday and Wednesday at 6:00 PM from January 13". `all` is in the order of time.
+pub(super) fn every_week(club: &Club, country: &str, all: &[DateTime<Utc>]) -> String {
+    let Some(first) = all.first().map(|w| club.clock(*w)) else { return String::new() };
+    let days: BTreeMap<u32, String> = all.iter().map(|w| club.clock(*w)).map(|w| (w.weekday().number_from_monday(), w.format("%A").to_string())).collect();
+    let on = if days.len() == 7 { Some("day".into()) } else { names(days.into_values().collect()) };
+    let (day, at) = written(country);
+    format!("every {} {}", on.unwrap_or_default(), first.format(&format!("at {at} from {day}")))
 }
 
 /// Something a person typed. Mailboxes make a link of what looks like an address, so it no longer does.

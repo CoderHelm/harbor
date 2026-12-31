@@ -83,6 +83,15 @@ pub struct Put {
     amount_minor: i64,
 }
 
+/// One rate of tax on a bill.
+#[derive(Serialize, FromRow)]
+pub struct Taxed {
+    name: String,
+    /// In millionths, so 88750 is 8.875%.
+    rate_ppm: i32,
+    tax_minor: i64,
+}
+
 /// One bill of the member. It is the receipt as well, once it is paid.
 #[derive(Serialize)]
 pub struct Bill {
@@ -97,6 +106,8 @@ pub struct Bill {
     total_minor: i64,
     /// The part of the total that is tax.
     tax_minor: i64,
+    /// The same for each rate.
+    taxes: Vec<Taxed>,
     /// What is still to be paid.
     open_minor: i64,
     lines: Vec<Billed>,
@@ -138,6 +149,10 @@ pub async fn bill(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> R
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let taxes = sqlx::query_as("SELECT name, rate_ppm, tax_minor FROM billing.invoice_tax WHERE invoice_id = $1 AND tax_minor <> 0 ORDER BY position")
+        .bind(id)
+        .fetch_all(&mut *db)
+        .await?;
     let put = sqlx::query_as(
         "SELECT * FROM (
            SELECT s.kind, p.how, m.label, s.created_at AS at, s.amount_minor FROM billing.settlement s
@@ -158,6 +173,7 @@ pub async fn bill(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> R
         currency: h.currency,
         total_minor: h.total_minor,
         tax_minor: h.tax_minor,
+        taxes,
         open_minor: h.open_minor,
         lines,
         put,
