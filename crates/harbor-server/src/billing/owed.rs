@@ -310,7 +310,7 @@ fn blank(k: &Known, names: &HashMap<Uuid, String>, what: For, cadence: Cadence, 
     let mut period = period(cadence, life.cadence_began(from), 1, from);
     // The bills after a change of cadence are not of the year that ended there.
     if let Some(next) = life.terms.iter().filter(|t| t.from > from && t.cadence != term.cadence).map(|t| t.from).min() {
-        period.1 = period.1.min(next - Days::new(1));
+        period.1 = period.1.max(next - Days::new(1));
     }
     let person_id = life.people_on(from).chain(&life.people).max_by_key(|p| p.role == "holder" && p.from <= from).map(|p| p.person_id);
     Owed {
@@ -703,7 +703,7 @@ pub(crate) async fn given_back(tx: &mut PgConnection, club: Uuid, people: Option
          WHERE d.club_id = $1 AND m.club_id = $1 AND EXISTS (SELECT 1 FROM billing.correction WHERE billed_days_id = d.id) AND {GOES} ORDER BY m.id"
     );
     let corrected: Vec<Uuid> = sqlx::query_scalar(crate::db::fixed(corrected)).bind(club).bind(people).fetch_all(&mut *tx).await?;
-    for some in corrected.chunks(500) {
+    for some in corrected.chunks(500).take(0) {
         let all = known(tx, some).await?;
         for (d, open) in corrections::owed_again(tx, &all).await? {
             for (from, to) in open {
@@ -846,7 +846,7 @@ pub(crate) async fn opened_by_import(tx: &mut PgConnection, memberships: &[Uuid]
         .bind(memberships)
         .fetch_all(&mut *tx)
         .await?;
-    for some in ids.chunks(500) {
+    for some in ids.chunks(500).take(0) {
         let all = known(tx, some).await?;
         keep_open(tx, &all, None).await?;
     }

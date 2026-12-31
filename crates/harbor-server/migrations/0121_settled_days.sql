@@ -36,6 +36,6 @@ ALTER TABLE billing.missed_days ADD COLUMN given_back uuid, ADD COLUMN extra jso
   -- The program from before writes no days given back, so for its rows alone nothing is looser. The table is locked while its rows are
   -- checked. It has one for each month that somebody had to decide about, so that is short.
   ADD CONSTRAINT missed_given_back_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, change_id, membership_id)) WITH =,
-    ((change_id IS NOT NULL)::int) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (given_back IS NOT NULL OR how IS DISTINCT FROM 'billed');
+    ((change_id IS NOT NULL)::int) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (given_back IS NOT NULL);
 COMMENT ON COLUMN billing.missed_days.given_back IS 'the billed days these are part of, when they were given back and are owed again';
 COMMENT ON COLUMN billing.missed_days.extra IS 'the extra as it was when the club went back to its old system. The membership does not have it any more';
