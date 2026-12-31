@@ -31,7 +31,7 @@ use super::provider::{
 };
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club};
-use super::{accounts, debts, failures, harbor, matching, pay_links, provider_said, stops, terminals};
+use super::{accounts, debts, failures, harbor, matching, pay_links, places, provider_said, stops, terminals};
 use crate::app::{App, Job, Work};
 use crate::asking;
 use crate::auth::Caller;
@@ -107,6 +107,8 @@ pub async fn question(tx: &mut PgConnection, account: &ProviderAccount, kind: &s
 
 /// Why a charge that was saved was not sent after all.
 /// Something else was paid or taken off meanwhile.
+/// A place on the bill ended, and nobody has decided about its money.
+const UNDECIDED: &str = "A place on this bill has ended. Nothing is charged automatically until someone keeps the bill or takes an amount off.";
 const SETTLED: &str = "Less is owed by now, so this payment was not sent.";
 pub const ON_ITS_WAY: &str = "Another payment is still on its way.";
 pub const NOT_SAVED: &str = "This payment could not be saved, so nothing was taken.";
@@ -156,6 +158,13 @@ async fn no_longer(db: &mut PgConnection, id: Uuid, first: bool) -> Result<Optio
     .await?;
     if removed {
         return Ok(Some(REMOVED.into()));
+    }
+    let undecided: bool = sqlx::query_scalar("SELECT billing.charge_waits(account_id, invoice_id, cause, amount_minor) FROM billing.payment WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+    if undecided {
+        return Ok(Some(UNDECIDED.into()));
     }
     if held {
         return Ok(Some(HELD.into()));
@@ -456,9 +465,11 @@ async fn stop_wrong(app: &App, tx: &mut PgConnection, payer: Option<Uuid>, refus
        OR EXISTS (SELECT 1 FROM billing.payment_failure f WHERE f.next = 'person' AND f.updated_at = now() AND (f.method_id = ANY (billing.same_card(p.method_id)) OR f.account_id = p.account_id))";
     let theirs = "EXISTS (SELECT 1 FROM platform.run_by o WHERE o.club_id = p.club_id AND o.area = 'payments' AND o.since = now())";
     let back = "EXISTS (SELECT 1 FROM billing.dispute d WHERE d.payment_id = p.id AND d.updated_at = now())";
+    let ended =
+        "EXISTS (SELECT 1 FROM billing.place_end x JOIN billing.invoice i ON i.id = x.invoice_id WHERE i.account_id = p.account_id AND x.ended_at = now())";
     let sql = format!(
         "SELECT p.id, NULL::uuid, p.terminal_id IS NOT NULL, p.account_id, p.amount_minor, {owed} FROM billing.payment p WHERE p.state IN ('sent', 'unknown') AND p.cause <> 'link' AND p.created_at < now()
-           AND ($1::uuid IS NULL OR p.account_id = $1 OR p.method_id IN (SELECT unnest(billing.same_card(id)) FROM billing.payment_method WHERE account_id = $1)) AND ({owed} OR {method} OR {theirs})
+           AND ($1::uuid IS NULL OR p.account_id = $1 OR p.method_id IN (SELECT unnest(billing.same_card(id)) FROM billing.payment_method WHERE account_id = $1)) AND ({owed} OR {method} OR {theirs} OR {ended})
          UNION ALL SELECT p.id, r.id, false, p.account_id, r.amount_minor, false FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE r.state IN ('sent', 'unknown') AND r.created_at < now() AND ($1::uuid IS NULL OR p.account_id = $1) AND ({owed} OR {back})"
     );
     let open: Vec<(Uuid, Option<Uuid>, bool, Uuid, i64, bool)> = sqlx::query_as(fixed(sql)).bind(payer).fetch_all(&mut *tx).await?;
@@ -1115,6 +1126,9 @@ pub async fn begin_charge(tx: &mut PgConnection, payer: &Payer, want: Want<'_>) 
     if refusals::is_open(tx, account.id).await? {
         return Ok(Began::No(REFUSED));
     }
+    if places::charge_waits(tx, payer.id, &want).await? {
+        return Ok(Began::No(UNDECIDED));
+    }
     if tried_today(tx, payer, method.id, &want).await? {
         return Ok(Began::No(TRIED_TODAY));
     }
@@ -1261,7 +1275,7 @@ pub(super) async fn charge_said(tx: &mut PgConnection, id: Uuid, said: &Said) ->
                 return refusals::undo(tx, id, "club").await;
             }
             item_said(tx, &pay, "declined", Some(why)).await?;
-            if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED].contains(&why.as_str()) {
+            if ![NOT_OURS, REMOVED, HELD, SETTLED, STOPPED, UNDECIDED].contains(&why.as_str()) {
                 // No bank said anything, so it is no debt until a person has looked.
                 let code = if *about == Whom::Kind { "kind_off" } else { "refused" };
                 failures::note(tx, &pay, failures::Heard { kind: "refused", code, answer_by: None }).await?;

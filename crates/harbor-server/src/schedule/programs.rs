@@ -20,6 +20,7 @@ use super::{By, Said, begin, day, differences, event, filled, full, lock_schedul
 use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::places::{self, Place, ProgramPrice, Selling};
 use crate::change::{self, Answer, audit};
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result, Sent};
@@ -103,6 +104,11 @@ pub struct Offering {
     pub meets: sqlx::types::Json<Vec<Meets>>,
     pub sessions: i64,
     pub planned_sessions: i64,
+    /// `here` when whoever gets a place pays in Harbor, or gets it for free. `outside` when Harbor asks for no money.
+    pub money: String,
+    /// What the whole program costs today. Empty when Harbor asks for no money.
+    #[schema(value_type = Option<ProgramPrice>)]
+    pub price: Option<sqlx::types::Json<ProgramPrice>>,
     pub version: i32,
 }
 
@@ -117,7 +123,10 @@ const OFFERING: &str = "SELECT o.id, o.season_id, n.club_id, o.activity_id, a.na
          'instructor', (SELECT i.name FROM bookings.pattern_staff ps JOIN bookings.instructor i ON i.id = ps.instructor_id WHERE ps.pattern_id = t.id AND ps.live ORDER BY ps.role = 'assistant' LIMIT 1))
        ORDER BY t.weekdays, t.at_time) FROM bookings.pattern t LEFT JOIN bookings.space sp ON sp.id = t.space_id WHERE t.offering_id = o.id), '[]') AS meets,
      (SELECT count(*) FROM bookings.session WHERE offering_id = o.id AND state <> 'cancelled') AS sessions,
-     (SELECT count(*) FROM bookings.session WHERE offering_id = o.id AND state = 'planned' AND starts_at > now()) AS planned_sessions
+     (SELECT count(*) FROM bookings.session WHERE offering_id = o.id AND state = 'planned' AND starts_at > now()) AS planned_sessions, o.money,
+     (SELECT jsonb_build_object('id', x.id, 'amount_minor', x.amount_minor, 'currency', c.currency, 'tax_category', x.tax_category, 'ledger_code', x.ledger_code)
+       FROM billing.price x JOIN platform.club c ON c.id = n.club_id WHERE o.money = 'here' AND x.offering_id = o.id AND x.ended_at IS NULL AND x.covers = 'whole' AND x.for_whom = 'everyone'
+         AND NOT x.desk_only AND daterange(x.sold_from, x.sold_to, '[]') @> platform.today(n.club_id)) AS price
    FROM bookings.offering o JOIN bookings.season n ON n.id = o.season_id JOIN bookings.activity a ON a.id = o.activity_id
    LEFT JOIN bookings.level lt ON lt.id = o.level_taught_id LEFT JOIN bookings.level ln ON ln.id = o.level_needed_id";
 
@@ -348,6 +357,11 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let within_season = season(tx, body.season_id).await?;
     caller.need_of("schedule.write", within_season.club_id, "season")?;
+    // Whoever has a bill for a place that is about to end comes first, as wherever money is involved.
+    let payers = match id.filter(|_| body.state.as_deref() == Some("cancelled")) {
+        Some(id) => places::hold_payers(tx, id, None).await?,
+        None => Vec::new(),
+    };
     lock_schedule(tx, within_season.club_id).await?;
     let before = match id {
         Some(id) => {
@@ -426,6 +440,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     if state == "cancelled" {
         let reason = filled("reason", body.reason.as_deref().unwrap_or_default())?;
         call_off(tx, &actor, new_id, &reason).await?;
+        places::look_again(tx, within_season.club_id, &payers).await?;
         kind = "program.cancelled";
     } else if let Some(b) = &before
         && b.capacity != body.capacity
@@ -620,8 +635,25 @@ pub struct Enrolment {
     pub level: Option<String>,
     pub came: i64,
     pub missed: i64,
+    /// What was agreed about the money. Only for whoever may read the billing of the club, and empty when Harbor asked for none.
+    #[schema(value_type = Option<Place>)]
+    pub place: Option<sqlx::types::Json<Place>>,
     pub created_at: DateTime<Utc>,
     pub version: i32,
+}
+
+impl Enrolment {
+    /// Without the money, for whoever may not see it.
+    fn seen_by(mut self, caller: &Caller, club: Uuid) -> Self {
+        if caller.need_at("billing.read", club).is_err() {
+            self.place = None;
+        }
+        self
+    }
+}
+
+fn enrolment_sql() -> String {
+    format!("{ENROLMENT}, {} AS place FROM bookings.enrolment e JOIN people.person p ON p.id = e.person_id", places::PLACE)
 }
 
 const ENROLMENT: &str = "SELECT e.id, e.offering_id, e.person_id, p.first_name, p.last_name, p.birth_date,
@@ -630,16 +662,20 @@ const ENROLMENT: &str = "SELECT e.id, e.offering_id, e.person_id, p.first_name, 
      (SELECT l.name FROM bookings.person_level pl JOIN bookings.level l ON l.id = pl.level_id JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.activity a ON a.id = o.activity_id
       WHERE pl.person_id = e.person_id AND l.group_id = a.group_id ORDER BY l.rank DESC LIMIT 1) AS level,
      (SELECT count(*) FROM bookings.booking WHERE enrolment_id = e.id AND state = 'attended') AS came, (SELECT count(*) FROM bookings.booking WHERE enrolment_id = e.id AND state = 'no_show') AS missed,
-     e.created_at, e.version
-   FROM bookings.enrolment e JOIN people.person p ON p.id = e.person_id";
+     e.created_at, e.version";
 
 async fn enrolment(db: &mut PgConnection, id: Uuid) -> Result<Enrolment> {
-    sqlx::query_as(fixed(format!("{ENROLMENT} WHERE e.id = $1"))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("enrollment"))
+    sqlx::query_as(fixed(format!("{} WHERE e.id = $1", enrolment_sql()))).bind(id).fetch_optional(db).await?.ok_or_else(|| Error::not_found("enrollment"))
 }
 
 /// The first day someone with these parts takes part.
 fn first_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
     o.parts.iter().filter(|p| parts.contains(&p.id)).filter_map(|p| p.starts_on).min().unwrap_or(season.starts_on)
+}
+
+/// The last day someone with these parts takes part.
+fn last_day(o: &Offering, season: &Season, parts: &[Uuid]) -> NaiveDate {
+    o.parts.iter().filter(|p| parts.contains(&p.id)).map(|p| p.ends_on.unwrap_or(season.ends_on)).max().unwrap_or(season.ends_on)
 }
 
 async fn ask(db: &mut PgConnection, o: &Offering, season: &Season, person: Uuid, parts: &[Uuid], window: bool) -> Result<Vec<Refusal>> {
@@ -755,7 +791,7 @@ fn no_room(o: &Offering, parts: &[Uuid]) -> Option<String> {
     o.parts.iter().find(|p| parts.contains(&p.id) && p.capacity.is_some_and(|c| p.taken >= c)).map(|p| p.name.clone())
 }
 
-#[derive(Serialize, Deserialize, ToSchema, Clone)]
+#[derive(Serialize, Deserialize, ToSchema, Clone, Default)]
 pub struct NewEnrolment {
     pub person_id: Uuid,
     /// The person enrolling, for themselves or for someone they hold the right to book for. Left out when staff do it.
@@ -765,12 +801,43 @@ pub struct NewEnrolment {
     /// Join the waitlist when it is full.
     #[serde(default)]
     pub or_wait: bool,
-    /// Why staff let them in when the rules would not. Staff only.
+    /// Why staff let them in when the rules would not, or how it is paid outside Harbor. Staff only.
     pub reason: Option<String>,
+    /// Who pays, for a program with a price.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer_id: Option<Uuid>,
+    /// The `seen` of the quote that was shown. When the price has changed since, nobody is enrolled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
+    /// The payer agreed to what the quote says in `agreement`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agreed: bool,
+    /// It is paid outside Harbor, so no bill is made. Needs the right to bill members, and a reason.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
 }
 
-/// Enrolls someone, or puts them on the waitlist. The caller holds the offering.
+/// Enrolls someone in a program for which Harbor asks for no money, or puts them on the waitlist. The caller holds the offering.
 pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolment) -> Result<Uuid> {
+    if o.money == "here" {
+        return Err(Error::conflict(format!("{} has a price. Enroll them in the program first.", o.name)));
+    }
+    place_in(tx, actor, o, n, None).await
+}
+
+/// Whether somebody waits longer than this person for a place that is free now.
+async fn passed_over(tx: &mut PgConnection, o: &Offering, own: Option<Uuid>) -> Result<bool> {
+    let waiting: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT e.id, ARRAY(SELECT part_id FROM bookings.enrolment_part WHERE enrolment_id = e.id) FROM bookings.enrolment e WHERE e.offering_id = $1 AND e.state = 'waiting' ORDER BY e.waiting_since, e.id",
+    )
+    .bind(o.id)
+    .fetch_all(tx)
+    .await?;
+    Ok(waiting.iter().take_while(|w| Some(w.0) != own).any(|w| no_room(o, &w.1).is_none()))
+}
+
+/// The same, with the sale of the place for a program with a price. Whoever waits there already gets the place they wait for.
+async fn place_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnrolment, sale: Option<(&Caller, &Selling)>) -> Result<Uuid> {
     let reason = optional(&n.reason);
     if let Some(holder) = n.booked_by_id {
         if reason.is_some() {
@@ -785,15 +852,28 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
     parts.dedup();
     picked(o, &parts)?;
     let season = season(tx, o.season_id).await?;
-    let already: Option<(String,)> = sqlx::query_as("SELECT state FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state <> 'cancelled'")
-        .bind(o.id)
-        .bind(n.person_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if let Some((state,)) = already {
-        return Err(Error::conflict(if state == "waiting" { "They are already on the waitlist." } else { "They are already enrolled." }));
+    let already: Option<(Uuid, String, i32)> =
+        sqlx::query_as("SELECT id, state, version FROM bookings.enrolment WHERE offering_id = $1 AND person_id = $2 AND state <> 'cancelled'")
+            .bind(o.id)
+            .bind(n.person_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let waited = match already {
+        Some((id, state, version)) if state == "waiting" && sale.is_some() && !n.or_wait => {
+            parts =
+                sqlx::query_scalar("SELECT part_id FROM bookings.enrolment_part WHERE enrolment_id = $1 ORDER BY part_id").bind(id).fetch_all(&mut *tx).await?;
+            Some((id, version))
+        }
+        Some((_, state, _)) => {
+            return Err(Error::conflict(if state == "waiting" { "They are already on the waitlist." } else { "They are already enrolled." }));
+        }
+        None => None,
+    };
+    let mut refusals = ask(tx, o, &season, n.person_id, &parts, true).await?;
+    // Nobody moves up by itself where a place is sold, so staff say why they pass somebody over.
+    if sale.is_some() && no_room(o, &parts).is_none() && passed_over(tx, o, waited.map(|w| w.0)).await? {
+        refusals.push(Refusal { code: "others_wait".into(), text: "Somebody else has been waiting longer for this place.".into(), staff_may: true });
     }
-    let refusals = ask(tx, o, &season, n.person_id, &parts, true).await?;
     let stop: Vec<&str> = refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).map(|r| r.text.as_str()).collect();
     if !stop.is_empty() {
         return Err(Error::invalid("person_id", stop.join(" ")));
@@ -807,9 +887,24 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
             return Err(full(&format!("{what} is full, and so is the waitlist.")));
         }
     }
-    let id = Uuid::now_v7();
     let state = if blocked.is_some() { "waiting" } else { "enrolled" };
     let today = time::today(site(tx, o.club_id).await?.zone);
+    if let Some((id, version)) = waited {
+        sqlx::query("UPDATE bookings.enrolment SET state = 'enrolled', starts_on = greatest(starts_on, $2), reason = coalesce($3, reason), version = version + 1, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(today)
+            .bind(&reason)
+            .execute(&mut *tx)
+            .await
+            .said()?;
+        seat_person(tx, id).await?;
+        if let Some((caller, selling)) = sale {
+            places::sell(tx, caller, selling, o, id, n, (first_day(o, &season, &parts).max(today), last_day(o, &season, &parts))).await?;
+        }
+        event(tx, actor, "enrolment.promoted", ("enrolment", id), version + 1, json!({ "offering_id": o.id, "person_id": n.person_id })).await?;
+        return Ok(id);
+    }
+    let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO bookings.enrolment (id, offering_id, person_id, booked_by_id, state, starts_on, reason, waiting_since) VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())",
     )
@@ -835,13 +930,17 @@ pub async fn put_in(tx: &mut PgConnection, actor: &By, o: &Offering, n: &NewEnro
     }
     if blocked.is_none() {
         seat_person(tx, id).await?;
+        if let Some((caller, selling)) = sale {
+            places::sell(tx, caller, selling, o, id, n, (first_day(o, &season, &parts).max(today), last_day(o, &season, &parts))).await?;
+        }
     }
     let kind = if blocked.is_none() { "enrolment.made" } else { "enrolment.waiting" };
     event(tx, actor, kind, ("enrolment", id), 1, json!({ "offering_id": o.id, "person_id": n.person_id })).await?;
     Ok(id)
 }
 
-/// Enroll a person in a program, with a place in every one of its sessions.
+/// Enroll a person in a program, with a place in every one of its sessions. In a program with a price the place is billed in the same step, to the
+/// payer and at the price that the quote showed. Only a person can do that.
 #[utoipa::path(post, path = "/v1/programs/{id}/enrolments", operation_id = "enroll", tag = "Programs", params(("id" = Uuid, Path)), request_body = NewEnrolment,
     responses((status = 201, body = Enrolment), (status = 403, body = Problem), (status = 409, description = "Full, or already enrolled", body = Problem), (status = 422, body = Problem)))]
 pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewEnrolment>) -> Result<Answer> {
@@ -849,14 +948,21 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let Json(mut body) = body?;
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/programs/{id}/enrolments"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
-    let o = held(tx, id).await?;
-    caller.need_of("bookings.write", o.club_id, "program")?;
+    let seen = offering(tx, id).await?;
+    caller.need_of("bookings.write", seen.club_id, "program")?;
     body.person_id = people::seen(tx, &caller, "bookings.write", body.person_id).await?;
     if let Some(holder) = body.booked_by_id {
         body.booked_by_id = Some(people::seen(tx, &caller, "bookings.write", holder).await?);
     }
-    let made = put_in(tx, &actor, &o, &body).await?;
-    let made = enrolment(tx, made).await?;
+    // The payer is held before the program, as wherever money is involved.
+    let selling = if seen.money == "here" { Some(places::begin_sale(tx, &caller, &seen, &body).await?) } else { None };
+    let o = held(tx, id).await?;
+    let made = match &selling {
+        Some(selling) if o.money == "here" => place_in(tx, &actor, &o, &body, Some((&caller, selling))).await?,
+        None if o.money == "here" => return Err(Error::because(409, "price_changed", format!("{} has a price now. Look at it again.", o.name))),
+        _ => put_in(tx, &actor, &o, &body).await?,
+    };
+    let made = enrolment(tx, made).await?.seen_by(&caller, o.club_id);
     audit(
         tx,
         &actor,
@@ -867,17 +973,22 @@ pub async fn enrol(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         Some(json!({ "name": o.name, "state": made.state, "reason": made.reason })),
     )
     .await?;
-    let answer = Answer::new(StatusCode::CREATED, 1, &made)?;
+    let answer = Answer::new(StatusCode::CREATED, made.version, &made)?;
     change.finish(&app, answer).await
 }
 
 /// Gives places that came free to the people waiting, in order. Someone waiting for a week that is
 /// still full does not hold up the next person, who wants another. The caller holds the offering.
+/// In a program with a price nobody moves up by itself, since nobody agreed to pay yet. Staff see who waits.
 pub async fn promote(tx: &mut PgConnection, actor: &By, id: Uuid) -> Result<()> {
-    let waiting: Vec<Enrolment> = sqlx::query_as(fixed(format!("{ENROLMENT} WHERE e.offering_id = $1 AND e.state = 'waiting' ORDER BY e.waiting_since, e.id")))
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
+    if offering(tx, id).await?.money == "here" {
+        return Ok(());
+    }
+    let waiting: Vec<Enrolment> =
+        sqlx::query_as(fixed(format!("{} WHERE e.offering_id = $1 AND e.state = 'waiting' ORDER BY e.waiting_since, e.id", enrolment_sql())))
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
     for w in waiting {
         let o = offering(tx, id).await?;
         let season = season(tx, o.season_id).await?;
@@ -910,7 +1021,8 @@ pub struct CancelEnrolment {
     pub reason: Option<String>,
 }
 
-/// End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting.
+/// End an enrollment, or leave the waitlist. Their places in sessions still to come go to the next person waiting. A bill for the place stays, and nothing
+/// more of it is charged automatically until somebody keeps it or takes an amount off.
 #[utoipa::path(post, path = "/v1/enrolments/{id}/cancel", operation_id = "cancelEnrollment", tag = "Programs", params(("id" = Uuid, Path)), request_body = CancelEnrolment,
     responses((status = 200, body = Enrolment), (status = 409, body = Problem)))]
 pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CancelEnrolment>) -> Result<Answer> {
@@ -919,6 +1031,7 @@ pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): 
     let mut change = begin!(&app, &caller, &headers, &body, &format!("POST /v1/enrolments/{id}/cancel"));
     let (tx, actor) = (&mut change.tx, By::from(caller.actor()));
     let program = enrolment(tx, id).await?.offering_id;
+    let payers = places::hold_payers(tx, program, Some(id)).await?;
     let o = held(tx, program).await?;
     caller.need_of("bookings.write", o.club_id, "enrollment")?;
     let before = enrolment(tx, id).await?;
@@ -940,8 +1053,9 @@ pub async fn cancel_enrolment(State(app): State<App>, caller: Caller, Path(id): 
     event(tx, &actor, "enrolment.cancelled", ("enrolment", id), after.version, json!({ "offering_id": o.id, "person_id": after.person_id })).await?;
     audit(tx, &actor, "enrolment.cancelled", ("enrolment", id), Some(after.person_id), None, Some(json!({ "name": o.name, "reason": optional(&body.reason) })))
         .await?;
+    places::look_again(tx, o.club_id, &payers).await?;
     promote(tx, &actor, o.id).await?;
-    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
+    let answer = Answer::new(StatusCode::OK, after.version, &after.seen_by(&caller, o.club_id))?;
     change.finish(&app, answer).await
 }
 
@@ -994,7 +1108,7 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     }
     audit(tx, &actor, "level.passed", ("person", body.person_id), Some(body.person_id), None, Some(json!({ "name": level }))).await?;
     event(tx, &actor, "person.level_passed", ("person", body.person_id), 1, json!({ "level_id": body.level_id, "offering_id": id })).await?;
-    let after = enrolment(tx, enrolled).await?;
+    let after = enrolment(tx, enrolled).await?.seen_by(&caller, o.club_id);
     let answer = Answer::new(StatusCode::CREATED, after.version, &after)?;
     change.finish(&app, answer).await
 }
@@ -1021,8 +1135,10 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     let o = offering(&mut db, id).await?;
     caller.need_of("schedule.read", o.club_id, "program")?;
     let season = season(&mut db, o.season_id).await?;
-    let sql = |rest: &str| fixed(format!("{ENROLMENT} WHERE e.offering_id = $1 AND {rest}"));
-    let enrolments = sqlx::query_as(sql("e.state = 'enrolled' ORDER BY lower(p.last_name), lower(p.first_name), e.id")).bind(id).fetch_all(&mut *db).await?;
+    let sql = |rest: &str| fixed(format!("{} WHERE e.offering_id = $1 AND {rest}", enrolment_sql()));
+    let enrolled: Vec<Enrolment> =
+        sqlx::query_as(sql("e.state = 'enrolled' ORDER BY lower(p.last_name), lower(p.first_name), e.id")).bind(id).fetch_all(&mut *db).await?;
+    let enrolments = enrolled.into_iter().map(|e| e.seen_by(&caller, o.club_id)).collect();
     let waitlist = sqlx::query_as(sql("e.state = 'waiting' ORDER BY e.waiting_since, e.id")).bind(id).fetch_all(&mut *db).await?;
     let next = format!(
         "{SESSION} WHERE s.offering_id = $1 AND s.home_team_id IS NULL AND s.state <> 'cancelled' AND s.ends_at > now() ORDER BY s.starts_at, s.id LIMIT 12"
@@ -1117,6 +1233,7 @@ pub async fn roll(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .bind(o.id)
         .execute(&mut **tx)
         .await?;
+        places::copy_price(tx, o.id, copy, &actor).await?;
         let mut parts: Vec<(Uuid, Uuid)> = Vec::new();
         for p in o.parts.iter() {
             let part = Uuid::now_v7();

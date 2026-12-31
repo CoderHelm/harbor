@@ -1022,9 +1022,16 @@ pub(crate) async fn move_card(tx: &mut PgConnection, card: Uuid, amount: i64, ki
     Ok(id)
 }
 
-/// Puts what a card paid against what they owe. `source` is what went off the card.
-pub(crate) async fn card_paid(tx: &mut PgConnection, club: &settings::Club, payer: &Payer, source: Uuid, amount: i64, actor: &Value) -> Result<()> {
-    let left = put(tx, payer.id, amount, "gift_card", source, None).await?;
+/// Puts what a card paid against what they owe, first against the bill it was for. `source` is what went off the card.
+pub(crate) async fn card_paid(
+    tx: &mut PgConnection,
+    club: &settings::Club,
+    payer: &Payer,
+    source: Uuid,
+    (amount, bill): (i64, Option<Uuid>),
+    actor: &Value,
+) -> Result<()> {
+    let left = put(tx, payer.id, amount, "gift_card", source, bill).await?;
     let p = Post { club: club.id, kind: "gift_card", source, on: club.today, currency: &payer.currency, memo: "Gift card", actor };
     post(tx, p, &[("gift_cards", None, amount), ("receivable", Some(payer.id), left - amount), ("credit", Some(payer.id), -left)]).await?;
     debts::look(tx, club, payer.id).await
@@ -1097,7 +1104,7 @@ pub async fn use_gift_card(State(app): State<App>, caller: Caller, Path(id): Pat
         return Err(owes.less(&payer));
     }
     let source = move_card(tx, card, -amount, "used", Some(id), &actor).await?;
-    card_paid(tx, &club, &payer, source, amount, &actor).await?;
+    card_paid(tx, &club, &payer, source, (amount, None), &actor).await?;
     payments::go_on(tx, &payer, &beside, open, ("account", id, amount), &actor).await?;
     audit(tx, &actor, "gift_card.used", ("account", id), payer.person_id, None, Some(json!({ "amount_minor": amount, "gift_card": now.ends_with }))).await?;
     event(tx, &actor, "gift_card.used", ("account", id), 1, json!({ "gift_card_id": card })).await?;

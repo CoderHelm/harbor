@@ -788,6 +788,7 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::payment_find::marks))
         .routes(routes!(billing::invoices::read))
         .routes(routes!(billing::invoices::credit))
+        .routes(routes!(billing::places::keep))
         .routes(routes!(billing::invoices::installments))
         .routes(routes!(billing::payments::find, billing::payments::take))
         .routes(routes!(billing::payments::read))

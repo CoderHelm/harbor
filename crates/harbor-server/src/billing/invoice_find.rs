@@ -39,6 +39,7 @@ macro_rules! fields {
             Field::new("issued_on", Holds::Day).is("r.issued_on").sort(&["r.issued_on"]),
             Field::new("due_on", Holds::Day).join(OPEN).is("o.due").sort(&["coalesce(o.due, 'infinity')"]),
             $status,
+            Field::new("undecided", Holds::Yes).is("r.id IN (SELECT invoice_id FROM billing.place_end WHERE decided_at IS NULL)"),
             Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
             Field::new("run_id", Holds::Id).is("r.run_id = ANY({})").empty("r.run_id IS NULL"),
             Field::new("open", Holds::Money)
@@ -118,6 +119,7 @@ const NOT_PAID: List = List {
         Field::new("issued_on", Holds::Day).is("r.issued_on").sort(&["r.issued_on"]),
         Field::new("due_on", Holds::Day).is("r.due_on").sort(&["r.due_on"]),
         Field::new("status", Holds::OneOf(STATES)).is("('open' = ANY({}) AND r.due_on >= {today}) OR ('overdue' = ANY({}) AND r.due_on < {today})"),
+        Field::new("undecided", Holds::Yes).is("r.id IN (SELECT invoice_id FROM billing.place_end WHERE decided_at IS NULL)"),
         Field::new("club_id", Holds::Id).is("r.club_id = ANY({})"),
         Field::new("run_id", Holds::Id).join(WHOLE).is("i.run_id = ANY({})").empty("i.run_id IS NULL"),
         Field::new("open", Holds::Money).is("r.open_minor").empty("false").of("r.currency").within("r.currency = {currency}").sort(&["r.open_minor"]),
@@ -174,6 +176,8 @@ pub struct ListedInvoice {
     /// `paid`, `written_off`, `open`, `overdue`, `credited` or `credit_note`. An invoice is `written_off` when nothing is left to pay
     /// on it and at least a part of it was written off.
     pub status: String,
+    /// The day a place on it ended, while nobody has decided what happens to the money. Nothing of it is charged automatically until then.
+    pub undecided_since: Option<NaiveDate>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -191,7 +195,8 @@ pub(crate) async fn rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> 
            CASE WHEN i.kind = 'invoice' AND s.open_minor > 0 THEN greatest(0, $2 - s.due) ELSE 0 END::bigint AS late_days,
            CASE WHEN i.kind = 'credit_note' THEN 'credit_note' WHEN s.credited_minor = i.total_minor THEN 'credited'
              WHEN s.open_minor = 0 AND i.written_off_minor > 0 THEN 'written_off' WHEN s.open_minor = 0 THEN 'paid'
-             WHEN s.due < $2 THEN 'overdue' ELSE 'open' END AS status
+             WHEN s.due < $2 THEN 'overdue' ELSE 'open' END AS status,
+           (SELECT min(platform.local(e.ended_at, c.zone_moments, c.zone_offsets))::date FROM billing.place_end e WHERE e.invoice_id = i.id AND e.decided_at IS NULL) AS undecided_since
          FROM unnest($1::uuid[]) WITH ORDINALITY x (id, n) JOIN billing.invoice i ON i.id = x.id JOIN platform.club c ON c.id = i.club_id JOIN billing.account a ON a.id = i.account_id
          LEFT JOIN LATERAL (SELECT s.open_minor, s.credited_minor, s.settled_minor, billing.next_due(s.id, s.open_minor, s.due_on) AS due FROM billing.invoice_standing s WHERE s.id = i.id) s ON true ORDER BY x.n",
     )

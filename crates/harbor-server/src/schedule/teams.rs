@@ -108,7 +108,7 @@ async fn play(tx: &mut PgConnection, actor: &By, o: &Offering, size: i32, team: 
     match enrolled {
         Some((id,)) => programs::seat_person(tx, id).await,
         None => {
-            let n = NewEnrolment { person_id: person, booked_by_id: None, part_ids: Vec::new(), or_wait: false, reason: None };
+            let n = NewEnrolment { person_id: person, booked_by_id: None, part_ids: Vec::new(), ..NewEnrolment::default() };
             programs::put_in(tx, actor, o, &n).await.map(|_| ())
         }
     }

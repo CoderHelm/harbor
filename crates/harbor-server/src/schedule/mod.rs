@@ -35,6 +35,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth::Caller;
+use crate::billing::places;
 use crate::error::{Error, Problem, Result};
 
 /// Begins a change, or answers a repeat of one with its first answer.
@@ -130,6 +131,8 @@ fn program_routes() -> OpenApiRouter<App> {
         .routes(routes!(programs::roll))
         .routes(routes!(programs::add_offering))
         .routes(routes!(programs::read_offering, programs::change_offering))
+        .routes(routes!(places::set_price))
+        .routes(routes!(places::quote))
         .routes(routes!(programs::add_part))
         .routes(routes!(programs::enrol))
         .routes(routes!(programs::cancel_enrolment))

@@ -66,6 +66,8 @@ struct Enrolled {
     differ: bool,
     /// They picked different answers to one choice.
     clash: bool,
+    /// What would be given up was billed, so a person decides about the money first.
+    billed: bool,
 }
 
 async fn enrolled(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Vec<Enrolled>> {
@@ -75,7 +77,8 @@ async fn enrolled(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Vec<E
              row_number() OVER (PARTITION BY offering_id ORDER BY state <> 'enrolled', coalesce(waiting_since, created_at), id) AS place
            FROM bookings.enrolment e WHERE person_id IN ($1, $2) AND state <> 'cancelled')
          SELECT o.id AS offering_id, o.name, k.id AS kept, g.id AS given_up, g.version, k.state = 'enrolled' AND g.state = 'enrolled' AS both_in, k.parts <> g.parts AS differ,
-           EXISTS (SELECT 1 FROM bookings.offering_part x JOIN bookings.offering_part y ON y.choice = x.choice AND y.id <> x.id WHERE x.id = ANY(k.parts) AND y.id = ANY(g.parts)) AS clash
+           EXISTS (SELECT 1 FROM bookings.offering_part x JOIN bookings.offering_part y ON y.choice = x.choice AND y.id <> x.id WHERE x.id = ANY(k.parts) AND y.id = ANY(g.parts)) AS clash,
+           EXISTS (SELECT 1 FROM billing.place WHERE enrolment_id = g.id AND how = 'billed') AS billed
          FROM both_of k JOIN both_of g ON g.offering_id = k.offering_id AND g.place = 2 JOIN bookings.offering o ON o.id = k.offering_id
          WHERE k.place = 1 ORDER BY o.id",
     )
@@ -90,7 +93,11 @@ pub async fn look(db: &mut PgConnection, keep: Uuid, gone: Uuid) -> Result<Twice
     let mut found = Twice::default();
     for e in enrolled(db, keep, gone).await? {
         let name = e.name;
-        if e.differ && (e.clash || !e.both_in) {
+        if e.billed {
+            found
+                .stops
+                .push((format!("Both are in {name}, and there is a bill for one of the places. End one of the two enrollments there first."), e.offering_id));
+        } else if e.differ && (e.clash || !e.both_in) {
             found
                 .stops
                 .push((format!("Both are in {name}, with choices that cannot both be kept. End one of the two enrollments there first."), e.offering_id));
