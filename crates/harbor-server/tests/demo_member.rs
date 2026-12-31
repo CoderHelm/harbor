@@ -92,6 +92,12 @@ async fn end(main: &App) {
     }
 }
 
+/// Not a class about to start, whose booking or waitlist closes while the test looks at it.
+fn later(class: &Value) -> bool {
+    let starts: chrono::DateTime<chrono::Utc> = class["starts_at"].as_str().unwrap().parse().unwrap();
+    starts > chrono::Utc::now() + chrono::Duration::hours(26)
+}
+
 fn uuid(v: &Value) -> Uuid {
     v.as_str().unwrap().parse().unwrap()
 }
@@ -277,7 +283,7 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
     let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
     let has: Vec<Value> = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().iter().map(|b| b["class_id"].clone()).collect();
     let days = a.get(&format!("/classes?club_id={club}")).await;
-    let open = days["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open" && !has.contains(&c["id"])).cloned().unwrap();
+    let open = days["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open" && later(c) && !has.contains(&c["id"])).cloned().unwrap();
     let no = a.mine("POST", "/bookings", json!({ "class_id": open["id"] })).await;
     assert_eq!(no.status, 409, "{:?}", no.body);
     assert!(!no.body.to_string().contains("Quillon") && no.body["detail"].as_str().unwrap().contains("front desk"), "{:?}", no.body);
@@ -301,9 +307,6 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
     // Booked by the member, seen by the staff.
     let days = a.get(&format!("/classes?club_id={club}")).await;
     let mut booked = None;
-    // Not one about to start, whose waitlist has closed.
-    let later =
-        |c: &Value| c["starts_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap() > chrono::Utc::now() + chrono::Duration::hours(26);
     for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c)) {
         let reply = a.mine("POST", "/bookings", json!({ "class_id": c["id"] })).await;
         if reply.status == 201 {
@@ -400,10 +403,10 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     // A freeze is shown first and saved as it was shown. Longer than the terms allow is refused.
     let plan = a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["pays"] == json!(true) && m["state"] == "active").cloned().unwrap();
     let id = plan["id"].as_str().unwrap().to_string();
+    // The member is offered what the club's rules say, as staff read them. Those are asked first, in case it turns midnight.
+    let ways = a.staff("GET", &format!("/v1/memberships/{id}/freezes"), Value::Null).await;
     let options = a.get(&format!("/memberships/{id}/options")).await;
     let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
-    // The member is offered what the club's rules say, as staff read them.
-    let ways = a.staff("GET", &format!("/v1/memberships/{id}/freezes"), Value::Null).await;
     let rule = ways.body.as_array().unwrap().iter().find(|w| w["code"] == "ordinary").unwrap();
     let offer = &options["freeze"];
     assert!(offer["first_day"].as_str() > rule["first_day"].as_str(), "never from today on: {offer:?}");
