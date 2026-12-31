@@ -35,8 +35,8 @@ const all: Col<Person>[] = [
 ];
 const owes = (r: Person) => (r.owes_minor && r.owes_minor > 0 && r.currency ? <span className="late">{money(r.owes_minor, r.currency)}</span> : null);
 const views: View[] = [
-  { id: "all", name: "All" }, { id: "owing", name: "Owing", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", where: ["status:any:frozen"] },
-  { id: "leaving", name: "Leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"], later: true },
+  { id: "all", name: "All" }, { id: "owing", name: "Owing", empty: "No members owe anything", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", empty: "No members are frozen", where: ["status:any:frozen"] },
+  { id: "leaving", name: "Leaving soon", empty: "No members are leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"], later: true },
 ];
 /** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
 const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));

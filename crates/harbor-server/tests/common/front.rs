@@ -58,6 +58,8 @@ pub async fn followed_with(pool: PgPool, files: &[(&str, &str)]) -> Front {
         }
     };
     let (club, ada) = (id("clubs", "C1").await, id("people", "P1").await);
+    // Without one the desk asks for it first, and few of these tests are about that.
+    super::desk::has_photo(&pool, ada).await;
     let made = boss
         .send("POST", "/v1/moves", Some(json!({ "name": "Tidewater North", "club_id": club, "source": "old", "size": "small", "switch_on": super::day() + chrono::Days::new(20), "billing_day": 1, "lead": "Rosa" })))
         .await;

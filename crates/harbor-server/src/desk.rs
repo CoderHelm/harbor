@@ -1,5 +1,7 @@
 //! The front desk: a scan or a search, the person at once, and who came in.
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -22,6 +24,7 @@ use crate::billing::{debts, invoices, payments};
 use crate::change::{self, Answer, audit, begin_change, event};
 use crate::connected::command;
 use crate::connected::door::{self, Asked, EntrySaid, Visit};
+use crate::demo_faces;
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people::{self, age, like};
@@ -125,6 +128,12 @@ pub struct DeskCard {
     pub photo: Option<i32>,
     /// The day the photo was saved.
     pub photo_from: Option<NaiveDate>,
+    /// They said no to a photo, or a parent did for a child. Staff check who they are instead.
+    pub photo_declined: bool,
+    /// Under 18, or known to be a child when there is no birth date.
+    pub child: bool,
+    /// Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk.
+    pub born: Option<NaiveDate>,
     pub decision: EntryDecision,
     /// The plans by which they pay a member's price here today. Empty when they pay the usual one.
     pub member_of: Vec<Uuid>,
@@ -178,7 +187,7 @@ async fn entry(db: &mut PgConnection, id: Uuid) -> Result<EntryRow> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{ENTRY} WHERE e.id = $1"))).bind(id).fetch_one(db).await?)
 }
 
-pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTime<Utc>) -> Result<DeskCard> {
+pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTime<Utc>, asked: &Asked) -> Result<DeskCard> {
     let today = club.clock(now).date();
     #[derive(FromRow)]
     struct Who {
@@ -190,9 +199,12 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         joined_on: Option<NaiveDate>,
         photo: Option<i32>,
         photo_at: Option<DateTime<Utc>>,
+        photo_declined: bool,
+        child: bool,
     }
     let who: Option<Who> = sqlx::query_as(
-        "SELECT p.first_name, p.last_name, p.preferred_name, p.birth_date, c.name AS home_club, p.joined_on, ph.version AS photo, ph.updated_at AS photo_at
+        "SELECT p.first_name, p.last_name, p.preferred_name, p.birth_date, c.name AS home_club, p.joined_on, ph.version AS photo, ph.updated_at AS photo_at,
+           EXISTS (SELECT 1 FROM people.no_photo n WHERE n.person_id = p.id) AS photo_declined, NOT people.is_adult(p) AS child
          FROM people.person p LEFT JOIN platform.club c ON c.id = p.home_club_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id WHERE p.id = $1",
     )
     .bind(person)
@@ -216,16 +228,19 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let mut everyone: Vec<Uuid> = home.iter().map(|h| h.0).collect();
     everyone.push(person);
     let facts = facts(&mut *db, club, &everyone, now).await?;
-    let clock = club.clock(now);
-    let decide = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Not found in Harbor."), |f| harbor_core::access::decide(f, clock));
+    let (clock, faceless) = (club.clock(now), without_photo(&mut *db, club, &everyone, now).await?);
+    let own = |id: Uuid| facts.get(&id).map_or(EntryDecision::no("unknown", "Not found in Harbor."), |f| harbor_core::access::decide(f, clock));
+    // Of the family nobody was asked about elsewhere, so there is no yes yet that a photo could follow.
+    let elsewhere = door::decides_there(&mut *db, club.id).await?;
+    let photo_next = |id: Uuid, d: EntryDecision| photo_first(d, faceless.contains(&id));
     let household = home
         .into_iter()
         .map(|(person_id, name, born, photo, inside)| {
-            let d = decide(person_id);
+            let d = if elsewhere { own(person_id) } else { photo_next(person_id, own(person_id)) };
             AtHome { person_id, name, age: born.and_then(|b| age(b, today)), photo, allowed: d.allowed, reason: d.reason, inside }
         })
         .collect();
-    let decision = decide(person);
+    let decision = photo_next(person, asked.or(own(person)));
 
     let mut payers: Vec<Payer> = sqlx::query_as(
         "SELECT p.id AS person_id, own.id AS account_id, p.first_name || ' ' || p.last_name AS name, coalesce((SELECT sum(l.amount_minor) FROM billing.account a
@@ -268,7 +283,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         p.hold = p.account_id.filter(|a| held.contains(a)).map(|_| HOLD.into());
     }
 
-    let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
+    let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &own(person)).await?;
     if facts.get(&person).is_some_and(|f| f.clock_unsure) {
         let text = format!(
             "Harbor isn't sure of the time at {}. For now, nobody is stopped because of a date, their plan's hours or a late payment. Check people in as usual. If this message is still here in an hour, tell the person who manages Harbor.",
@@ -325,6 +340,9 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         joined_on: who.joined_on,
         photo: who.photo,
         photo_from: who.photo_at.map(|at| club.clock(at).date()),
+        photo_declined: who.photo.is_none() && who.photo_declined,
+        child: who.child,
+        born: who.birth_date.filter(|_| who.child && who.photo.is_none() && who.photo_declined),
         decision,
         member_of: member_of(&mut *db, person, club).await?,
         todos,
@@ -334,6 +352,48 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         visits_this_month: visits,
         guests_left,
     })
+}
+
+/// Of these, who is asked for a photo at the desk before they are checked in: nobody has taken one, nobody said no to it, and they
+/// have not come in at this club today. A door and a screen never ask, for nobody is there to take it.
+pub async fn without_photo(db: &mut PgConnection, club: &Club, people: &[Uuid], now: DateTime<Utc>) -> Result<HashSet<Uuid>> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id FROM unnest($1) p(id) WHERE NOT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM people.no_photo WHERE person_id = p.id)
+           AND NOT EXISTS (SELECT 1 FROM access.entry e WHERE e.person_id = p.id AND e.club_id = $2 AND e.let_in AND e.happened_at >= $3
+             AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))",
+    )
+    .bind(people)
+    .bind(club.id)
+    .bind(day_start(club, club.clock(now).date()))
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
+}
+
+/// The same for a list of people nobody was asked about. Where another system decides, a photo is only asked for after its yes.
+async fn asked_for_photo(db: &mut PgConnection, club: &Club, people: &[Uuid], now: DateTime<Utc>) -> Result<HashSet<Uuid>> {
+    if door::decides_there(&mut *db, club.id).await? { Ok(HashSet::new()) } else { without_photo(db, club, people, now).await }
+}
+
+/// Whatever else is in the way comes first. The photo is asked for when all the rest is fine.
+pub fn photo_first(decision: EntryDecision, asked: bool) -> EntryDecision {
+    if !(decision.allowed && asked) {
+        return decision;
+    }
+    EntryDecision { allowed: false, reason: "photo".into(), words: "Photo needed.".into(), ..decision }
+}
+
+/// The birth date of a child is read here only by whoever may read it on their page.
+async fn as_seen_by(db: &mut PgConnection, caller: &Caller, card: &mut DeskCard) -> Result<()> {
+    if card.born.is_some() {
+        let sees = match caller.clubs("people.read") {
+            Ok(clubs) => sqlx::query_scalar("SELECT people.at_clubs($1, $2)").bind(card.person_id).bind(clubs).fetch_one(db).await?,
+            Err(_) => false,
+        };
+        card.born = card.born.filter(|_| sees);
+    }
+    Ok(())
 }
 
 /// The moment a day began at the club.
@@ -578,8 +638,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         Err(item) => ScanAnswer { item: Some(item), ..empty("item") },
         Ok(Found::Person(person, how)) => {
             hold(tx, person).await?;
-            let mut card = card(tx, person, &club, now).await?;
-            card.decision = asked.or(card.decision);
+            let mut card = card(tx, person, &club, now, &asked).await?;
             let just_in = just_in(tx, person, club.id, body.point_id, now).await?;
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
                 "SELECT id, happened_at FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
@@ -660,7 +719,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
             let entry = record(tx, &actor, new).await?;
             let card = match person {
                 // The card is no good, though the person may be.
-                Some(p) => Some(DeskCard { decision: decision.clone(), ..card(tx, p, &club, now).await? }),
+                Some(p) => Some(DeskCard { decision: decision.clone(), ..card(tx, p, &club, now, &Asked::default()).await? }),
                 None => None,
             };
             ScanAnswer {
@@ -674,6 +733,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         }
     };
     if let Some(card) = answer.card.as_mut() {
+        as_seen_by(tx, &caller, card).await?;
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
     }
     let answer = change.finish(&app, Answer::unversioned(StatusCode::OK, &answer)?).await?;
@@ -802,10 +862,10 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<FindAt
     .await?;
     let (total, more) = people.first().map_or((0, false), |p| (p.total, p.more));
     let (now, ids) = (Utc::now(), people.iter().map(|p| p.person_id).collect::<Vec<_>>());
-    let facts = facts(&mut db, &club, &ids, now).await?;
+    let (facts, faceless) = (facts(&mut db, &club, &ids, now).await?, asked_for_photo(&mut db, &club, &ids, now).await?);
     for p in &mut people {
         if let Some(f) = facts.get(&p.person_id) {
-            let d = harbor_core::access::decide(f, club.clock(now));
+            let d = photo_first(harbor_core::access::decide(f, club.clock(now)), faceless.contains(&p.person_id));
             (p.allowed, p.reason, p.words) = (d.allowed, d.reason, d.words);
         }
     }
@@ -838,9 +898,11 @@ pub async fn read_card(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let club = Club::read(&mut db, q.club_id).await?;
     let id = at_desk(&mut db, &caller, id).await?;
     let place = point_at(&mut db, q.point_id, club.id).await?.unwrap_or_default();
-    let mut card = card(&mut db, id, &club, Utc::now()).await?;
     drop(db);
-    card.decision = door::ahead(&app, &club, &place, id).await?.or(card.decision);
+    let asked = door::ahead(&app, &club, &place, id).await?;
+    let mut db = app.pool.acquire().await?;
+    let mut card = card(&mut db, id, &club, Utc::now(), &asked).await?;
+    as_seen_by(&mut db, &caller, &mut card).await?;
     Ok(Json(card))
 }
 
@@ -963,6 +1025,16 @@ pub async fn readings(State(app): State<App>, caller: Caller, Query(q): Query<Re
     ))
 }
 
+/// How somebody is checked in at the desk though Harbor has no photo of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WithoutPhoto {
+    /// Not today. They are asked again on another day.
+    Skipped,
+    /// They do not want one, or a parent does not want one of their child. Nobody asks again, and staff check who they are.
+    Declined,
+}
+
 #[derive(Serialize, Deserialize, ToSchema)]
 pub struct NewDeskEntry {
     pub club_id: Uuid,
@@ -972,8 +1044,32 @@ pub struct NewDeskEntry {
     pub guest_pass_id: Option<Uuid>,
     /// True checks them in. False declines the check-in.
     pub let_in: bool,
+    /// Needed when all that is missing is a photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<WithoutPhoto>,
     /// Why. Needed to decline a check-in, and to check someone in anyway.
     pub note: Option<String>,
+}
+
+/// Says so once, however often it is pressed.
+async fn says_no_to_a_photo(tx: &mut PgConnection, actor: &Value, person: Uuid) -> Result<()> {
+    let has: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = $1)").bind(person).fetch_one(&mut *tx).await?;
+    if has {
+        return Err(Error::conflict("Harbor has a photo of them already."));
+    }
+    // What a parent said ends at 18, and then the person says it anew.
+    let new = sqlx::query(
+        "INSERT INTO people.photo_refusal AS r (person_id, by_parent, actor) SELECT p.id, NOT people.is_adult(p), $2 FROM people.person p WHERE p.id = $1
+         ON CONFLICT (person_id) DO UPDATE SET by_parent = excluded.by_parent, actor = excluded.actor, said_at = now() WHERE r.by_parent AND NOT excluded.by_parent",
+    )
+    .bind(person)
+    .bind(actor)
+    .execute(&mut *tx)
+    .await?;
+    if new.rows_affected() > 0 {
+        audit(tx, actor, "photo.declined", ("person", person), Some(person), None, None).await?;
+    }
+    Ok(())
 }
 
 /// Let someone in without a card, let someone in though Harbor says no, or turn someone away. Only a person can do this.
@@ -1003,11 +1099,20 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
         (Some(person), None) => {
             let person = at_desk(tx, &caller, person).await?;
             hold(tx, person).await?;
-            let d = may_enter(tx, person, club.id, Utc::now()).await?;
+            let now = Utc::now();
+            let d = may_enter(tx, person, club.id, now).await?;
             if d.reason == "unknown" {
                 return Err(Error::not_found("person"));
             }
-            (asked.or(d), "no_card")
+            // Whoever decides here is heard first. A photo that is put off never turns their no into a yes.
+            let d = asked.or(d);
+            if body.photo == Some(WithoutPhoto::Declined) && body.let_in {
+                says_no_to_a_photo(tx, &caller.actor(), person).await?;
+            }
+            if body.let_in && body.photo.is_none() && d.allowed && without_photo(tx, &club, &[person], now).await?.contains(&person) {
+                return Err(Error::invalid("photo", "Take a photo first, or skip it for today."));
+            }
+            (d, "no_card")
         }
         (None, Some(pass)) => (use_pass(tx, pass, &club, body.let_in).await?, "guest"),
         _ => return Err(Error::invalid("person_id", "Name a person or a guest pass.")),
@@ -1299,6 +1404,7 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     .bind(kind)
     .fetch_one(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM people.photo_refusal WHERE person_id = $1").bind(id).execute(&mut *tx).await?;
     let actor = caller.actor();
     audit(&mut tx, &actor, "photo.set", ("person", id), Some(id), None, None).await?;
     event(&mut tx, &actor, "person.photo_changed", ("person", id), version, json!({})).await?;
@@ -1310,6 +1416,66 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         tracing::warn!(error = %format!("{e:#}"), "an old photo is still there");
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What Harbor has of somebody's face, and what they said about it.
+#[derive(Serialize, Deserialize, FromRow, ToSchema)]
+pub struct PhotoChoice {
+    /// Changes when the photo does. Empty when there is none.
+    pub photo: Option<i32>,
+    /// They do not want a photo.
+    pub declined: bool,
+    /// A parent said so for a child. It ends when the child is 18.
+    pub by_parent: bool,
+    pub said_at: Option<DateTime<Utc>>,
+    /// Who wrote it down.
+    pub said_to: Option<String>,
+}
+
+async fn photo_choice(db: &mut PgConnection, person: Uuid) -> Result<PhotoChoice> {
+    Ok(sqlx::query_as(
+        "SELECT ph.version AS photo, n.person_id IS NOT NULL AS declined, coalesce(n.by_parent, false) AS by_parent, n.said_at, n.actor ->> 'name' AS said_to
+         FROM people.person p LEFT JOIN people.person_photo ph ON ph.person_id = p.id LEFT JOIN people.no_photo n ON n.person_id = p.id AND ph.person_id IS NULL WHERE p.id = $1",
+    )
+    .bind(person)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Whether there is a photo of someone, and whether they want one.
+#[utoipa::path(get, path = "/v1/people/{id}/photo/choice", operation_id = "readPhotoChoice", tag = "Front desk", params(("id" = Uuid, Path)),
+    responses((status = 200, body = PhotoChoice), (status = 404, body = Problem)))]
+pub async fn read_photo_choice(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Json<PhotoChoice>> {
+    caller.need_any(&["desk.use", "people.read"])?;
+    let mut db = app.pool.acquire().await?;
+    let id = at_desk(&mut db, &caller, id).await?;
+    Ok(Json(photo_choice(&mut db, id).await?))
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct NewPhotoChoice {
+    /// True when they do not want a photo. False asks them again at the next visit.
+    pub declined: bool,
+}
+
+/// Write down that someone does not want a photo, or take that back. Only a person can do this.
+#[utoipa::path(put, path = "/v1/people/{id}/photo/choice", operation_id = "savePhotoChoice", tag = "Front desk", params(("id" = Uuid, Path)), request_body = NewPhotoChoice,
+    responses((status = 200, body = PhotoChoice), (status = 404, body = Problem), (status = 409, body = Problem)))]
+pub async fn save_photo_choice(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewPhotoChoice>) -> Result<Answer> {
+    let clubs = caller.clubs("desk.use")?;
+    caller.person()?;
+    let Json(body) = body?;
+    let mut change = begin_change!(app, caller, headers, body, &format!("PUT /v1/people/{id}/photo/choice"));
+    let tx = &mut change.tx;
+    let id = people::known_at(tx, id, &clubs).await?;
+    let actor = caller.actor();
+    if body.declined {
+        says_no_to_a_photo(tx, &actor, id).await?;
+    } else if sqlx::query("DELETE FROM people.photo_refusal WHERE person_id = $1").bind(id).execute(&mut **tx).await?.rows_affected() > 0 {
+        audit(tx, &actor, "photo.asked_again", ("person", id), Some(id), None, None).await?;
+    }
+    let now = photo_choice(tx, id).await?;
+    change.finish(&app, Answer::unversioned(StatusCode::OK, &now)?).await
 }
 
 /// A person's photo.
@@ -1326,6 +1492,14 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     let keep = [(header::CACHE_CONTROL, "private, max-age=86400".to_string())];
     if headers.get(header::IF_NONE_MATCH) == Some(&tag) {
         return Ok((StatusCode::NOT_MODIFIED, keep).into_response());
+    }
+    if let Some(face) = demo_faces::drawn(&key) {
+        let kind = [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CONTENT_SECURITY_POLICY, "sandbox; default-src 'none'"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ];
+        return Ok((keep, [(header::ETAG, tag)], kind, face).into_response());
     }
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
     Ok((keep, [(header::ETAG, tag)], documents::download("photo", documents::PICTURES, bytes)?).into_response())

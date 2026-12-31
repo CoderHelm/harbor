@@ -223,17 +223,23 @@ impl Links {
         .fetch_all(&mut *db)
         .await?;
         out.insert(check::REMOVED, removed.into_iter().collect());
-        let shared: Vec<(String, Uuid)> = sqlx::query_as(
-            "WITH m AS (SELECT membership_id AS id FROM billing.split WHERE ends_on IS NULL OR ends_on >= platform.today(NULL)
-               UNION SELECT membership_id FROM memberships.membership_share WHERE ends_on IS NULL OR ends_on >= platform.today(NULL))
-             SELECT id::text, id FROM m WHERE $1 = $2
-             UNION ALL SELECT r.source_key, m.id FROM platform.import_record r JOIN m ON m.id = r.target_id WHERE r.source = $1 AND r.file = 'memberships' AND $1 <> $2",
+        // A part that somebody replaced in Harbor is not the one a file brought, so what the last complete files said counts too.
+        let shared: Vec<(String, Uuid, bool)> = sqlx::query_as(
+            "WITH p AS (SELECT id, membership_id FROM billing.split WHERE ends_on IS NULL OR ends_on >= platform.today(NULL)
+               UNION ALL SELECT id, membership_id FROM memberships.membership_share WHERE ends_on IS NULL OR ends_on >= platform.today(NULL)),
+             m AS (SELECT membership_id AS id, bool_or(EXISTS (SELECT 1 FROM platform.import_record r WHERE r.source = $1 AND r.file = 'membership_payers' AND r.target_id = p.id)) AS brought
+               FROM p GROUP BY 1),
+             k AS (SELECT id::text AS key, id, brought FROM m WHERE $1 = $2
+               UNION ALL SELECT r.source_key, m.id, m.brought FROM platform.import_record r JOIN m ON m.id = r.target_id WHERE r.source = $1 AND r.file = 'memberships' AND $1 <> $2)
+             SELECT k.key, k.id, k.brought OR EXISTS (SELECT 1 FROM platform.payers_told t CROSS JOIN LATERAL jsonb_array_elements(t.told -> 'parts') x
+               WHERE t.source = $1 AND t.membership_key = k.key AND x -> 'who' <> t.told -> 'own' AND (x ->> 'to' IS NULL OR (x ->> 'to')::date >= platform.today(NULL))) FROM k",
         )
         .bind(source)
         .bind(HARBOR_SOURCE)
         .fetch_all(&mut *db)
         .await?;
-        out.insert(shares::SHARED, shared.into_iter().collect());
+        out.insert(shares::SHARED, shared.iter().filter(|s| s.2).map(|s| (s.0.clone(), s.1)).collect());
+        out.insert(shares::SHARED_HERE, shared.into_iter().map(|s| (s.0, s.1)).collect());
         let never: Vec<(String, NaiveDate, Uuid)> =
             sqlx::query_as("SELECT source_key, starts_on, id FROM platform.never_billed WHERE source = $1").bind(source).fetch_all(&mut *db).await?;
         let billed: Vec<(String, Uuid)> = sqlx::query_as(
@@ -2633,8 +2639,8 @@ pub(crate) async fn payers_proof(db: &mut PgConnection, checked: &Checked, membe
     for (row, id) in memberships {
         let (Some((payer, club, currency, usual)), Some(day)) = (own.get(id), shares::next_day(row)) else { continue };
         let parts = held.remove(id).unwrap_or_default();
-        // The file with the parts did not come this time, and they stay as they are.
-        if checked.as_is.contains(&row.id) {
+        // The files say nothing about the parts this time, and they stay as they are.
+        if checked.as_is.contains(&row.id) || checked.shared_here.contains(&row.id) {
             continue;
         }
         let sums = sums.entry((*club, currency.clone())).or_default();

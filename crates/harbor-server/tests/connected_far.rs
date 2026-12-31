@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{SubsecRound, TimeDelta, Utc};
+use common::desk::no_photo;
 use common::far::{self, BLIND, COUNTS, KEY, LOOK, NAMED, SLY, Stand, Trouble, UNSURE};
 use common::front::{Front, by_the_data, copied_plan, followed_with, follows};
 use common::{Client, Reply, program, with_person};
@@ -612,6 +613,31 @@ async fn where_asking_is_a_visit_nobody_is_said_to_be_let_in_before_it_is_asked(
     let entry = json!({ "club_id": c.f.club, "person_id": c.f.ada, "let_in": true });
     let made = c.staff.send("POST", "/v1/desk/entries", Some(entry)).await;
     assert_eq!((made.status.as_u16(), &made.body["reason"]), (201, &json!("ok")), "it is asked now: {}", made.body);
+}
+
+#[sqlx::test]
+async fn a_photo_costs_no_second_visit_where_asking_is_one(pool: PgPool) {
+    let c = at_the_door(pool, COUNTS).await;
+    no_photo(&c.f.pool, c.f.ada).await;
+    let enters = |c: &Club| c.far.calls("/entry");
+    let reason = async || c.staff.get(&format!("/v1/desk/people/{}?club_id={}", c.f.ada, c.f.club)).await.body["decision"]["reason"].clone();
+    let enter =
+        |photo: Value| c.staff.send("POST", "/v1/desk/entries", Some(json!({ "club_id": c.f.club, "person_id": c.f.ada, "let_in": true, "photo": photo })));
+    assert_eq!((reason().await, enters(&c)), (json!("not_asked"), 0));
+    let first = enter(Value::Null).await;
+    assert_eq!((first.status.as_u16(), &first.body["field"]), (422, &json!("photo")), "{}", first.body);
+    assert_eq!((reason().await, enters(&c)), (json!("photo"), 1), "it said yes, so now the photo is asked for");
+
+    // The photo takes a few minutes, and its yes waits for them.
+    sqlx::query("UPDATE access.asked SET asked_at = asked_at - interval '5 minutes'").execute(&c.f.pool).await.unwrap();
+    let made = enter(json!("skipped")).await;
+    assert_eq!((made.status.as_u16(), enters(&c)), (201, 1), "{}", made.body);
+    let front = c.f.boss.get(&format!("/v1/clubs/{}/front", c.f.club)).await.body;
+    assert_eq!(front["visits_not_sent"], json!([]), "the visit is there");
+
+    // They came in with that yes. The next time it is asked again.
+    assert_eq!(enter(Value::Null).await.status, 201);
+    assert_eq!(enters(&c), 2);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

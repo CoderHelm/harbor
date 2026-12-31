@@ -5,8 +5,9 @@ mod common;
 
 use std::time::Duration;
 
+use common::desk::{has_photo, no_photo};
 use common::front::{Front, by_the_data, choice, connected, copied_plan, follows};
-use common::{Client, Reply, program};
+use common::{Client, Reply, program, with_person};
 use harbor::connected::command::due;
 use harbor_core::acting::faults::Fault;
 use harbor_core::acting::pretend::{Membership, Person, System};
@@ -692,4 +693,83 @@ async fn a_door_is_asked_about_by_the_id_it_has_there(pool: PgPool) {
     assert_eq!(door.send("POST", "/v1/machine/entries", Some(entry)).await.status, 200);
     assert_eq!(visits(&f, 1).await, 1);
     assert_eq!(f.system().await.other.visits[0].place, "4r2");
+}
+
+/// Checks Ada in by hand, with a word about the photo or without one.
+async fn checks_in(f: &Front, by: &Client, photo: Value, note: Option<&str>) -> Reply {
+    by.send("POST", "/v1/desk/entries", Some(json!({ "club_id": f.club, "person_id": f.ada, "let_in": true, "photo": photo, "note": note }))).await
+}
+
+async fn came_in(f: &Front) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM access.entry WHERE let_in").fetch_one(&f.pool).await.unwrap()
+}
+
+#[sqlx::test]
+async fn a_photo_is_asked_for_only_after_the_yes_of_the_other_system(pool: PgPool) {
+    let f = club(pool).await;
+    no_photo(&f.pool, f.ada).await;
+    let card = format!("/v1/desk/people/{}?club_id={}", f.ada, f.club);
+    let floor = format!("/v1/desk/floor?club_id={}", f.club);
+    let found = format!("/v1/desk/find?club_id={}&text=ada", f.club);
+
+    // Its yes comes first. Nobody is in yet, so no visit is written there.
+    let yes = scan(&f, "TW0007").await;
+    assert_eq!(says(&yes), (json!(false), json!("photo"), json!("current_system")), "{}", yes.body);
+    assert_eq!(f.boss.get(&card).await.body["decision"]["reason"], json!("photo"));
+    assert_eq!(f.boss.get(&floor).await.body["waiting"][0]["reason"], json!("photo"));
+    let without = checks_in(&f, &f.boss, Value::Null, None).await;
+    assert_eq!((without.status.as_u16(), &without.body["field"]), (422, &json!("photo")), "{}", without.body);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!((came_in(&f).await, visits(&f, 0).await), (0, 0));
+
+    // In a list nobody has said yes, so a photo is no word there.
+    let hit = f.boss.get(&found).await.body["people"][0].clone();
+    assert!(hit["person_id"] == json!(f.ada) && hit["reason"] != "photo", "{hit}");
+
+    // Whoever stands at the desk may skip it. That takes no manager and no reason.
+    let desk = with_person(&f.app, &["desk.use"]).await;
+    let made = checks_in(&f, &desk, json!("skipped"), None).await;
+    assert_eq!((made.status.as_u16(), &made.body["overruled"], &made.body["reason"]), (201, &json!(false), &json!("ok")), "{}", made.body);
+    assert_eq!(visits(&f, 1).await, 1);
+}
+
+#[sqlx::test]
+async fn no_word_about_a_photo_opens_past_a_no_of_the_other_system(pool: PgPool) {
+    let f = club(pool).await;
+    no_photo(&f.pool, f.ada).await;
+    copied_plan(&f).await;
+    let mut s = system();
+    s.memberships.clear();
+    f.faults(s, &[]).await;
+
+    // By Harbor's own data only the photo is missing. The other system says no, and nobody hears of a photo.
+    let no = scan(&f, "TW0007").await;
+    assert_eq!(says(&no), (json!(false), json!("refused_there"), json!("current_system")), "{}", no.body);
+    let read = async |path: &str| f.boss.get(&format!("/v1/desk/{path}club_id={}", f.club)).await;
+    assert_eq!(read(&format!("people/{}?", f.ada)).await.body["decision"]["reason"], json!("refused_there"));
+    assert_eq!(read("floor?").await.body["waiting"][0]["reason"], json!("refused_there"), "it stays said");
+    let desk = with_person(&f.app, &["desk.use"]).await;
+    for photo in [json!("skipped"), json!("declined"), Value::Null] {
+        assert_eq!(checks_in(&f, &desk, photo.clone(), None).await.status, 403, "{photo}");
+        assert_eq!(checks_in(&f, &desk, photo.clone(), Some("No photo today")).await.status, 403, "{photo}");
+    }
+    let refusals = "SELECT count(*) FROM people.photo_refusal";
+    assert_eq!((came_in(&f).await, sqlx::query_scalar::<_, i64>(refusals).fetch_one(&f.pool).await.unwrap()), (0, 0));
+    // A photo is no yes either.
+    has_photo(&f.pool, f.ada).await;
+    assert_eq!(checks_in(&f, &desk, Value::Null, None).await.status, 403);
+    assert_eq!(says(&scan(&f, "TW0007").await).1, json!("refused_there"));
+
+    // The same while it does not answer and the club wants the desk to look.
+    no_photo(&f.pool, f.ada).await;
+    sqlx::query("UPDATE platform.connected SET without_answer = 'desk'").execute(&f.pool).await.unwrap();
+    silent(&f).await;
+    assert_eq!(says(&scan(&f, "TW0007").await).1, json!("ask_desk"));
+    assert_eq!(checks_in(&f, &desk, json!("skipped"), None).await.status, 403);
+    assert_eq!(came_in(&f).await, 0);
+    // Where it chose Harbor's data, the photo follows that, and the entry still says that nobody answered.
+    by_the_data(&f).await;
+    assert_eq!(says(&scan(&f, "TW0007").await).1, json!("photo"));
+    assert_eq!(checks_in(&f, &desk, json!("skipped"), None).await.body["reason"], json!("without_answer"));
+    assert_eq!(unanswered(&f).await, 1);
 }

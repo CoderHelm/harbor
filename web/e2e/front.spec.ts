@@ -39,6 +39,15 @@ async function tell(path: string, method: "POST" | "PUT", body?: unknown) {
 }
 const inside = async () => (await (await fetch(`${there}/clubs/${club}/system`)).json()).system as { bookings: Record<string, { person: string; state: string }>; payments: { person: string; amount_minor: number }[] };
 const book = (person: string) => post("/v1/bookings", { session_id: session, person_id: ids[person], or_wait: true });
+/** With a photo the desk checks them in at once. */
+const face = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const photograph = async (person: string) => expect((await page.request.put(`/v1/people/${ids[person]}/photo`, { headers: { ...headers(), "content-type": "image/png" }, data: face })).status()).toBe(204);
+/** Everybody in the other system, with a membership for all but these. */
+const theirs = (without: string[] = []) => ({
+  people: Object.fromEntries(people.map(([id, first_name, last_name]) => [id, { details: { first_name, last_name }, owes_minor: 8000 }])),
+  memberships: Object.fromEntries(people.filter(([id]) => !without.includes(id)).map(([id]) => [`M${id}`, { person: id, plan: "monthly", starts_on: "2024-01-01", ends_on: null, frozen: null, mark: null }])),
+  sessions: { S1: { places: 10, line: 0, starts_at: starts } },
+});
 const signIn = async () => {
   await page.goto(link());
   await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
@@ -91,12 +100,40 @@ test("a club chooses which data is connected", async () => {
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /^Connected to/ })).toBeVisible();
-  const own = Object.fromEntries(people.map(([id, first_name, last_name]) => [id, { details: { first_name, last_name }, owes_minor: 8000 }]));
-  const plans = Object.fromEntries(people.map(([id]) => [`M${id}`, { person: id, plan: "monthly", starts_on: "2024-01-01", ends_on: null, frozen: null, mark: null }]));
-  await tell("system", "PUT", { people: own, memberships: plans, sessions: { S1: { places: 10, line: 0, starts_at: starts } } });
+  await tell("system", "PUT", theirs());
   const open = page.getByRole("table", { name: "Before you can switch" });
   for (const item of ["Billing not compared", "4 payers without a confirmed payment method", "Desk staff not listed", "Return not rehearsed"]) await expect(open.getByRole("row", { name: new RegExp(`^${item}`) })).toBeVisible();
   await fine("connected");
+});
+
+test("the other system is asked first, and a photo only after its yes", async () => {
+  for (const id of ["L2", "L3", "L4"]) await photograph(id);
+  const { code } = await get<{ code: string }>(`/v1/people/${ids.L1}/entry-code`);
+  const desk = await context.newPage(), said = desk.locator(".answer-said"), skip = desk.getByRole("button", { name: /^Skip for today/ });
+  await desk.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
+  await desk.goto("/desk");
+  const field = desk.getByRole("combobox", { name: "Scan a card or type a name" });
+  await expect(field).toBeFocused();
+  // It says no. Nobody hears of a photo, and skipping one opens nothing.
+  await tell("system", "PUT", theirs(["L1"]));
+  await desk.keyboard.type(code);
+  await desk.keyboard.press("Enter");
+  await expect(desk.getByRole("heading", { name: "Lena Fox" })).toBeVisible();
+  await expect(said).toContainText("Can’t check in");
+  await expect(said).not.toContainText("Photo");
+  await expect(skip).toHaveCount(0);
+  const past = await post("/v1/desk/entries", { club_id: club, person_id: ids.L1, let_in: true, photo: "skipped" });
+  expect([403, 409, 422], await past.text()).toContain(past.status());
+  // It says yes, and only now the photo is what is missing.
+  await tell("system", "PUT", theirs());
+  await desk.reload();
+  await expect(field).toBeFocused();
+  await desk.keyboard.type((await get<{ code: string }>(`/v1/people/${ids.L1}/entry-code`)).code);
+  await desk.keyboard.press("Enter");
+  await expect(said).toContainText("Photo needed");
+  await skip.click();
+  await expect(said).toHaveText(/^Checked in\d/);
+  await desk.close();
 });
 
 test("a booking in Harbor is made in the other system, and both know it", async () => {

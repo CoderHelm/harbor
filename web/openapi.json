@@ -44016,6 +44016,164 @@
         ]
       }
     },
+    "/v1/people/{id}/photo/choice": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Whether there is a photo of someone, and whether they want one.",
+        "operationId": "readPhotoChoice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "Write down that someone does not want a photo, or take that back. Only a person can do this.",
+        "operationId": "savePhotoChoice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPhotoChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotoChoice"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/people/{id}/sign-ins": {
       "get": {
         "tags": [
@@ -67117,6 +67275,8 @@
           "person_id",
           "first_name",
           "last_name",
+          "photo_declined",
+          "child",
           "decision",
           "member_of",
           "todos",
@@ -67135,6 +67295,18 @@
             ],
             "format": "int32",
             "minimum": 0
+          },
+          "born": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Only of a child without a photo by choice, to be asked for at each visit. Left out for whoever may not see it outside the desk."
+          },
+          "child": {
+            "type": "boolean",
+            "description": "Under 18, or known to be a child when there is no birth date."
           },
           "classes": {
             "type": "array",
@@ -67226,6 +67398,10 @@
             ],
             "format": "int32",
             "description": "Changes when the photo does. Empty when there is none."
+          },
+          "photo_declined": {
+            "type": "boolean",
+            "description": "They said no to a photo, or a parent did for a child. Staff check who they are instead."
           },
           "photo_from": {
             "type": [
@@ -68749,7 +68925,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "`ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`.\nWhere another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`."
+            "description": "`ok`, `booked` when a class lets them in and not their plan, or why not: `closed`, `blocked`, `no_membership`, `ended`, `not_started`, `other_club`, `frozen`, `outside_hours`, `owes`, `unsigned`, `unknown`, `code_old`, `code_used`, `clock_wrong`, `pass_ended`, `card_ended`, `not_on_list`. At the desk also `photo` when all that is missing is a photo.\nWhere another system decides also `refused_there`, `ask_desk`, `copy_old`, `two_people` and `not_here_yet`."
           },
           "until": {
             "type": [
@@ -68913,7 +69089,7 @@
           "allow_list_hours": {
             "type": "integer",
             "format": "int32",
-            "description": "How long doors work without a link."
+            "description": "How long doors work without a link, up to 168 hours. While another system decides who comes in, it is 24 at most."
           },
           "card_lengths": {
             "type": "array",
@@ -68931,6 +69107,11 @@
             "type": "integer",
             "format": "int32",
             "description": "How long a code on a phone lasts."
+          },
+          "decided_there": {
+            "type": "boolean",
+            "description": "The club's current system decides who comes in, so a door without its link goes by its list for no longer than a day.\nNot something to choose, and not looked at when you save.",
+            "readOnly": true
           },
           "guest_passes_month": {
             "type": "integer",
@@ -79052,6 +79233,17 @@
             "format": "uuid",
             "description": "The person, or the guest pass."
           },
+          "photo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WithoutPhoto",
+                "description": "Needed when all that is missing is a photo."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "point_id": {
             "type": [
               "string",
@@ -80454,6 +80646,18 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "NewPhotoChoice": {
+        "type": "object",
+        "required": [
+          "declined"
+        ],
+        "properties": {
+          "declined": {
+            "type": "boolean",
+            "description": "True when they do not want a photo. False asks them again at the next visit."
           }
         }
       },
@@ -85567,6 +85771,46 @@
           "version": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "PhotoChoice": {
+        "type": "object",
+        "description": "What Harbor has of somebody's face, and what they said about it.",
+        "required": [
+          "declined",
+          "by_parent"
+        ],
+        "properties": {
+          "by_parent": {
+            "type": "boolean",
+            "description": "A parent said so for a child. It ends when the child is 18."
+          },
+          "declined": {
+            "type": "boolean",
+            "description": "They do not want a photo."
+          },
+          "photo": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Changes when the photo does. Empty when there is none."
+          },
+          "said_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "said_to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who wrote it down."
           }
         }
       },
@@ -99817,6 +100061,14 @@
             ]
           }
         }
+      },
+      "WithoutPhoto": {
+        "type": "string",
+        "description": "How somebody is checked in at the desk though Harbor has no photo of them.",
+        "enum": [
+          "skipped",
+          "declined"
+        ]
       },
       "WordChoice": {
         "type": "object",

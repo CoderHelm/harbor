@@ -70,6 +70,9 @@ async function picture(name: string) {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+/** With a photo the desk checks them in at once. */
+const face = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const photograph = async (person: string) => expect((await page.request.put(`/v1/people/${ids[person]}/photo`, { headers: { ...headers(), "content-type": "image/png" }, data: face })).status()).toBe(204);
 const signIn = async () => {
   await page.goto(link());
   await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
@@ -93,6 +96,7 @@ test.beforeAll(async ({ browser }) => {
   club = (await get<{ id: string; name: string }[]>("/v1/clubs")).find((c) => c.name === "Tidewater West")!.id;
   await page.addInitScript((id) => localStorage.setItem("harbor-club", id), club);
   for (const [id, first, last] of people) ids[id] = (await get<{ people: { id: string }[] }>(`/v1/people?search=${first}%20${last}`)).people[0]!.id;
+  for (const [id] of people) await photograph(id);
   const all = await get<{ sessions: { id: string; name: string }[] }>(`/v1/schedule?club_id=${club}&from=${day(1)}&to=${day(4)}`);
   for (const [id, name] of [["SW1", "West Rowing"], ["SW2", "West Turns"]] as const) sessions[id] = all.sessions.find((s) => s.name === name)!.id;
   desk = (await post<{ id: string }>("/v1/access/points", { club_id: club, name: "West desk", kind: "desk" }, 201)).id;

@@ -20,6 +20,7 @@ const ANSWERS: &[&str] = &["in", "anyway", "refused", "not_read", "undone"];
 const REASONS: &[&str] = &[
     "ok",
     "booked",
+    "photo",
     "owes",
     "unsigned",
     "frozen",

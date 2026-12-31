@@ -1175,7 +1175,9 @@ async fn what_the_desk_does_stays_in_the_copy(pool: PgPool) {
         let reply = a.raw(method, &path, "application/octet-stream", png.clone()).await;
         assert!(reply.status == 409 && reply.body["detail"].as_str().unwrap().contains("takes no photos or papers"), "{path}: {}", reply.body);
     }
-    assert_eq!(count(&of_a, "documents.attachment").await + count(&of_a, "people.person_photo").await, 0);
+    assert_eq!(count(&of_a, "documents.attachment").await, 0);
+    let own: i64 = sqlx::query_scalar("SELECT count(*) FROM people.person_photo WHERE object_key NOT LIKE 'demo/faces/%'").fetch_one(&of_a.pool).await.unwrap();
+    assert_eq!(own, 0);
 
     for (table, was) in TOUCHED.iter().zip(before) {
         assert!(count(&of_a, table).await > was, "{table}");

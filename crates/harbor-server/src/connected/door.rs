@@ -29,6 +29,8 @@ const QUIET_SECONDS: f64 = 30.0;
 const CARD_WAIT: Duration = Duration::from_secs(3);
 /// Where asking writes a visit, the same person at the door again this soon is not asked about twice.
 const SAME_VISIT: TimeDelta = TimeDelta::seconds(60);
+/// At a desk its yes waits so long for somebody who has not come in yet, because a photo is taken first.
+const AT_THE_DESK: TimeDelta = TimeDelta::minutes(10);
 
 /// Who said it, and when that was true.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -115,6 +117,16 @@ async fn door_link(db: &mut PgConnection, club: Uuid) -> Result<Option<Link>> {
         Ok(Way::There(link)) => Some(*link),
         _ => None,
     })
+}
+
+/// Whether another system says who comes in at this club.
+pub async fn decides_there(db: &mut PgConnection, club: Uuid) -> Result<bool> {
+    Ok(door_link(db, club).await?.is_some())
+}
+
+/// A reason that only comes from asking another system.
+pub fn is_theirs(reason: &str) -> bool {
+    ["refused_there", "ask_desk", "copy_old", "two_people", "not_here_yet"].contains(&reason)
 }
 
 /// Where somebody stands.
@@ -236,6 +248,10 @@ pub async fn ahead(app: &App, club: &Club, place: &str, who: Uuid) -> Result<Ask
     }
     if harbor_decides(&mut db, club, who).await? {
         return Ok(Asked::here(None));
+    }
+    let door = if about.needs_door { place } else { "" };
+    if let Some(yes) = kept_yes(&mut db, &link, At { reader: club.id, place, gate: false }, who, door).await? {
+        return Ok(yes);
     }
     let no = EntryDecision::no("not_asked", format!("{} is asked when they check in.", about.name));
     Ok(Asked { decision: Some(no), ..Asked::default() })
@@ -360,20 +376,8 @@ async fn decide(app: &App, link: &Link, club: &Club, at: At<'_>, person: Uuid, u
         return Ok(Asked { decision: Some(no), said: Some(EntrySaid { by: "harbor".into(), as_of: now, no_door_id }), ..Asked::default() });
     }
     let door = if about.needs_door { at.place } else { "" };
-    let fresh = if about.asking_is_a_visit != Counts::No { SAME_VISIT } else { TimeDelta::minutes(link.fresh_minutes.into()) };
-    let known: Option<(String, DateTime<Utc>)> =
-        sqlx::query_as("SELECT words, asked_at FROM access.asked WHERE club_id = $1 AND person_id = $2 AND allowed AND asked_at > $3 AND door = $4 AND NOT $5")
-            .bind(club.id)
-            .bind(person)
-            .bind(now - fresh)
-            .bind(door)
-            .bind(no_door_id)
-            .fetch_optional(&mut *db)
-            .await?;
-    // Only a yes is remembered. Whoever was refused may have settled it a minute later.
-    if let Some((words, as_of)) = known {
-        let yes = EntryDecision { allowed: true, reason: "ok".into(), words, plan: None, until: None };
-        return Ok(Asked { decision: Some(yes), said: Some(EntrySaid { by: "current_system".into(), as_of, no_door_id }), ..Asked::default() });
+    if !no_door_id && let Some(yes) = kept_yes(&mut db, link, at, person, door).await? {
+        return Ok(yes);
     }
     let theirs = their_id(&mut db, &link.source, "people", person).await?;
     // While a switch waits for the last answers nothing new is written there, and a question that writes a visit would.
@@ -428,6 +432,35 @@ async fn decide(app: &App, link: &Link, club: &Club, at: At<'_>, person: Uuid, u
     let unanswered = format!("{why} The data in Harbor is {} old.", age(now - as_of));
     Ok(Asked { said: Some(EntrySaid { by: "copy".into(), as_of, no_door_id }), unanswered: Some(unanswered), ..Asked::default() })
 }
+
+/// A yes from a moment ago. Only a yes is remembered, because whoever was refused may have settled it a minute later.
+/// Where asking writes a visit, a yes at a desk is good until they came in with it, so that a photo costs no second visit.
+async fn kept_yes(db: &mut PgConnection, link: &Link, at: At<'_>, person: Uuid, door: &str) -> Result<Option<Asked>> {
+    let visit = link.connector.about().asking_is_a_visit != Counts::No;
+    let fresh = if visit { SAME_VISIT } else { TimeDelta::minutes(link.fresh_minutes.into()) };
+    let waits = if visit && !at.gate { AT_THE_DESK } else { fresh };
+    let now = Utc::now();
+    let known: Option<(String, DateTime<Utc>)> = sqlx::query_as(crate::db::fixed(format!(
+        "SELECT words, asked_at FROM access.asked a WHERE club_id = $1 AND person_id = $2 AND allowed AND door = $3
+           AND (asked_at > $4 OR (asked_at > $5 AND NOT {CAME_IN_SINCE}))"
+    )))
+    .bind(link.club)
+    .bind(person)
+    .bind(door)
+    .bind(now - fresh)
+    .bind(now - waits)
+    .fetch_optional(db)
+    .await?;
+    Ok(known.map(|(words, as_of)| {
+        let yes = EntryDecision { allowed: true, reason: "ok".into(), words, plan: None, until: None };
+        Asked { decision: Some(yes), said: Some(EntrySaid { by: "current_system".into(), as_of, no_door_id: false }), ..Asked::default() }
+    }))
+}
+
+/// Whether the answer `a` was used to come in already.
+const CAME_IN_SINCE: &str =
+    "EXISTS (SELECT 1 FROM access.entry e WHERE e.club_id = a.club_id AND e.person_id = a.person_id AND e.let_in AND e.happened_at >= a.asked_at
+  AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id))";
 
 /// Whether Harbor's own rules are the ones that count for this person: they were blocked here, they moved already, or
 /// they visit from a club that has.
@@ -603,11 +636,17 @@ pub async fn came_in(tx: &mut PgConnection, actor: &Value, visit: Visit<'_>) -> 
 async fn was_asked(db: &mut PgConnection, visit: &Visit<'_>) -> Result<bool> {
     // A yes is used again for a while, and then the person still has to walk in.
     let near = SAME_VISIT * 2;
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM access.asked WHERE club_id = $1 AND person_id = $2 AND allowed AND asked_at BETWEEN $3 AND $4)")
+    let sql = "SELECT EXISTS (SELECT 1 FROM access.asked a WHERE club_id = $1 AND person_id = $2 AND allowed AND (asked_at BETWEEN $3 AND $4
+       OR (asked_at BETWEEN $5 AND $6 AND NOT EXISTS (SELECT 1 FROM access.entry e WHERE e.club_id = a.club_id AND e.person_id = a.person_id
+         AND e.let_in AND e.id <> $7 AND e.happened_at >= a.asked_at AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)))))";
+    Ok(sqlx::query_scalar(sql)
         .bind(visit.club)
         .bind(visit.person)
         .bind(visit.at - near)
         .bind(visit.at + near)
+        .bind(visit.at - AT_THE_DESK - near)
+        .bind(visit.at)
+        .bind(visit.entry)
         .fetch_one(db)
         .await?)
 }
