@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useState } from "react";
+import { Link, useParams } from "react-router";
 import api, { ask, type Schemas, sure } from "../../api";
 import { useToday } from "../../club";
 import { count, date, many } from "../../format";
 import { everywhere, useSession } from "../../session";
-import { Area, Aside, Button, Choose, Columns, DateField, Empty, Failed, Field, List, Loading, Page, PersonField, Search, Section, type Someone, TextButton, toast } from "../../ui";
+import { Area, Aside, Button, Choose, Columns, DateField, Failed, Field, List, Loading, Page, PersonField, Section, type Someone, TextButton, toast } from "../../ui";
 import { addDays, addMonths } from "../../ui/dates";
 import { seen, usePlans } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
@@ -14,29 +14,7 @@ type Company = Schemas["Company"];
 type Agreement = Schemas["Agreement"];
 const pays = (e: Schemas["Employee"]) => e.plan ?? <span className="quiet">{e.person_id ? "No plan" : "Not in Harbor yet"}</span>;
 
-export function Companies() {
-  const [text, setText] = useState("");
-  const search = useDeferredValue(text.trim());
-  const [adding, setAdding] = useState(false);
-  const go = useNavigate();
-  const session = useSession().data, writes = everywhere(session, "people.write") && everywhere(session, "memberships.write");
-  const q = useQuery({ queryKey: ["companies", "list", search], queryFn: () => ask(api.GET("/v1/companies", { params: { query: { search: search || undefined } } })), placeholderData: (before) => before });
-  return (
-    <Page title="Companies" about="Companies that pay a part for their people." actions={writes && <Button kind="main" onClick={() => setAdding(true)}>Add a company</Button>}>
-      {(search || Boolean(q.data?.length)) && <Search label="Search companies" hint="Name" value={text} onChange={setText} />}
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={4} /> : !q.data.length ? (search ? <Empty title="No company matches" /> : <Empty title="No companies yet" />) : (
-        <List label="Companies" first="Company" rows={q.data} id={(c) => c.id} to={(c) => `/companies/${c.id}`} name={(c) => c.name} sub={(c) => c.contact_name ?? c.contact_email} columns={[
-          { name: "Agreements", right: true, cell: (c) => (c.agreements ? count(c.agreements) : <span className="quiet">None now</span>) },
-          { name: "People on the list", right: true, cell: (c) => <>{count(c.employees)}<small>{count(c.members)} in Harbor</small></> },
-          { name: "Pays for", right: true, phone: true, cell: (c) => many(c.shares, "membership") },
-        ]} />
-      )}
-      {adding && <Details onClose={() => setAdding(false)} onDone={(c) => go(`/companies/${c.id}`)} />}
-    </Page>
-  );
-}
-
-function Details({ company: c, onClose, onDone }: { company?: Company; onClose: () => void; onDone?: (c: Company) => void }) {
+export function Details({ company: c, onClose, onDone }: { company?: Company; onClose: () => void; onDone?: (c: Company) => void }) {
   const [name, setName] = useState(c?.name ?? "");
   const [contact, setContact] = useState(c?.contact_name ?? "");
   const [email, setEmail] = useState(c?.contact_email ?? "");

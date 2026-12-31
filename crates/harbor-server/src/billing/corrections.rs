@@ -19,13 +19,13 @@ use uuid::Uuid;
 
 use super::invoices::{Fixed, Line, hold};
 use super::owed::{self, Owed};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Before, Ways, books, dues, payers};
 use super::settings::{Club, Rates};
 use super::stops;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::{Known, known};
 
 /// The first day of each membership that a correction may look at. Every place that asks which billed
@@ -159,6 +159,8 @@ pub struct Unsettled {
 pub struct Corrections {
     pub fixes: Vec<Fix>,
     pub unsettled: Vec<Unsettled>,
+    /// Billed days that a bill asks more for now, with only the lines of a price they were not billed at, and how much more it is.
+    pub(super) dearer: Vec<(Owed, i64)>,
 }
 
 /// What is to be corrected for the memberships a club has billed. `only` narrows it to some of them.
@@ -176,6 +178,7 @@ pub async fn work_out(db: &mut PgConnection, club: &Club, only: Option<&[Uuid]>)
         let found = of(db, club, &all).await?;
         out.fixes.extend(found.fixes);
         out.unsettled.extend(found.unsettled);
+        out.dearer.extend(found.dearer);
     }
     Ok(out)
 }
@@ -213,12 +216,18 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     let lives: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
     let now: Vec<Owed> = days.iter().filter_map(|d| Some(owed::again(lives.get(&d.membership_id)?, d, &names))).collect();
     let mut costs: HashMap<Uuid, BTreeMap<Key, (i64, Uuid)>> = HashMap::new();
-    for ((account, _), due) in dues(&now, &payers(db, club, &now).await?, &books(db, club.id).await?, &Ways::default(), club) {
+    for ((account, _), due) in dues(&now, &payers(db, club, &now, Before::Bills(&[])).await?, &books(db, club.id).await?, &Ways::default(), club) {
         for (_, l) in due.lines {
             let (Some(d), Some(plan)) = (l.days, l.plan_id) else { continue };
             // Booked and taxed the way it was, unless the plan was not on the bill.
             let (category, code) = billed.books.get(&(d, plan)).cloned().unwrap_or((l.tax_category, l.ledger_code));
             costs.entry(d).or_default().entry((account, category, code)).or_insert((0, plan)).0 += l.amount_minor;
+        }
+    }
+    // The fee on joining stays what it was, and only somebody who took the purchase back does not owe it.
+    for d in days.iter().filter(|d| lives.get(&d.membership_id).is_some_and(|k| k.life.void_from.is_none())) {
+        for (key, plan, sum) in billed.joining.get(&d.id).into_iter().flatten() {
+            costs.entry(d.id).or_default().entry(key.clone()).or_insert((0, *plan)).0 += sum.net + if d.prices_include_tax { sum.tax } else { 0 };
         }
     }
     let mut found: Vec<(Fix, DateTime<Utc>)> = Vec::new();
@@ -282,7 +291,61 @@ pub async fn of(db: &mut PgConnection, club: &Club, all: &[Known]) -> Result<Cor
     }
     let found = paid_for(db, found, &billed, &mut out).await?;
     against_credit(db, club, found, &billed, &mut out).await?;
+    let mut more: HashMap<Uuid, i64> = HashMap::new();
+    for f in out.fixes.iter().filter(|f| f.given.is_none()) {
+        *more.entry(f.days).or_default() += f.amount;
+    }
+    for (d, mut o) in days.iter().zip(now) {
+        if let Some(more) = more.get(&d.id).copied().filter(|m| *m > 0) {
+            o.lines.retain(|l| dearer(l, &d.made_of));
+            out.dearer.push((o, more));
+        }
+    }
     Ok(out)
+}
+
+/// Billed days that were given back and cost something again, which a run would put on the next bill.
+pub(super) async fn owed_again(db: &mut PgConnection, all: &[Known]) -> Result<Vec<(Again, Vec<(NaiveDate, NaiveDate)>)>> {
+    let days: Vec<Again> = sqlx::query_as(
+        "SELECT d.id, d.membership_id, d.addon_id, d.first_day, d.last_day, d.tax_rates, d.prices_include_tax, d.created_at, c.made_of
+         FROM billing.days_to_settle d CROSS JOIN LATERAL (SELECT made_of FROM billing.correction WHERE billed_days_id = d.id ORDER BY id DESC LIMIT 1) c
+         WHERE d.membership_id = ANY($1) ORDER BY d.membership_id, d.first_day, d.id",
+    )
+    .bind(all.iter().map(|k| k.membership_id).collect::<Vec<_>>())
+    .fetch_all(db)
+    .await?;
+    let lives: HashMap<Uuid, &Known> = all.iter().map(|k| (k.membership_id, k)).collect();
+    let mut out = Vec::new();
+    for d in days {
+        let Some(k) = lives.get(&d.membership_id) else { continue };
+        let paid = |day: NaiveDate| d.made_of.iter().any(|m| m.what != Is::Free && m.whole_minor > 0 && m.from <= day && day <= m.to);
+        let mut open: Vec<(NaiveDate, NaiveDate)> = Vec::new();
+        for l in owed::again(k, &d, &HashMap::new()).lines.iter().filter(|l| l.item != Item::Free && l.whole_minor > 0) {
+            for day in l.from.iter_days().take_while(|day| *day <= l.to).filter(|day| !paid(*day)) {
+                match open.last_mut().filter(|o| o.1.succ_opt() == Some(day)) {
+                    Some(last) => last.1 = day,
+                    None => open.push((day, day)),
+                }
+            }
+        }
+        if !open.is_empty() {
+            out.push((d, open));
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a line has days at a price, or at the fee of a freeze, that is above what they were billed at.
+fn dearer(l: &harbor_core::membership::Line, was: &[Made]) -> bool {
+    let what = match l.item {
+        Item::Free => return false,
+        Item::Frozen => Is::Frozen,
+        _ => Is::Priced,
+    };
+    let turns = was.iter().flat_map(|m| [Some(m.from), m.to.succ_opt()]).flatten().filter(|t| *t > l.from && *t <= l.to);
+    let billed =
+        |day: NaiveDate| was.iter().any(|m| m.what == what && m.plan_id == l.plan_id && m.from <= day && day <= m.to && m.whole_minor >= l.whole_minor);
+    std::iter::once(l.from).chain(turns).any(|day| !billed(day))
 }
 
 /// Leaves out memberships whose payment for the same days is disputed, was taken back or has no answer yet.
@@ -328,6 +391,8 @@ struct Billed {
     sums: HashMap<Uuid, BTreeMap<Key, Sum>>,
     /// How each plan on the bill was taxed and booked.
     books: HashMap<(Uuid, Uuid), (String, String)>,
+    /// Fees on joining that were billed with the days, which are in the sums too, with their plan.
+    joining: HashMap<Uuid, Vec<(Key, Uuid, Sum)>>,
     invoices: HashSet<(Uuid, Uuid)>,
 }
 
@@ -343,25 +408,35 @@ impl Billed {
             invoice_id: Option<Uuid>,
             net_minor: i64,
             tax_minor: i64,
+            joining: bool,
+            corrects: bool,
         }
         let ids: Vec<Uuid> = days.iter().map(|d| d.id).collect();
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT l.billed_days_id AS days, i.account_id, l.tax_category, l.ledger_code, l.plan_id, l.invoice_id, l.net_minor, l.tax_minor
+            "SELECT l.billed_days_id AS days, i.account_id, l.tax_category, l.ledger_code, l.plan_id, l.invoice_id, l.net_minor, l.tax_minor, coalesce(l.once_key LIKE 'once:%', false) AS joining, false AS corrects
              FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = ANY($1)
              UNION ALL
-             SELECT c.billed_days_id, c.account_id, c.tax_category, c.ledger_code, l.plan_id, l.invoice_id, c.net_minor, c.tax_minor
+             SELECT c.billed_days_id, c.account_id, c.tax_category, c.ledger_code, l.plan_id, l.invoice_id, c.net_minor, c.tax_minor, false, true
              FROM billing.correction c LEFT JOIN billing.invoice_line l ON l.correction_id = c.id WHERE c.billed_days_id = ANY($1)",
         )
         .bind(&ids)
         .fetch_all(db)
         .await?;
         let mut out = Billed::default();
+        for r in rows.iter().filter(|r| r.joining) {
+            let key = (r.account_id, r.tax_category.clone(), r.ledger_code.clone());
+            let of = out.joining.entry(r.days).or_default();
+            of.extend(r.plan_id.map(|plan| (key, plan, Sum { net: r.net_minor, tax: r.tax_minor })));
+        }
         for r in rows {
-            if let Some(plan) = r.plan_id {
-                out.books.entry((r.days, plan)).or_insert((r.tax_category.clone(), r.ledger_code.clone()));
+            let key = (r.account_id, r.tax_category.clone(), r.ledger_code.clone());
+            // A correction booked like the fee may be of the fee, so it does not say how the plan is taxed.
+            let of_the_fee = r.joining || (r.corrects && out.joining.get(&r.days).is_some_and(|all| all.iter().any(|j| j.0 == key)));
+            if let Some(plan) = r.plan_id.filter(|_| !of_the_fee) {
+                out.books.entry((r.days, plan)).or_insert((r.tax_category, r.ledger_code));
             }
             out.invoices.extend(r.invoice_id.map(|i| (r.days, i)));
-            let sum = out.sums.entry(r.days).or_default().entry((r.account_id, r.tax_category, r.ledger_code)).or_default();
+            let sum = out.sums.entry(r.days).or_default().entry(key).or_default();
             sum.net += r.net_minor;
             sum.tax += r.tax_minor;
         }
@@ -440,8 +515,8 @@ struct Credit {
 const CREDITS: &str = "WITH off AS (
     SELECT n.id, n.account_id, n.credits_id AS invoice_id, n.total_minor, n.issued_on AS given_on, n.created_at, n.reason FROM billing.invoice n WHERE n.kind = 'credit_note' AND n.credits_id IS NOT NULL AND n.account_id = ANY($1)
     UNION ALL
-    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, (min(s.created_at) AT TIME ZONE c.time_zone)::date, min(s.created_at), w.reason
-    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.time_zone
+    SELECT w.id, i.account_id, i.id, sum(s.amount_minor)::bigint, platform.local(min(s.created_at), c.zone_moments, c.zone_offsets)::date, min(s.created_at), w.reason
+    FROM billing.write_off w JOIN billing.settlement s ON s.source_id = w.id AND s.kind = 'write_off' JOIN billing.invoice i ON i.id = s.invoice_id JOIN billing.account a ON a.id = i.account_id JOIN platform.club c ON c.id = a.club_id WHERE i.account_id = ANY($1) GROUP BY w.id, i.account_id, i.id, c.id HAVING sum(s.amount_minor) > 0
   ), gone AS (
     SELECT invoice_id, sum(total_minor) AS gone FROM off GROUP BY 1
   ), on_it AS (
@@ -570,11 +645,13 @@ pub struct CreditAbout {
 }
 
 /// Say what a credit was for, when Harbor cannot tell. Give the id of the credit, the credit note or the debt that was written off.
-/// A credit for billed days counts when those days are corrected, so nobody gets the money twice.
+/// A credit for billed days counts when those days are corrected, so nobody gets the money twice. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/credits/{id}", operation_id = "sayWhatCreditWasFor", tag = "Billing", params(("id" = Uuid, Path)), request_body = CreditAbout,
     responses((status = 200, body = CreditAbout), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<CreditAbout>) -> Result<Answer> {
+pub async fn about(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<CreditAbout>) -> Result<Answer> {
+    caller.person()?;
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/credits/{id}"));
     let tx = &mut change.tx;
     let account: Option<Uuid> = sqlx::query_scalar(

@@ -8,6 +8,7 @@ import { Button, Choose, DateField, Dialog, Empty, Facts, Failed, Field, LinkBut
 import { addDays } from "../../ui/dates";
 import { useSettled } from "../memberships/data";
 import "../memberships/memberships.css";
+import { apart } from "./apart";
 import { useCan, useDo, WhoCan } from "./shared";
 
 type Shares = Schemas["MembershipShares"];
@@ -16,8 +17,9 @@ type Wish = Schemas["SplitWish"];
 
 const REST = 1_000_000;
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
-export const howMuch = (p: { share_ppm?: number | null; amount_minor?: number | null }, currency: string) =>
-  p.share_ppm === REST ? "Whatever the others leave" : p.share_ppm ? `${percent(p.share_ppm)} of the price` : `${money(p.amount_minor ?? 0, currency)} of each bill`;
+const each = (cadence: string) => (cadence === "yearly" ? "a year" : cadence === "monthly" ? "a month" : "of the price");
+export const howMuch = (p: { share_ppm?: number | null; amount_minor?: number | null }, currency: string, cadence?: string) =>
+  p.share_ppm === REST ? "Whatever is left" : p.share_ppm ? `${percent(p.share_ppm)} of the price` : `${money(p.amount_minor ?? 0, currency)}${cadence ? ` ${each(cadence)}` : ", a fixed amount"}`;
 const days = (from: string, to?: string | null) => (to ? `${date(from)} to ${date(to)}` : `From ${date(from)}`);
 
 const and = (names: string[]) => new Intl.ListFormat(undefined, { type: "conjunction" }).format([...new Set(names)]);
@@ -30,7 +32,7 @@ export function SharePage() {
   const q = useQuery({ queryKey: ["billing", "shares", id], queryFn: () => ask(api.GET("/v1/memberships/{id}/shares", { params: { path: { id } } })) });
   const zone = useZone(q.data?.club_id);
   const [doing, setDoing] = useState<ReactNode>(), writes = useCan(q.data?.club_id ?? "")("billing.write");
-  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such membership" action={<LinkButton to="/members">Go to members</LinkButton>} /></Page>;
+  if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="This membership doesn't exist" action={<LinkButton to="/members">Go to members</LinkButton>} /></Page>;
   if (q.error) return <Page title="Who pays"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Who pays"><Loading rows={5} /></Page>;
   const s = q.data, c = s.currency, close = () => setDoing(undefined);
@@ -48,7 +50,7 @@ export function SharePage() {
     return theirs && <small>{money(theirs.total_minor, c)} of the bill of {date(bill!.on)}</small>;
   };
   return (
-    <Page title="Who pays" about={<>{s.person_id ? <Link className="link" to={`/members/${s.person_id}`}>{s.member}</Link> : "Nobody"}{`, ${s.plan} at ${s.club}. ${money(s.price_minor, c)} ${every[s.cadence] ?? ""}`.trimEnd()}.</>} actions={writes && <Button kind="main" onClick={() => setDoing(<Pays shares={s} onClose={close} />)}>Add a payer</Button>}>
+    <Page title="Who pays" about={<span>{s.person_id ? <Link className="link" to={`/members/${s.person_id}`}>{s.member}</Link> : "Nobody"}{`, ${s.plan} at ${s.club}. ${money(s.price_minor, c)} ${every[s.cadence] ?? ""}`.trimEnd()}.</span>} actions={writes && <Button kind="main" onClick={() => setDoing(<Pays shares={s} onClose={close} />)}>Add a payer</Button>}>
       <WhoCan to="change who pays" needs={["billing.write"]} club={s.club_id} />
       <Section title="Payers">
         <div className="payers"><Facts rows={[
@@ -56,7 +58,7 @@ export function SharePage() {
           ...s.agreements.map((a): [string, ReactNode] => [a.company, <>{percent(a.basis_points * 100)} of the price, by an agreement{next(a.company)}<small>{days(a.starts_on, a.ends_on)}</small></>]),
           ...parts.map((p): [string, ReactNode] => [p.payer ?? "Unknown", (
             <span className="method" key={p.id}>
-              <span>{p === rest ? left(beside!) : howMuch(p, c)}{next(p.payer)}<small>{days(p.starts_on, p.ends_on)}{p.note && `. ${p.note}`}</small></span>
+              <span>{p === rest ? left(beside!) : howMuch(p, c, s.cadence)}{next(p.payer)}<small>{days(p.starts_on, p.ends_on)}{p.note && `. ${p.note}`}</small></span>
               {writes && <span className="links">
                 <TextButton aria-label={`Change what ${p.payer} pays`} onClick={() => setDoing(<Pays shares={s} part={p} onClose={close} />)}>Change</TextButton>
                 <TextButton aria-label={`${p.starts_on >= s.opens_on ? "Remove" : "End"} the part of ${p.payer}`} onClick={() => setDoing(<Ends shares={s} part={p} onClose={close} />)}>{p.starts_on >= s.opens_on ? "Remove" : "End"}</TextButton>
@@ -64,12 +66,12 @@ export function SharePage() {
             </span>
           )]),
         ]} /></div>
-        {s.billed_until && <p className="quiet part">Billed until {date(s.billed_until)}. What was billed stays as it is.</p>}
+        {s.billed_until && <p className="quiet part">Billed until {date(s.billed_until)}. Days already billed don't change.</p>}
       </Section>
       <Section title="Next bills">{s.bills.length ? <div className="half"><Bills shares={s} /></div> : <p className="quiet">Nothing more is billed for this membership.</p>}</Section>
       {s.changes.length > 0 && (
         <Section title="Changes">
-          <Facts rows={s.changes.map((h) => [zone ? momentIn(h.at, zone) : "", <>{said[h.what]?.(h.payer ?? "Somebody") ?? h.what}{h.by && ` by ${h.by}`}<small>{howMuch(h, c)}{h.starts_on && `. ${days(h.starts_on, h.ends_on)}`}{h.note && `. ${h.note}`}</small></>])} />
+          <Facts rows={s.changes.map((h) => [zone ? momentIn(h.at, zone) : "", <>{said[h.what]?.(h.payer ?? "Somebody") ?? h.what}{h.by && ` by ${h.by}`}<small>{howMuch(h, c, s.cadence)}{h.starts_on && `. ${days(h.starts_on, h.ends_on)}`}{h.note && `. ${h.note}`}</small></>])} />
         </Section>
       )}
       {doing}
@@ -80,16 +82,18 @@ export function SharePage() {
 const said: Record<string, (who: string) => string> = { added: (w) => `${w} added`, changed: (w) => `Part of ${w} changed`, ended: (w) => `Part of ${w} ended`, removed: (w) => `${w} removed` };
 
 /** What each one pays, bill by bill, for this membership alone. */
-function Bills({ shares: s }: { shares: Shares }) {
-  return s.bills.map((b, n) => (
-    <div key={b.on} className="part">
+function Bills({ shares: s, before }: { shares: Shares; /** The bills without what is being asked. */ before?: Shares["bills"] }) {
+  return s.bills.map((b, n) => {
+    const less = before ? apart(before, b) : 0;
+    return <div key={b.on} className="part">
       <h3>{n ? `From ${date(b.on)}` : date(b.on)}</h3>
       <Sum lines={b.payers.map((p): [ReactNode, ReactNode] => [
         <>{p.payer ?? "Unknown"}{(p.lines.length > 1 || p.tax_minor !== 0) && <small>{[...p.lines.map((l) => `${local(l.description)} ${money(l.net_minor, s.currency)}`), p.tax_minor !== 0 && `Tax ${money(p.tax_minor, s.currency)}`].filter(Boolean).join(", ")}</small>}</>,
         money(p.total_minor, s.currency),
-      ])} total={["Together", money(b.total_minor, s.currency)]} />
-    </div>
-  ));
+      ])} total={["Total", money(b.total_minor, s.currency)]} />
+      {less !== 0 && <p className="quiet">Tax is rounded on each bill, so the total is {money(Math.abs(less), s.currency)} {less > 0 ? "less" : "more"} than one bill.</p>}
+    </div>;
+  });
 }
 
 /** Asks what a wish would do while it is filled in. The button saves what is shown, so it waits until the two are the same. */
@@ -103,12 +107,12 @@ function usePreview(wish: Wish | null) {
   return { shown, error: wish ? q.error : null, ready: Boolean(shown && settled === text && !q.isPlaceholderData) };
 }
 
-function Outcome({ shown, waits, ready, error, placed }: { shown?: Shares; waits: boolean; ready: boolean; error: unknown; placed: string[] }) {
+function Outcome({ shown, before, waits, ready, error, placed }: { shown?: Shares; before: Shares["bills"]; waits: boolean; ready: boolean; error: unknown; placed: string[] }) {
   const loose = error && !(error instanceof Failure && error.field && placed.includes(error.field));
   return (
     <div className="outcome" aria-busy={waits && !ready}>
-      {loose ? <p role="alert"><Problem>{local((error as Error).message)}</Problem></p> : error ? null : shown ? shown.bills.length ? <Bills shares={shown} /> : <p className="quiet">Nothing more is billed for this membership.</p>
-        : <p className="quiet">{waits ? "Working it out..." : "Fill in the rest to see what each one pays."}</p>}
+      {loose ? <p role="alert"><Problem>{local((error as Error).message)}</Problem></p> : error ? null : shown ? shown.bills.length ? <Bills shares={shown} before={before} /> : <p className="quiet">Nothing more is billed for this membership.</p>
+        : <p className="quiet">{waits ? "Calculating..." : "Fill in the rest to see what each one pays."}</p>}
     </div>
   );
 }
@@ -140,7 +144,7 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
     : sure(() => api.POST("/v1/billing/splits", { headers: key, body: w.add! }))), () => { toast(`${name} pays ${way === "rest" ? "the rest" : "a part"} from ${date(from!)}.`); onClose(); });
   const failed = save.error ?? error;
   const wrong = (...at: string[]) => (failed instanceof Failure && failed.field && at.includes(failed.field) ? local(failed.message) : undefined);
-  const tooMuch = share.trim() && ppm === null ? "Write a percent above 0 and below 100. For all of it, choose the rest." : undefined;
+  const tooMuch = share.trim() && ppm === null ? "Enter a percent above 0 and below 100. For all of it, choose The rest." : undefined;
   return (
     <Dialog title={part ? `What ${part.payer} pays` : "Add a payer"} wide onClose={onClose}>
       <form noValidate onChange={() => save.error && save.reset()} onSubmit={(e) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(wish!); }}>
@@ -152,16 +156,16 @@ function Pays({ shares: s, part, onClose }: { shares: Shares; part?: Part; onClo
           </div>
         )}
         <div className="two">
-          {kind === "person" && <Choose label="How much" value={by} onChange={(e) => setBy(e.target.value as By)} error={way === "rest" ? wrong("share_ppm", "amount_minor") : undefined}><option value="amount">An amount of each bill</option><option value="percent">A percent of the price</option><option value="rest">The rest</option></Choose>}
-          {way === "amount" && <MoneyField label={kind === "company" ? "Amount of each bill" : "Amount"} currency={s.currency} value={amount} onChange={setAmount} error={wrong("amount_minor", "share_ppm")} hint={kind === "company" ? "For a percent, let the company pay by an agreement on the membership." : undefined} />}
+          {kind === "person" && <Choose label="How much" value={by} onChange={(e) => setBy(e.target.value as By)} error={way === "rest" ? wrong("share_ppm", "amount_minor") : undefined}><option value="amount">A fixed amount</option><option value="percent">A percent of the price</option><option value="rest">The rest</option></Choose>}
+          {way === "amount" && <MoneyField label={s.cadence === "once" ? "Amount" : `Amount ${each(s.cadence)}`} currency={s.currency} value={amount} onChange={setAmount} error={wrong("amount_minor", "share_ppm")} hint={kind === "company" ? "For a percent, let the company pay by an agreement on the membership." : undefined} />}
           {way === "percent" && <Field label="Percent" inputMode="decimal" autoComplete="off" value={share} onChange={(e) => setShare(e.target.value)} error={tooMuch ?? wrong("share_ppm", "amount_minor")} />}
         </div>
         <div className="two">
-          <DateField label={part ? "Pays this from" : "First day"} value={from} onChange={setFrom} min={part && part.starts_on > s.opens_on ? part.starts_on : s.opens_on} from={s.opens_on} error={wrong("starts_on", "from")} hint="Counts for each bill that begins on this day or later." />
+          <DateField label={part ? "Pays this from" : "First day"} value={from} onChange={setFrom} min={part && part.starts_on > s.opens_on ? part.starts_on : s.opens_on} from={s.opens_on} error={wrong("starts_on", "from")} hint="Applies to each bill that starts on or after this day." />
           <DateField label="Last day" optional value={to} onChange={setTo} min={from ?? s.opens_on} from={from ?? s.opens_on} error={wrong("ends_on")} />
         </div>
         <Field label="Note" optional value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} autoComplete="off" error={wrong("note")} />
-        <Outcome shown={shown} waits={wish !== null} ready={ready} error={failed} placed={part ? fields.filter((f) => !["person_id", "company_id"].includes(f)) : fields.filter((f) => f !== (kind === "person" ? "company_id" : "person_id"))} />
+        <Outcome shown={shown} before={s.bills} waits={wish !== null} ready={ready} error={failed} placed={part ? fields.filter((f) => !["person_id", "company_id"].includes(f)) : fields.filter((f) => f !== (kind === "person" ? "company_id" : "person_id"))} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{part ? "Save" : "Add"}</Button></footer>
       </form>
     </Dialog>
@@ -179,9 +183,9 @@ function Ends({ shares: s, part: p, onClose }: { shares: Shares; part: Part; onC
   return (
     <Dialog title={`${p.payer} stops paying`} wide onClose={onClose}>
       <form noValidate onChange={() => save.error && save.reset()} onSubmit={(e) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(wish!); }}>
-        {never ? <p>No bill was made for this part yet, so it is taken away.</p>
-          : <DateField label="Last day" value={last} onChange={setLast} min={least} max={p.ends_on ?? undefined} from={least} hint="Counts for each bill that begins on this day or earlier." error={failed instanceof Failure && failed.field === "ends_on" ? local(failed.message) : undefined} />}
-        <Outcome shown={shown} waits={wish !== null} ready={ready} error={failed} placed={never ? [] : ["ends_on"]} />
+        {never ? <p>This part has not been billed yet, so it will be removed.</p>
+          : <DateField label="Last day" value={last} onChange={setLast} min={least} max={p.ends_on ?? undefined} from={least} hint="Applies to each bill that starts on or before this day." error={failed instanceof Failure && failed.field === "ends_on" ? local(failed.message) : undefined} />}
+        <Outcome shown={shown} before={s.bills} waits={wish !== null} ready={ready} error={failed} placed={never ? [] : ["ends_on"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!ready}>{never ? "Remove" : "End"}</Button></footer>
       </form>
     </Dialog>

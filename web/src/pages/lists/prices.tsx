@@ -8,6 +8,7 @@ import { useMay } from "../../session";
 import { Button, type Col, Failed, type FilterField, ListPage, Loading, Panel, type View } from "../../ui";
 import { newOne, useAddress, useKinds } from "../content/data";
 import { New } from "../content/dialogs";
+import { useNewMemberPrices } from "../content/new-members";
 import { AllPrices } from "./records";
 import { club, useColumns, useCurrency } from "./shared";
 
@@ -25,7 +26,7 @@ const columns: Col<Priced>[] = [
   { key: "missing", name: "Clubs without a price", width: 175, right: true, sort: "missing", cell: (r) => (r.missing ? <span className="problem">{count(r.missing)}</span> : "0"), phone: "below", small: (r) => (r.missing ? `${many(r.missing, "club")} without a price` : null) },
   { key: "next_on", name: "Next change", width: 130, sort: "next_on", cell: (r) => r.next_on && soon(r.next_on) },
 ];
-const views: View[] = [{ id: "products", name: "By product" }, { id: "missing", name: "Without a price", where: ["missing:over:0"], sort: "-missing,name", order: ["club", "missing", "lowest", "highest", "clubs", "next_on", "prices"] }, { id: "changing", name: "Changing soon", where: ["next_on:empty:no"], sort: "next_on,name" }];
+const views: View[] = [{ id: "products", name: "By product" }, { id: "missing", name: "Without a price", empty: "No prices are missing", where: ["missing:over:0"], sort: "-missing,name", order: ["club", "missing", "lowest", "highest", "clubs", "next_on", "prices"] }, { id: "changing", name: "Changing soon", empty: "No price changes are planned", where: ["next_on:empty:no"], sort: "next_on,name" }];
 const besides = [{ name: "All prices", to: "/prices/all" }];
 
 export function Prices() {
@@ -34,7 +35,7 @@ export function Prices() {
 }
 
 function ByProduct() {
-  const writes = useMay("content.write"), scope = useScope(), currency = useCurrency(), kinds = useKinds().data, price = kinds?.find((k) => k.code === "price");
+  const writes = useMay("content.write"), scope = useScope(), currency = useCurrency(), after = useNewMemberPrices(scope.clubs.length === 1 ? scope.clubs[0]!.id : undefined), kinds = useKinds().data, price = kinds?.find((k) => k.code === "price");
   const [adding, setAdding] = useState<Record<string, unknown>>();
   const words = new Map(kinds?.map((k) => [k.code, k.name]));
   const say = (m: number) => money(m, currency);
@@ -43,7 +44,7 @@ function ByProduct() {
   return (
     <>
       <ListPage<Priced>
-        list="prices" title="Prices" noun={["product", "products"]} hint="Product" sort="name,club" first={{ name: "Product", width: 220, sort: "name", cell: (r) => r.name || "Unnamed" }} columns={all} views={views} besides={besides} fields={fields}
+        list="prices" title="Prices" noun={["product", "products"]} hint="Product" sort="name,club" first={{ name: "Product", width: 220, sort: "name", cell: (r) => r.name || "Unnamed" }} columns={all} views={views} besides={after?.total && !after.done ? [...besides, { name: "New members", to: after.page, waits: after.total - after.published }] : besides} fields={fields}
         to={(r) => `/prices?open=${r.id}`} actions={writes && price && <Button kind="main" onClick={() => setAdding({})}>{newOne(price)}</Button>} empty={{ title: "Nothing is sold yet", children: "Add a plan or another product first." }}
         panel={(r, close) => <Panel key={r.id} title={r.name} about={`${words.get(r.kind) ?? "Product"}, ${r.where}`} follows onClose={close} foot={writes && <Button onClick={() => setAdding({ product: r.id })}>New price for {r.name}</Button>}><AtClubs of={r} onAdd={writes ? (at) => setAdding({ product: r.id, clubs: [at] }) : undefined} /></Panel>}
       />

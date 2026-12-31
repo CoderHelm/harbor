@@ -13,9 +13,11 @@ pub struct Allowance {
     /// How long one question to the database may take: for a page, and for a job.
     pub page_seconds: u32,
     pub job_seconds: u32,
+    /// Emails in a day from the address all teams share.
+    pub emails_a_day: i64,
 }
 
-const EVERYONE: Allowance = Allowance { jobs: 2, connections: 20, page_seconds: 25, job_seconds: 840 };
+const EVERYONE: Allowance = Allowance { jobs: 2, connections: 20, page_seconds: 25, job_seconds: 840, emails_a_day: 5000 };
 
 /// Teams one person can have made.
 const TEAMS_EACH: i64 = 5;
@@ -37,10 +39,14 @@ pub fn one_more(made: i64) -> Result<()> {
     if made < TEAMS_EACH {
         return Ok(());
     }
-    Err(Error::conflict(format!("You have made {TEAMS_EACH} organizations, and that is the most one person can make.")))
+    Err(Error::conflict(format!("You have created {TEAMS_EACH} organizations, which is the limit for one person.")))
 }
 
 /// Whether one more can be made from where this many were made today.
 pub fn one_more_from(made: i64) -> Result<()> {
-    if made < TEAMS_FROM_ONE { Ok(()) } else { Err(Error::because(429, "enough", "Many organizations were made from your network today. Try again tomorrow.")) }
+    if made < TEAMS_FROM_ONE {
+        Ok(())
+    } else {
+        Err(Error::because(429, "enough", "Too many organizations were created from your network today. Try again tomorrow."))
+    }
 }

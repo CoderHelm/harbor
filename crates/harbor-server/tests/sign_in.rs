@@ -6,23 +6,11 @@ mod common;
 
 use std::sync::Arc;
 
-use common::provider::{CLIENT, Provider, SECRET};
+use common::provider::{CLIENT, HOME, Provider, SECRET, trip, with_passwords};
 use common::{Browser, Client, Reply, app};
 use harbor::app::App;
-use harbor::directory::{Accounts, Directory, Keep, Kept};
-use harbor::signin::{Install, PasswordPage};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-const HOME: &str = "https://harbor.example.com";
-
-/// Goes to the sign-in page and comes back.
-async fn trip(b: &Browser, p: &Provider, purpose: &str, way: Option<&str>) -> Reply {
-    let begun = b.post("/v1/session/begin", json!({ "purpose": purpose, "way": way, "address": HOME })).await;
-    assert_eq!(begun.status, 200, "{}", begun.body);
-    let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
-    b.post("/v1/session/return", json!({ "state": state, "code": code })).await
-}
 
 async fn role(app: &App, name: &str) -> String {
     sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM platform.role WHERE name = $1").bind(name).fetch_one(&app.pool).await.unwrap().to_string()
@@ -134,6 +122,22 @@ async fn a_client_secret_is_never_stored_or_shown(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_directory_leads_back_to_the_address_the_install_has_now(pool: PgPool) {
+    let (mut app, _, p, id) = ready(pool).await;
+    app.address = Some("https://club.example.com".into());
+    p.person(json!({ "sub": "u-ada", "email": "ada@tidewater.example.com", "name": "Ada" }));
+    let ada = Browser::new(&app);
+    let begun = ada.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
+    let url = begun.body["url"].as_str().unwrap().to_string();
+    assert!(url.contains("redirect_uri=https%3A%2F%2Fclub.example.com%2Fsign-in"), "{url}");
+    let (state, code) = p.visit(&url);
+    assert_eq!(ada.post("/v1/session/return", json!({ "state": state, "code": code })).await.status, 200);
+    // And that is the address the page says to give the directory.
+    let known = Browser::staff(&app, "ada@example.com", &[]).await.get("/v1/sign-in/providers").await;
+    assert_eq!(known.body[0]["return_address"], "https://club.example.com/sign-in");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_sign_in_ends_in_the_browser_it_began_in_and_only_once(pool: PgPool) {
     let (app, _, p, id) = ready(pool).await;
     let (victim, thief) = (Browser::new(&app), Browser::new(&app));
@@ -224,10 +228,10 @@ async fn a_token_that_is_not_right_signs_nobody_in(pool: PgPool) {
     let r = refused.post("/v1/session/return", json!({ "state": state, "error": "access_denied" })).await;
     assert_eq!(r.status, 403);
 
-    // Every refusal is in the log, and what the provider wrote about a person is not.
+    // Each kind of refusal is in the log, and each one about somebody the provider names. What it wrote about a person is not.
     let log = admin.get("/v1/audit-log?limit=200").await.body;
     let refusals: Vec<&Value> = log["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "sign_in.refused").collect();
-    assert_eq!(refusals.len(), 17);
+    assert_eq!(refusals.len(), 9);
     assert!(!log.to_string().contains("private words"));
 }
 
@@ -439,16 +443,30 @@ async fn another_site_cannot_do_anything_with_a_session(pool: PgPool) {
     let cookie = format!("harbor={}", admin.token());
     let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
     let mut asked = 0;
-    // These are opened with the secret of a link, and never look at who is signed in.
-    let by_secret = ["/v1/method-links/read", "/v1/method-links/open", "/v1/method-links/back"];
-    for (path, methods) in spec["paths"].as_object().unwrap().iter().filter(|p| !by_secret.contains(&p.0.as_str())) {
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        // How an app trades its own codes. It takes no session.
+        if path.starts_with("/v1/oauth/") {
+            continue;
+        }
+        // Whoever has a link to sign or to pay with, a code to stop news or the key of a machine needs no session, so one adds nothing.
+        let no_session = ["/v1/machine/", "/v1/sign/", "/v1/unsubscribe/", "/v1/method-links/"].iter().any(|p| path.starts_with(p))
+            || path == "/v1/sign"
+            || path.ends_with("/word");
+        // A member's own routes do not look at a session at all.
+        let refused = if path == "/v1/me" || path.starts_with("/v1/me/") { 401 } else { 403 };
         let path = path.replace("{id}", &id).replace("{rule}", &id);
         for method in methods.as_object().unwrap().keys().filter(|m| *m != "get") {
-            let r = Client::new(&app)
-                .with("cookie", &cookie)
-                .send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME })))
-                .await;
-            assert_eq!(r.status, 403, "{method} {path}");
+            let ask = async |c: Client| {
+                c.send(&method.to_uppercase(), &path, Some(json!({ "token": "x", "state": "x", "purpose": "sign_in", "address": HOME }))).await
+            };
+            let r = ask(Client::new(&app).with("cookie", &cookie)).await;
+            if no_session {
+                let without = ask(Client::new(&app)).await;
+                assert_eq!((r.status, &r.body), (without.status, &without.body), "{method} {path} looks at a session");
+                assert!(r.status.is_client_error(), "{method} {path}: {}", r.status);
+            } else {
+                assert_eq!(r.status, refused, "{method} {path}");
+            }
             asked += 1;
         }
     }
@@ -471,31 +489,6 @@ async fn proof_of_a_second_step_is_insisted_on(pool: PgPool) {
     assert_eq!(trip(&Browser::new(&app), &p, "sign_in", Some(&id)).await.status, 403);
     p.person(json!({}));
     assert_eq!(trip(&Browser::new(&app), &p, "sign_in", Some(&id)).await.status, 200);
-}
-
-/// The same install as on AWS, where people have password accounts and links do not work.
-fn with_passwords(mut app: App, p: &Provider) -> App {
-    let page = PasswordPage {
-        authorize_url: format!("{}/authorize", p.issuer),
-        sign_out_url: format!("{HOME}/out"),
-        add_passkey_url: format!("{HOME}/passkey"),
-        client_id: CLIENT.into(),
-    };
-    let harbor::files::Files::Folder(folder) = &app.files else { panic!() };
-    let kept = Kept {
-        kind: "password".into(),
-        issuer: p.issuer.clone(),
-        client_id: CLIENT.into(),
-        authorize_url: page.authorize_url.clone(),
-        token_url: format!("{}/token", p.issuer),
-        keys_url: format!("{}/keys", p.issuer),
-        person_url: None,
-        in_form: false,
-        secret: Some(SECRET.into()),
-    };
-    app.directory = Some(Arc::new(Directory::new(Keep::Folder(folder.join("secrets")), Accounts::None, Some(kept), true).unwrap()));
-    app.sign_in = Arc::new(Install { password: Some(page), links: false, first_admin: Some("Grace@Tidewater.example.com".into()) });
-    app
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -622,4 +615,223 @@ async fn every_change_is_in_the_activity_list(pool: PgPool) {
         assert!(lines[0]["actor"]["name"].is_string(), "{action}");
         assert!(lines[0]["subject_name"].is_string() || action == "sign_in.settings_changed", "{action}");
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_sign_in_proves_as_much_as_the_time_the_provider_gives(pool: PgPool) {
+    let (app, _, p, id) = ready(pool).await;
+    let ago = |minutes: i64| json!({ "sub": "u-ada", "email": "ada@tidewater.example.com", "auth_time": chrono::Utc::now().timestamp() - minutes * 60 });
+    let export = async |b: &Browser| b.post("/v1/exports", json!({})).await;
+    // The provider remembered them from an hour ago. They are in, and are asked once more before anything serious.
+    p.person(ago(60));
+    let ada = Browser::new(&app);
+    assert_eq!(trip(&ada, &p, "sign_in", Some(&id)).await.status, 200);
+    assert_eq!(ada.get("/v1/people").await.status, 200);
+    let r = export(&ada).await;
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (403, &json!("prove_again")));
+    p.person(ago(0));
+    assert_eq!(trip(&ada, &p, "again", None).await.status, 200);
+    assert!(export(&ada).await.status.is_success());
+
+    // A clock that runs ahead gives no more time than one that is right.
+    p.person(ago(-600));
+    let ahead = Browser::new(&app);
+    assert_eq!(trip(&ahead, &p, "sign_in", Some(&id)).await.status, 200);
+    let late: i64 = sqlx::query_scalar("SELECT count(*) FROM platform.staff_session WHERE proved_at > now()").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(late, 0);
+
+    // A provider that gives no time is taken as before.
+    p.person(json!({ "sub": "u-ada", "email": "ada@tidewater.example.com", "auth_time": null }));
+    let silent = Browser::new(&app);
+    assert_eq!(trip(&silent, &p, "sign_in", Some(&id)).await.status, 200);
+    assert!(export(&silent).await.status.is_success());
+    assert_eq!(trip(&silent, &p, "again", None).await.status, 200);
+
+    // Google cannot be made to ask again, so its time does not decide.
+    sqlx::query("UPDATE platform.sign_in_provider SET kind = 'google'").execute(&app.pool).await.unwrap();
+    let mut google = ago(60);
+    google["hd"] = json!("tidewater.example.com");
+    p.person(google);
+    let b = Browser::new(&app);
+    assert_eq!(trip(&b, &p, "sign_in", Some(&id)).await.status, 200);
+    assert!(export(&b).await.status.is_success());
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_plain_provider_is_asked_when_the_sign_in_was(pool: PgPool) {
+    let (app, admin, _, id) = ready(pool).await;
+    let asks = async |b: &Browser, purpose: &str| {
+        let begun = b.post("/v1/session/begin", json!({ "purpose": purpose, "way": id, "address": HOME })).await;
+        assert_eq!(begun.status, 200, "{}", begun.body);
+        let url = url::Url::parse(begun.body["url"].as_str().unwrap()).unwrap();
+        url.query_pairs().into_owned().filter(|(name, _)| matches!(name.as_str(), "prompt" | "max_age")).collect::<Vec<_>>()
+    };
+    let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
+    // The standard has a provider say when it was asked, once it is told how old a sign in may be.
+    assert_eq!(asks(&Browser::new(&app), "sign_in").await, [pair("max_age", "31536000")]);
+    assert_eq!(asks(&admin, "try").await, [pair("prompt", "login"), pair("max_age", "600")]);
+    // Microsoft, Okta and Google are asked in the way their own documentation has it.
+    for (kind, first) in [("microsoft", vec![]), ("okta", vec![]), ("google", vec![pair("prompt", "select_account")])] {
+        sqlx::query("UPDATE platform.sign_in_provider SET kind = $1").bind(kind).execute(&app.pool).await.unwrap();
+        assert_eq!(asks(&Browser::new(&app), "sign_in").await, first, "{kind}");
+    }
+}
+
+/// Makes a count full, in this stretch of time and the next, so that no test depends on when a minute ends.
+async fn fill(app: &App, name: &str, seconds: i32, most: i32) {
+    let filled = sqlx::query("UPDATE members.rate SET n = $2 WHERE bucket LIKE $1 || ':%'").bind(name).bind(most).execute(&app.pool).await.unwrap();
+    assert!(filled.rows_affected() > 0, "nothing is counted as {name}");
+    sqlx::query(
+        "INSERT INTO members.rate (bucket, starts_at, n) SELECT bucket, starts_at + make_interval(secs => $2), n FROM members.rate
+         WHERE bucket LIKE $1 || ':%' ON CONFLICT DO NOTHING",
+    )
+    .bind(name)
+    .bind(f64::from(seconds))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}
+
+async fn some_time_later(app: &App) {
+    sqlx::query("DELETE FROM members.rate").execute(&app.pool).await.unwrap();
+}
+
+fn full(r: &Reply) {
+    assert_eq!((r.status.as_u16(), &r.body["type"]), (429, &json!("too_many")), "{}", r.body);
+    let wait: i64 = r.headers["retry-after"].to_str().unwrap().parse().unwrap();
+    assert!((1..=900).contains(&wait), "{wait}");
+    assert!(r.body["detail"].as_str().unwrap().contains("Try again in "), "{}", r.body);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_whole_building_signs_in_from_one_address_and_there_is_an_end_to_it(pool: PgPool) {
+    let (app, _, p, id) = ready(pool).await;
+    let begin = json!({ "purpose": "sign_in", "way": id, "address": HOME });
+    let grace = Browser::at(&app, "203.0.113.7");
+    assert_eq!(trip(&grace, &p, "sign_in", Some(&id)).await.status, 200);
+    // A morning at many clubs that share one address.
+    for _ in 0..250 {
+        assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", begin.clone()).await.status, 200);
+    }
+    for (name, seconds, most) in [("sign-in-begun", 60, 300), ("sign-in-begun-long", 900, 1500)] {
+        some_time_later(&app).await;
+        assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", begin.clone()).await.status, 200);
+        fill(&app, name, seconds, most).await;
+        full(&Browser::at(&app, "203.0.113.7").post("/v1/session/begin", begin.clone()).await);
+        // Everybody else comes in, and whoever is in already can still open a locked screen.
+        assert_eq!(Browser::at(&app, "203.0.113.8").post("/v1/session/begin", begin.clone()).await.status, 200);
+        assert_eq!(trip(&grace, &p, "again", None).await.status, 200);
+    }
+    some_time_later(&app).await;
+    assert_eq!(trip(&Browser::at(&app, "203.0.113.7"), &p, "sign_in", Some(&id)).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn one_network_of_long_addresses_counts_as_one(pool: PgPool) {
+    let (app, _, _, id) = ready(pool).await;
+    let begin = json!({ "purpose": "sign_in", "way": id, "address": HOME });
+    assert_eq!(Browser::at(&app, "2001:db8:1:2::1").post("/v1/session/begin", begin.clone()).await.status, 200);
+    fill(&app, "sign-in-begun", 60, 300).await;
+    full(&Browser::at(&app, "2001:db8:1:2:a:b:c:d").post("/v1/session/begin", begin.clone()).await);
+    assert_eq!(Browser::at(&app, "2001:db8:1:3::1").post("/v1/session/begin", begin).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_password_page_has_room_of_its_own(pool: PgPool) {
+    // The emergency administrator comes in with a password while everybody else uses the directory.
+    let (app, _, p, id) = ready(pool).await;
+    let app = with_passwords(app, &p);
+    let way = |way: &str| json!({ "purpose": "sign_in", "way": way, "address": HOME });
+    assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", way(&id)).await.status, 200);
+    fill(&app, "sign-in-begun", 60, 300).await;
+    full(&Browser::at(&app, "203.0.113.7").post("/v1/session/begin", way(&id)).await);
+    assert_eq!(Browser::at(&app, "203.0.113.7").post("/v1/session/begin", way("password")).await.status, 200);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_return_that_found_no_room_can_be_sent_again(pool: PgPool) {
+    let (app, _, p, id) = ready(pool).await;
+    let b = Browser::at(&app, "203.0.113.7");
+    assert_eq!(trip(&b, &p, "sign_in", Some(&id)).await.status, 200);
+    for (name, seconds, most) in [("sign-in-back", 60, 300), ("sign-in-back-long", 900, 1500)] {
+        assert_eq!(trip(&b, &p, "sign_in", Some(&id)).await.status, 200);
+        let begun = b.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
+        let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
+        let back = json!({ "state": state, "code": code });
+        fill(&app, name, seconds, most).await;
+        full(&b.post("/v1/session/return", back.clone()).await);
+        some_time_later(&app).await;
+        assert_eq!(b.post("/v1/session/return", back).await.status, 200);
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_the_first_to_come_back_waits_for_the_directory(pool: PgPool) {
+    let (app, _, p, id) = ready(pool).await;
+    // As on AWS: a question lies in a file until the directory's own function takes it, here when the test says so.
+    let directory = app.directory.clone().unwrap();
+    let app = App { directory: None, ..app };
+    let b = Browser::new(&app);
+    let go = async || {
+        let begun = b.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
+        let (state, code) = p.visit(begun.body["url"].as_str().unwrap());
+        json!({ "state": state, "code": code })
+    };
+    let timed = async |back: &Value| {
+        let began = std::time::Instant::now();
+        let answer = b.post("/v1/session/return", back.clone()).await;
+        assert_eq!((answer.status.as_u16(), &answer.body["done"]), (202, &json!(false)), "{}", answer.body);
+        began.elapsed()
+    };
+    let back = go().await;
+    let waits = std::time::Duration::from_secs(3);
+    assert!(timed(&back).await >= waits);
+    // Whoever waits never takes less, however slow the machine is, so one quick answer shows that the others do not wait.
+    let mut quick = false;
+    for _ in 0..5 {
+        quick = quick || timed(&back).await < waits;
+    }
+    assert!(quick);
+    // Asking the same again gets the answer once it is there.
+    let trip: uuid::Uuid =
+        sqlx::query_scalar("SELECT id FROM platform.sign_in_attempt WHERE finished_at IS NULL AND returned_at IS NOT NULL").fetch_one(&app.pool).await.unwrap();
+    directory.act_on_file(&app.files, &format!("directory/requests/{trip}.json")).await.unwrap();
+    let last = b.post("/v1/session/return", back).await;
+    assert_eq!((last.status.as_u16(), &last.body["done"]), (200, &json!(true)), "{}", last.body);
+
+    // There is an end to asking about one trip.
+    let back = go().await;
+    timed(&back).await;
+    fill(&app, "sign-in-trip", 600, 60).await;
+    full(&b.post("/v1/session/return", back).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn sign_ins_that_name_nobody_are_written_down_once_an_hour(pool: PgPool) {
+    let (app, _, p, id) = ready(pool).await;
+    let lines =
+        async || -> i64 { sqlx::query_scalar("SELECT count(*) FROM platform.audit_log WHERE action = 'sign_in.refused'").fetch_one(&app.pool).await.unwrap() };
+    let turned_back = async |from: &str, why: &str| {
+        let b = Browser::at(&app, from);
+        let begun = b.post("/v1/session/begin", json!({ "purpose": "sign_in", "way": id, "address": HOME })).await;
+        let (state, _) = p.visit(begun.body["url"].as_str().unwrap());
+        assert_eq!(b.post("/v1/session/return", json!({ "state": state, "error": why })).await.status, 403);
+    };
+    turned_back("203.0.113.7", "word").await;
+    fill(&app, "sign-in-refused", 3600, 1).await;
+    for n in 0..4 {
+        turned_back("203.0.113.7", &format!("word {n}")).await;
+    }
+    assert_eq!(lines().await, 1);
+    turned_back("203.0.113.8", "access_denied").await;
+    assert_eq!(lines().await, 2);
+    some_time_later(&app).await;
+    turned_back("203.0.113.7", "access_denied").await;
+    assert_eq!(lines().await, 3);
+    // Somebody the provider names is always written down.
+    p.person(json!({ "email": "grace@elsewhere.example.com" }));
+    for _ in 0..3 {
+        assert_eq!(trip(&Browser::at(&app, "203.0.113.7"), &p, "sign_in", Some(&id)).await.status, 403);
+    }
+    assert_eq!(lines().await, 6);
 }

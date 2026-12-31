@@ -41,7 +41,7 @@ impl World {
             self.save_steps(steps).await?;
             self.nightly().await?;
         }
-        Ok(())
+        if self.looked_after && nights > 7 { self.was_silent_for_long().await } else { Ok(()) }
     }
 
     /// On which days a member was asked for money, counted from the first time.

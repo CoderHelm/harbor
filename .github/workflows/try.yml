@@ -1,0 +1,125 @@
+name: A file that is being written
+
+on:
+  push:
+    branches: [try-first-settled-days-money]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  itself:
+    name: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt -p harbor-proof --check
+      - run: cargo clippy --locked -p harbor-proof --all-features --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+      - run: cargo test --locked -p harbor-proof --lib
+        if: ${{ !cancelled() }}
+
+  stories:
+    name: ${{ matrix.path }}_${{ matrix.name }}
+    needs: itself
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {path: server, name: open_again_1, parts: "open_again", share: "1/2", filter: "", skip: "", worlds: ""}
+          - {path: server, name: open_again_2, parts: "open_again", share: "2/2", filter: "", skip: "", worlds: ""}
+          - {path: server, name: shared_1, parts: "shared_parts", share: "1/2", filter: "", skip: "", worlds: ""}
+          - {path: server, name: shared_2, parts: "shared_parts", share: "2/2", filter: "", skip: "", worlds: ""}
+          - {path: aws, name: shared, parts: "shared_parts", share: "", filter: "", skip: "", worlds: ""}
+          - {path: aws, name: open_again, parts: "open_again", share: "", filter: "", skip: "", worlds: ""}
+          - {path: server, name: days_1, parts: "settled_days", share: "1/2", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: ""}
+          - {path: server, name: days_2, parts: "settled_days", share: "2/2", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: ""}
+          - {path: server, name: seeds, parts: "settled_days", share: "", filter: "every_day_is_settled_once_whatever_happens_on_the_way", skip: "", worlds: "12"}
+          - {path: aws, name: days, parts: "settled_days", share: "", filter: "", skip: "every_day_is_settled_once_whatever_happens_on_the_way", worlds: ""}
+          - {path: aws, name: seeds, parts: "settled_days", share: "", filter: "every_day_is_settled_once_whatever_happens_on_the_way", skip: "", worlds: "6"}
+          - {path: server, name: unbilled, parts: "unbilled left_out", share: "", filter: "", skip: "", worlds: ""}
+          - {path: aws, name: unbilled, parts: "unbilled left_out", share: "", filter: "", skip: "", worlds: ""}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-${{ matrix.path }}
+          save-if: false
+      - name: Build Harbor, and stop here if it does not build
+        run: cargo build --locked -p harbor-server ${{ matrix.path == 'aws' && '--features aws' || '' }} --bin harbor
+      - run: crates/harbor-proof/run.sh "$FILTER"
+        env:
+          FILTER: ${{ matrix.filter }}
+          PROOF_SKIP: ${{ matrix.skip }}
+          PROOF_WORLDS: ${{ matrix.worlds }}
+          PROOF_PATH: ${{ matrix.path }}
+          PROOF_PLACES: "12"
+          PROOF_PARTS: ${{ matrix.parts }}
+          PROOF_SHARE: ${{ matrix.share }}
+          PROOF_LIMIT: "4200"
+
+  breaks:
+    name: breaks_days_${{ matrix.name }}
+    needs: [itself, stories]
+    if: ${{ !cancelled() && needs.itself.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - name: 1
+            breaks: |
+              a bill by hand does not say which days it is for
+              a month before the one a person decided about is forgotten
+              whoever lets go of ten days lets go of the whole month
+              a bill by hand is taken for a yes to a raised price
+              a later bill takes a fixed amount whole again
+              a credit note or a debt written off gives the fixed amount back
+              open days leave the list when the club goes back
+              days given back are forgotten when the club goes back
+              days that open again before the newest runs that left them out are on no list
+              days that open beside kept ones of the same month are on no list
+          - name: 2
+            breaks: |
+              a company with a fixed amount pays a part of the fee on joining
+              a bill by hand has no tax
+              a run does not look at the month before
+              open days leave the list after two months
+              nobody sees what was decided about open days a moment ago
+              the months after a year take of its fixed amount
+              nobody is told that more than a fixed amount was billed in a year
+              credit for a membership does not end what is above a fixed amount
+              what changed under a run is on no list when its payer got a bill
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-server
+          save-if: false
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - run: |
+          only=()
+          while IFS= read -r name; do [ -z "$name" ] || only+=(--only "$name"); done <<< "$BREAKS"
+          python3 -u crates/harbor-proof/breaks.py --on server "${only[@]}"
+        env:
+          BREAKS: ${{ matrix.breaks }}
+          PROOF_PRODUCT: 964da4a078a04558fd62f80910fbeb96776e12b8

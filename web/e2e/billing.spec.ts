@@ -1,8 +1,9 @@
 import { expect, type Page } from "@playwright/test";
+import { own } from "./own";
 import { problems } from "./readable";
 import { test } from "./sign-in";
 
-type Run = { id: string; club_id: string; state: string };
+type Run = { by_itself: boolean; total_minor: number; not_billed_payers: number; charged_minor: number | null; period_start: string; id: string; club_id: string; club: string; state: string };
 type Debt = { id: string; payer: string; person_id: string | null; account_id: string; due_minor: number; in_flight: boolean };
 const get = async <T>(page: Page, path: string) => {
   const answer = await page.request.get(path);
@@ -17,6 +18,9 @@ type Shares = { payer: string; opens_on: string; agreements: { company: string; 
 const shares = (page: Page, id: string) => get<Shares>(page, `/v1/memberships/${id}/shares`);
 /** What of these still counts for a bill that comes. */
 const counts = <T extends { ends_on: string | null }>(s: Shares, all: T[]) => all.filter((x) => !x.ends_on || x.ends_on >= s.opens_on);
+
+/** Nobody else pays for it now or later. */
+const alone = (s: Shares) => !counts(s, s.agreements).length && !counts(s, s.parts).length;
 
 /** The first live membership with a price, of these people, that is what the test needs. */
 async function membershipOf(page: Page, people: string[], fits: (s: Shares) => boolean, what: string) {
@@ -33,7 +37,7 @@ async function membershipOf(page: Page, people: string[], fits: (s: Shares) => b
 /** A live membership of somebody who owes, for which nobody else pays now or later. */
 async function shared(page: Page) {
   const people = (await debts(page)).flatMap((d) => d.person_id ?? []);
-  return membershipOf(page, people, (s) => !counts(s, s.agreements).length && !counts(s, s.parts).length, "a live membership that only its own payer pays for");
+  return membershipOf(page, people, alone, "a live membership that only its own payer pays for");
 }
 
 /** A live membership that a company pays a part of by an agreement. */
@@ -48,6 +52,19 @@ async function sharedByCompany(page: Page) {
 async function somebodyElse(page: Page, payer: string) {
   const { people } = await get<{ people: { first_name: string; last_name: string }[] }>(page, "/v1/people?limit=50");
   return people.map((p) => `${p.first_name} ${p.last_name}`).find((n) => n !== payer)!;
+}
+/** The same for a test that changes it. */
+async function ownShared(page: Page) {
+  let found: { id: string; shares: Shares } | undefined;
+  await own(await debts(page), async (d) => {
+    for (const m of await get<{ id: string; state: string; price_minor: number }[]>(page, `/v1/people/${d.person_id}/memberships`)) {
+      if (m.state !== "active" || m.price_minor <= 0) continue;
+      const s = await shares(page, m.id);
+      if (s.bills.length && alone(s)) { found = { id: m.id, shares: s }; return true; }
+    }
+    return false;
+  });
+  return found!;
 }
 
 async function sound(page: Page, name: string) {
@@ -98,7 +115,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 }
 
 test("somebody who owes pays at the desk, and it can be given back", async ({ page }) => {
-  const debt = (await debts(page)).find((d) => d.person_id && !d.in_flight)!;
+  const debt = await own(await debts(page), (d) => !d.in_flight);
   await page.goto(`/members/${debt.person_id}/payments`);
   await expect(page.getByText(/^Owes /).first()).toBeVisible();
   await page.getByRole("button", { name: "Take payment" }).click();
@@ -125,7 +142,7 @@ for (const [who, cents, turned] of [
   ["Harbor", 139, { status: 403, contentType: "application/problem+json", body: '{"type":"forbidden","status":403,"detail":"Your role does not allow this."}' }],
 ] as const) {
   test(`a payment whose answer was lost is taken once, also when ${who} turned the second press away`, async ({ page }) => {
-    const debt = (await debts(page)).findLast((d) => d.person_id && !d.in_flight && d.due_minor > 1000)!;
+    const debt = await own(await debts(page), (d) => !d.in_flight && d.due_minor > 1000);
     const taken = async () => (await get<{ payments: { id: string; amount_minor: number }[] }>(page, `/v1/payments?account_id=${debt.account_id}&limit=100`)).payments.filter((p) => p.amount_minor === cents).length;
     const before = await taken(), keys: (string | undefined)[] = [];
     await page.route("**/v1/payments", async (route) => {
@@ -157,18 +174,31 @@ for (const [who, cents, turned] of [
   });
 }
 
+/** Stores a card that always pays, and says which it is. */
+async function goodCard(page: Page, account: string) {
+  const methods = async () => (await get<{ methods: { id: string }[] }>(page, `/v1/billing/accounts/${account}`)).methods.map((m) => m.id);
+  const send = async (path: string, data: object) => {
+    const answer = await page.request.post(path, { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data });
+    expect(answer.ok(), await answer.text()).toBe(true);
+    return (await answer.json()) as { id: string };
+  };
+  const before = await methods(), { id } = await send(`/v1/billing/accounts/${account}/methods`, { kind: "card" });
+  await send(`/v1/billing/setups/${id}/pretend`, { behaves: "good" });
+  let added: string | undefined;
+  await expect.poll(async () => (added = (await methods()).find((m) => !before.includes(m)))).toBeTruthy();
+  return added!;
+}
+
 // The key says that it is the same payment. A new key would be asked whether it is meant once more.
 for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
   test(`a part of one invoice paid by ${way}, whose answer was lost, is taken once`, async ({ page }) => {
-    type Account = { methods: { id: string; expired: boolean }[] };
-    const { invoices } = await get<{ invoices: { id: string; account_id: string; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+    const { invoices } = await get<{ invoices: { id: string; account_id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
     const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
     const taken = async (account: string) => (await get<{ payments: { amount_minor: number; state: string }[] }>(page, `/v1/payments?account_id=${account}&limit=100`)).payments.filter((p) => p.amount_minor === cents && p.state === "paid").length;
-    let invoice: (typeof invoices)[number] | undefined;
-    for (const i of invoices.filter((x) => x.open_minor > 1000 && !busy.has(x.account_id))) {
-      if (way === "cash" || (await get<Account>(page, `/v1/billing/accounts/${i.account_id}`)).methods.some((m) => !m.expired)) { invoice = i; break; }
-    }
-    const before = await taken(invoice!.account_id), keys: (string | undefined)[] = [];
+    const invoice = await own(invoices, (i) => i.open_minor > 1000 && !busy.has(i.account_id));
+    // Most who owe in the demo have a card that is declined, so this is a good one of its own.
+    const card = way === "cash" ? "cash" : await goodCard(page, invoice.account_id);
+    const before = await taken(invoice.account_id), keys: (string | undefined)[] = [];
     await page.route("**/v1/payments", async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       keys.push(route.request().headers()["idempotency-key"]);
@@ -179,10 +209,10 @@ for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
       }
       return keys.length === 2 ? route.fulfill({ status: 429, contentType: "application/json", body: '{"message":"Too Many Requests"}' }) : route.fallback();
     });
-    await page.goto(`/invoices/${invoice!.id}`);
+    await page.goto(`/invoices/${invoice.id}`);
     await page.getByRole("button", { name: "Take payment" }).click();
     const dialog = page.getByRole("dialog"), press = dialog.getByRole("button", { name: /^(Record|Charge) / });
-    if (way === "cash") await dialog.getByLabel("How").selectOption("cash");
+    await dialog.getByLabel("How").selectOption(card);
     await dialog.getByLabel("Amount").fill(String(cents / 100));
     for (const n of [1, 2]) {
       await press.click();
@@ -193,16 +223,16 @@ for (const [way, cents] of [["cash", 141], ["what is on file", 142]] as const) {
     await press.click();
     const said = await third;
     // What was taken comes first, whatever the form says.
-    expect(await taken(invoice!.account_id), `the third press was answered ${said.status()} ${await said.text()}`).toBe(before + 1);
+    expect(await taken(invoice.account_id), `the third press was answered ${said.status()} ${await said.text()}`).toBe(before + 1);
     expect(new Set(keys).size).toBe(1);
     await expect(dialog).toBeHidden();
   });
 }
 
 test("the same part of one invoice is taken once more only by whoever says so", async ({ page }) => {
-  const cents = 143, { invoices } = await get<{ invoices: { id: string; account_id: string; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+  const cents = 143, { invoices } = await get<{ invoices: { id: string; account_id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
   const busy = new Set((await debts(page)).filter((d) => d.in_flight).map((d) => d.account_id));
-  const invoice = invoices.find((i) => i.open_minor > 1000 && !busy.has(i.account_id))!;
+  const invoice = await own(invoices, (i) => i.open_minor > 1000 && !busy.has(i.account_id));
   const taken = async () => (await get<{ payments: { amount_minor: number; state: string }[] }>(page, `/v1/payments?account_id=${invoice.account_id}&limit=100`)).payments.filter((p) => p.amount_minor === cents && p.state === "paid").length;
   const before = await taken(), dialog = page.getByRole("dialog");
   const pay = async () => {
@@ -228,12 +258,16 @@ test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {
     const { attention } = await get<{ attention: { code: string; count: number }[] }>(page, "/v1/overview");
-    const people = attention.find((a) => a.code === "owes")!.count;
-    const owed = await get<{ people: number }>(page, "/v1/billing/debts");
+    const payers = attention.find((a) => a.code === "owes")!.count;
+    const owed = await get<{ people: number; companies: number }>(page, "/v1/billing/debts");
     const members = await get<{ count: number }>(page, "/v1/people?standing=owes");
-    expect([owed.people, members.count]).toEqual([people, people]);
+    const clubs = await get<{ debts: number }[]>(page, "/v1/billing/clubs");
+    expect(owed.companies).toBeGreaterThan(0);
+    expect([owed.people + owed.companies, members.count + owed.companies]).toEqual([payers, payers]);
+    // Somebody who owes two clubs counts at both.
+    expect(clubs.reduce((n, c) => n + c.debts, 0)).toBeGreaterThanOrEqual(payers);
     await page.goto("/owed");
-    await expect(page.getByText(new RegExp(`^${people} people`))).toBeVisible({ timeout: 3000 });
+    await expect(page.getByRole("main").getByText(`${payers} payers`, { exact: true })).toBeVisible({ timeout: 3000 });
   }).toPass();
 });
 
@@ -262,21 +296,61 @@ test("a paid bill gives the money back or keeps it as credit, and never both", a
 });
 
 test("with all clubs chosen the pages of one club open with a line about each", async ({ page }) => {
-  for (const [at, says] of [["/billing", "Newest run"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
+  for (const [at, says] of [["/billing", "What to look at first"], ["/matching", "To look at"], ["/billing-setup", "Status"]] as const) {
     await page.goto(at);
     await page.evaluate(() => localStorage.removeItem("harbor-club"));
     await page.reload();
-    const clubs = page.getByRole("table", { name: "Clubs" });
+    const clubs = page.locator("[role=grid]");
     await expect(clubs.getByRole("columnheader", { name: says })).toBeVisible();
-    const first = clubs.locator(".opens").first(), club = await first.innerText();
+    const first = clubs.locator(".row .lead a").first(), club = await first.innerText();
     await first.click();
     await expect(clubs).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Shown: / })).toHaveAccessibleName(`Shown: ${club}. Change`);
   }
 });
 
+test("a gift card pays what is owed, and the rest stays on it unless the whole card is chosen", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  const { owes_minor: owes } = await get<{ owes_minor: number }>(page, `/v1/billing/accounts/${debt.account_id}`);
+  const sold = await page.request.post("/v1/billing/gift-cards", { headers: { "x-harbor-request": "1", "idempotency-key": crypto.randomUUID() }, data: { account_id: debt.account_id, amount_minor: owes + 2000, how: "cash" } });
+  expect(sold.status()).toBe(201);
+  const { code } = (await sold.json()) as { code: string };
+  const use = async () => {
+    await page.goto(`/members/${debt.person_id}/payments`);
+    await page.getByRole("button", { name: "More about this balance" }).first().click();
+    await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+    await page.getByRole("dialog").getByLabel("Code on the card").fill(code);
+  };
+  await use();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("radio", { name: /^What is owed now/ })).toBeChecked();
+  await sound(page, "billing a gift card");
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/20\.00 is still on the card/)).toBeVisible();
+
+  // Nothing is owed any more, so only the whole card is offered, and somebody has to choose it.
+  await use();
+  await expect(dialog.getByRole("radio")).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Use it" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /^The whole card/ }).check();
+  await dialog.getByRole("button", { name: "Use it" }).click();
+  await expect(page.getByText(/Nothing is left on the card/)).toBeVisible();
+});
+
+test("a gift card is offered for all that is owed when the credit of a payer waits for a person", async ({ page }) => {
+  const debt = await own(await debts(page), (d) => !d.in_flight);
+  await page.route(/\/v1\/billing\/accounts\?/, async (route) => {
+    const accounts = (await (await route.fetch()).json()) as { id: string }[];
+    await route.fulfill({ json: accounts.map((a) => (a.id === debt.account_id ? { ...a, owes_minor: 5000, credit_minor: 12900, still_owed_minor: 5000 } : a)) });
+  });
+  await page.goto(`/members/${debt.person_id}/payments`);
+  await page.getByRole("button", { name: "More about this balance" }).first().click();
+  await page.getByRole("menuitem", { name: "Use a gift card" }).click();
+  await expect(page.getByRole("dialog").getByRole("radio", { name: /^What is owed now, \$50\.00/ })).toBeChecked();
+});
+
 test("a page to pay on that the desk closed says so, and asks for nothing", async ({ page }) => {
-  const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-1)!;
+  const debt = await own(await debts(page), (d) => !d.in_flight);
   await page.goto(`/members/${debt.person_id}/payments`);
   await page.getByRole("button", { name: "More about this balance" }).first().click();
   await page.getByRole("menuitem", { name: "Make a link to pay" }).click();
@@ -297,7 +371,7 @@ test("a page to pay on that the desk closed says so, and asks for nothing", asyn
   await page.getByRole("button", { name: "Take payment" }).click();
   await dialog.getByLabel("How").selectOption("cash");
   await dialog.getByRole("button", { name: /^Record / }).click();
-  await expect(dialog.getByText(/Harbor is closing it/)).toBeVisible();
+  await expect(dialog.getByText(/The page to pay this is closed/)).toBeVisible();
 
   // The payer paid nothing there, and comes back to the link.
   await other.goto(`/pay${secret}`);
@@ -326,6 +400,121 @@ test("a payer who comes back while the bank is asked sees that it is on its way"
   await expect(page.getByRole("heading", { name: "Thank you, this is paid" })).toBeVisible({ timeout: 15_000 });
 });
 
+test("the next month is billed by itself, and nobody has to press anything", async ({ page }) => {
+  await chooseClub(page);
+  await page.goto("/billing");
+  const next = page.getByRole("region", { name: "Next run" });
+  await expect(next.getByRole("heading", { name: /^Next run: / })).toBeVisible();
+  await expect(next.getByText("Automatic. The amounts are worked out again at that hour.")).toBeVisible();
+  // Where credit pays a part, the page says what is billed and what is charged.
+  const ready = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!;
+  const sums = ready.charged_minor === ready.total_minor ? ["Total"] : ["Billed", "Charged"];
+  for (const says of ["Payers", ...sums, "Difference to last month", "Needs attention"]) await expect(next.getByText(says, { exact: true })).toBeVisible();
+  await expect(next.getByText("Not yet known")).toHaveCount(0);
+  const table = page.getByRole("table", { name: "Runs" });
+  await expect(table.getByRole("cell", { name: /^Starts [A-Z][a-z]+ \d+, 6:00.AM ?Automatic$/ })).toBeVisible();
+  await expect(table.getByText("Ready to look at")).toHaveCount(0);
+  await sound(page, "billing by itself");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await next.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitem", { name: "Compare with another system" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await next.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
+  await page.getByRole("button", { name: "Go on" }).click();
+  await expect(next).toBeVisible();
+  await expect(next.getByRole("button")).toHaveText(["Pause", "More"]);
+  await expect(next.getByRole("link", { name: "Run now" })).toHaveCount(0);
+
+  // The page of the run says it as well, and has no button to start it.
+  await next.getByRole("link").first().click();
+  await expect(page.getByText(/^[A-Z][a-z]+ \d{4} at Tidewater Harbour\. \$[\d,.]+ is charged to cards and bank accounts\. Billed automatically on [A-Z][a-z]+ \d+, 6:00.AM\.$/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeVisible();
+  for (const name of ["Run now", "Start billing", "Switch it on"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await sound(page, "a run that is billed by itself");
+  await page.goBack();
+
+  await next.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Run now" }).click();
+  const dialog = page.getByRole("dialog");
+  // Whoever waits for an answer is named, and is not in the sum on the button.
+  const waits = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!;
+  await expect(dialog.getByRole("button", { name: `Bill ${(waits.total_minor / 100).toLocaleString("en-US", { style: "currency", currency: "USD" })}`, exact: true })).toBeVisible();
+  await expect(dialog.getByText(/^Not billed in this run: /)).toHaveCount(waits.not_billed_payers > 0 ? 1 : 0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.goto("/billing-setup");
+  await expect(page.getByText(/^On the 1st at 6:00.AM Harbor bills [A-Z][a-z]+ and charges the cards and bank accounts on file\.$/)).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).first().click();
+  await dialog.getByLabel("Day of the month").fill("31");
+  await expect(dialog.getByText("From 1 to 28.")).toBeVisible();
+  await dialog.getByLabel("Day of the month").fill("5");
+  await expect(dialog.getByText(/^On the 5th at 6:00/)).toBeVisible();
+  await page.screenshot({ path: "shots/billing-by-itself-choice.png" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+});
+
+test("after one question is answered the other one is still named", async ({ page }) => {
+  await chooseClub(page);
+  const run = (await runs(page)).find((r) => r.by_itself && r.state === "ready")!, about = crypto.randomUUID();
+  const price = { kind: "plan", about_id: about, name: "Off Peak", price_minor: 79000, was_minor: 7100, was_most_minor: 7900, was_prices: 2, first_day: run.period_start, members: 8, waits_with: 2, changed_by: "Petra Holm", changed_at: null, wrong_by: null };
+  let answered = false;
+  const now = (body: object) => ({ ...body, prices: answered ? [] : [price], asked_one_by_one: { payers: 1, first: [{ id: about, payer: "Ada Fenwick" }] } });
+  await page.route(`**/v1/billing/runs/${run.id}`, async (route) => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: now(await answer.json()) }); });
+  await page.route(`**/v1/billing/runs/${run.id}/prices`, async (route) => {
+    answered = true;
+    await route.fulfill({ json: now(await get(page, `/v1/billing/runs/${run.id}`)) });
+  });
+  for (const at of ["/billing", `/billing/${run.id}`]) {
+    answered = false;
+    await page.goto(at);
+    await expect(page.getByRole("heading", { name: "Off Peak went from $71.00 or $79.00 to $790.00 at 8 members. Is that right?" })).toBeVisible();
+    await expect(page.getByText("These 8 are not billed until somebody answers. 2 payers who share a membership with them wait too.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "1 more question: is the amount right for Ada Fenwick?" })).toBeVisible();
+    await page.getByRole("button", { name: "Yes", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /^Off Peak went from/ })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "1 question: is the amount right for Ada Fenwick?" })).toBeVisible();
+    await page.getByRole("link", { name: "See the question", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/billing/${run.id}\\?waits=1#payers$`));
+    await expect(page.getByRole("heading", { name: "Waits for an answer" })).toBeVisible();
+  }
+});
+
+test("a run says what it waits for when Harbor does not start it by itself", async ({ page }) => {
+  await chooseClub(page);
+  const run = (await runs(page)).find((r) => r.state === "ready" && r.club === "Tidewater Harbour")!;
+  let change: Record<string, unknown> = {};
+  await page.route("**/billing/by-itself", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), ...change } });
+  });
+  await page.route(`**/v1/billing/runs/${run.id}`, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...(await answer.json()), by_itself: false, due_at: null } });
+  });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  change = { bills: null, decided_by: null };
+  await page.goto(`/billing/${run.id}`);
+  await expect(button("Switch it on")).toBeVisible();
+  await expect(button("Start billing")).toHaveCount(0);
+  await button("More").click();
+  await expect(page.getByRole("menuitem", { name: "Start billing" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  change = { bills: false };
+  await page.reload();
+  await expect(button("Start billing")).toBeVisible();
+  await expect(button("Switch it on")).toBeVisible();
+  change = { paused_at: "2030-01-02T10:00:00Z", paused_by: "Petra Holm", paused_why: null };
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Nothing is billed by itself" })).toBeVisible();
+  await expect(button("Go on")).toBeVisible();
+  await expect(button("Start billing")).toHaveCount(0);
+  await expect(page.getByText(/Billed automatically/)).toHaveCount(0);
+  change = { not_yet: "first_run" };
+  await page.reload();
+  await expect(button("Start billing")).toBeVisible();
+});
+
 test("whoever may only look sees who can do the rest", async ({ page }) => {
   await chooseClub(page);
   await page.route("**/v1/session", async (route) => {
@@ -335,14 +524,14 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
   const debt = (await debts(page)).find((d) => d.person_id)!, open = (await runs(page)).find((r) => r.state === "ready")!;
   const { invoices } = await get<{ invoices: { id: string }[] }>(page, "/v1/invoices?state=open&limit=1");
   const tries: [string, string, string[]][] = [
-    ["/billing", "Take payments, send bills and refund up to the club's limit", ["Compare with another system"]],
-    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Approve", "More"]],
+    ["/billing", "Take payments, send bills and refund up to the club's limit", ["More", "Pause", "Run now"]],
+    [`/billing/${open.id}`, "Take payments, send bills and refund up to the club's limit", ["Start billing", "Run now", "Approve", "More"]],
     [`/members/${debt.person_id}/payments`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "Remove", "Use first"]],
     [`/invoices/${invoices[0]!.id}`, "Take payments, send bills and refund up to the club's limit", ["Take payment", "More"]],
     ["/matching", "Take payments, send bills and refund up to the club's limit", ["Record a deposit"]],
     [`/billing/share/${(await shared(page)).id}`, "Take payments, send bills and refund up to the club's limit", ["Add a payer", "Change", "End", "Remove"]],
-    ["/billing-setup", "Change sign-in, API keys and updates", ["Change"]],
-    ["/billing-setup/provider", "Change sign-in, API keys and updates", ["Change", "Add a provider"]],
+    ["/billing-setup", "Change sign-in, API keys, websites and updates", ["Change"]],
+    ["/billing-setup/provider", "Change sign-in, API keys, websites and updates", ["Change", "Add a provider"]],
     ["/billing-setup/companies", "Take payments, send bills and refund up to the club's limit", []],
   ];
   for (const [n, [at, says, gone]] of tries.entries()) {
@@ -364,7 +553,7 @@ test("whoever may only look sees who can do the rest", async ({ page }) => {
 for (const width of [1440, 390]) {
   test(`a bill is shared, changed and put back at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    const m = await shared(page), before = m.shares, other = await somebodyElse(page, before.payer);
+    const m = await ownShared(page), before = m.shares, other = await somebodyElse(page, before.payer);
     const saved: string[] = [];
     page.on("request", (r) => { if (r.method() === "POST" && /splits(\/|$)/.test(r.url()) && !r.url().endsWith("/preview")) saved.push(r.url()); });
     await page.goto(`/billing/share/${m.id}`);
@@ -374,7 +563,7 @@ for (const width of [1440, 390]) {
     await dialog.getByRole("option", { name: other }).first().click();
 
     // Parts that come to more than the price are refused in words, and nothing can be pressed.
-    await dialog.getByLabel("Amount", { exact: true }).fill("99999");
+    await dialog.getByLabel("Amount a month").fill("99999");
     await expect(dialog.getByText(/the parts would come to .* Make a part smaller/)).toBeVisible();
     await expect(save).toBeDisabled();
     await page.screenshot({ path: `shots/billing-share-refused-${width}.png` });
@@ -383,7 +572,10 @@ for (const width of [1440, 390]) {
     await dialog.getByLabel("Percent", { exact: true }).fill("25");
     await expect(save).toBeEnabled();
     await expect(dialog.locator(".sum").first()).toContainText(other);
-    await expect(dialog.locator(".sum").first()).toContainText("Together");
+    await expect(dialog.locator(".sum").first()).toContainText("Total");
+    // Tax is rounded on each bill, so the parts can come to a cent more or less than one bill.
+    const cents = async () => Math.round(Number((await dialog.locator(".sum > :last-child").first().innerText()).replace(/[^0-9.]/g, "")) * 100);
+    await expect(dialog.getByText("Tax is rounded on each bill")).toHaveCount((await cents()) === before.bills[0]!.total_minor ? 0 : 1);
     if (width === 1440) {
       const together = (await dialog.locator(".sum > :last-child").first().boundingBox())!, foot = (await dialog.locator("footer").boundingBox())!;
       expect(together.y + together.height, "the total can be seen without scrolling").toBeLessThanOrEqual(foot.y);
@@ -448,7 +640,7 @@ test("a bill that a company pays a part of is not shared as well", async ({ page
 });
 
 test("the same amount taken twice in a row is asked about, and only then taken again", async ({ page }) => {
-  const debt = (await debts(page)).filter((d) => d.person_id && !d.in_flight).at(-2)!;
+  const debt = await own(await debts(page), (d) => !d.in_flight);
   // An amount of its own, so that a second round of the tests is not asked about the first.
   const minor = 100 + (Date.now() % 899), sum = (minor / 100).toFixed(2);
   await page.goto(`/members/${debt.person_id}/payments`);
@@ -459,7 +651,7 @@ test("the same amount taken twice in a row is asked about, and only then taken a
     await dialog.getByLabel("How").selectOption("cash");
     await dialog.getByRole("button", { name: `Record $${sum}` }).click();
   };
-  const taken = async () => (await get<{ payments: { amount_minor: number }[] }>(page, "/v1/payments?limit=50")).payments.filter((p) => p.amount_minor === minor).length;
+  const taken = async () => (await get<{ payments: { amount_minor: number }[] }>(page, `/v1/payments?account_id=${debt.account_id}&limit=50`)).payments.filter((p) => p.amount_minor === minor).length;
   const before = await taken();
   await cash();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -476,7 +668,7 @@ test("a payment without an answer is let go only by whoever looked at the provid
   const { payments } = await get<{ payments: { id: string }[] }>(page, "/v1/payments?state=paid&limit=1");
   const id = payments[0]!.id, paid = await get<object>(page, `/v1/payments/${id}`);
   const look = "The card reader no longer knows this payment. Look for it at the provider.";
-  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", taken_minor: null, paid: [], look } }));
+  await page.route(`**/v1/payments/${id}`, (route) => route.fulfill({ json: { ...paid, state: "unknown", standing: "unknown", taken_minor: null, paid: [], look } }));
   await page.goto(`/payments?open=${id}`);
   await page.getByRole("button", { name: "What became of it" }).click();
   const dialog = page.getByRole("dialog").last(), go = dialog.getByRole("button", { name: "Let go" });

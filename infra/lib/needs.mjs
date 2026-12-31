@@ -2,6 +2,7 @@
  * What a stack of Harbor asks of the roles it is deployed with. The tests hold infra/lib/deploys.mjs against
  * this list, and a deploy from GitHub holds the roles that are in AWS against it before it changes anything.
  */
+import { partOf } from "../../installer/lib/commands.mjs";
 import { may } from "./may.mjs";
 import { where } from "./where.mjs";
 
@@ -23,7 +24,7 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::ApiGatewayV2::Route": { make: [["apigateway:POST", gate(`apis/${gateway}/routes`)]] }, "AWS::ApiGatewayV2::Stage": { make: [["apigateway:POST", gate(`apis/${gateway}/stages`)], ["logs:CreateLogDelivery"]], change: [["apigateway:PATCH", gate(`apis/${gateway}/stages/$default`)]] },
     "AWS::CertificateManager::Certificate": { first: true, make: [["acm:RequestCertificate", "*", request(n)], record], change: [["acm:DescribeCertificate", at("acm", "certificate/x"), tag(n)]] },
     "AWS::CloudFront::Distribution": { first: true, make: [["cloudfront:CreateDistribution", "*", request(n)], ["cloudfront:TagResource", cf("distribution/E1"), request(n)]], change: [["cloudfront:UpdateDistribution", cf("distribution/E1"), tag(n)]] },
-    "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${account}:dashboard/${n}`]] },
+    "AWS::CloudFront::Function": { make: [["cloudfront:CreateFunction"], ["cloudfront:PublishFunction", cf(`function/${n}-address`)]], change: [["cloudfront:UpdateFunction", cf(`function/${n}-address`)]] }, "AWS::CloudWatch::Alarm": { make: [["cloudwatch:PutMetricAlarm", at("cloudwatch", `alarm:${n}-failing`)]] }, "AWS::CloudWatch::Dashboard": { make: [["cloudwatch:PutDashboard", `arn:aws:cloudwatch::${account}:dashboard/${n}`]] },
     "AWS::Cognito::ManagedLoginBranding": { make: [["cognito-idp:CreateManagedLoginBranding", ...pool]] }, "AWS::Cognito::UserPool": { first: true, make: [["cognito-idp:CreateUserPool", "*", request(n)]], change: [["cognito-idp:UpdateUserPool", ...pool]] },
     "AWS::Cognito::UserPoolClient": { make: [["cognito-idp:CreateUserPoolClient", ...pool]] }, "AWS::Cognito::UserPoolDomain": { make: [["cognito-idp:CreateUserPoolDomain", ...pool], ["cognito-idp:DescribeUserPoolDomain"]] }, "AWS::Cognito::UserPoolUser": { make: [["cognito-idp:AdminCreateUser", ...pool]] },
     "AWS::EC2::RouteTable": made("route-table", "RouteTable"), "AWS::EC2::SecurityGroup": made("security-group", "SecurityGroup"), "AWS::EC2::Subnet": made("subnet", "Subnet"), "AWS::EC2::VPC": made("vpc", "Vpc"), "AWS::EC2::VPCEndpoint": made("vpc-endpoint", "VpcEndpoint"),
@@ -32,6 +33,8 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::Events::EventBus": { make: [["events:CreateEventBus", at("events", `event-bus/${n}`)]] }, "AWS::Events::Rule": { make: [["events:PutRule", at("events", `rule/${n}-tidy`)], ["events:PutTargets", at("events", `rule/${n}-tidy`)]] },
     // Only in a club's own install, which neither of these is.
     "AWS::SecretsManager::Secret": { elsewhere: true },
+    // The fixed address for reading another system. It is asked for in a club's own install only.
+    ...Object.fromEntries(["InternetGateway", "VPCGatewayAttachment", "EIP", "NatGateway", "Route"].map((kind) => [`AWS::EC2::${kind}`, { elsewhere: true }])),
     // These are only on a server with many teams.
     "AWS::SES::EmailIdentity": { many: true, make: [["ses:CreateEmailIdentity", at("ses", `identity/${host}`)]] }, "AWS::Logs::MetricFilter": { many: true, make: [["logs:PutMetricFilter", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:DescribeMetricFilters"]] },
     "AWS::CloudFront::CachePolicy": { many: true, make: [["cloudfront:CreateCachePolicy"], ["cloudfront:GetCachePolicy"]] },
@@ -39,13 +42,16 @@ export function calls({ name: n, account, host, zone, gateway, boundary }) {
     "AWS::IAM::RolePolicy": { make: [["iam:PutRolePolicy", role(n), limit]], change: [["iam:DeleteRolePolicy", role(n)]] },
     "AWS::Lambda::EventSourceMapping": { make: [["lambda:CreateEventSourceMapping", "*", feed]], change: [["lambda:UpdateEventSourceMapping", at("lambda", "event-source-mapping:x"), feed]] },
     "AWS::Lambda::Function": { make: [["lambda:CreateFunction", fn], ["iam:PassRole", role(n), { "iam:PassedToService": "lambda.amazonaws.com" }], ["s3:GetObject", `arn:aws:s3:::${n}-release-x/v1.2.3/harbor.zip`], ["ec2:DescribeSubnets"]] }, "AWS::Lambda::Permission": { make: [["lambda:AddPermission", fn]] },
-    "AWS::Logs::LogGroup": { make: [["logs:CreateLogGroup", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:CreateLogGroup", at("logs", `log-group:/aws/apigateway/${n}`)]], change: [["logs:PutRetentionPolicy", at("logs", `log-group:/aws/lambda/${n}-api:log-stream:`)]] },
-    "AWS::RDS::DBCluster": { first: true, make: [["rds:CreateDBCluster", at("rds", `cluster:${n}`)], ["rds:CreateDBCluster", at("rds", "cluster-pg:default.aurora-postgresql16")], ["rds:CreateDBCluster", at("rds", `subgrp:${n}-databasesubnets-x`)], ["secretsmanager:CreateSecret", at("secretsmanager", "secret:rds!cluster-x")], ["kms:DescribeKey", at("kms", "key/x"), { "kms:ViaService": "rds.us-east-1.amazonaws.com" }]], change: [["rds:ModifyDBCluster", at("rds", `cluster:${n}`)]] },
+    "AWS::Logs::LogGroup": { make: [["logs:CreateLogGroup", at("logs", `log-group:/aws/lambda/${n}-api`)], ["logs:CreateLogGroup", at("logs", `log-group:/aws/apigateway/${n}`)], ["logs:CreateLogGroup", at("logs", `log-group:aws-waf-logs-${n}`)]], change: [["logs:PutRetentionPolicy", at("logs", `log-group:/aws/lambda/${n}-api:log-stream:`)]] },
+    "AWS::RDS::DBCluster": { first: true, make: [["rds:CreateDBCluster", at("rds", `cluster:${n}`)], ["rds:CreateDBCluster", at("rds", "cluster-pg:default.aurora-postgresql16")], ["rds:CreateDBCluster", at("rds", `subgrp:${n}-databasesubnets-x`)], ["secretsmanager:CreateSecret", at("secretsmanager", "secret:rds!cluster-x")], ["kms:DescribeKey", at("kms", "key/x"), { "kms:ViaService": "rds.us-east-1.amazonaws.com" }]], change: [["rds:ModifyDBCluster", at("rds", `cluster:${n}`)], ["rds:ModifyDBCluster", at("rds", `cluster-pg:${n}-postgresql16`)]] },
+    "AWS::RDS::DBClusterParameterGroup": { make: ["CreateDBClusterParameterGroup", "ModifyDBClusterParameterGroup", "AddTagsToResource"].map((a) => [`rds:${a}`, at("rds", `cluster-pg:${n}-postgresql16`)]) },
     "AWS::RDS::DBInstance": { make: [["rds:CreateDBInstance", at("rds", `db:${n}-1`)]] }, "AWS::RDS::DBSubnetGroup": { make: [["rds:CreateDBSubnetGroup", at("rds", `subgrp:${n}-databasesubnets-x`)]] },
-    "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket]] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
+    "AWS::Route53::RecordSet": { make: [record, ["route53:GetChange", "arn:aws:route53:::change/C1"]] }, "AWS::S3::Bucket": { make: [["s3:CreateBucket", bucket], ["s3:PutBucketNotification", bucket], ["s3:PutLifecycleConfiguration", bucket], ["s3:PutEncryptionConfiguration", bucket], ...["CreateBucket", "PutBucketVersioning", "PutBucketObjectLockConfiguration"].map((a) => [`s3:${a}`, `arn:aws:s3:::${n}-kept-x`])] }, "AWS::S3::BucketPolicy": { make: [["s3:PutBucketPolicy", bucket]] },
+    "AWS::SES::ConfigurationSet": { make: [["ses:CreateConfigurationSet", at("ses", `configuration-set/${n}`)]] }, "AWS::SES::ConfigurationSetEventDestination": { make: [["ses:CreateConfigurationSetEventDestination", at("ses", `configuration-set/${n}`)]] },
     "AWS::SNS::TopicPolicy": { make: [["sns:SetTopicAttributes", at("sns", `${n}-alerts`)]] },
     "AWS::SNS::Topic": { make: [["sns:CreateTopic", at("sns", `${n}-alerts`)], ["sns:Subscribe", at("sns", `${n}-alerts`)]] }, "AWS::SQS::Queue": { make: [["sqs:CreateQueue", queue], ["sqs:TagQueue", queue]] }, "AWS::SQS::QueuePolicy": { make: [["sqs:SetQueueAttributes", queue]] },
     "AWS::WAFv2::WebACL": { make: [["wafv2:CreateWebACL", at("wafv2", `global/webacl/${n}/x`)], ["wafv2:CreateWebACL", at("wafv2", "global/managedruleset/AWS/x")]], change: [["wafv2:UpdateWebACL", at("wafv2", `global/webacl/${n}/x`)]] },
+    "AWS::WAFv2::LoggingConfiguration": { make: [["wafv2:PutLoggingConfiguration", at("wafv2", `global/webacl/${n}/x`)], ...["logs:CreateLogDelivery", "logs:PutResourcePolicy", "logs:DescribeResourcePolicies"].map((a) => [a, "*", { "aws:ViaAWSService": "true" }])] },
     // The product's own limit and update role, which a stack with RolesBoundary does not make.
     "AWS::IAM::ManagedPolicy": { make: [] },
   };
@@ -62,18 +68,19 @@ export function toDeploy(template, stack, { making, many, unknown }) {
   });
 }
 
-/** Each call the functions of this template make at run time. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
+/** Each call the functions of this template make at run time, but for the emails of the demo, which may send none. Every role in the stack carries a limit, and without a right in it the call fails. `secret` is the database's password. */
 export function toRun(template, { name, account, host, secret }, stage) {
   const at = (service, rest) => `arn:aws:${service}:us-east-1:${account}:${rest}`;
   const kind = stage === "demo" ? ["IsDemo", "HoldsOne", "MakesDatabases"] : ["HoldsMany", "MakesDatabases", "SendsFromItsName", "HasHostname", "HasZone"];
   const roles = Object.entries(template.Resources ?? {}).filter(([id, x]) => x.Type === "AWS::IAM::Role" && id !== "DeployRole" && (!x.Condition || kind.includes(x.Condition)));
-  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).flatMap((action) => list(s.Resource).map((resource) => {
+  return roles.flatMap(([id, role]) => where(role.Properties.Policies ?? [], ...kind).flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow").flatMap((s) => list(s.Action).filter((action) => stage !== "demo" || action !== "ses:SendEmail").flatMap((action) => list(s.Resource).map((resource) => {
     // Names as this stack fills them in. An id is replaced by one of the same kind.
     const text = JSON.stringify(resource), word = resource["Fn::Sub"] ? list(resource["Fn::Sub"])[0] : "";
     const on = text.includes("MasterUserSecret") ? secret : resource === "*" ? "*" : text.includes('"People"') ? at("cognito-idp", "userpool/x")
       : text.includes('"Bus"') ? at("events", `event-bus/${name}`) : resource["Fn::GetAtt"] ? at("sqs", `${name}-jobs`)
         : word.replace("${AWS::Partition}", "aws").replace("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", account).replaceAll("${Stage}", stage).replace(/\$\{(Hostname|Domain)\}/, host).replace(/\$\{\w+\}/, "x");
-    return { type: id, ask: [action, on, { ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
+    const as = role.Properties.RoleName?.["Fn::Sub"]?.replaceAll("${Stage}", stage);
+    return { type: id, ask: [action, on, { "aws:PrincipalArn": as && `arn:aws:iam::${account}:role/${as}`, ...tag(name), ...request(name), "kms:ViaService": "ssm.us-east-1.amazonaws.com" }] };
   }))));
 }
 
@@ -93,9 +100,8 @@ export async function mayDeploy(io, { role, boundary, template, host, zone, ther
     throw e;
   });
   const name = `harbor-${stage}`, wanted = JSON.parse(template);
-  const things = there ? (await io.aws(["cloudformation", "describe-stack-resources", "--stack-name", name], { region })).StackResources : [];
   const stack = {
-    name, account, host, boundary, gateway: things.find((x) => x.LogicalResourceId === "Gateway")?.PhysicalResourceId ?? "new",
+    name, account, host, boundary, gateway: (there && (await partOf(io, name, "Gateway", region))?.PhysicalResourceId) ?? "new",
     zone: zone || there?.Parameters.find((p) => p.ParameterKey === "HostedZone")?.ParameterValue,
     // Its name is made up by RDS and only the limit has it. That the function may read one at all is what can be seen here.
     secret: parts.Statement.filter((s) => s.Effect === "Allow" && list(s.Action).includes("secretsmanager:GetSecretValue")).flatMap((s) => list(s.Resource))[0] ?? "none",

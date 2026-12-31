@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, money-proof]
+    branches: [main]
   schedule:
     - cron: "23 5 * * *"
   workflow_dispatch:
@@ -22,8 +22,34 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
+  # A pull request that touches nothing money can depend on needs no story. Only what is named here is
+  # known not to matter, and everything else is told, also when this cannot be found out.
+  changes:
+    name: What was changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      money: ${{ steps.look.outputs.money }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: look
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          money=yes
+          if [ "$EVENT" = pull_request ] && git diff --name-only --no-renames HEAD^1 HEAD > changed.txt && [ -s changed.txt ]; then
+            if ! grep -vE '^((docs|site|web|packages|installer|examples/club-site)/|[^/]*\.md$)' changed.txt; then money=no; fi
+          fi
+          echo "money=$money" | tee -a "$GITHUB_OUTPUT"
+
   itself:
     name: The proof itself
+    needs: changes
+    if: needs.changes.outputs.money == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -42,49 +68,192 @@ jobs:
       - run: cargo test --locked -p harbor-proof --lib
         if: ${{ !cancelled() }}
 
+  # Each program is built once, and every group of stories takes it from here.
+  build:
+    name: Harbor ${{ matrix.when }}, ${{ matrix.path }}
+    needs: [changes, itself]
+    if: needs.changes.outputs.money == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # Four machines at once, with the proof itself.
+      max-parallel: 3
+      matrix:
+        path: [server, aws]
+        # The program from before an update, for the stories of that update.
+        when: [now, before]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: kept
+        if: matrix.when == 'before'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: harbor
+          key: harbor-before-${{ matrix.path }}-${{ hashFiles('crates/harbor-proof/before.sh') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: harbor-${{ matrix.path }}
+          save-if: ${{ matrix.when == 'now' && github.ref == 'refs/heads/main' }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          FEATURES: ${{ matrix.path == 'aws' && 'aws' || '' }}
+          WHEN: ${{ matrix.when }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          from=$PWD
+          if [ "$WHEN" = before ]; then from=$RUNNER_TEMP/before; crates/harbor-proof/before.sh "$from"; fi
+          (cd "$from" && cargo build --locked -p harbor-server --features "$FEATURES" --bin harbor)
+          cp target/debug/harbor harbor
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harbor-${{ matrix.when }}-${{ matrix.path }}
+          path: harbor
+          retention-days: 1
+
   # Through the server, and through Harbor's functions with stand-ins for the services of AWS.
   stories:
     name: Stories, ${{ matrix.path }}, ${{ matrix.name }}
+    needs: [itself, build]
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || matrix.minutes || 20 }}
+    timeout-minutes: ${{ github.event_name == 'schedule' && 240 || 20 }}
     strategy:
       fail-fast: false
+      # The machines are shared with every other check.
+      max-parallel: 4
       matrix:
         path: [server, aws]
-        name: [payments, waiting, beside, companies, links, letting_go, crossed, settlement, one_bill, billed_again, places]
+        name: [payments, readers, waiting, beside, companies, letting_go, settlement, one_bill, billed_again, places, unheard, refused, files, unbilled, open_again, dispute_ends]
         include:
           - name: payments
             parts: functions stories teams
+          - name: readers
+            parts: readers months companies
           - name: waiting
-            parts: readers months companies waiting worlds people
+            parts: waiting worlds people
           - name: beside
             parts: beside
           - name: companies
             parts: companies_beside
-          - name: links
-            parts: links
           - name: letting_go
             parts: letting_go left_out changed
-          - name: crossed
-            parts: crossed
           - name: settlement
             parts: settlement
           - name: places
             parts: places slow
+          - name: unheard
+            parts: unheard disk
+          - name: refused
+            parts: refused
+          - name: files
+            parts: files
+          - name: unbilled
+            parts: unbilled
+          - name: open_again
+            parts: open_again
+          - name: dispute_ends
+            parts: dispute_ends
+          # These take too long at once on a server.
+          - path: server
+            name: parts
+            parts: parts
+          - path: server
+            name: carried
+            parts: carried
+          - path: server
+            name: while_asked_1
+            parts: while_asked
+            share: 1/2
+          - path: server
+            name: while_asked_2
+            parts: while_asked
+            share: 2/2
+          - path: aws
+            name: while_asked
+            parts: while_asked
+          - path: server
+            name: settled_days_1
+            parts: settled_days
+            share: 1/2
+          - path: server
+            name: settled_days_2
+            parts: settled_days
+            share: 2/2
+          - path: aws
+            name: settled_days
+            parts: settled_days
+          - path: server
+            name: shared_parts_1
+            parts: shared_parts
+            share: 1/2
+          - path: server
+            name: shared_parts_2
+            parts: shared_parts
+            share: 2/2
+          - path: aws
+            name: shared_parts
+            parts: shared_parts
+          - path: server
+            name: links_1
+            parts: links
+            share: 1/2
+          - path: server
+            name: links_2
+            parts: links
+            share: 2/2
+          - path: aws
+            name: links
+            parts: links
+          - path: server
+            name: crossed_1
+            parts: crossed
+            share: 1/2
+          - path: server
+            name: crossed_2
+            parts: crossed
+            share: 2/2
+          - path: aws
+            name: crossed
+            parts: crossed
           # Nothing waits on its way to a provider where the server asks by itself.
           - path: aws
             name: stopped
             parts: stopped
+          # A server looks once a minute whether a month begins, and a story waits for it.
+          - path: server
+            name: by_itself
+            parts: by_itself
+          - path: server
+            name: by_itself_stopped
+            parts: by_itself_stopped
+          - path: server
+            name: by_itself_waits
+            parts: by_itself_waits
+          - path: server
+            name: by_itself_mended
+            parts: by_itself_mended
+          - path: aws
+            name: by_itself
+            parts: by_itself by_itself_stopped by_itself_waits by_itself_mended
           - name: one_bill
             parts: one_bill steps
           - name: billed_again
-            parts: billed_again
-          # Builds the program from before the update as well, which no function on AWS is here.
+            parts: billed_again written_off
+          # The program from before the update is only told of as a server.
           - path: server
             name: updated
             parts: updated
-            minutes: 40
-            limit: 1500
+            before: true
+          # The database user of the functions may do less than the one that updates.
+          - path: aws
+            name: rights
+            parts: rights
+            before: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,20 +261,34 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: stories-${{ matrix.path }}
+          shared-key: stories
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.path == 'server' && matrix.name == 'payments' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harbor-now-${{ matrix.path }}
+          path: built/now
+      - if: matrix.before
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: harbor-before-${{ matrix.path }}
+          path: built/before
       - name: The stories
         shell: bash
         env:
+          PROOF_HARBOR: ${{ github.workspace }}/built/now/harbor
+          PROOF_BEFORE: ${{ matrix.before && format('{0}/built/before/harbor', github.workspace) || '' }}
           PROOF_PATH: ${{ matrix.path }}
           PROOF_PARTS: ${{ matrix.parts }}
+          PROOF_SHARE: ${{ matrix.share }}
           LOG: money-${{ matrix.path }}-${{ matrix.name }}.log
           # At night the power is cut at every statement of a run, and otherwise at some.
           PROOF_PLACES: ${{ github.event_name == 'schedule' && '1000000' || '12' }}
           # How many worlds nobody has seen, and for how many seconds a broken one is made shorter.
           PROOF_WORLDS: ${{ github.event_name == 'schedule' && '400' || '3' }}
           PROOF_PATIENCE: ${{ github.event_name == 'schedule' && '900' || '90' }}
-          PROOF_LIMIT: ${{ github.event_name == 'schedule' && '12000' || matrix.limit || '780' }}
+          PROOF_LIMIT: ${{ github.event_name == 'schedule' && '12000' || '780' }}
         run: |
+          chmod +x built/*/harbor
           PROOF_SEED=$((GITHUB_RUN_NUMBER * 1000000))
           if [ "$PROOF_PATH" = aws ]; then PROOF_SEED=$((PROOF_SEED + 500000)); fi
           export PROOF_SEED
@@ -123,55 +306,41 @@ jobs:
   # logs, so one that nobody ran, or that was cut off, is red as well.
   money:
     name: Money
-    needs: [itself, stories]
+    needs: [changes, itself, build, stories]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # Only a clear no, and never a job that broke, lets the stories be left out.
+      LEFT: ${{ needs.changes.result == 'success' && needs.changes.outputs.money == 'no' }}
     steps:
+      - if: env.LEFT == 'true'
+        run: echo "Nothing that money depends on was changed, so no story was told." | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: mkdir said
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.LEFT != 'true'
         continue-on-error: true
         with:
           pattern: money-*
           path: said
       - name: How many stories ran, passed, failed and were left out
+        if: env.LEFT != 'true'
         shell: bash
         env:
+          CHANGES: ${{ needs.changes.result }}
           ITSELF: ${{ needs.itself.result }}
+          BUILD: ${{ needs.build.result }}
           STORIES: ${{ needs.stories.result }}
-        run: python3 crates/harbor-proof/tally.py said "itself=$ITSELF" "stories=$STORIES" | tee count.txt | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python3 crates/harbor-proof/tally.py said "changes=$CHANGES" "itself=$ITSELF" "build=$BUILD" "stories=$STORIES" | tee count.txt | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && env.LEFT != 'true'
         with:
           name: count
           path: count.txt
           retention-days: 30
-
-  # Started by hand. Nothing waits for it, and tally.py names what is told here and not above.
-  not_yet:
-    name: Stories Harbor does not pass yet, ${{ matrix.path }}
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        path: [server, aws]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: stories-${{ matrix.path }}
-      - run: crates/harbor-proof/run.sh
-        env:
-          PROOF_PATH: ${{ matrix.path }}
-          PROOF_PARTS: files
 
   memberships:
     name: Memberships
@@ -214,29 +383,16 @@ jobs:
     permissions:
       issues: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          path: said
-      - name: One issue with the names of what failed
+      - name: One issue that leads to the last bad night
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          MONEY: ${{ needs.money.result }}
-          MEMBERSHIPS: ${{ needs.memberships.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="The nightly proof failed"
-          mkdir -p said
-          {
-            find said -name 'count.txt' -exec sed -nE 's/^(failed|left out|not known|job): /- /p' {} + | sort -u
-            # A job that broke before or between its stories has no name to give but its own.
-            if [ "$MONEY" != success ]; then echo "- Money"; fi
-            if [ "$MEMBERSHIPS" != success ]; then echo "- Memberships"; fi
-            find said -name 'memberships.log' -exec sed -nE 's/^test ([A-Za-z0-9_:]+) \.\.\. FAILED$/- \1/p' {} + | sort -u
-          } > names.md
           open=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ -n "$open" ]; then
-            gh issue edit "$open" --body-file names.md
+            gh issue edit "$open" --body "The last one: $RUN"
           else
-            gh issue create --title "$title" --body-file names.md
+            gh issue create --title "$title" --body "The last one: $RUN"
           fi

@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod agreements;
 pub mod ahead;
+pub mod by_itself;
 pub mod check;
 pub mod compare;
 pub mod corrections;
@@ -12,17 +13,25 @@ pub(crate) mod desk;
 pub mod elsewhere;
 pub mod failures;
 pub mod fees;
+pub mod invoice_find;
 pub mod invoices;
 pub mod ledger;
 pub mod matching;
+pub mod missed;
+pub mod news;
+mod on_record;
 pub mod overview;
 pub mod owed;
 pub mod pay_links;
+pub mod payment_find;
 pub mod payments;
 pub mod provider;
+pub mod refusals;
 pub mod runs;
 pub mod settings;
+pub mod shared_payouts;
 pub mod shares;
+pub mod slips;
 pub mod stops;
 pub mod terminals;
 mod tries;
@@ -71,9 +80,13 @@ async fn part<F: Future<Output = Result<()>>>(app: &App, what: &'static str, clu
 pub async fn daily(app: &App) -> Vec<&'static str> {
     let mut left = Vec::new();
     left.extend(part(app, "clubs that nobody charges", None, || crate::moving_payments::nobody::daily(app)).await);
+    left.extend(part(app, "failed payments that hold nothing back", None, || failures::compare(app)).await);
     // The version before this one may still have been at work while the database was changed.
     left.extend(part(app, "earlier payments that failed", None, || failures::read_earlier(&app.pool)).await);
     left.extend(part(app, "payment notices that wait", None, || payments::left_waiting(app)).await);
+    left.extend(part(app, "news that never came", None, || news::look(app)).await);
+    left.extend(part(app, "news about a payment that could not be read", None, || payments::left_unread(app)).await);
+    left.extend(part(app, "billing that starts by itself", None, || by_itself::look(app)).await);
     let sql = "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id";
     let clubs: Vec<Uuid> = match sqlx::query_scalar(sql).fetch_all(&app.pool).await {
         Ok(clubs) => clubs,
@@ -88,6 +101,7 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
         left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
         left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);
         left.extend(part(app, "payouts", Some(club), || matching::ask_payouts(app, club)).await);
+        left.extend(part(app, "payments that are not in the bank", Some(club), || overview::check_banked(app, club)).await);
     }
     left
 }

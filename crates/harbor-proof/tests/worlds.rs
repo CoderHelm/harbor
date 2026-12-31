@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use anyhow::{Result, ensure};
-use harbor_proof::bank::{Event, Next};
+use chrono::Datelike;
+use harbor_proof::bank::{Event, Next, State};
 use harbor_proof::random::{Step, worlds};
-use harbor_proof::world::{Member, World};
+use harbor_proof::world::{Member, PRICE, World};
 
 fn number(name: &str, usual: u64) -> u64 {
     std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
@@ -29,6 +30,36 @@ async fn a_request_that_is_lost_in_the_last_night_is_asked_once_more() -> Result
     World::live(&[&steps[..], &[Step::CardRefuses(3)]].concat()).await
 }
 
+/// Every debit that is under way arrives.
+async fn debits_arrive(w: &mut World) -> Result<()> {
+    let under_way: Vec<_> = w.book().await?.charges.into_iter().filter(|c| c.state == State::Pending).map(|c| c.psp).collect();
+    for payment in under_way {
+        w.bank(Event::Settle { payment }).await?;
+    }
+    w.deliver().await.map(drop)
+}
+
+/// The provider accepts the club again and a person has said so. Everybody has paid every month once by the end of it, also
+/// whoever was asked for in that night with nobody hearing the answer. Whoever a person had to look up is charged by the desk.
+async fn each_month_is_paid_once(mut w: World) -> Result<()> {
+    debits_arrive(&mut w).await?;
+    // The last of them is the company.
+    for n in 0..5 {
+        let owes = w.owes(n).await?;
+        if owes > 0 {
+            w.charge(n, owes, None).await?.done()?;
+        }
+    }
+    debits_arrive(&mut w).await?;
+    for n in 0..5 {
+        ensure!(w.owes(n).await? == 0, "the provider accepts the club again, and payer {n} still owes {}", w.owes(n).await?);
+    }
+    let months = i64::from(w.today()?.month() - 2);
+    let taken: i64 = w.book().await?.charges.iter().filter(|c| c.state == State::Taken).map(|c| c.amount).sum();
+    ensure!(taken == months * 4 * PRICE, "four memberships and {months} months, and the provider took {taken}");
+    w.proven().await
+}
+
 /// The keys are refused when Harbor asks for a charge, and no answer arrives. By the time they are good again
 /// it is too late to ask once more, so Harbor cannot know that nothing was taken. A day after it asked, a
 /// person is told, and until they looked nothing else is taken.
@@ -49,13 +80,13 @@ async fn a_charge_harbor_can_not_ask_about_any_more_waits_for_a_person() -> Resu
 /// What the seed 3 came down to.
 #[tokio::test]
 async fn answers_lost_in_a_night_of_refused_keys() -> Result<()> {
-    World::live(&[Step::AnswersGetLost(0), Step::KeysRefusedForANight]).await
+    each_month_is_paid_once(World::lived(&[Step::AnswersGetLost(0), Step::KeysRefusedForANight]).await?).await
 }
 
 /// A charge was made and nobody wrote that down. Then the keys are refused, and no notice comes for days.
 #[tokio::test]
 async fn a_charge_is_forgotten_and_the_keys_are_refused() -> Result<()> {
-    World::live(&[Step::ForgetsAndIsRefused(30, 13)]).await
+    each_month_is_paid_once(World::lived(&[Step::ForgetsAndIsRefused(30, 13)]).await?).await
 }
 
 #[tokio::test]

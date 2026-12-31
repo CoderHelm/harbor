@@ -47,19 +47,39 @@ async fn holds_the_card_to_it(w: &World) -> Result<()> {
 async fn pays_unnoticed(w: &World, reader: &str, amount: i64) -> Result<String> {
     w.at_reader(DESK, vec![AtReader::Waits]).await?;
     let paid = id(&w.pay_at_reader(reader, 0, amount).await?.done()?);
+    w.until_asked_to_the_end(&paid).await?;
     w.minutes(2)?;
     holds_the_card_to_it(w).await?;
     w.bank(Event::ReaderForgets { device: DESK.into() }).await?;
-    w.minutes(6)?;
     w.ask_again(&paid).await?;
     Ok(paid)
+}
+
+/// Harbor sent the payment to the reader two minutes ago, for the last time. For five minutes it can still be on its way, so
+/// whoever lets go before that is refused, and nothing is written. After them it goes. Asking what became of it takes no
+/// money, so that is not counted.
+async fn after_five_minutes(w: &World, payment_id: &str, press: &Press) -> Result<()> {
+    let who = w.sign_in().await?;
+    let waits = payment(w, payment_id).await?["state"].clone();
+    let held = w.to_decide(0).await?.len();
+    for minutes in [2, 4] {
+        let said = w.press(&who, press).await?;
+        ensure!(said.status == 409, "{minutes} minutes after it was sent somebody let go: {} {}", said.status, said.body);
+        ensure!(said.body["detail"].as_str().is_some_and(|why| why.contains("the provider about this")), "nobody is told why: {}", said.body);
+        ensure!(payment(w, payment_id).await?["state"] == waits, "it was refused, and Harbor does not wait for the payment any more");
+        ensure!(w.to_decide(0).await?.len() == held, "it was refused, and the member is held back as if somebody had let go");
+        assert_eq!(w.told_others("payment.let_go", payment_id).await?, 0, "it was refused, and other programs are told that somebody let go");
+        w.minutes(2)?;
+    }
+    w.press(&who, press).await?.done()?;
+    assert_eq!(w.told_others("payment.let_go", payment_id).await?, 1, "other programs are told once that somebody let go");
+    Ok(())
 }
 
 /// The same, and then somebody looks in the wrong place and lets go of the payment.
 async fn wrongly_let_go(w: &World, reader: &str, amount: i64) -> Result<String> {
     let paid = pays_unnoticed(w, reader, amount).await?;
-    let who = w.sign_in().await?;
-    w.press(&who, &let_go(&paid)).await?.done()?;
+    after_five_minutes(w, &paid, &let_go(&paid)).await?;
     ensure!(payment(w, &paid).await?["state"] == "missed", "Harbor still waits for what somebody let go of");
     ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown that this member is not charged by itself any more");
     Ok(paid)
@@ -125,6 +145,7 @@ async fn no_part_of_a_bill_is_charged_after_a_wrong_let_go() -> Result<()> {
 #[tokio::test]
 async fn a_word_that_comes_after_somebody_allowed_charges_is_seen_the_same_day() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
+    w.nobody_sends_word();
     let reader = owes(&mut w).await?;
     let paid = wrongly_let_go(&w, &reader, PRICE).await?;
     let held = w.to_decide(0).await?;
@@ -134,6 +155,7 @@ async fn a_word_that_comes_after_somebody_allowed_charges_is_seen_the_same_day()
     w.press(&who, &allow).await?.done()?;
     w.nights_without_word(4).await?;
     assert_eq!(taken(&w).await?, 2 * PRICE, "the card was not charged after somebody allowed it");
+    w.was_silent_for_long().await?;
     w.paid_late(0, PRICE);
     w.deliver().await?;
     ensure!(payment(&w, &paid).await?["look"].is_string(), "nobody is asked to look at what was paid a second time");
@@ -192,6 +214,7 @@ async fn nobody_lets_go_of_what_reached_the_reader_late() -> Result<()> {
 #[tokio::test]
 async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
+    w.nobody_sends_word();
     let reader = owes(&mut w).await?;
     let paid = reaches_the_reader_late(&w, &reader).await?;
     holds_the_card_to_it(&w).await?;
@@ -200,6 +223,7 @@ async fn letting_go_of_what_the_reader_took_finds_it_paid() -> Result<()> {
     let now = payment(&w, &paid).await?;
     ensure!(now["state"] == "paid", "the reader says that it was paid, and somebody could let go of it: {now}");
     w.nights_without_word(9).await?;
+    w.was_silent_for_long().await?;
     the_word_comes(w, &paid).await
 }
 
@@ -252,12 +276,18 @@ async fn a_silent_reader_is_no_proof_that_nobody_paid() -> Result<()> {
     let mut w = World::open(vec![Member::card()]).await?;
     let reader = owes(&mut w).await?;
     let paid = pays_unnoticed(&w, &reader, PRICE).await?;
+    // Six minutes after it was sent nothing can still be on its way, and that the reader does not know it counts.
+    w.minutes(4)?;
+    w.ask_again(&paid).await?;
+    ensure!(payment(&w, &paid).await?["look"].is_string(), "nobody is told that the reader does not know it");
     w.bank(Event::ReaderSilent { device: DESK.into(), silent: true }).await?;
     let who = w.sign_in().await?;
     let said = w.press(&who, &let_go(&paid)).await?;
     ensure!(said.status == 422 && said.body["field"] == "no_answer", "nobody was told that the reader gives no answer: {}, {}", said.status, said.body);
     ensure!(payment(&w, &paid).await?["state"] == "unknown", "Harbor let go of it all the same");
+    assert_eq!(w.told_others("payment.let_go", &paid).await?, 0, "it was refused, and other programs are told that somebody let go");
     w.press(&who, &let_go_without_an_answer(&paid)).await?.done()?;
+    assert_eq!(w.told_others("payment.let_go", &paid).await?, 1, "other programs are told once that somebody let go");
     ensure!(!w.to_decide(0).await?.is_empty(), "nobody is shown that this member is not charged by itself any more");
     w.nights_without_word(9).await?;
     assert_eq!(taken(&w).await?, PRICE, "the card was charged for what was paid at the reader");
@@ -310,7 +340,9 @@ async fn a_card_on_file_is_not_charged_again_after_a_wrong_let_go() -> Result<()
 #[tokio::test]
 async fn a_bank_account_is_not_charged_again_after_a_wrong_let_go() -> Result<()> {
     let mut w = World::open(vec![Member::debit()]).await?;
+    w.nobody_sends_word();
     let paid = month_wrongly_let_go(&mut w, 11).await?;
+    w.was_silent_for_long().await?;
     w.bank(Event::Settle { payment: w.last_taken(0).await? }).await?;
     the_word_comes(w, &paid).await
 }
@@ -355,7 +387,8 @@ async fn a_number_that_was_a_mistake_is_taken_back() -> Result<()> {
     let of_another = w.last_asked_for(0).await?;
     w.at_reader(DESK, vec![AtReader::Unreached, AtReader::Pays { shopper: shopper(0) }]).await?;
     let lost = id(&w.pay_at_reader(&reader, 0, PRICE).await?.done()?);
-    w.minutes(6)?;
+    w.until_asked_to_the_end(&lost).await?;
+    w.minutes(2)?;
     w.ask_again(&lost).await?;
     let who = w.sign_in().await?;
     for wrong in ["", of_another.as_str()] {
@@ -364,7 +397,7 @@ async fn a_number_that_was_a_mistake_is_taken_back() -> Result<()> {
     w.press(&who, &found(&lost, Some("PSP9999999999999"))).await?.done()?;
     ensure!(!w.press(&who, &let_go(&lost)).await?.went()?, "somebody let go of what was found at the provider");
     w.press(&who, &found(&lost, None)).await?.done()?;
-    w.press(&who, &let_go(&lost)).await?.done()?;
+    after_five_minutes(&w, &lost, &let_go(&lost)).await?;
     w.pay_at_reader(&reader, 0, PRICE).await?.done()?;
     w.days(ALL_STEPS).await?;
     assert_eq!(taken(&w).await?, PRICE);
@@ -418,17 +451,17 @@ async fn a_clock_that_ran_ahead_holds_nobody_for_good() -> Result<()> {
     let reader = owes(&mut w).await?;
     let paid = pays_unnoticed(&w, &reader, PRICE).await?;
     ensure!(w.questions_were_asked_ahead(TimeDelta::days(1))? > 0, "no question left a mark, so this story shows nothing");
-    // The question was eight minutes ago, so its mark ends in a day less three minutes.
-    for (minutes, when) in [(0, "with a mark of tomorrow"), (23 * 60, "an hour before the mark ends")] {
+    // It was sent two minutes ago, so its mark ends in a day and three minutes.
+    for (minutes, when) in [(0, "with a mark of tomorrow"), (23 * 60, "an hour before the mark ends"), (60, "in its last five minutes")] {
         w.minutes(minutes)?;
         let who = w.sign_in().await?;
         let said = w.press(&who, &let_go(&paid)).await?;
         ensure!(said.status == 409, "somebody let go of a payment {when}: {} {}", said.status, said.body);
-        ensure!(said.body["detail"].as_str().is_some_and(|d| d.contains("asking the provider")), "nobody is told why: {}", said.body);
+        ensure!(said.body["detail"].as_str().is_some_and(|d| d.contains("the provider about this")), "nobody is told why: {}", said.body);
         ensure!(payment(&w, &paid).await?["state"] == "unknown", "Harbor said no {when}, and does not wait for it any more");
         assert_eq!(taken(&w).await?, PRICE, "something else was charged {when}");
     }
-    w.minutes(60)?;
+    w.minutes(6)?;
     let who = w.sign_in().await?;
     let said = w.press(&who, &let_go(&paid)).await?;
     ensure!(said.status == 200, "nobody can let go of it after the time of the mark: {} {}", said.status, said.body);

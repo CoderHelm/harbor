@@ -44,6 +44,27 @@ impl World {
         Ok(())
     }
 
+    /// They bring cash though they owe nothing. The desk is told so first, and takes it when it says that this is meant.
+    pub async fn brings_more_than_owed(&mut self, n: usize, amount: i64) -> Result<()> {
+        let mut what = json!({ "account_id": self.account(n), "amount_minor": amount, "how": "cash" });
+        let said = self.post("/v1/payments", what.clone()).await?;
+        let words = said.body.to_string();
+        ensure!(said.status == 422 && words.contains("say that more is meant"), "nothing is owed, and the desk was answered {}: {words}", said.status);
+        what["more_than_owed"] = true.into();
+        self.post("/v1/payments", what).await?.done()?;
+        self.told[n].hand_in += amount;
+        Ok(())
+    }
+
+    /// Money from them is in the bank already, and staff say whose it is.
+    pub async fn sends_a_wire(&mut self, n: usize, amount: i64) -> Result<()> {
+        let what = json!({ "club_id": self.club, "kind": "wire", "amount_minor": amount, "received_on": self.today()?, "payment_ids": [] });
+        let came = self.at_the_desk("/v1/billing/deposits", what).await?.done()?;
+        self.at_the_desk(&format!("/v1/billing/deposits/{}/match", string(&came, "/id")), json!({ "account_id": self.account(n) })).await?.done()?;
+        self.told[n].hand_in += amount;
+        Ok(())
+    }
+
     /// Staff take this much off a bill with a credit note, or all of it.
     pub async fn takes_off(&mut self, n: usize, bill: &str, amount: Option<i64>) -> Result<Reply> {
         let said = self.at_the_desk(&format!("/v1/invoices/{bill}/credit"), json!({ "amount_minor": amount, "reason": "Agreed with the manager" })).await?;

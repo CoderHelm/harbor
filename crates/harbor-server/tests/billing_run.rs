@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, club, membership, month, send, world};
+use billing_help::{World, club, membership, month, on, send, world};
 use common::{app, with_key, with_person};
 use harbor::billing::{debts, payments, runs, stops};
 use serde_json::json;
@@ -22,15 +22,22 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
     for n in 1.. {
         let w = club(app.clone(), &format!("k{n}x"), EVERYONE).await;
         let run = w.started().await;
-        let finished = stops::run(n, runs::bill(&crate::common::program(&app).await, run, None)).await;
-        if finished.is_none() {
-            steps += 1;
-            // Killed once more while it picks up the pieces, and then left to finish.
-            let again = stops::run(1 + n % 7, runs::bill(&crate::common::program(&app).await, run, None)).await;
-            if again.is_none() {
-                assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
+        // Killed once more while it picks up the pieces, and then left to finish.
+        let mut said = Vec::new();
+        for after in [n, 1 + n % 7, usize::MAX] {
+            let went = stops::run(after, runs::bill(&crate::common::program(&app).await, run, None)).await;
+            said.push(went.map(|went| went.map_err(|e| format!("{e:?}"))));
+            if said.last().unwrap().is_some() {
+                break;
             }
+            w.nobody_at_a_run().await;
         }
+        let finished = said[0].is_some();
+        steps += usize::from(!finished);
+        // A try that gave up says so on the run, and the regular work would go on with it later. Here nothing is in the way of any try.
+        assert_eq!(said.last().unwrap(), &Some(Ok(true)), "stop {n}: what each try answered: {said:?}");
+        let failure = w.text("SELECT concat_ws(': ', state, failure) FROM billing.run WHERE club_id = $1 AND failure IS NOT NULL").await;
+        assert!(failure.is_empty(), "stop {n}: a try gave up, {failure:?}: {said:?}");
         payments::loose_ends(&crate::common::program(&app).await, w.club, None).await.unwrap();
         // A charge that was saved just before the end leaves only now, and its answer can get lost as well.
         assert!(nobody_is_charged_beside_an_open_payment(&w).await, "stop {n}: {:?}", stands(&w).await);
@@ -63,7 +70,7 @@ async fn killed_at_any_step_a_run_bills_and_charges_everyone_once(pool: PgPool) 
             0,
             "stop {n}: nothing is left open"
         );
-        if finished.is_some() {
+        if finished {
             break;
         }
     }
@@ -271,6 +278,7 @@ async fn what_changed_after_the_preview_is_held_and_not_billed(pool: PgPool) {
 async fn the_preview_explains_every_cent_of_the_change(pool: PgPool) {
     let w = world(app(pool), &["good", "good", "", "good"]).await;
     let (first, last) = month();
+    w.let_days_go_back().await;
     // One is frozen for the first half of the month, one has a new price, and one began this month.
     let half = first + chrono::Days::new(14);
     let membership = "(SELECT id FROM memberships.membership WHERE account_id = $1)";
@@ -412,6 +420,7 @@ async fn the_database_refuses_to_bill_a_day_twice(pool: PgPool) {
     assert!(sqlx::query(copy).execute(&w.pool).await.unwrap_err().to_string().contains("without saving the days"));
 
     // Even when the date on the membership is lost, nothing is billed again.
+    w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $1").bind(first - chrono::Days::new(1)).execute(&w.pool).await.unwrap();
     let again = w.looked(false).await;
     assert_eq!(w.get(&format!("/v1/billing/runs/{again}")).await["total_minor"], 0);
@@ -560,6 +569,8 @@ async fn a_run_waits_for_somebody_else_to_approve_it(pool: PgPool) {
     assert_eq!(send(&w.desk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN, "not by whoever worked it out");
     let clerk = with_person(&w.app, &["billing.read", "billing.write"]).await;
     assert_eq!(send(&clerk, "POST", &path, approve.clone(), r_version(&w, &path).await).await.status, StatusCode::FORBIDDEN);
+    let (run, me) = (w.get(&path).await, w.desk.get("/v1/session").await.body);
+    assert_eq!((&run["worked_out_by"], &run["worked_out_by_id"]), (&me["name"], &me["id"]));
     // The database holds it too.
     assert!(sqlx::query("UPDATE billing.run SET state = 'running'").execute(&w.pool).await.is_err());
     let finance = with_person(&w.app, billing_help::EVERYTHING).await;
@@ -578,6 +589,7 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     assert_eq!((r.status, r.body["first_only"].as_bool()), (StatusCode::OK, Some(true)), "{}", r.body);
     // Cut off in the first group, and picked up again.
     assert!(stops::run(4, runs::bill(&crate::common::program(&app).await, run, None)).await.is_none());
+    w.nobody_at_a_run().await;
     assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
     assert_eq!((w.provider_took().await, w.get(&path).await["state"].as_str()), (PRICE * 2, Some("paused")));
     assert!(runs::bill(&crate::common::program(&app).await, run, None).await.unwrap());
@@ -588,4 +600,60 @@ async fn a_small_group_goes_first_and_the_rest_waits(pool: PgPool) {
     let done = w.get(&path).await;
     assert_eq!((w.provider_took().await, done["state"].as_str(), done["left_over"].as_i64()), (PRICE * 6, Some("done"), Some(0)));
     w.sound().await;
+}
+
+/// Somebody who joins in the middle of a month is told days, tax and a sum, and the bill has the same three.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_days_and_the_tax_said_are_the_ones_billed(pool: PgPool) {
+    let app = app(pool);
+    let (first, last) = month();
+    let joined = on(20);
+    for (name, included) in [("a", true), ("b", false)] {
+        let w = club(app.clone(), name, &["good"]).await;
+        w.set(json!({ "tax_category": { "code": "sales", "name": "Sales tax" } })).await;
+        w.set(json!({ "tax_rate": { "category": "sales", "name": "State", "rate_ppm": 80_000, "starts_on": "2020-01-01" } })).await;
+        sqlx::query("UPDATE billing.club_settings SET default_tax = 'sales', prices_include_tax = $2 WHERE club_id = $1")
+            .bind(w.club)
+            .bind(included)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let m = membership(&w, 0).await;
+        w.let_days_go_back().await;
+        sqlx::query("UPDATE memberships.membership SET starts_on = $2, billed_through = NULL WHERE id = $1")
+            .bind(m)
+            .bind(joined)
+            .execute(&w.pool)
+            .await
+            .unwrap();
+        let said = {
+            let mut db = w.pool.acquire().await.unwrap();
+            let known = harbor::memberships::known(&mut db, &[m]).await.unwrap().remove(0);
+            harbor::billing::ahead::of(&mut db, &known).await.unwrap().next.unwrap()
+        };
+        w.billed().await;
+        let (from, to): (chrono::NaiveDate, chrono::NaiveDate) =
+            sqlx::query_as("SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = $1 AND billed_by = 'harbor'")
+                .bind(m)
+                .fetch_one(&w.pool)
+                .await
+                .unwrap();
+        let (net, tax, total): (i64, i64, i64) =
+            sqlx::query_as("SELECT net_minor, tax_minor, total_minor FROM billing.invoice WHERE club_id = $1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+        // Both ends count: the 20th to the 31st are twelve days.
+        assert_eq!((from, to), (joined, last));
+        assert_eq!(said.parts[0].days, Some((to - from).num_days() + 1), "{said:?}");
+        assert_eq!(said.parts[0].of_days, Some((last - first).num_days() + 1), "{said:?}");
+        assert!(tax > 0);
+        assert_eq!(said.amount_minor, total, "{said:?}");
+        assert_eq!(said.parts.iter().map(|p| p.amount_minor).sum::<i64>(), total, "{said:?}");
+        if included {
+            assert_eq!((said.parts.len(), said.parts[0].amount_minor, said.tax_included_minor), (1, total, Some(tax)), "{said:?}");
+        } else {
+            assert_eq!((said.parts[0].amount_minor, said.parts[1].text.as_str(), said.parts[1].amount_minor), (net, "Tax", tax), "{said:?}");
+            assert_eq!(said.tax_included_minor, None);
+        }
+        assert_eq!(w.provider_took().await, total);
+        w.sound().await;
+    }
 }
