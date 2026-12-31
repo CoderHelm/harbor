@@ -808,7 +808,7 @@ async fn a_changed_class_is_told_to_each_member_as_it_is_for_them(pool: PgPool) 
         sqlx::query_as("SELECT kind, state, body FROM messages.message WHERE NOT test ORDER BY address").fetch_all(db).await.unwrap()
     };
     let kinds = |all: &[(String, String, String)]| all.iter().map(|m| (m.0.clone(), m.1.clone())).collect::<Vec<_>>();
-    let sent = |a: &str, b: &str| vec![(a.to_string(), "waiting".to_string()), (b.to_string(), "waiting".to_string())];
+    let sent = |a: &str, b: &str| vec![(a.to_string(), "sent".to_string()), (b.to_string(), "sent".to_string())];
 
     let all = told(json!({ "starts_local": at(5, "19:00"), "space_id": t.second_room })).await;
     assert_eq!(kinds(&all), sent("booking_changed", "waiting_changed"));
