@@ -185,12 +185,16 @@ test("the bar shows the member's side at once to somebody who never chose it", a
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/?as=front-desk");
+    await expect(page).toHaveURL("/desk");
+    await expect(page.getByRole("main")).toBeVisible();
     await expect(side("Member")).toBeInViewport();
     await expect(side("Member")).toHaveAttribute("aria-pressed", "false");
     await page.screenshot({ path: `shots/member-bar-${width}.png` });
   }
   await page.goto("/?as=administrator");
   await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("main")).toBeVisible();
 });
 
 test("without a copy the pages of the member lead to the door, and back", async ({ browser }) => {
