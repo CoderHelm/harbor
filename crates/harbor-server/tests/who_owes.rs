@@ -315,6 +315,8 @@ async fn every_table_the_rules_read_renews_the_rows(pool: PgPool) {
         "platform.balance_out",
         "platform.import_batch",
         "platform.import_record",
+        "platform.last_charge",
+        "platform.move_turn",
         "platform.person_here",
         "platform.run_by",
     ];

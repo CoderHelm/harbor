@@ -958,18 +958,31 @@ async fn cards_from_another_processor_are_joined_to_their_payers(pool: PgPool) {
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_lost_answer_from_the_reader_is_asked_for_and_not_charged_again(pool: PgPool) {
-    let mut f = files(1);
+    let mut f = files(2);
     f.push(("balances", format!("id,person_id,club_id,amount,currency,as_of\nB1,P1,C1,40.00,USD,{}\n", month().0)));
-    let m = moved(app(pool), f, 1).await;
+    let m = moved(app(pool), f, 2).await;
     let reader = m.done("POST", &m.at("terminals"), json!({ "provider_account_id": m.provider, "device": "V400m-324688179", "name": "Front desk" })).await;
     m.fake.books.lock().unwrap().terminal_silent = true;
-    // Paying in person works while the old system still charges the cards on file.
-    let paid = m
-        .done("POST", &format!("/v1/terminals/{}/payments", reader["id"].as_str().unwrap()), json!({ "account_id": m.account(1).await, "amount_minor": 4_000 }))
-        .await;
+    let at = format!("/v1/terminals/{}/payments", reader["id"].as_str().unwrap());
+    // What came over as owed is charged by the old system, so the reader is not asked for it.
+    let no = m.ask("POST", &at, json!({ "account_id": m.account(1).await, "amount_minor": 4_000 })).await;
+    assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("not_possible_there")), "{}", no.body);
+    assert_eq!(m.fake.books.lock().unwrap().terminal.len(), 0);
+    // What is owed to Harbor is paid in person while the old system still charges the cards on file.
+    let payer = m.account(2).await;
+    sqlx::query(
+        "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+         SELECT gen_random_uuid(), $1, current_date, x.code, x.account, x.minor, 'USD', '{}' FROM (VALUES ('receivable', $2, 4000), ('other_income', NULL, -4000)) x (code, account, minor)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(payer)
+    .execute(&m.pool)
+    .await
+    .unwrap();
+    let paid = m.done("POST", &at, json!({ "account_id": payer, "amount_minor": 4_000 })).await;
     assert_eq!(paid["state"], "paid", "{paid}");
     assert_eq!(m.fake.books.lock().unwrap().terminal.len(), 1);
-    assert_eq!(m.number("SELECT coalesce(sum(amount_minor), 0)::bigint FROM billing.ledger_entry WHERE ledger_code = 'receivable'").await, 0);
+    assert_eq!((owes(&m, 1).await, owes(&m, 2).await), (4_000, 0));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
