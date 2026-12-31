@@ -23,8 +23,12 @@ struct Club {
 
 /// A class with room for one. Harbor knows a plan that covers it only there, so the two may differ.
 async fn club(pool: PgPool) -> Club {
+    club_with(pool, 1).await
+}
+
+async fn club_with(pool: PgPool, places: usize) -> Club {
     let starts = (Utc::now() + Duration::days(2)).trunc_subsecs(0);
-    let sessions = format!("id,class_type_id,club_id,starts_at,capacity\nS1,T1,C1,{},1\n", starts.to_rfc3339());
+    let sessions = format!("id,class_type_id,club_id,starts_at,capacity\nS1,T1,C1,{},{places}\n", starts.to_rfc3339());
     let f = followed_with(pool, &[("class_types", "id,name,minutes,capacity\nT1,Row,45,1\n"), ("class_sessions", &sessions)]).await;
     let saved = f.save(0, &["classes"]).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
@@ -40,7 +44,7 @@ async fn club(pool: PgPool) -> Club {
         made_at: Default::default(),
     };
     system.memberships.insert("M1".into(), one);
-    system.sessions.insert("S1".into(), Session { places: 1, line: 0, starts_at: starts, opens_at: None });
+    system.sessions.insert("S1".into(), Session { places, line: 0, starts_at: starts, opens_at: None });
     f.faults(system, &[]).await;
     let class = sqlx::query_scalar("SELECT id FROM bookings.session").fetch_one(&f.pool).await.unwrap();
     let staff = with_key(&f.app, &["bookings.write", "schedule.read", "people.read", "desk.use"]).await;
@@ -104,6 +108,89 @@ async fn what_harbor_would_have_said_is_compared_and_looked_at_before_a_switch(p
     c.looked().await;
     assert_eq!(c.differ().await["open"], json!([]));
     assert_eq!(c.front().await["in_the_way"], json!([]));
+}
+
+/// Both say no to a second booking of the same class, so there is nothing for anybody to look at.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_booking_of_the_same_class_is_no_difference(pool: PgPool) {
+    let c = club_with(pool, 5).await;
+    // Harbor would take anybody into this class.
+    sqlx::query("UPDATE bookings.booking_rule SET who = 'everyone'").execute(&c.f.pool).await.unwrap();
+    assert_eq!(c.book().await.status, 201);
+    let first = c.differ().await;
+    let twice = c.book().await;
+    assert_eq!(twice.status, 409, "{}", twice.body);
+    let said: (String, String, String) =
+        sqlx::query_as("SELECT there, would, would_words FROM platform.compared ORDER BY asked_at DESC LIMIT 1").fetch_one(&c.f.pool).await.unwrap();
+    assert_eq!(said, ("refused".into(), "refused".into(), "They are already booked.".into()));
+    let now = c.differ().await;
+    assert_eq!(now["agreed"].as_i64(), first["agreed"].as_i64().map(|n| n + 1));
+    assert_eq!(now["open"], first["open"]);
+}
+
+/// Each difference is looked at by a person who gives a reason. No program does it, and nothing does it by itself.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn only_a_person_marks_a_difference_and_each_one_alone(pool: PgPool) {
+    let c = club_with(pool, 5).await;
+    let booked = c.book().await;
+    assert_eq!(booked.status, 201, "{}", booked.body);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM bookings.booking").fetch_one(&c.f.pool).await.unwrap();
+    let gone = c.staff.send("POST", &format!("/v1/bookings/{id}/cancel"), Some(json!({}))).await;
+    assert!(gone.status.is_success(), "{}", gone.body);
+    // Harbor's own rules say something else about both.
+    sqlx::query("UPDATE platform.command SET would = CASE kind WHEN 'book' THEN 'refused' ELSE 'lose_session' END").execute(&c.f.pool).await.unwrap();
+    let ids: Vec<String> = c.differ().await["open"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap().into()).collect();
+    assert_eq!(ids.len(), 2);
+    let path = |id: &str| format!("/v1/clubs/{}/front/compared/{id}/look", c.f.club);
+    let why = || Some(json!({ "note": "The plan is loaded on Monday" }));
+    let marked =
+        async || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.command WHERE would_looked_by IS NOT NULL").fetch_one(&c.f.pool).await.unwrap();
+
+    let program_of_somebody = with_key(&c.f.app, &["imports.run", "settings.manage"]).await;
+    assert_eq!(program_of_somebody.send("POST", &path(&ids[0]), why()).await.status, 403, "a key is nobody who can look");
+    assert_eq!(c.boss.send("POST", &path(&ids[0]), Some(json!({ "note": " " }))).await.status, 422, "a reason is needed");
+    harbor::connected::command::due(&program(&c.f.app).await).await.unwrap();
+    c.pass().await;
+    assert_eq!(c.press(false).await.status, 409);
+    assert_eq!(marked().await, 0, "neither the regular work nor a refused switch marks anything");
+
+    assert_eq!(c.boss.send("POST", &path(&ids[0]), why()).await.status, 200);
+    assert_eq!(marked().await, 1, "one look is for one difference");
+    let no = c.press(false).await;
+    assert_eq!(no.status, 409, "the other one is still open");
+    assert!(no.body["detail"].as_str().unwrap().contains("not been reviewed"), "{}", no.body);
+    assert_eq!(c.boss.send("POST", &path(&ids[1]), why()).await.status, 200);
+    let kept: Vec<(String, String)> =
+        sqlx::query_as("SELECT actor ->> 'kind', after ->> 'reason' FROM platform.audit_log WHERE action = 'difference.looked_at'")
+            .fetch_all(&c.f.pool)
+            .await
+            .unwrap();
+    assert_eq!(kept.len(), 2);
+    assert!(kept.iter().all(|(_, reason)| reason == "The plan is loaded on Monday"), "{kept:?}");
+    let started = c.press(false).await;
+    assert_eq!(started.status, 202, "{}", started.body);
+}
+
+/// A type of class that moves first takes its rules with it, so its differences are looked at before, and only its own.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_type_of_class_moves_only_after_its_own_differences(pool: PgPool) {
+    let c = club_with(pool, 5).await;
+    assert_eq!(c.book().await.status, 201);
+    sqlx::query("UPDATE platform.command SET would = 'refused', would_words = 'Row is full.'").execute(&c.f.pool).await.unwrap();
+    let row: Uuid = sqlx::query_scalar("SELECT activity_id FROM bookings.session").fetch_one(&c.f.pool).await.unwrap();
+    let other: Uuid = Uuid::now_v7();
+    let mut db = c.f.pool.acquire().await.unwrap();
+    let open = async |db: &mut sqlx::PgConnection, of: Uuid| harbor::connected::rehearsal::no_open(db, c.f.club, Some(&[of])).await.is_err();
+    assert_eq!((open(&mut db, row).await, open(&mut db, other).await), (true, false), "another type is not in the way");
+    drop(db);
+    let path = format!("/v1/moves/{}/turns", c.move_id);
+    let some = || Some(json!({ "what": "classes", "activities": [row] }));
+    let no = c.boss.send("POST", &path, some()).await;
+    assert_eq!(no.status, 409, "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().contains("not been reviewed"), "{}", no.body);
+    c.looked().await;
+    let started = c.boss.send("POST", &path, some()).await;
+    assert_eq!(started.status, 202, "{}", started.body);
 }
 
 /// The class is in two days. Both have a price for giving the place up now, or say nothing about it.

@@ -238,7 +238,7 @@ While connected, Harbor also applies its own rules to each booking, at the same 
 
 It does the same with **the fees for a late cancellation and a missed class.** When the other system does not report what it charged, nothing is compared. The page then shows how often that was and how much Harbor would have charged, so that staff can check a few of them there.
 
-`GET /v1/clubs/{id}/front/compared` says how many were compared, how many agreed, and where they did not. A difference stays open until staff record the reason, and an open one blocks the switch.
+`GET /v1/clubs/{id}/front/compared` says how many were compared, how many agreed, and where they did not. A difference stays open until staff record the reason, and an open one blocks the switch. It takes a person who is signed in: an API key cannot record it. Types of class that move first ask for their own differences only. A group of people that moves first asks for none, because the rules for classes stay with the club.
 
 **Not compared:** doors, and the price of a membership. Amounts are compared by the [billing check](12-side-by-side.md) before every switch.
 

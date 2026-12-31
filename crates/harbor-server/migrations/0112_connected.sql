@@ -172,7 +172,7 @@ CREATE TRIGGER command_goes_forward BEFORE INSERT OR UPDATE ON platform.command 
 -- What Harbor would have said next to what the other system said. Only a real answer counts.
 CREATE VIEW platform.compared AS
   SELECT c.*, c.would = c.there AND coalesce(c.would_minor, 0) = coalesce(c.there_minor, 0) AS agreed, c.there = 'not_said' AS not_said, c.would_looked_by IS NOT NULL AS looked
-  FROM (SELECT id, club_id, kind, person_id, asked_at, words, would, would_words, would_minor, would_looked_by, nullif((made #>> '{cost,fee_minor}')::bigint, 0) AS there_minor,
+  FROM (SELECT id, club_id, activity_id, kind, person_id, asked_at, words, would, would_words, would_minor, would_looked_by, nullif((made #>> '{cost,fee_minor}')::bigint, 0) AS there_minor,
       CASE WHEN state = 'refused' THEN 'refused'
         -- what a late cancel or not coming cost
         WHEN kind IN ('cancel_booking', 'show_up') THEN CASE WHEN made ->> 'cost' IS NULL THEN 'not_said' WHEN (made #>> '{cost,fee_minor}')::bigint > 0 THEN 'fee'

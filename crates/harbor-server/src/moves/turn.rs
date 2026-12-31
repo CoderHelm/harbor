@@ -235,22 +235,27 @@ async fn closed_gates(db: &mut PgConnection, about: &MoveRow) -> Result<()> {
 
 /// Refuses a switch as long as something is open that would leave somebody charged by both systems or by none. Asked when it
 /// is pressed and again when it happens, because hours can lie in between.
-async fn may_switch(db: &mut PgConnection, about: &MoveRow, what: &str, people: &[Uuid]) -> Result<()> {
+/// `chosen` are the people or the types of class that go first.
+async fn may_switch(db: &mut PgConnection, about: &MoveRow, what: &str, chosen: &[Uuid]) -> Result<()> {
     // Named first, because it is what somebody has to do now.
-    left_open(db, about, what, people).await?;
+    left_open(db, about, what, chosen).await?;
     match what {
         "club" => {
             quiet::no_money_open(db, about.club()?, None).await?;
             Box::pin(closed_gates(db, about)).await?;
-            rehearsal::no_open(db, about.club()?).await?;
+            rehearsal::no_open(db, about.club()?, None).await?;
             payers::settled(db, about, None).await
         }
         "people" => {
-            quiet::no_money_open(db, about.club()?, Some(people)).await?;
-            payers::settled(db, about, Some(people)).await?;
-            all_can_pay(db, about, people).await
+            quiet::no_money_open(db, about.club()?, Some(chosen)).await?;
+            payers::settled(db, about, Some(chosen)).await?;
+            all_can_pay(db, about, chosen).await
         }
-        _ => quiet::no_money_open(db, about.club()?, None).await,
+        _ => {
+            quiet::no_money_open(db, about.club()?, None).await?;
+            // Their rules go with them. A group of people leaves the rules for classes with the club.
+            rehearsal::no_open(db, about.club()?, Some(chosen)).await
+        }
     }
 }
 
@@ -355,7 +360,7 @@ pub async fn start(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
                 return Err(Error::conflict(format!("{} is run by Harbor already.", k.name)));
             }
             if !body.rehearsal {
-                may_switch(tx, &about, "classes", &[]).await?;
+                may_switch(tx, &about, "classes", &body.activities).await?;
             }
             chosen.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
         }
@@ -536,8 +541,11 @@ async fn change_hands(app: &App, id: Uuid) -> Result<()> {
             lock_schedule(&mut tx, club).await?;
             changing_hands(&mut tx).await?;
             if !work.rehearsal {
-                let people: &[Uuid] = if let Scope::People(_, people) = &scope { people } else { &[] };
-                may_switch(&mut tx, &about, &work.what, people).await?;
+                let chosen: &[Uuid] = match &scope {
+                    Scope::People(_, chosen) | Scope::Classes(_, chosen) => chosen,
+                    Scope::Club(_) => &[],
+                };
+                may_switch(&mut tx, &about, &work.what, chosen).await?;
             }
             let key = format!("moves/{}/{id}.json", work.move_id);
             let now = Box::pin(handback::snapshot(&mut tx, &scope, &source, None)).await?;

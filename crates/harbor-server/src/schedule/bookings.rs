@@ -326,9 +326,22 @@ fn about(s: &Session, person: Uuid) -> About {
     About { club: s.club_id, area: "classes", person: Some(person), activity: Some(s.activity_id) }
 }
 
+/// The words for somebody who has a place in this session, or waits for one.
+async fn already(db: &mut PgConnection, s: &Session, person: Uuid) -> Result<Option<&'static str>> {
+    let state: Option<String> = sqlx::query_scalar("SELECT state FROM bookings.booking WHERE session_id = $1 AND person_id = $2 AND state <> 'cancelled'")
+        .bind(s.id)
+        .bind(person)
+        .fetch_optional(db)
+        .await?;
+    Ok(state.map(|state| if state == "waiting" { "They are already on the waitlist." } else { "They are already booked." }))
+}
+
 /// What Harbor would say to this if it decided. It changes nothing.
 pub(crate) async fn would(db: &mut PgConnection, s: &Session, b: &NewBooking) -> Result<Would> {
     let no = |words: String| Would { says: "refused", words: Some(words), minor: None };
+    if let Some(words) = already(db, s, b.person_id).await? {
+        return Ok(no(words.into()));
+    }
     let asked = ask(db, s, b.person_id, true).await?;
     if !asked.refusals.is_empty() {
         return Ok(no(asked.refusals.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ")));
@@ -370,13 +383,8 @@ async fn may(tx: &mut PgConnection, by: Option<&Caller>, s: &Session, b: &NewBoo
             return Err(Error::forbidden("They do not hold the right to book for this person."));
         }
     }
-    let already: Option<(String,)> = sqlx::query_as("SELECT state FROM bookings.booking WHERE session_id = $1 AND person_id = $2 AND state <> 'cancelled'")
-        .bind(s.id)
-        .bind(b.person_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if let Some((state,)) = already {
-        return Err(Error::conflict(if state == "waiting" { "They are already on the waitlist." } else { "They are already booked." }));
+    if let Some(words) = already(tx, s, b.person_id).await? {
+        return Err(Error::conflict(words));
     }
     let asked = ask(tx, s, b.person_id, true).await?;
     let stop: Vec<&Refusal> = asked.refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();

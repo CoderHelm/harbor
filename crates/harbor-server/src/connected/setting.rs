@@ -294,8 +294,8 @@ async fn in_the_way(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
     if checking > 0 {
         all.push(one("requests", Some(checking), &counted(checking, "open request", "open requests"), "No confirmed result in your current system yet."));
     }
-    if let Err(Error::Told(no)) = rehearsal::no_open(&mut *db, club).await {
-        let count = rehearsal::open(&mut *db, club).await?;
+    if let Err(Error::Told(no)) = rehearsal::no_open(&mut *db, club, None).await {
+        let count = rehearsal::open(&mut *db, club, None).await?;
         all.push(one("differences", Some(count), "Rule differences not reviewed", &no.detail));
     }
     Ok(all)
@@ -317,7 +317,7 @@ pub async fn front(db: &mut PgConnection, club: Uuid) -> Result<ClubFront> {
     .bind(club)
     .fetch_all(&mut *db)
     .await?;
-    let differ = rehearsal::open(&mut *db, club).await?;
+    let differ = rehearsal::open(&mut *db, club, None).await?;
     let areas = AREAS
         .iter()
         .map(|(area, name)| {

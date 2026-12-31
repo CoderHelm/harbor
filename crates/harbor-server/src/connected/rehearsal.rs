@@ -67,16 +67,17 @@ pub struct DecidedDifferently {
     pub harbor_minor: Option<i64>,
 }
 
-/// How many differences nobody has looked at.
-pub async fn open(db: &mut PgConnection, club: Uuid) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT count(*) FROM platform.compared WHERE club_id = $1 AND NOT agreed AND NOT not_said AND NOT looked")
+/// How many differences nobody has looked at, for the whole club or for some types of class.
+pub async fn open(db: &mut PgConnection, club: Uuid, of: Option<&[Uuid]>) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM platform.compared WHERE club_id = $1 AND NOT agreed AND NOT not_said AND NOT looked AND ($2::uuid[] IS NULL OR activity_id = ANY($2))")
         .bind(club)
+        .bind(of)
         .fetch_one(db)
         .await?)
 }
 
-pub async fn no_open(db: &mut PgConnection, club: Uuid) -> Result<()> {
-    match open(db, club).await? {
+pub async fn no_open(db: &mut PgConnection, club: Uuid, of: Option<&[Uuid]>) -> Result<()> {
+    match open(db, club, of).await? {
         0 => Ok(()),
         1 => Err(Error::conflict("Harbor's rules gave a different result than your current system once. The difference has not been reviewed.")),
         n => {
@@ -119,7 +120,7 @@ pub struct LookedAt {
     pub note: String,
 }
 
-/// Record the reason for a difference. It no longer blocks a switch.
+/// Record the reason for a difference. It no longer blocks a switch. It takes a person who is signed in.
 #[utoipa::path(post, path = "/v1/clubs/{id}/front/compared/{request}/look", operation_id = "lookAtDifference", tag = "Connected systems",
     params(("id" = Uuid, Path), ("request" = Uuid, Path)), request_body = LookedAt,
     responses((status = 200, body = Rehearsed), (status = 404, body = Problem), (status = 422, body = Problem)))]
@@ -130,6 +131,8 @@ pub async fn look(
     headers: HeaderMap,
     body: Sent<LookedAt>,
 ) -> Result<Answer> {
+    // Somebody looked at it. A program has not.
+    caller.person()?;
     caller.need_any(&["imports.run"])?;
     caller.need_of("imports.run", club, "club")?;
     let Json(body) = body?;
