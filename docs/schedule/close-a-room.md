@@ -1,30 +1,25 @@
 ---
-menu: Close a room or rent it out
-description: Keep a room free for upkeep or your own use, and answer requests to rent one.
+menu: Close a room
+description: Keep a room free for upkeep or your own use, and see every room side by side.
 order: 70
 who: Any role that can change the schedule
-also: closure maintenance upkeep rental hire court pool booked out
+also: closure maintenance upkeep court pool booked out
 ---
 
-# Close a room or rent it out
+# Close a room
 
 While a room is closed, no class can be put in it.
 
 ## Close a room
 
 1. Open **Calendar**, **Room bookings**, **Closures** and press **Close a room**.
-2. Choose the room and what it is for: your own use, a rental or upkeep.
+2. Choose the room and what it is for: your own use or upkeep. To rent it out, [add a rental](rent-a-room.md).
 3. Give the day and from when until when.
 4. Press **Close room**.
 
 ![Closed rooms in the next weeks, with what for, the room and the time](../images/closures-wide-light.webp)
 
 To take it back, open it and press **Open the room again**.
-
-## Answer a rental request
-
-1. Open the tab **Requests to rent**.
-2. Press **Approve**, and the room is kept. Or press **Decline** and say why. The person asking can read it.
 
 ## View all rooms
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import api, { type Schemas } from "../../api";
 import { useMay } from "../../session";
-import { Button, Choose, DateField, Dialog, Failed, Field, Loading } from "../../ui";
+import { Button, Choose, DateField, Dialog, Failed, Field, LinkButton, Loading } from "../../ui";
 import { ask, longDay, loose, useChange, useLists, useSetup, wrong } from "./data";
 import { dayOf, minutesOf, plainClock, span, timeOf } from "./plan";
 
@@ -12,8 +12,8 @@ export function HoldForm({ hold: h, onClose }: { hold: Schemas["Hold"]; onClose:
   return (
     <Dialog title={h.title} onClose={onClose}>
       {free.error && <Failed error={free.error} />}
-      <p>{h.space}, {longDay(dayOf(h.starts_local))}, {span(h)}. {h.kind_name}.</p>
-      <div className="dialog-foot"><Button onClick={onClose}>Close</Button>{writes && <Button kind="main" busy={free.isPending} onClick={() => free.mutate()}>Open the room again</Button>}</div>
+      <p>{h.space}, {longDay(dayOf(h.starts_local))}, {span(h)}. {h.renter ? `Rented by ${h.renter}` : h.kind_name}.</p>
+      <div className="dialog-foot"><Button onClick={onClose}>Close</Button>{h.rental_id ? <LinkButton kind="main" to={`/rentals/${h.rental_id}`}>Open the rental</LinkButton> : writes && <Button kind="main" busy={free.isPending} onClick={() => free.mutate()}>Open the room again</Button>}</div>
     </Dialog>
   );
 }

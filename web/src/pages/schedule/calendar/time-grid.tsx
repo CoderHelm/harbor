@@ -130,6 +130,8 @@ export function TimeGrid({ label, columns, least, block, hours: [from, to], zoom
   );
 }
 
+const about = (h: Column["holds"][number]) => (h.renter ? `${h.renter}${h.held_until_local ? ", held" : ""}` : h.kind_name);
+
 type InsideProps = { c: Column; left: number; width: number; block: number; from: number; px: number; now: string; kinds: Kinds; tells: "room" | "coach"; open?: string; stop?: string; chosen?: Set<string> };
 
 const Inside = memo(function Inside({ c, left, width, block, from, px, now, kinds, tells, open, stop, chosen }: InsideProps) {
@@ -141,7 +143,7 @@ const Inside = memo(function Inside({ c, left, width, block, from, px, now, kind
       {c.holds.map((h) => {
         // Its words stand above the first class that covers it, in whole lines.
         const own = spanOf(h), style = box(own, 0, 1), next = Math.min(own.to, ...c.sessions.map((s) => startOf(s) % 1440).filter((x) => x >= own.from));
-        return <div key={h.id} className="cal-hold" style={style} title={`${h.title}, ${h.kind_name}`}><div style={{ height: Math.floor(((next - own.from) * px - 4) / 16) * 16 }}><b>{h.title}</b><span>{h.kind_name}</span></div></div>;
+        return <div key={h.id} className="cal-hold" style={style} title={`${h.title}, ${about(h)}`}><div style={{ height: Math.floor(((next - own.from) * px - 4) / 16) * 16 }}><b>{h.title}</b><span>{about(h)}</span></div></div>;
       })}
       {put.map(({ item, lane, of, tight }) => {
         const style = box(spanOf(item), lane, of, tight);

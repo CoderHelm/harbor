@@ -45,6 +45,10 @@ import { Members as MembersReport } from "./pages/reports/members";
 import { Overview } from "./pages/reports/overview";
 import { Classes } from "./pages/schedule/classes";
 import { Closures } from "./pages/schedule/closures";
+import { RentalPage } from "./pages/schedule/rental";
+import { NewRental } from "./pages/schedule/rental-form";
+import { Requests } from "./pages/schedule/requests";
+import { Rentals } from "./pages/lists/rentals";
 import { Coach } from "./pages/schedule/coach";
 import { CoverBoard, MyDay, Payroll } from "./pages/schedule/coaches";
 import { Program } from "./pages/schedule/program";
@@ -115,7 +119,8 @@ export const places: Place[] = [
   { area: "Calendar", name: "Programs", to: "/programs", page: Programs, needs: ["schedule.read"], menu: ["schedule.write"], inner: { ":id": Program }, also: "seasons camps leagues lessons teams" },
   { area: "Calendar", name: "Coaches", to: "/coaches", page: CoachList, needs: ["schedule.read"], menu: ["schedule.write"], inner: { cover: CoverBoard, pay: Payroll, ":id": Coach }, also: "instructors teachers cover payroll hours" },
   { area: "Calendar", name: "Room bookings", to: "/rooms", page: Rooms, needs: ["schedule.read"], menu: ["schedule.write"], also: "rooms studios spaces courts pools" },
-  { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], inner: { "*": Closures }, also: "holds rent rental requests", linked: true },
+  { area: "Calendar", name: "Rentals", to: "/rentals", page: Rentals, needs: ["schedule.read"], menu: ["schedule.write"], inner: { requests: Requests, new: NewRental, ":id": RentalPage }, also: "rent hire room bookings school hold requests" },
+  { area: "Calendar", name: "Closures", to: "/closures", page: Closures, needs: ["schedule.read"], also: "holds closed rooms", linked: true },
   { area: "Members", name: "Members", to: "/members", page: Members, needs: ["people.read"], inner: { join: Join, ":id/*": Member }, also: "people find everyone" },
   { area: "Members", name: "Companies", to: "/companies", page: Companies, needs: ["memberships.write", "billing.read"], inner: { ":id": CompanyPage }, also: "corporate employer agreements" },
   { area: "Members", name: "Scheduled changes", to: "/coming", page: Coming, needs: ["memberships.write", "billing.read"], also: "planned freezes leaving upcoming" },

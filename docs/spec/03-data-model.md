@@ -120,6 +120,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `pattern`, `pattern_staff`, `pattern_gap` | A weekly pattern, who teaches it, and a date it could not fill with the reason | built |
 | `session`, `session_staff` | One date with its time, room and places, how many came, did not come or cancelled late, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
+| `rentals.agreement`, `rentals.date` | One renter with many dates, held until a day or confirmed. Each date keeps its room with a `space_hold`, and the database refuses one without the other | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
 | `entitlement`, `plan_entitlement` | What a plan lets a person book. Stands in until the catalog owns it | built |

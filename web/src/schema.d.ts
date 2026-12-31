@@ -8339,6 +8339,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/rental-agreements/preview": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["previewRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["addRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements/{id}": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get: operations["readRentalAgreement"]; put?: never; post?: never; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements/{id}/confirm": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["confirmRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements/{id}/hold": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["holdRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements/{id}/cancel": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["cancelRentalAgreement"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements/{id}/dates/{date}/move": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["moveRentalDate"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
+    "/v1/rental-agreements/{id}/dates/{date}/cancel": { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; get?: never; put?: never; post: operations["cancelRentalDate"]; delete?: never; options?: never; head?: never; patch?: never; trace?: never; };
     "/v1/rentals": {
         parameters: {
             query?: never;
@@ -14378,6 +14386,7 @@ export interface components {
             to?: string | null;
         };
         Hold: {
+            rental_id?: string | null; renter?: string | null; held_until_local?: string | null;
             /** Format: uuid */
             id: string;
             /** @description `upkeep`, `rental`, `own_use`, or a kind the club added. */
@@ -15411,6 +15420,16 @@ export interface components {
             /** @description What the first field in `sort` holds there. */
             value: string;
         };
+        HoldLonger: { held_until: string; };
+        LookedDate: { space_id: string; starts_local: string; minutes: number; taken?: string | null; };
+        NewRentalDate: { space_id: string; starts_local: string; minutes: number; };
+        NewRentalAgreement: { club_id: string; person_id?: string | null; company_id?: string | null; title: string; people?: number | null; dates: components["schemas"]["NewRentalDate"][]; held_until?: string | null; adult?: boolean; request_id?: string | null; };
+        RentalLook: { club_id: string; person_id?: string | null; dates: components["schemas"]["NewRentalDate"][]; };
+        RentalPreview: { dates: components["schemas"]["LookedDate"][]; adult?: boolean | null; };
+        RentalCancel: { reason: string; by_club?: boolean; };
+        RentalDate: { id: string; space_id: string; space: string; starts_local: string; minutes: number; state: string; by_hand: boolean; reason?: string | null; begun: boolean; };
+        RentalAgreementRow: { id: string; version: number; number: number; club_id: string; club: string; person_id?: string | null; company_id?: string | null; renter: string; title: string; people?: number | null; state: string; held_until?: string | null; held_until_local?: string | null; bills: string; next_local?: string | null; next_space?: string | null; left: number; dates_kept: number; };
+        RentalAgreement: components["schemas"]["RentalAgreementRow"] & { reason?: string | null; created_at: string; dates: components["schemas"]["RentalDate"][]; };
         ListMarks: {
             /** @description Whether the positions were counted. */
             exact: boolean;
@@ -24075,6 +24094,14 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    previewRentalAgreement: { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["RentalLook"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalPreview"]; }; }; }; };
+    addRentalAgreement: { parameters: { query?: never; header?: never; path?: never; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["NewRentalAgreement"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
+    readRentalAgreement: { parameters: { query?: never; header?: never; path: { id: string; }; cookie?: never; }; requestBody?: never; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
+    confirmRentalAgreement: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; }; cookie?: never; }; requestBody?: never; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
+    holdRentalAgreement: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["HoldLonger"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
+    cancelRentalAgreement: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["RentalCancel"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
+    moveRentalDate: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; date: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["NewRentalDate"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
+    cancelRentalDate: { parameters: { query?: never; header: { "If-Match": string }; path: { id: string; date: string; }; cookie?: never; }; requestBody: { content: { "application/json": components["schemas"]["RentalCancel"]; }; }; responses: { 200: { headers: { [name: string]: unknown; }; content: { "application/json": components["schemas"]["RentalAgreement"]; }; }; }; };
     listMachines: {
         parameters: {
             query?: {
