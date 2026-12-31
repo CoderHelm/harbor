@@ -14,6 +14,7 @@ use crate::billing::invoices::{self, Line, New};
 use crate::billing::settings;
 use crate::db;
 use crate::demo::{DESK, NOT_MOVED};
+use crate::demo_faces;
 use crate::developer::parts::Asker;
 use crate::error::{Error, Result};
 
@@ -54,6 +55,7 @@ pub async fn ready(app: &App) -> Result<Uuid> {
     .bind(one.id)
     .execute(&mut *tx)
     .await?;
+    demo_faces::give(&mut tx, one.id).await?;
     let actor = json!({ "kind": "member", "id": one.id, "name": one.name });
     // What cannot be made is left out. The visitor goes in all the same.
     if let Err(e) = card_and_bill(&mut tx, &one, &actor).await {

@@ -356,6 +356,14 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
         assert!(waits.body["in_line"].as_i64().unwrap() >= 1);
     }
 
+    // Whoever the visitor is has a photo, so the desk asks for none.
+    let photo: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = $1)")
+        .bind(uuid(&json!(me)))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    assert!(photo);
+
     // The code at the door is the member's own.
     let code = a.mine("GET", "/entry-code", Value::Null).await;
     assert_eq!(code.headers[header::CACHE_CONTROL], "no-store");
