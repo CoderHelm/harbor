@@ -464,6 +464,54 @@ async fn doors_go_on_through_a_switch(pool: PgPool) {
     assert_eq!(f.system().await.other.visits.len(), 0, "the visit of that minute stays in Harbor");
 }
 
+/// A door that its club lets go by its list for so many hours, and the copy it is made from is good for longer.
+async fn door_with_hours(f: &Front, hours: i32) -> Client {
+    copied_plan(f).await;
+    sqlx::query("UPDATE platform.connected SET copy_hours = 336, without_answer = 'copy', gates_without_id = true").execute(&f.pool).await.unwrap();
+    sqlx::query("INSERT INTO access.club_rule (club_id, allow_list_hours) VALUES ($1, $2)").bind(f.club).bind(hours).execute(&f.pool).await.unwrap();
+    door(f).await
+}
+
+/// What the club chose, whether the other system decides, and for how long a door goes by its list.
+async fn hours(f: &Front, door: &Client) -> (Value, Value, i64) {
+    let rule = common::with_person(&f.app, &["access.manage"]).await.get(&format!("/v1/access/rules?club_id={}", f.club)).await.body;
+    (rule["allow_list_hours"].clone(), rule["decided_there"].clone(), common::list_hours(door).await)
+}
+
+#[sqlx::test]
+async fn a_list_is_good_for_a_day_at_most_while_the_other_system_decides(pool: PgPool) {
+    let f = club(pool).await;
+    let door = door_with_hours(&f, 100).await;
+    assert_eq!(hours(&f, &door).await, (json!(100), json!(true), 24));
+    let manager = common::with_person(&f.app, &["access.manage"]).await;
+    // What the club chooses meanwhile is saved. A shorter time counts at once.
+    let rule = |hours: i32, version: i32| json!({ "club_id": f.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": hours, "guest_passes_month": 2, "version": version });
+    for (version, chosen, used) in [(1, 168, 24), (2, 8, 8)] {
+        let saved = manager.send("PUT", "/v1/access/rules", Some(rule(chosen, version))).await;
+        assert_eq!((saved.status.as_u16(), &saved.body["decided_there"]), (200, &json!(true)), "{}", saved.body);
+        assert_eq!(hours(&f, &door).await, (json!(chosen), json!(true), used));
+    }
+    // A connection that only passes on something else leaves the doors to Harbor's own rules.
+    sqlx::query("UPDATE platform.connected SET areas = '{people}'").execute(&f.pool).await.unwrap();
+    sqlx::query("UPDATE access.club_rule SET allow_list_hours = 100").execute(&f.pool).await.unwrap();
+    assert_eq!(hours(&f, &door).await, (json!(100), json!(false), 100));
+}
+
+#[sqlx::test]
+async fn the_hours_a_club_chose_for_its_list_count_again_after_the_switch(pool: PgPool) {
+    let f = club(pool).await;
+    let door = door_with_hours(&f, 100).await;
+    assert_eq!(hours(&f, &door).await, (json!(100), json!(true), 24));
+    let decides = async |who: &str| {
+        let sql = format!("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = '{who}' WHERE area = 'access'");
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(&f.pool).await.unwrap();
+    };
+    decides("here").await;
+    assert_eq!(hours(&f, &door).await, (json!(100), json!(false), 100));
+    decides("there").await;
+    assert_eq!(hours(&f, &door).await, (json!(100), json!(true), 24), "and a day again when the club goes back");
+}
+
 async fn has_card(f: &Front, person: &str, card: &str, expected: bool) {
     for _ in 0..50 {
         let system = f.system().await.other;

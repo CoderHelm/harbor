@@ -38,13 +38,16 @@ function Rules({ club }: { club: Club }) {
           ["Guests", r.guest_passes_month ? `${r.guest_passes_month} per member each month` : "None"],
           ["Code on a phone", `Changes every ${r.code_seconds} seconds`],
           ["Cards", r.card_lengths?.length ? `${r.card_lengths.join(" or ")} letters or digits` : "Any length"],
-          ["Offline", `Doors keep working for ${r.allow_list_hours} hours by the list they have`],
+          ["Offline", limited(r) ? "24 hours, while your current system decides who can come in" : `Doors keep working for ${r.allow_list_hours} hours by the list they have`],
         ]} />
       )}
       {editing && r && <RulesDialog rule={r} club={club} onClose={() => setEditing(false)} />}
     </Section>
   );
 }
+
+/** The club chose longer, and that counts once Harbor decides who comes in. */
+const limited = (r: Schemas["EntryRule"]) => r.decided_there && r.allow_list_hours > 24;
 
 function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club: Club; onClose: () => void }) {
   const [stops, setStops] = useState(rule.owes_limit_minor != null);
@@ -62,8 +65,8 @@ function RulesDialog({ rule, club, onClose }: { rule: Schemas["EntryRule"]; club
         <Tick label="Ask about overdue bills at the door" checked={stops} onChange={(e) => setStops(e.target.checked)} />
         {stops && <MoneyField label="Only when more than this is overdue" currency={club.currency} value={limit} onChange={setLimit} />}
         <Field label="Guests per member each month" name="guest_passes_month" inputMode="numeric" defaultValue={rule.guest_passes_month} error={save.wrong("guest_passes_month")} />
-        <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 24" /></div>
-        <p className="quiet">An offline door goes by the list it has. Somebody who signed out or left can still come in until that list ends.</p>
+        <div className="two"><Field label="Seconds before the code changes" name="code_seconds" inputMode="numeric" defaultValue={rule.code_seconds} error={save.wrong("code_seconds")} hint="10 to 300" /><Field label="Hours doors keep working offline" name="allow_list_hours" inputMode="numeric" defaultValue={rule.allow_list_hours} error={save.wrong("allow_list_hours")} hint="1 to 168" /></div>
+        <p className="quiet">An offline door goes by the list it has. Somebody who signed out or left can still come in until that list ends.{rule.decided_there && " While your current system decides who can come in, that is 24 hours at most."}</p>
         <Field label="Letters and digits on a card" name="card_lengths" inputMode="numeric" defaultValue={rule.card_lengths?.join(", ")} error={save.wrong("card_lengths")} hint="Such as 8, or 8, 10 for two kinds. Harbor then knows a card that was not read completely." />
         {save.error && !fields.some(save.wrong) && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>Save rules</Button></footer>

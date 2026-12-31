@@ -294,6 +294,15 @@ impl Client {
     }
 }
 
+/// For how many hours the list a door gets now is good.
+pub async fn list_hours(door: &Client) -> i64 {
+    let list = door.get("/v1/machine/allow-list").await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let list: Value = serde_json::from_str(list.body["list"].as_str().unwrap()).unwrap();
+    let at = |field: &str| list[field].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+    (at("good_until") - at("issued_at")).num_hours()
+}
+
 /// A key with these permissions, also those that no new key is given. One from before that rule still has them.
 pub async fn a_key(pool: &sqlx::PgPool, permissions: &[&str]) -> String {
     let all: Vec<String> = permissions.iter().map(|p| p.to_string()).collect();

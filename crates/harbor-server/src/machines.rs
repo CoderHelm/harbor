@@ -470,7 +470,7 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let now = Utc::now();
     let rule = rule(&mut db, at.club.id).await?;
     // Where another system decides, the list is a copy, and good for no longer than a copy is.
-    let mut good_until = now + Duration::hours(rule.allow_list_hours.into());
+    let mut good_until = now + Duration::hours(rule.list_hours().into());
     if let Some(end) = door::copy_ends(&mut db, at.club.id, &at.place).await? {
         good_until = good_until.min(end);
     }

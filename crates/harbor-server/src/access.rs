@@ -62,7 +62,7 @@ pub struct EntryRule {
     pub owes_limit_minor: Option<i64>,
     /// How long a code on a phone lasts.
     pub code_seconds: i32,
-    /// How long doors work without a link.
+    /// How long doors work without a link, up to 168 hours. While another system decides who comes in, it is 24 at most.
     pub allow_list_hours: i32,
     /// Guests each member may bring in a month.
     pub guest_passes_month: i32,
@@ -71,15 +71,31 @@ pub struct EntryRule {
     #[serde(default)]
     pub card_lengths: Vec<i32>,
     pub version: i32,
+    /// The club's current system decides who comes in, so a door without its link goes by its list for no longer than a day.
+    /// Not something to choose, and not looked at when you save.
+    #[serde(default)]
+    #[schema(read_only)]
+    pub decided_there: bool,
 }
 
-/// A door without its link cannot hear that somebody signed out or left, so it goes by its list for a day at most,
-/// also where a club saved more before that was so.
+impl EntryRule {
+    /// The other system may stop somebody without Harbor hearing of it, so its list is good for a day at most. What the club
+    /// chose stays saved, and counts again once Harbor decides.
+    pub fn list_hours(&self) -> i32 {
+        if self.decided_there { self.allow_list_hours.min(24) } else { self.allow_list_hours }
+    }
+}
+
+/// Whether another system decides who comes in to this club, also while it cannot be reached.
+const DECIDED_THERE: &str = "SELECT platform.runner($1, 'access', NULL) IS NOT DISTINCT FROM 'there' AND EXISTS (SELECT 1 FROM platform.connected c WHERE c.club_id = $1 AND 'access' = ANY(c.areas))";
+
 pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
-    let found = sqlx::query_as(
-        "SELECT club_id, owes_limit_minor, code_seconds, least(allow_list_hours, 24) AS allow_list_hours, guest_passes_month, card_lengths, version FROM access.club_rule WHERE club_id = $1",
+    let decided_there: bool = sqlx::query_scalar(DECIDED_THERE).bind(club).fetch_one(&mut *db).await?;
+    let found: Option<EntryRule> = sqlx::query_as(
+        "SELECT club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version, $2 AS decided_there FROM access.club_rule WHERE club_id = $1",
     )
     .bind(club)
+    .bind(decided_there)
     .fetch_optional(db)
     .await?;
     Ok(found.unwrap_or(EntryRule {
@@ -90,6 +106,7 @@ pub async fn rule(db: &mut PgConnection, club: Uuid) -> Result<EntryRule> {
         guest_passes_month: 2,
         card_lengths: vec![],
         version: 0,
+        decided_there,
     }))
 }
 
@@ -634,7 +651,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     let bounds = [
         ("owes_limit_minor", body.owes_limit_minor.is_none_or(|v| v >= 0), "This cannot be below zero."),
         ("code_seconds", (10..=300).contains(&body.code_seconds), "Use 10 to 300 seconds."),
-        ("allow_list_hours", (1..=24).contains(&body.allow_list_hours), "Use 1 to 24 hours."),
+        ("allow_list_hours", (1..=168).contains(&body.allow_list_hours), "Use 1 to 168 hours."),
         ("guest_passes_month", body.guest_passes_month >= 0, "This cannot be below zero."),
         ("card_lengths", body.card_lengths.len() <= 8 && body.card_lengths.iter().all(|l| (4..=100).contains(l)), "Use up to eight numbers from 4 to 100."),
     ];
@@ -651,7 +668,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
          ON CONFLICT (club_id) DO UPDATE SET owes_limit_minor = excluded.owes_limit_minor, code_seconds = excluded.code_seconds,
            allow_list_hours = excluded.allow_list_hours, guest_passes_month = excluded.guest_passes_month, card_lengths = excluded.card_lengths,
            version = access.club_rule.version + 1, updated_at = now() WHERE access.club_rule.version = $6
-         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version",
+         RETURNING club_id, owes_limit_minor, code_seconds, allow_list_hours, guest_passes_month, card_lengths, version, $8 AS decided_there",
     )
     .bind(body.club_id)
     .bind(body.owes_limit_minor)
@@ -660,6 +677,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     .bind(body.guest_passes_month)
     .bind(body.version)
     .bind(&body.card_lengths)
+    .bind(before.decided_there)
     .fetch_optional(&mut **tx)
     .await?;
     let saved = saved.ok_or_else(Error::stale)?;

@@ -46,7 +46,7 @@ Start it with your system's own service manager, so that it comes back after a p
 
 The service keeps a signed list of who may come in, renewed every few minutes. While the link is down it decides from that list, writes each entry to disk before the door opens, and sends them in order when the link is back. Harbor files each one once, however often it is sent.
 
-The list runs out after 24 hours, or what the club set under **Access and doors**, **Rules**. After that the door stays shut and staff let people in at the desk. A freeze or an ended membership reaches the door only once the link is back.
+The list runs out after 24 hours, or what the club set under **Access and doors**, **Rules**, up to 168 hours. While your current system decides who can come in, it is 24 hours at most, and after the switch the club's own number counts. After that the door stays shut and staff let people in at the desk. A freeze or an ended membership reaches the door only once the link is back.
 
 ## If a machine is lost
 

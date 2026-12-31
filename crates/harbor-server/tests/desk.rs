@@ -59,9 +59,6 @@ async fn a_scan_lets_in_or_says_why_not(pool: PgPool) {
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(20_000), 0))).await.status, 412);
     assert_eq!(p.staff.send("PUT", "/v1/access/rules", Some(rule(json!(20_000), 1))).await.status, 200);
     assert_eq!(ask().await, "ok");
-    // A club that chose longer once keeps its number, and its doors still ask for a new list after a day.
-    sqlx::query("UPDATE access.club_rule SET allow_list_hours = 48 WHERE club_id = $1").bind(p.club).execute(db).await.unwrap();
-    assert_eq!(p.staff.get(&format!("/v1/access/rules?club_id={}", p.club)).await.body["allow_list_hours"], 24);
     sqlx::query("UPDATE people.person SET status = 'closed' WHERE id = $1").bind(p.ada).execute(db).await.unwrap();
     assert_eq!(ask().await, "closed");
 }
@@ -636,6 +633,25 @@ async fn letting_in_against_the_rules_needs_a_reason_and_can_be_taken_back(pool:
     // The log itself cannot be changed, whoever asks.
     for sql in ["UPDATE access.entry SET let_in = false", "DELETE FROM access.entry", "TRUNCATE access.entry CASCADE"] {
         assert!(sqlx::query(sql).execute(&p.app.pool).await.is_err(), "{sql}");
+    }
+}
+
+/// A club that runs in Harbor alone weighs by itself how long a door without its link may go by its list.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_club_in_harbor_alone_chooses_how_long_a_list_is_good(pool: PgPool) {
+    let p = place(pool).await.signed_in().await;
+    let made = p.made("/v1/access/machines", json!({ "point_id": p.desk, "club_id": p.club, "name": "Left", "kind": "desk" })).await;
+    let paired = Client::new(&p.app).with("x-harbor-pair", made["code"].as_str().unwrap()).send("POST", "/v1/machine/pair", None).await;
+    let machine = Client::new(&p.app).with("x-harbor-machine", paired.body["key"].as_str().unwrap());
+    let rule = |hours: i32, version: i32| json!({ "club_id": p.club, "owes_limit_minor": null, "code_seconds": 30, "allow_list_hours": hours, "guest_passes_month": 2, "version": version });
+    let put = async |hours, version| p.staff.send("PUT", "/v1/access/rules", Some(rule(hours, version))).await;
+    assert_eq!(put(169, 0).await.status, 422);
+    for (version, hours) in [72, 168].into_iter().enumerate() {
+        let saved = put(hours, version as i32).await;
+        assert_eq!((saved.status.as_u16(), &saved.body["allow_list_hours"]), (200, &json!(hours)), "{}", saved.body);
+        let read = p.staff.get(&format!("/v1/access/rules?club_id={}", p.club)).await.body;
+        assert_eq!((&read["allow_list_hours"], &read["decided_there"]), (&json!(hours), &json!(false)));
+        assert_eq!(common::list_hours(&machine).await, i64::from(hours));
     }
 }
 
