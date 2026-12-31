@@ -525,8 +525,11 @@ async fn companies_are_taken_out_by_whoever_sees_their_page(pool: PgPool) {
 }
 
 /// The pages that are lists and keep no views and write no file, and why.
-const NEITHER: &[(&str, &str)] =
-    &[("clubs", "one row for each club, with numbers that need several permissions"), ("desk/sales", "what a club takes in is not for the desk to add up")];
+const NEITHER: &[(&str, &str)] = &[
+    ("clubs", "one row for each club, with numbers that need several permissions"),
+    ("desk/sales", "what a club takes in is not for the desk to add up"),
+    ("rules", "a rule is one sentence with its limits, and a row of a file would leave some of them out"),
+];
 
 #[test]
 fn every_page_that_is_a_list_has_views_and_a_file_or_says_why_not() {
