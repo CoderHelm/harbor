@@ -363,6 +363,28 @@ async fn every_day_once(w: &World, price: i64) -> usize {
     in_parts
 }
 
+/// What is open in a month whose run is over is on the list at that moment, with exactly what it costs, and nothing else is.
+async fn open_days_are_listed(w: &World, n: usize, price: i64) {
+    let id = membership(w, n).await;
+    let last: Option<NaiveDate> = sqlx::query_scalar("SELECT ends_on FROM memberships.membership WHERE id = $1").bind(id).fetch_one(&w.pool).await.unwrap();
+    let done: Vec<(NaiveDate, NaiveDate)> = sqlx::query_as(
+        "SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = $1 UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = $1 AND how = 'let_go'",
+    )
+    .bind(id)
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    let runs: Vec<NaiveDate> =
+        sqlx::query_scalar("SELECT period_start FROM billing.run WHERE club_id = $1 AND started_at IS NOT NULL").bind(w.club).fetch_all(&w.pool).await.unwrap();
+    for first in [3, 2, 1, 0].map(ago).into_iter().filter(|m| runs.contains(m)) {
+        let of = (end_of(first) - first).num_days() + 1;
+        let costs = |day: &NaiveDate| price * i64::from(day.day()) / of - price * i64::from(day.day0()) / of;
+        let open = |day: &NaiveDate| last.is_none_or(|l| *day <= l) && !done.iter().any(|d| d.0 <= *day && *day <= d.1);
+        let owed: i64 = first.iter_days().take_while(|d| *d <= end_of(first)).filter(open).map(|d| costs(&d)).sum();
+        assert_eq!(waits(w, n, first).await, owed, "listed for {first}: member {n}, the last day is {last:?}, settled {done:?}");
+    }
+}
+
 /// Whoever is listed gets a bill, and the next runs put the rest right.
 async fn settled(w: &World) {
     w.billed().await;
@@ -447,6 +469,7 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
                 }
             }
         }
+        open_days_are_listed(w, n, price).await;
         if round % 20 == 0 {
             println!("{round}: all is settled");
             settled(w).await;
