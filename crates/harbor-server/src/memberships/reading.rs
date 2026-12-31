@@ -574,6 +574,7 @@ pub struct Upcoming {
     pub entry: MembershipEntry,
     pub person_id: Option<Uuid>,
     pub person: Option<String>,
+    pub club_id: Uuid,
     pub club: String,
 }
 
@@ -616,7 +617,8 @@ pub(super) async fn told(db: &mut PgConnection, wanted: &[(Uuid, Uuid)]) -> Resu
         let life = r.built()?.life;
         for entry in entries(r, &names, &open)? {
             let person_id = holder(r, &life.trimmed());
-            by_id.insert(entry.id, Upcoming { entry, person_id, person: person_id.map(|p| names.of(p).into()), club: names.of(r.row.club_id).into() });
+            let (person, club_id) = (person_id.map(|p| names.of(p).into()), r.row.club_id);
+            by_id.insert(entry.id, Upcoming { entry, person_id, person, club_id, club: names.of(club_id).into() });
         }
     }
     Ok(wanted.iter().filter_map(|w| by_id.remove(&w.0)).collect())

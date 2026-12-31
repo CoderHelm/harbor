@@ -6869,7 +6869,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`. */
+        /** Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`. */
         get: operations["findPayments"];
         put?: never;
         /**
@@ -7018,7 +7018,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
+        /** Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and without that wait when a card reader says that it does not know the payment. In every case five minutes have to pass after the last question to the provider, or two hours at most when a question waits to be asked again. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it. */
         post: operations["letGoOfPayment"];
         delete?: never;
         options?: never;
@@ -7763,7 +7763,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Schedule a drafted increase for everyone in it. Only a person can.
+         * Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.
          * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
          */
         post: operations["commitPriceIncrease"];
@@ -12831,7 +12831,8 @@ export interface components {
             /**
              * @description `allow` to charge this way to pay again. For a payment the provider could not collect at first,
              *     `collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge
-             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today.
+             *     it now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today. For a dispute with `no_end`,
+             *     `won` or `lost`, as it stands at the provider.
              */
             action: string;
             /** @description For `not_collected` within ten days: the provider said that it will not try again. */
@@ -13601,10 +13602,17 @@ export interface components {
             tax_included_minor?: number | null;
         };
         Export: {
+            /**
+             * Format: date-time
+             * @description When it was asked for first. One about a person keeps this when it is asked for again because the one before never came.
+             */
+            asked_at: string;
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
             id: string;
+            /** @description Why there is none, once Harbor has given up. */
+            reason?: string | null;
             /** Format: int64 */
             rows?: number | null;
             /** Format: int64 */
@@ -13678,6 +13686,16 @@ export interface components {
             missing_since?: string | null;
             /** @description `again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`. */
             next: string;
+            /**
+             * @description Set when the provider should have said how a dispute ended and has not: `ended` when the time to answer is over,
+             *     `answered` when it was answered long ago, or `open` when neither is known.
+             */
+            no_end?: string | null;
+            /**
+             * Format: date-time
+             * @description The day the time to answer ended, the dispute was answered, or it was opened.
+             */
+            no_end_since?: string | null;
             payer?: string | null;
             /** Format: uuid */
             payment_id: string;
@@ -14545,6 +14563,11 @@ export interface components {
             by: string;
             cadence: string;
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             currency?: string | null;
@@ -14567,6 +14590,8 @@ export interface components {
             reason: string;
             /** Format: int64 */
             refused: number;
+            /** @description Why it stands still. Harbor began it three times, and a person has to go on with it. */
+            stands_still?: string | null;
             /** @description `draft` until it is committed, then `scheduling` and `done`. `dropped` when nobody wanted it. */
             state: string;
             /** Format: int32 */
@@ -15427,7 +15452,7 @@ export interface components {
             words: string;
         };
         ListedIncrease: components["schemas"]["IncreaseRow"] & {
-            /** @description `draft`, `scheduling`, `planned`, or `in_effect` from its day on. */
+            /** @description `draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on. */
             status: string;
         };
         ListedIncreases: components["schemas"]["ListPlace"] & {
@@ -23370,6 +23395,8 @@ export interface components {
         };
         Upcoming: components["schemas"]["MembershipEntry"] & {
             club: string;
+            /** Format: uuid */
+            club_id: string;
             person?: string | null;
             /** Format: uuid */
             person_id?: string | null;
@@ -23394,6 +23421,8 @@ export interface components {
             checked_at?: string | null;
             detail?: string;
             latest?: components["schemas"]["Release"] | null;
+            /** @description The last look for a new release went wrong, and `detail` says why. */
+            look_failed?: boolean;
             /** @description The release running now. */
             running?: string;
             /** @description `current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`. */
