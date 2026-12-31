@@ -9,15 +9,16 @@ use harbor_core::money;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{FromRow, PgConnection};
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::door::Member;
+use super::parts::{Asker, Class, MemberBooking, When};
+use super::public::club_today;
 use crate::app::App;
 use crate::change::audit;
 use crate::db::{fixed, not_long};
-use crate::developer::door::Member;
-use crate::developer::parts::{Asker, Class, MemberBooking, When};
-use crate::developer::public::club_today;
-use crate::error::{Error, Result};
+use crate::error::{Error, Problem, Result};
 use crate::schedule::By;
 use crate::schedule::bookings::{self, NewBooking, Refusal};
 use crate::schedule::rules::{self, Terms};
@@ -103,8 +104,8 @@ fn coach(name: &str) -> Option<String> {
 }
 
 /// A class, with the ages it is for and what a place in it can cost.
-#[derive(Serialize)]
-pub struct Shows {
+#[derive(Serialize, ToSchema)]
+pub struct MemberClass {
     #[serde(flatten)]
     class: Class,
     min_age: Option<i32>,
@@ -116,7 +117,7 @@ pub struct Shows {
 }
 
 impl ClassRow {
-    fn seen(self, now: DateTime<Utc>, currency: &str) -> Shows {
+    fn seen(self, now: DateTime<Utc>, currency: &str) -> MemberClass {
         let (s, starts) = (&self.shown, self.shown.starts_at);
         let state = match () {
             () if s.session_state == "cancelled" => "cancelled",
@@ -152,7 +153,7 @@ impl ClassRow {
             name: self.name,
             room: self.shown.room,
         };
-        Shows { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost }
+        MemberClass { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost }
     }
 }
 
@@ -203,57 +204,75 @@ impl BookingRow {
     }
 }
 
-#[derive(Serialize, FromRow)]
-pub struct AClub {
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct MemberClub {
     id: Uuid,
     name: String,
     time_zone: String,
 }
 
 /// The clubs whose classes a member can look at.
-pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<AClub>>> {
+#[utoipa::path(get, path = "/v1/me/clubs", operation_id = "listMyClubs", tag = "Me", responses((status = 200, body = [MemberClub]), (status = 401, body = Problem)))]
+pub async fn clubs(State(app): State<App>, me: Member) -> Result<Json<Vec<MemberClub>>> {
     me.asks("bookings")?;
-    Ok(Json(sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' ORDER BY lower(name), id").fetch_all(&app.pool).await?))
+    let clubs =
+        sqlx::query_as("SELECT id, name, time_zone FROM platform.club WHERE state = 'open' AND ($1::uuid[] IS NULL OR id = ANY($1)) ORDER BY lower(name), id");
+    Ok(Json(clubs.bind(&me.site.clubs).fetch_all(&app.pool).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct Find {
     club_id: Uuid,
+    /// Leave out for today.
     from: Option<NaiveDate>,
+    /// At most 30 days later. Leave out for a week.
     to: Option<NaiveDate>,
 }
 
-#[derive(Serialize)]
-pub struct Timetable {
+#[derive(Serialize, ToSchema)]
+pub struct MemberTimetable {
     from: NaiveDate,
     to: NaiveDate,
-    classes: Vec<Shows>,
+    classes: Vec<MemberClass>,
 }
 
 /// The classes of a club, from one day to another, both included.
-pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> Result<Json<Timetable>> {
+#[utoipa::path(get, path = "/v1/me/classes", operation_id = "listMyClasses", tag = "Me", params(Find),
+    responses((status = 200, body = MemberTimetable), (status = 404, body = Problem), (status = 422, body = Problem)))]
+pub async fn list(State(app): State<App>, me: Member, Query(q): Query<Find>) -> Result<Json<MemberTimetable>> {
     me.asks("bookings")?;
     let mut db = app.pool.acquire().await?;
     let (_, today) = club_today(&mut db, &me.site, q.club_id).await?;
-    let currency: String = sqlx::query_scalar("SELECT currency::text FROM platform.club WHERE id = $1").bind(q.club_id).fetch_one(&mut *db).await?;
     let from = q.from.unwrap_or(today);
     let to = q.to.unwrap_or(from + Days::new(6));
     if to < from || (to - from).num_days() >= MOST_DAYS {
         return Err(Error::invalid("to", format!("Choose a last day within {} days of the first.", MOST_DAYS - 1)));
     }
+    let classes = between(&mut db, q.club_id, from, to).await?;
+    Ok(Json(MemberTimetable { from, to, classes }))
+}
+
+async fn between(db: &mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDate) -> Result<Vec<MemberClass>> {
+    let currency: String = sqlx::query_scalar("SELECT currency::text FROM platform.club WHERE id = $1").bind(club).fetch_one(&mut *db).await?;
     let kept = sessions::kept_there();
     let rows: Vec<ClassRow> = sqlx::query_as(fixed(format!(
         "SELECT s.id, coalesce(s.title, a.name) AS name, g.name AS group_name, a.description, s.on_date, s.capacity, s.taken, s.waitlist_size, s.waiting, t.min_age, t.max_age, {kept} AS kept_elsewhere, {SHOWN}
          FROM {FROM} JOIN bookings.activity_group g ON g.id = a.group_id
          WHERE s.club_id = $1 AND s.on_date BETWEEN $2 AND $3 AND {SEEN} ORDER BY s.starts_at, lower(coalesce(s.title, a.name)), s.id"
     )))
-    .bind(q.club_id)
+    .bind(club)
     .bind(from)
     .bind(to)
-    .fetch_all(&mut *db)
+    .fetch_all(db)
     .await?;
     let now = Utc::now();
-    Ok(Json(Timetable { from, to, classes: rows.into_iter().map(|r| r.seen(now, &currency)).collect() }))
+    Ok(rows.into_iter().map(|r| r.seen(now, &currency)).collect())
+}
+
+/// The same for somebody nothing is known about.
+pub async fn timetable(db: &mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDate) -> Result<Vec<Class>> {
+    Ok(between(db, club, from, to).await?.into_iter().map(|c| c.class).collect())
 }
 
 /// The bookings that match, in an order of their own.

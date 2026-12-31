@@ -121,7 +121,7 @@ The [rules for every route](04-api-and-events.md) hold here too: problem details
 
 ## Where the parts come from
 
-The routes here hold the rules about who may do what. What a class, a price or a bill is belongs to other modules. The join is one trait, `Parts` in `developer/parts.rs`:
+The routes here hold the rules about who may do what. What a class, a price or a bill is belongs to other modules. The join is one trait, `Parts` in `developer/parts.rs`. `Mine` in `developer/mine.rs` answers it, for the demo and for an install alike:
 
 | Function | Answered by |
 | --- | --- |

@@ -4,9 +4,6 @@
 //! no session is kept, and no route for staff takes what a visitor gets here.
 
 mod bills;
-mod classes;
-mod mine;
-mod papers;
 mod scene;
 
 use std::collections::HashMap;
@@ -25,7 +22,7 @@ use crate::app::App;
 use crate::auth;
 use crate::content::photos;
 use crate::developer::door::{Member, Site};
-use crate::developer::{me, memberships, parts};
+use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
 
 /// What a member may do here. Joining a plan is not among it.
@@ -48,7 +45,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/sign-links", post(me::sign_link))
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
-        .route("/v1/demo/me/receipts/{id}", get(bills::bill))
+        .route("/v1/demo/me/receipts/{id}", get(receipts::bill))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
@@ -135,14 +132,4 @@ const PICTURES: &[(&str, &str)] = &[
 pub async fn picture(Path(word): Path<String>) -> Result<Response> {
     let bytes = photos::named(&word).ok_or_else(|| Error::not_found("picture"))?;
     Ok(([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response())
-}
-
-/// A page of a list, from the `limit` that was asked for.
-fn size(limit: Option<i64>) -> usize {
-    limit.unwrap_or(25).clamp(1, 100) as usize
-}
-
-/// So that one place answers with JSON that nothing on the way keeps.
-fn unkept<T: Serialize>(what: T) -> Response {
-    ([(header::CACHE_CONTROL, "no-store")], Json(what)).into_response()
 }

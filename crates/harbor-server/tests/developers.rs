@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -1566,6 +1567,66 @@ async fn a_member_moves_no_money_without_a_key_and_none_twice(pool: PgPool) {
     assert_eq!(joined, 1);
 }
 
+/// The demo and an install answer a member with the same functions. One address more on either side is named here.
+#[test]
+fn the_demo_and_an_install_have_the_same_routes_for_a_member() {
+    // A card in the demo is invented, and nobody signs in there or joins alone. In an install a card is typed on the provider's page.
+    const ONLY_DEMO: [&str; 3] = ["/card", "/payments", "/{*rest}"];
+    const ONLY_INSTALL: [&str; 4] = ["/memberships/quote", "/payment-pages", "/sessions", "/sessions/{id}"];
+    let install: BTreeSet<String> =
+        described().into_iter().filter_map(|r| r.path.strip_prefix("/v1/me").filter(|p| p.is_empty() || p.starts_with('/')).map(String::from)).collect();
+    let demo: BTreeSet<String> =
+        include_str!("../src/hosted/member.rs").split(".route(\"/v1/demo/me").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect();
+    assert!(demo.len() > 15, "{demo:?}");
+    let only = |a: &BTreeSet<String>, b: &BTreeSet<String>| a.difference(b).cloned().collect::<Vec<_>>();
+    assert_eq!(only(&demo, &install), ONLY_DEMO);
+    assert_eq!(only(&install, &demo), ONLY_INSTALL);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_reads_their_own_things(pool: PgPool) {
+    let mut w = World::new(pool).await;
+    w.parts = Arc::new(harbor::developer::mine::Mine);
+    let ada = w.sign_in("ada@example.com", &[]).await;
+    let classes = format!("/classes?club_id={}", w.club);
+    let all = [
+        ("/entry-code", "profile"),
+        ("/messages", "profile"),
+        ("/clubs", "bookings"),
+        (classes.as_str(), "bookings"),
+        ("/bookings", "bookings"),
+        ("/documents", "documents"),
+        ("/documents/signed", "documents"),
+        ("/receipts", "billing"),
+    ];
+    for (path, _) in all {
+        let r = w.me(&ada, "GET", &format!("/v1/me{path}"), None).await;
+        assert_eq!(r.status, 200, "{path}: {}", r.text);
+        no_secrets(&r.text);
+    }
+    let code = w.me(&ada, "GET", "/v1/me/entry-code", None).await;
+    assert_eq!(code.headers["cache-control"], "no-store");
+    assert!(code.body["code"].as_str().is_some_and(|c| c.starts_with("HB1")), "{}", code.text);
+    assert_eq!(w.me(&ada, "GET", "/v1/me/clubs", None).await.body[0]["id"], json!(w.club));
+    for path in [format!("/receipts/{}", Uuid::now_v7()), format!("/documents/{}/file", Uuid::now_v7()), format!("/classes?club_id={}", Uuid::now_v7())] {
+        assert_eq!(w.me(&ada, "GET", &format!("/v1/me{path}"), None).await.status, 404, "{path}");
+    }
+
+    // A sign-in that was not given something gets nothing of it, and an app for other clubs sees none of this one.
+    let ask = async |scopes: &[&str], clubs: Option<Vec<Uuid>>, path: &str| {
+        sqlx::query("UPDATE members.session SET scopes = $1").bind(scopes).execute(&w.app.pool).await.unwrap();
+        sqlx::query("UPDATE members.app SET clubs = $1").bind(clubs).execute(&w.app.pool).await.unwrap();
+        w.me(&ada, "GET", &format!("/v1/me{path}"), None).await
+    };
+    for (path, scope) in all {
+        let others: Vec<&str> = ["profile", "bookings", "documents", "billing", "membership"].into_iter().filter(|s| *s != scope).collect();
+        assert_eq!(ask(&others, None, path).await.body["type"], "scope_needed", "{path}");
+    }
+    let elsewhere = Some(vec![Uuid::now_v7()]);
+    assert_eq!(ask(&["bookings"], elsewhere.clone(), "/clubs").await.body, json!([]));
+    assert_eq!(ask(&["bookings"], elsewhere, &classes).await.status, 404);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_is_not_joined_yet_says_so(pool: PgPool) {
     let mut w = World::new(pool).await;
@@ -1608,7 +1669,7 @@ async fn the_plans_are_the_ones_published(pool: PgPool) {
     let mut db = w.app.pool.acquire().await.unwrap();
     let today = harbor::db::today(&mut db, Some(w.club)).await.unwrap();
     let find = |all: &Value, id: Uuid| all.as_array().unwrap().iter().find(|p| p["id"] == json!(id)).cloned();
-    w.parts = Arc::new(harbor::developer::shelf::Shown);
+    w.parts = Arc::new(harbor::developer::mine::Mine);
 
     // Without a price it is shown, and nobody is told one.
     let all = w.public(&path).await;

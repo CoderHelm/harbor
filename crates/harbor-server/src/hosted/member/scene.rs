@@ -8,7 +8,6 @@ use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
 
 use super::bills::{self, Card};
-use super::{classes, papers};
 use crate::app::App;
 use crate::billing::invoices::{self, Line, New};
 use crate::billing::settings;
@@ -16,6 +15,7 @@ use crate::db;
 use crate::demo::{DESK, NOT_MOVED};
 use crate::demo_faces;
 use crate::developer::parts::Asker;
+use crate::developer::{classes, papers};
 use crate::error::{Error, Result};
 
 /// The line in the notes about what was imported that says who the member is.
