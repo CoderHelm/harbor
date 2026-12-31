@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Failure, read } from "../api";
+import { Failure, proved, read } from "../api";
 import { count } from "../format";
 import { useKept } from "../kept";
 import { Button } from "./button";
@@ -31,7 +31,7 @@ export function Many<T extends { id: string }>({ title, list, action, set = {}, 
   const more = useQuery({ queryKey: [...key, open], queryFn: ask(open!, LONG), enabled: ready && open !== undefined });
   const client = useQueryClient();
   const go = useKept(
-    (mark: string, key) => read(`/v1/bulk/${action}`, {}, { select, set, mark }, "POST", key), () => { void client.invalidateQueries(); toast(done); onClose(); },
+    (mark: string, key) => proved(() => read(`/v1/bulk/${action}`, {}, { select, set, mark }, "POST", key)), () => { void client.invalidateQueries(); toast(done); onClose(); },
     // Something is different now, so it is shown as it is, and asked again.
     (e) => { if (e instanceof Failure && e.kind === "look_again") void dry.refetch(); },
   );

@@ -16,7 +16,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
 - **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something or see something sensitive works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
 
-A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a sign in from the last ten minutes. Changes made with a session must also carry a header that another site cannot send.
+A staff session is a random value in a cookie that scripts cannot read, sent only to the same site, and stored as a hash. It is a new one at every sign in. It locks without use, ends after twelve hours at most, and the directory is asked about the person every hour. The most serious actions need a proof from the last ten minutes: a sign in for which the provider says when it asked, a password with the authenticator app, a one time link, or a passkey of Harbor's own. A provider that gives no time, and Google, prove nothing. A passkey needs the finger, the face or the PIN, works at one address, and lets nobody in. Added without a proof it counts after a day, or when another administrator with the right to manage staff allows it. Until then its owner and the administrators of all clubs see it above every page. Changes made with a session must also carry a header that another site cannot send.
 
 ## Protecting data
 
@@ -25,6 +25,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
 - The password for another system's database is asked for by the command or read from its environment. It is never an argument, never in a message and never sent to Harbor. A connection without encryption, or with a certificate that cannot be checked, is refused, and nothing turns that off.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
+- When the database rejects a row, its log names the rule and not what was in the row. Like every other log, it is kept for 90 days and deleted with the install.
 - Events carry ids only.
 - **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
 - **Machines** have their own key for one club. The allow list they keep for when the link is down holds card fingerprints and no names, is signed, and runs out within a day unless the club says otherwise.

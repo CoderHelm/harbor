@@ -5,6 +5,8 @@ import { Button, Dialog } from "../../ui";
 const SIDE = 720;
 /** So long the camera rests between two pictures, so that the page stays quick. */
 const REST = 80;
+/** A code that was out of the picture this long is held there anew. */
+const GONE = 2_000;
 
 /** Whether a scan with the camera can be offered. Without https a browser hides its cameras, and the dialog says so. */
 export const hasCamera = () => !window.isSecureContext || Boolean(navigator.mediaDevices?.getUserMedia);
@@ -25,10 +27,10 @@ function why(e: unknown): Problem {
   }
 }
 
-/** Shows the camera until it has read one code. The pictures stay in this page, and are gone with it. */
-export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => void; onClose: () => void }) {
-  const video = useRef<HTMLVideoElement>(null), now = useRef({ onRead, onClose });
-  now.current = { onRead, onClose };
+/** Looks through the camera until it has read one code. With `stays` it reads on, and a code that is held there counts once. The pictures stay in this page, and are gone with it. */
+export function useCamera({ stays, onRead, onAway }: { stays?: boolean; onRead: (code: string) => void; /** The page was left or lies under another one, and the camera is off. */ onAway?: () => void }) {
+  const video = useRef<HTMLVideoElement>(null), now = useRef({ onRead, onAway });
+  now.current = { onRead, onAway };
   const [problem, setProblem] = useState<Problem>();
   const [on, setOn] = useState<{ facing?: string; next?: MediaTrackConstraints }>();
   const [wanted, setWanted] = useState<MediaTrackConstraints>({ facingMode: { ideal: "environment" } });
@@ -55,7 +57,7 @@ export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => 
       video.current!.srcObject = stream;
       setOn({ facing: facingMode, next });
       const paper = document.createElement("canvas"), pen = paper.getContext("2d", { willReadFrequently: true })!;
-      let before: string | undefined, turned = false;
+      let before: string | undefined, turned = false, held: string | undefined, seen = 0;
       const look = () => {
         const v = video.current;
         if (gone || !v) return;
@@ -67,7 +69,12 @@ export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => 
           pen.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, 0, 0, paper.width, paper.height);
           const code = library.codeIn(pen.getImageData(0, 0, paper.width, paper.height));
           // Bars can be misread in a blurred picture. They count once two pictures say the same.
-          if (code && (code.sure || code.text === before)) { off(); now.current.onRead(code.text); return; }
+          if (code && (code.sure || code.text === before)) {
+            if (!stays) { off(); now.current.onRead(code.text); return; }
+            const isNew = code.text !== held || performance.now() - seen > GONE;
+            held = code.text; seen = performance.now();
+            if (isNew) now.current.onRead(code.text);
+          }
           if (code) before = code.text; else turned = !turned;
         }
         timer = window.setTimeout(look, REST);
@@ -75,12 +82,18 @@ export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => 
       look();
     };
     void start();
-    const away = () => { if (stream && document.hidden) { off(); now.current.onClose(); } };
-    const leave = () => { off(); now.current.onClose(); };
+    const leave = () => { off(); now.current.onAway?.(); };
+    const away = () => { if (stream && document.hidden) leave(); else if (gone && stays && !document.hidden) setWanted({ ...wanted }); };
     document.addEventListener("visibilitychange", away);
     window.addEventListener("pagehide", leave);
     return () => { off(); document.removeEventListener("visibilitychange", away); window.removeEventListener("pagehide", leave); };
-  }, [wanted]);
+  }, [wanted, stays]);
+  return { video, problem, on, again: () => setWanted({ ...wanted }), other: on?.next && (() => { setOn(undefined); setWanted(on.next!); }) };
+}
+
+/** Shows the camera until it has read one code. */
+export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => void; onClose: () => void }) {
+  const { video, problem, on, again, other } = useCamera({ onRead, onAway: onClose });
   return (
     <Dialog title="Scan with the camera" onClose={onClose}>
       {problem ? <p role="alert">{problem.words}</p> : (
@@ -91,7 +104,7 @@ export function ScanWithCamera({ onRead, onClose }: { onRead: (code: string) => 
       )}
       <footer>
         <Button onClick={onClose}>Cancel</Button>
-        {problem ? !problem.final && <Button kind="main" onClick={() => setWanted({ ...wanted })}>Try again</Button> : on?.next && <Button onClick={() => { const { next } = on; setOn(undefined); setWanted(next!); }}>Other camera</Button>}
+        {problem ? !problem.final && <Button kind="main" onClick={again}>Try again</Button> : other && <Button onClick={other}>Other camera</Button>}
       </footer>
     </Dialog>
   );

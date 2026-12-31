@@ -25,7 +25,7 @@ const all: Col<Row>[] = [
   { key: "low_at", name: "Low at", width: 100, right: true, cell: ({ item: i }) => i.low_at },
   { key: "missing", name: "Missing", width: 110, right: true, sort: "missing", cell: ({ item: i }) => (i.counted ? count(Math.max(0, (i.low_at ?? 0) - i.on_hand)) : null) },
 ];
-const every: View = { id: "all", name: "All", without: ["missing"] }, low: View = { id: "low", name: "Running low", where: ["low:is:yes"], sort: "-missing" };
+const every: View = { id: "all", name: "All", without: ["missing"] }, low: View = { id: "low", name: "Running low", empty: "No items are running low", where: ["low:is:yes"], sort: "-missing" };
 
 /** What the clubs sell at their desks, and how many each has. Over many clubs the same item stands there once for each, so what runs low comes first. */
 export function Stock() {

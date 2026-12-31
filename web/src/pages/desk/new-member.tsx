@@ -82,7 +82,7 @@ function Buys({ club, person, onDone }: { club: Club; person: { id: string; name
   const quote = useQuery({ queryKey: ["preview", "join", settled], enabled: settled !== null, placeholderData: keepPreviousData, retry: false, staleTime: 0, queryFn: () => ask(api.POST("/v1/memberships/preview", { body: JSON.parse(settled!) })) });
   const q = wish && !quote.error ? quote.data : undefined;
   const first = q?.outlook.next_payment;
-  const start = useChange((_: null, key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(wish!), reason: "Joined at the front desk", shown: q!.plan_price } })), { fresh: ["people", "person", "held", "overview", "floor"], done: onDone });
+  const start = useChange((_: null, key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(wish!), reason: "Joined at the front desk", shown: q!.plan_price, shown_joining_fee: q!.joining_fee?.amount_minor } })), { fresh: ["people", "person", "held", "overview", "floor"], done: onDone });
   // The price that counts now has to be on the page before somebody presses again.
   const { refetch } = quote, late = start.error instanceof Failure && start.error.kind === "price_changed";
   useEffect(() => { if (late) void refetch(); }, [late, refetch]);

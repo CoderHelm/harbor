@@ -24,11 +24,25 @@ import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayo
 import { toast } from "./toast";
 
 const ofKind = "kind:any:";
-export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean; /** The kinds of records it is about, instead of those of the page. */ kinds?: string };
+export type View = { id: string; name: string; where?: string[]; sort?: string; search?: string; /** How many wait, only where that is work. */ waits?: number; /** The columns in the order this view needs them, while nobody has put them in another. */ order?: string[]; /** Columns that say nothing here. */ without?: string[]; /** Found behind the button for more views. */ later?: boolean; /** What to say when nothing is in it. */ empty?: string; /** The kinds of records it is about, instead of those of the page. */ kinds?: string };
 type Saved = { id: string; name: string; shared: boolean; mine: boolean; query: string; /** Fields that were taken out of it for this person. */ left_out: string[]; version: number };
 /** What is to be done to the chosen rows. It opens a dialog with the count, the list and what will happen. */
 export type Bulk<T> = { name: string; /** What the server calls it. No button without it. */ action: string; /** Also done to one row, by this key and by a button under the mouse. */ key?: string; run: (what: Chosen<T>) => void };
 export type Chosen<T> = { selected: Selected; count: number; question: Question; rows: T[] };
+
+/** What stands over a table while rows of it are chosen, instead of its search. */
+export function ChosenBar<T extends { id: string }>({ selected, onSelected, total: all, bulk, what }: { selected: Selected; onSelected: (s: Selected) => void; total: List<T>["total"]; bulk?: Bulk<T>[]; /** The question behind the table, and the rows it has already. */ what: () => { question: Question; rows: T[] } }) {
+  const total = all?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
+  const run = (a: Bulk<T>) => { const { question, rows } = what(); a.run({ selected, count: n, question, rows: rows.filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) }); };
+  return (
+    <>
+      <b role="status">{"all" in selected && all?.exact === false ? `About ${count(rough(n))}` : count(n)} chosen</b>
+      {some && n < total && <button type="button" className="link" onClick={() => onSelected({ all: true, except: new Set() })}>Choose all {all?.exact === false ? "that match" : count(total)}</button>}
+      <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => run(a)}>{a.name}</Button>)}</span>
+      <button type="button" className="link" onClick={() => onSelected(nobody)}>Choose none</button>
+    </>
+  );
+}
 
 type Its<T> = {
   /** The name of the list on the server. */ list: string;
@@ -98,7 +112,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const meant = views.includes(view) ? view.where ?? [] : [], said = where.filter((w) => !meant.includes(w));
   const [selected, setSelected] = useState<Selected>(nobody);
   useEffect(() => setSelected(nobody), [list.answers]);
-  const total = list.total?.count ?? 0, n = howMany(selected, total), some = !("all" in selected);
+  const total = list.total?.count ?? 0, n = howMany(selected, total);
 
   // The row in the panel is remembered whole, so it stays when the list changes under it.
   const openId = params.get("open");
@@ -109,7 +123,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
   const field = useRef<HTMLInputElement>(null), box = useRef<HTMLDivElement>(null);
   useKeys([{ key: "/", says: "Search this list", run: () => field.current?.focus() }]);
   const [saving, setSaving] = useState(false);
-  const asked = where.length > 0 || search !== "", keeps = kinds ? [...always.filter((h) => h.startsWith(ofKind)), ...where] : where;
+  const asked = where.length > 0 || search !== "", narrowed = said.length > 0 || search !== "", keeps = kinds ? [...always.filter((h) => h.startsWith(ofKind)), ...where] : where;
   const [taking, setTaking] = useState(false), [changing, setChanging] = useState<"name" | "remove">();
   const shares = everywhere(session, "settings.manage"), exportsAt = session?.permissions["export.read"];
   const exports = Array.isArray(can) && can.includes("export") && (exportsAt === null || scope.clubs.some((c) => exportsAt?.includes(c.id)));
@@ -131,12 +145,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       )}>
       <div className="tool-row" role={n ? "region" : "search"} aria-label={n ? "Chosen rows" : title}>
         {n > 0 ? (
-          <>
-            <b role="status">{"all" in selected && list.total?.exact === false ? `About ${count(rough(n))}` : count(n)} chosen</b>
-            {some && n < total && <button type="button" className="link" onClick={() => setSelected({ all: true, except: new Set() })}>Choose all {list.total?.exact === false ? "that match" : count(total)}</button>}
-            <span className="bulk">{bulk?.map((a) => <Button key={a.name} onClick={() => a.run({ selected, count: n, question, rows: list.loaded().filter((r) => ("all" in selected ? !selected.except.has(r.id) : selected.ids.has(r.id))) })}>{a.name}</Button>)}</span>
-            <button type="button" className="link" onClick={() => setSelected(nobody)}>Choose none</button>
-          </>
+          <ChosenBar selected={selected} onSelected={setSelected} total={list.total} bulk={bulk} what={() => ({ question, rows: list.loaded() })} />
         ) : (
           <>
             <span className="search-in"><Icon name="search" size={16} /><input ref={field} type="search" aria-label={`Search ${noun[1]}`} placeholder={hint} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); box.current?.querySelector<HTMLElement>("[role=grid]")?.focus(); } }} /></span>
@@ -154,7 +163,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       {without && <p className="view-note" role="status">This view also uses {without}. That part is ignored, because your role or this list no longer includes it.</p>}
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
-          : list.ready && !total ? (asked ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set({ where: [], search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State> : <State {...empty} />)
+          : list.ready && !total ? (narrowed ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => { setTyped(""); set({ where: meant, search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State>
+              // A view with nothing in it is no search that went wrong.
+              : where.length ? <State title={view.empty ?? `No ${noun[1]} here`}>{scope.kind === "all" ? undefined : `This is for ${scope.name} only.`}</State> : <State {...empty} />)
           : <Table label={title} list={list} first={first} columns={shown} layout={layout.layout} onLayout={layout.set} sort={sort === usual ? usual.split(",")[0] : sort} onSort={(s) => setParams((p) => { if (s === usual) p.delete("sort"); else p.set("sort", s); return p; }, { replace: true })} selected={bulk ? selected : undefined} onSelected={bulk ? setSelected : undefined} acts={bulk?.flatMap((a) => (a.key ? [{ name: a.name, key: a.key, run: (r: T) => a.run({ selected: { ids: new Set([r.id]) }, count: 1, question, rows: [r] }) }] : []))} menu={menu} current={beside?.id} foot={(n) => `${n} ${total === 1 ? noun[0] : noun[1]}${adds?.(where, total) ?? ""}`} onOpen={panel ? show : undefined} to={to} />}
       </div>
       {openId && panel && (beside ?? elsewhere) && <Guard turn={openId} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => (beside ? panel(beside, () => show()) : elsewhere?.(openId, () => show()))} /></Guard>}

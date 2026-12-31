@@ -30,7 +30,7 @@ pub struct Change {
 pub fn say(field: &Field, value: Option<&Value>, names: &Names) -> Option<String> {
     let Some(value) = value else {
         // Leaving clubs out is a choice in itself.
-        return (field.kind == FieldType::Clubs).then(|| "Every club".into());
+        return (field.kind == FieldType::Clubs).then(|| "All clubs".into());
     };
     let choice = |v: &Value| v.as_str().map(|v| field.options.iter().find(|o| o.value == v).map_or(v, |o| o.label.as_str()).to_string());
     let name = |v: &Value| v.as_str().and_then(|v| v.parse::<Uuid>().ok()).map(|id| names.get(&id).cloned().unwrap_or_else(|| "something removed".into()));

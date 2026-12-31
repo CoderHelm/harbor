@@ -1,15 +1,17 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import api, { ask, Failure } from "../../api";
 import { todayAt, useClub } from "../../club";
 import { age, date, local, many, money } from "../../format";
-import { Button, Choose, Columns, DateField, Facts, Failed, Field, Page, PersonField, Problem, type Someone, Tick } from "../../ui";
+import { useGoAfter } from "../../kept";
+import { Button, Choose, Columns, DateField, Facts, Failed, Field, Page, PersonField, PickerField, Problem, type Someone, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
+import { among } from "../../lists";
 import { AddPerson } from "../members";
 import { noPrice, NotForSale, OwnPrice, priced } from "./ask";
 import { useAgreements } from "./changes";
-import { atFirst, price, useFamily, usePlansForSale, useSettled } from "./data";
+import { atFirst, committed, price, useFamily, usePlansForSale, useSettled } from "./data";
 import { useCan } from "../billing/shared";
 import { NextPayment } from "./effect";
 import { useSave, wrongIn } from "./saving";
@@ -17,7 +19,7 @@ import { useSave, wrongIn } from "./saving";
 /** Selling a membership at the desk: who, what, from when, and what it costs, on one page. */
 export function Join() {
   const [query] = useSearchParams();
-  const go = useNavigate();
+  const go = useGoAfter();
   const start = query.get("person") ?? "";
   const asked = useQuery({ queryKey: ["person", start], queryFn: () => ask(api.GET("/v1/people/{id}", { params: { path: { id: start } } })), enabled: start !== "" }).data;
   const [holder, setHolder] = useState<Someone | null>(null);
@@ -32,6 +34,8 @@ export function Join() {
   const from = picked === undefined ? now : picked;
   const sale = usePlansForSale(club?.id, from), plans = sale.data ?? [];
   const plan = plans.find((p) => p.id === planId && p.price);
+  const what = (p: (typeof plans)[number]) => [p.people_covered > 1 ? `Up to ${p.people_covered} people` : "1 person", committed(p)].join(", ");
+  const costs = (p: (typeof plans)[number]) => (p.price ? price(p.price.price_minor, p.price.currency, p.billing_cadence) : "");
   const [covers, setCovers] = useState<Someone[]>([]);
   const [payer, setPayer] = useState<Someone | null>(null);
   const [by, setBy] = useState(false);
@@ -39,6 +43,8 @@ export function Join() {
   const [code, setCode] = useState("");
   const [agreement, setAgreement] = useState("");
   const [reason, setReason] = useState("");
+  const [free, setFree] = useState(false);
+  const [why, setWhy] = useState("");
   const [adding, setAdding] = useState<{ typed: string; as: "holder" | "covered" }>();
   const agreements = useAgreements(holder?.id ?? "", planId, from ?? now);
 
@@ -50,19 +56,20 @@ export function Join() {
   const pays = payer ?? (young ? guardian && { id: guardian.person_id, name: guardian.name } : holder) ?? null;
   const choose = (p: Someone | null) => { setHolder(p); setCovers([]); setPayer(null); setAgreement(""); };
   const room = (plan?.people_covered ?? 1) - 1;
-  const prices = useCan(club?.id ?? "")("memberships.write");
+  const can = useCan(club?.id ?? "");
+  const prices = can("memberships.write"), excepts = can("memberships.except");
   const set = by && prices ? priced(own) : {};
   const wish = holder && club && plan && pays && from && set
-    ? { plan_id: plan.id, club_id: club.id, holder_id: holder.id, covers: covers.slice(0, room).map((p) => p.id), payer_id: pays.id, starts_on: from, agreement_id: agreements.some((a) => a.id === agreement) ? agreement : null, code: by && prices ? null : code.trim() || null, ...set } : null;
+    ? { plan_id: plan.id, club_id: club.id, holder_id: holder.id, covers: covers.slice(0, room).map((p) => p.id), payer_id: pays.id, starts_on: from, agreement_id: agreements.some((a) => a.id === agreement) ? agreement : null, code: by && prices ? null : code.trim() || null, ...set, ...(free && excepts && { leave_out_joining_fee: "Not said yet" }) } : null;
   const text = wish && JSON.stringify(wish), settled = useSettled(text);
   const quote = useQuery({ queryKey: ["preview", "join", settled], queryFn: () => ask(api.POST("/v1/memberships/preview", { body: JSON.parse(settled!) })), enabled: settled !== null, placeholderData: keepPreviousData, retry: false, staleTime: 0 });
   const q = wish && !quote.error ? quote.data : undefined;
   // The button sells at the price on the page, so it waits until that is the one for what is filled in.
   const ready = q && settled === text && !quote.isPlaceholderData;
-  const save = useSave((key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(text!), reason, shown: q!.plan_price } })), () => go(`/members/${holder!.id}`), () => `${holder!.name} joined ${plan!.name}.`);
+  const save = useSave((key) => ask(api.POST("/v1/memberships", { headers: key, body: { ...JSON.parse(text!), reason, shown: q!.plan_price, shown_joining_fee: q!.joining_fee?.amount_minor, ...(free && excepts && { leave_out_joining_fee: why }) } })), () => go(`/members/${holder!.id}`), () => `${holder!.name} joined ${plan!.name}.`);
   const failed = save.error ?? (wish ? quote.error : null);
   const wrong = wrongIn({ error: failed });
-  const placed = failed instanceof Failure && ["reason", "price_minor", "price_reason", "approved_by", "covers", "payer_id", "starts_on", "holder_id", "code"].includes(failed.field ?? "");
+  const placed = failed instanceof Failure && ["reason", "price_minor", "price_reason", "approved_by", "covers", "payer_id", "starts_on", "holder_id", "code", "leave_out_joining_fee"].includes(failed.field ?? "");
   const submit = (e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(undefined, { onError: (e) => { if (e instanceof Failure && e.kind === "price_changed") { void quote.refetch(); void sale.refetch(); } } }); };
   const tick = (p: Someone, on: boolean) => setCovers((c) => (on ? [...c, p] : c.filter((x) => x.id !== p.id)));
   const missing = !holder ? "Choose a member to begin." : !club ? "Choose a club." : !plan ? "Choose a plan to see what it costs." : !pays ? "Choose who pays." : !set ? "Enter the price." : undefined;
@@ -76,6 +83,7 @@ export function Join() {
             {q ? (
               <Facts rows={[
                 ["First payment", <>{money(q.first_minor, q.currency)}{q.first_until && <small>{date(q.starts_on)} to {date(q.first_until)}</small>}{q.company && <small>{q.company} pays {money(q.company_minor, q.currency)}</small>}</>],
+                ["Joining fee", q.joining_fee && (q.joining_fee.left_out ? "Left out" : <>{money(q.joining_fee.amount_minor, q.joining_fee.currency)}, paid by {q.joining_fee.paid_by}<small>Once, with the first bill</small></>)],
                 ["After that", q.cadence !== "once" && <>{by ? price(q.price_minor, q.currency, q.cadence) : [...atFirst(q.plan_price, q.cadence), price(q.price_minor, q.currency, q.cadence)].join(", then ")}{by && q.plan_price.price_minor !== q.price_minor && <small>The plan is {price(q.plan_price.price_minor, q.currency, q.cadence)}</small>}{!by && q.plan_price.offers.length > 0 && <small>{q.plan_price.offers.join(", ")}</small>}</>],
                 ["Next payment", q.outlook.next_payment && q.outlook.next_payment.on > q.starts_on && <NextPayment of={q.outlook.next_payment} currency={q.currency} />],
                 ["Commitment", q.commitment_ends_on ? `Until ${date(q.commitment_ends_on)}` : "None"],
@@ -90,19 +98,23 @@ export function Join() {
         )}>
           <div className="join">
             <PersonField label="Member" value={holder} onChange={choose} error={wrong("holder_id")} onAdd={(typed) => setAdding({ typed, as: "holder" })} />
-            {working.clubs.length > 1 && <Choose label="Club" value={club?.id ?? ""} onChange={(e) => setClub(e.target.value)}><option value="">Choose a club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+            {working.clubs.length > 8 ? <PickerField label="Club" find={among("clubs", working.clubs.map((c) => ({ id: c.id, name: c.name })))} value={club ? [club.id] : []} onChange={([id]) => setClub(id ?? "")} /> : working.clubs.length > 1 && <Choose label="Club" value={club?.id ?? ""} onChange={(e) => setClub(e.target.value)}><option value="">Choose a club</option>{working.clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+            {plans.length > 8 ? (
+              <PickerField label="Plan" find={among(`plans ${club?.id ?? ""}`, plans.filter((p) => p.price).map((p) => ({ id: p.id, name: p.name, detail: what(p), state: costs(p) })))} value={planId ? [planId] : []} onChange={([id]) => { setPlan(id ?? ""); setAgreement(""); }} />
+            ) : (
             <fieldset className="plans">
               <legend>Plan</legend>
               {plans.map((p) => p.price && (
                 <label key={p.id}>
                   <input type="radio" name="plan" checked={p.id === planId} onChange={() => { setPlan(p.id); setAgreement(""); }} />
-                  <span><strong>{p.name}</strong><small>{[p.people_covered > 1 ? `Up to ${p.people_covered} people` : "1 person", p.commitment_months ? `${many(p.commitment_months, "month")} commitment` : "no commitment"].join(", ")}</small></span>
-                  <span>{price(p.price.price_minor, p.price.currency, p.billing_cadence)}</span>
+                  <span><strong>{p.name}</strong><small>{what(p)}</small></span>
+                  <span>{costs(p)}</span>
                 </label>
               ))}
               {sale.error ? <Failed error={sale.error} again={() => void sale.refetch()} /> : club && sale.data && !plans.some((p) => p.price) && <p className="quiet">Nothing is for sale at {club.name} on that day.</p>}
-              <NotForSale plans={plans} />
             </fieldset>
+            )}
+            <NotForSale plans={plans} />
             <DateField label="First day" value={from} onChange={setFrom} from={now} min={addMonths(now, -1)} quick={[{ name: "Today", day: now }, { name: `${date(`${addMonths(now, 1).slice(0, 8)}01`)}`, day: `${addMonths(now, 1).slice(0, 8)}01` }]} error={wrong("starts_on")} />
             {holder && room > 0 && (
               <fieldset>
@@ -117,6 +129,8 @@ export function Join() {
             {plan && !(by && prices) && <Field label="Code of an offer" optional value={code} onChange={(e) => setCode(e.target.value)} error={wrong("code")} autoComplete="off" maxLength={60} />}
             {plan && club && prices && <Tick label="Another price than the plan has" checked={by} onChange={(e) => setBy(e.target.checked)} />}
             {by && prices && club && <OwnPrice value={own} onChange={setOwn} currency={club.currency} wrong={wrong} />}
+            {excepts && q?.joining_fee && <Tick label="Without the joining fee" checked={free} onChange={(e) => setFree(e.target.checked)} />}
+            {free && excepts && q?.joining_fee && <Field label="Why without the fee" value={why} onChange={(e) => setWhy(e.target.value)} hint="Kept in Activity." error={wrong("leave_out_joining_fee")} autoComplete="off" maxLength={500} />}
             <Field label="Why they join" value={reason} onChange={(e) => setReason(e.target.value)} hint="Such as a visit, a friend, or coming back." error={wrong("reason")} autoComplete="off" maxLength={500} />
           </div>
         </Columns>
