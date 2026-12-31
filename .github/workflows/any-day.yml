@@ -1,0 +1,59 @@
+name: Any day
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  tests:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Demo on 2027-01-01T01:00", files: "--test demo_past", at: "2027-01-01T01:00" }
+          - { name: "Demo on 2027-01-01T12:00", files: "--test demo_past", at: "2027-01-01T12:00" }
+          - { name: "Demo on 2026-12-31T12:00", files: "--test demo_past", at: "2026-12-31T12:00" }
+          - { name: "Demo on 2027-01-03T12:00", files: "--test demo_past", at: "2027-01-03T12:00" }
+          - { name: "Demo on 2027-02-01T12:00", files: "--test demo_past", at: "2027-02-01T12:00" }
+          - { name: "Demo on 2027-03-01T12:00", files: "--test demo_past", at: "2027-03-01T12:00" }
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: mkdir -p web/dist && test -e web/dist/index.html || echo '<!doctype html>' > web/dist/index.html
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc && df -h /
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked -p harbor-server --no-run ${{ matrix.files }}
+      - name: Run at other times
+        run: |
+          sudo timedatectl set-ntp false || true; sudo systemctl stop chrony chronyd systemd-timesyncd 2>/dev/null || true
+          real=$(date +%s); up=$(cut -d. -f1 /proc/uptime); bad=0
+          for at in ${{ matrix.at }}; do
+            sudo date -s "@$(TZ=America/New_York date -d "$at" +%s)" > /dev/null
+            echo "CLOCK $at begins at $(TZ=America/New_York date)"
+            cargo test --locked -p harbor-server --no-fail-fast ${{ matrix.files }} -- --include-ignored > /tmp/out.txt 2>&1 || bad=1
+            echo "CLOCK $at ended at $(TZ=America/New_York date), database $(docker exec $(docker ps -q | head -1) date)"
+            grep -aE -A3 "Running tests|test result|FAILED|panicked|^assertion|^  left|^ right|^called" /tmp/out.txt | cut -c1-300
+          done
+          sudo date -s "@$((real + $(cut -d. -f1 /proc/uptime) - up))"
+          exit $bad
