@@ -253,14 +253,15 @@ async fn shares_never_come_to_more_than_the_whole_on_any_day(pool: PgPool) {
     w.done("POST", "/v1/billing/splits", add(dan, 400_000, first(1), None)).await;
 
     // The database says the same to whoever does not ask first, for a new part and for a changed one.
-    let whole = async |sql: &'static str| {
+    let refuses = async |rule: &str, sql: &'static str| {
         let e = sqlx::query(sql).bind(m).execute(&w.pool).await.unwrap_err();
-        assert_eq!(e.as_database_error().unwrap().constraint(), Some("shares_fit"), "{sql}: {e}");
+        assert_eq!(e.as_database_error().unwrap().constraint(), Some(rule), "{sql}: {e}");
     };
-    whole("UPDATE billing.split SET share_ppm = 400001 WHERE membership_id = $1 AND share_ppm = 400000").await;
-    whole("UPDATE billing.split SET ends_on = NULL WHERE membership_id = $1 AND share_ppm = 500000").await;
-    whole("UPDATE billing.split SET share_ppm = 1000000 WHERE membership_id = $1 AND share_ppm IN (400000, 600000)").await;
-    whole("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on)
+    refuses("shares_fit", "UPDATE billing.split SET share_ppm = 400001 WHERE membership_id = $1 AND share_ppm = 400000").await;
+    refuses("shares_fit", "UPDATE billing.split SET ends_on = NULL WHERE membership_id = $1 AND share_ppm = 500000").await;
+    // The whole is what the others leave, and only one can pay that.
+    refuses("split_one_rest", "UPDATE billing.split SET share_ppm = 1000000 WHERE membership_id = $1 AND share_ppm IN (400000, 600000)").await;
+    refuses("shares_fit", "INSERT INTO billing.split (id, membership_id, account_id, share_ppm, starts_on)
            SELECT gen_random_uuid(), membership_id, (SELECT account_id FROM memberships.membership WHERE id = $1), 1, starts_on FROM billing.split WHERE membership_id = $1 AND share_ppm = 600000").await;
 }
 

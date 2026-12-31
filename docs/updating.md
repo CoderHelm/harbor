@@ -9,7 +9,9 @@ One press installs the newest release in your account. If requests start to fail
 
 Before you press it for the first time, [make a snapshot of the database](backups.md).
 
-Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where one press starts it. An update prepares a CloudFormation change set, refuses it if it would replace or remove your database, your files or the list of staff, applies it, and watches for ten minutes. If requests start to fail, AWS takes the whole update back. Database changes always work with the release before, so going back is safe.
+Harbor looks for a release every hour and shows it under **Settings**, **Updates**, where you can start it. The page also says on which day the newest release was signed. Harbor first checks that its own release workflow signed the release. Then it prepares a CloudFormation change set, and stops if that would replace or remove your database, your files, your staff accounts or the keys of your payment providers. After the update, it watches for ten minutes. If requests start to fail, AWS undoes the whole update. Database changes always work with the previous release, so going back is safe.
+
+Harbor keeps running while it updates. Sometimes a release changes the database settings, and the database restarts. The page says so above the button, and how long Harbor won't respond.
 
 If you go back to a release in which [a rule about who signs what](papers/who-signs-what.md) is for one club and one plan only, a rule for several asks for the signature only at its first club and for its first plan, until you update again.
 
@@ -22,7 +24,7 @@ If a price change was planned before your club began to send messages about pric
 - Payments that failed or were disputed before the update are read by the rules that hold now. A card that was reported stolen, an account that was closed and a permission that was taken back are not charged again, and the payer is asked for another way to pay.
 - Some payers stand under **Billing**, **Billing runs**, **Needs attention**, until a person has looked: those with an open or lost dispute, with a bank debit that came back, or with a payment that failed for a reason Harbor does not know. Each says why. Whoever has looked allows the charge or asks for another way to pay.
 - A card that worked again since then goes on as before. Nothing is charged twice, also not on the day of the update.
-- A club whose members or cards were brought over from another system, and that Harbor has never billed, counts as charged by that system. Every billing page says so. Harbor charges nobody there until somebody [confirms the switch](moving/09-switch.md). A club that Harbor bills already changes nothing.
+- A club whose members or cards were brought over from another system, and that Harbor has never billed, counts as charged by that system. Every billing page says so. Harbor charges nobody there until somebody [confirms the switch](moving/10-switch.md). A club that Harbor bills already changes nothing.
 
 ## What changes for roles after the update that parts one member from the whole club
 
@@ -34,13 +36,19 @@ Roles and API keys that could only see members or memberships no longer see bala
 - `look` of a payment has short words for the front desk, unless the caller has `billing.write`. They say what happened and whether the member may pay another way now. This goes for a key with only `billing.read` too, so do not compare these words with fixed text.
 - `to_do` of a payment is there only with `billing.write`.
 
+## What waits during the update that reads payout reports payout by payout
+
+The update makes an index over the lines of all payouts. For five million lines that takes about ten seconds. A payout report that arrives meanwhile waits and is booked afterwards. Everybody can go on looking at payouts.
+
 ## Months that nobody was billed for
 
 After the update, **Billing runs** also names months that lie between two bills of a member and are on neither. Bill each of them, or decide not to, under **Months not billed**. Nobody is billed for them by the update or by a run.
 
 ## Automatic updates
 
-Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. A release that was taken back once is not tried again by itself.
+Set `AutoUpdate` to `on` and Harbor updates itself in the hour you choose with `UpdateDay`, `UpdateHour` and `UpdateTimezone`. Updates start in this hour, and so do database restarts, so choose an hour when the clubs are closed. If a release was undone once, Harbor doesn't try it again automatically.
+
+There's one exception. Some releases bring a new key for checking signatures, and Harbor can't install a newer one without it. If AWS undoes such a release, Harbor waits three days before it tries again. After three tries it stops, sends an alarm, and waits until you press **Update**. **Updates** says so.
 
 ## Update from a terminal
 
@@ -56,7 +64,25 @@ If you deploy Harbor with a pipeline of your own, fill in `RolesBoundary` with a
 
 ## Releases that need more permission
 
-The update role cannot give itself more permission. If a release needs more, its notes say so, and an administrator applies it once by updating the stack in the CloudFormation console with a role of their own.
+Harbor can't give itself more permissions. If a release needs more, Harbor changes nothing, and **Updates** asks for an AWS administrator to install that release once. Automatic updates also wait, and continue with the next release.
+
+1. In AWS, sign in as an administrator.
+2. Download `harbor.json` of the new version from the [releases](https://github.com/CoderHelm/harbor/releases).
+3. Open the stack `harbor-<name>` in [CloudFormation](https://console.aws.amazon.com/cloudformation/home) and choose **Update**, **Replace existing template**, **Upload a template file**.
+4. Leave the parameters as they are, and leave **Permissions** empty. AWS then uses your own permissions. If you choose a role, the stack keeps it forever, and Harbor can't update itself any more.
+5. Tick the box about IAM, and press **Submit**.
+
+Follow the same steps if **Updates** says that a release takes too long. Harbor only installs a release itself if its slow steps take 25 minutes or less.
+
+## Harbor can't check the newest release
+
+If **Updates** says that a signature isn't the one of Harbor's releases, Harbor changed nothing and tries again every hour. If it still says so after a day, sign in to AWS in a terminal as an administrator and update once from there:
+
+```sh
+npx -y github:CoderHelm/harbor update
+```
+
+This uses the newest installer. If it refuses the signature too, don't install the release, and [open an issue](https://github.com/CoderHelm/harbor/issues).
 
 ## Time zones
 
@@ -69,3 +95,13 @@ Once an hour Harbor compares the clock of every club in the program and in the d
 ## Failed updates
 
 Harbor keeps running the release it had, and **Updates** says what happened. Alarms go to the email you installed with. Look at the stack's events in the CloudFormation console for the first thing that failed, and [open an issue](https://github.com/CoderHelm/harbor/issues) with it.
+
+### The stack says UPDATE_ROLLBACK_FAILED
+
+AWS couldn't undo the update completely. Harbor keeps running and you get the alarm `update_stuck`, but you can't update until you do this:
+
+1. In AWS, sign in as an administrator and open the stack in [CloudFormation](https://console.aws.amazon.com/cloudformation/home).
+2. Choose **Stack actions**, **Continue update rollback**, and don't skip anything. AWS then uses your own permissions.
+3. Wait until the stack says **UPDATE_ROLLBACK_COMPLETE**. Then start the update again.
+
+If it stops again, look under **Events** for the part with **UPDATE_FAILED** and [open an issue](https://github.com/CoderHelm/harbor/issues) before you skip anything.

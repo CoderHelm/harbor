@@ -37,6 +37,8 @@ struct Billed<'a> {
     checks: usize,
     /// How many people have bought something at the desk so far.
     sold: usize,
+    /// Whether the payout that does not match has come.
+    fell_short: bool,
 }
 
 pub async fn tell(app: &App) -> Result<()> {
@@ -52,7 +54,8 @@ pub async fn tell(app: &App) -> Result<()> {
     sqlx::query("UPDATE platform.club SET time_zone = $1 WHERE time_zone <> $1").bind(zone).execute(&app.pool).await?;
     let mut past = Past::begin(&mut *app.pool.acquire().await?, zone).await?;
     let tale = Tale { app, clubs };
-    let mut billed: Vec<Billed> = tale.billed().into_iter().map(|(n, id)| Billed { app, id, largest: n == 0, checks: 0, sold: 0 }).collect();
+    let mut billed: Vec<Billed> =
+        tale.billed().into_iter().map(|(n, id)| Billed { app, id, largest: n == 0, checks: 0, sold: 0, fell_short: n != 0 }).collect();
     let today: NaiveDate =
         sqlx::query_scalar("SELECT platform.local(now(), moments, offsets)::date FROM platform.zone WHERE name = $1").bind(zone).fetch_one(&app.pool).await?;
     let days = past::days(today);
@@ -172,7 +175,8 @@ impl Billed<'_> {
         if [3, 14].contains(&day.since_billing()) {
             companies_pay(app, id).await?;
         }
-        payout(app, id, self.largest && falls_short(day)).await?;
+        let falls_short = !self.fell_short && falls_short(day);
+        self.fell_short |= payout(app, id, falls_short).await? && falls_short;
         if self.largest {
             self.office(day).await?;
         } else if day.on.day().is_multiple_of(2) {
@@ -289,10 +293,11 @@ impl Billed<'_> {
 /// In so many of the first months only one payer in four is billed.
 const ONLY_SOME: u32 = 4;
 
-/// One payout does not match: the one after the last run whose money has arrived.
+/// One payout does not match: the first one after the last run whose money has arrived. That is on the fourth, or on a day
+/// before it when something else happened then.
 fn falls_short(day: Day) -> bool {
     let arrived = day.today >= month_of(day.today).0 + Days::new(3);
-    day.since_billing() == 3 && day.months_ago() == i32::from(!arrived)
+    (1..=3).contains(&day.since_billing()) && day.months_ago() == i32::from(!arrived)
 }
 
 /// What the bill was for whose check comes back.
@@ -545,6 +550,7 @@ async fn disputed(app: &App, club: Uuid, state: &str, days_to_answer: Option<i64
 }
 
 /// Two charges from today: the bank has not said yet whether the first went through, and nobody has heard about the second.
+/// On the first of a month few people are left who were not charged that day, so this takes the last of up to twelve.
 async fn still_open(app: &App, id: Uuid) -> Result<()> {
     let actor = staff();
     let mut tx = app.pool.begin().await?;
@@ -552,10 +558,10 @@ async fn still_open(app: &App, id: Uuid) -> Result<()> {
     let mut asks = Vec::new();
     for (kind, word) in [("bank", "_pending"), ("card", "_silent")] {
         let method: Option<(Uuid, Uuid)> = sqlx::query_as(fixed(format!(
-            "SELECT m.id, m.account_id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND a.collect = 'charge' AND m.is_default AND m.kind = $2
+            "SELECT id, account_id FROM (SELECT m.id, m.account_id, row_number() OVER (ORDER BY {BY_NAME}) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND a.collect = 'charge' AND m.is_default AND m.kind = $2
                AND m.token_ref !~ '_(pending|stolen|expired|declined)' AND coalesce(m.expires_on >= $3, true) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id)
                AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND (state IN ('sent', 'unknown', 'pending') OR tried_on = $3))
-               AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active') ORDER BY {BY_NAME} OFFSET 11 LIMIT 1"
+               AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active')) x WHERE n <= 12 ORDER BY n DESC LIMIT 1"
         )))
         .bind(id)
         .bind(kind)
@@ -636,8 +642,8 @@ async fn a_wire(app: &App, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// The provider pays out all it took on the days before.
-async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<()> {
+/// The provider pays out all it took on the days before. False when there was nothing.
+async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<bool> {
     let mut tx = app.pool.begin().await?;
     let club = settings::club(&mut tx, id).await?;
     let provider: Uuid =
@@ -651,12 +657,13 @@ async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<()> {
     .fetch_all(&mut *tx)
     .await?;
     if taken.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let mut lines: Vec<PayoutLine> = taken
         .into_iter()
         .enumerate()
         .map(|(n, (provider_ref, amount))| PayoutLine {
+            what: None,
             line_ref: provider_ref.clone(),
             kind: "payment".into(),
             provider_ref: Some(provider_ref),
@@ -667,6 +674,7 @@ async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<()> {
         .collect();
     if falls_short {
         lines.push(PayoutLine {
+            what: None,
             line_ref: "terminal_0041".into(),
             kind: "payment".into(),
             provider_ref: Some("terminal_0041".into()),
@@ -680,7 +688,7 @@ async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<()> {
     let sent = Payout { provider_ref: format!("demo_po_{:04}", number + 1), arrived_on: club.today, net_minor, currency: club.currency.clone(), lines };
     matching::arrived(&mut tx, provider, &[sent], None).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 /// Two people have agreed on a later day, and the office asks to give up on one debt.

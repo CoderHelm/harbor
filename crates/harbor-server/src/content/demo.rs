@@ -166,15 +166,25 @@ impl Demo<'_> {
     }
 }
 
-/// Fills an empty content area. Does nothing when there is anything in it beyond what an import brought.
-pub async fn tidewater(app: &App) -> Result<()> {
-    let mut tx = app.pool.begin().await?;
-    let kofi = json!({ "id": ensure_staff(&mut tx, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
-    let petra = json!({ "id": ensure_staff(&mut tx, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
-    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.item WHERE kind <> 'plan')").fetch_one(&mut *tx).await?;
-    if begun {
-        return Ok(());
-    }
+/// What the plans cost, by the word for the price and the one for the plan.
+const PLAN_PRICES: [(&str, &str, i64); 6] = [
+    ("p_all", "all", 18_900),
+    ("p_one", "one", 12_900),
+    ("p_family", "family", 28_900),
+    ("p_offpeak", "offpeak", 7_900),
+    ("p_annual", "annual", 189_000),
+    ("p_swim", "swim", 14_500),
+];
+
+/// The two who write and approve.
+async fn staff(db: &mut PgConnection) -> Result<(Value, Value)> {
+    let kofi = json!({ "id": ensure_staff(db, "kofi.mensah@tidewater.example.com", "Kofi Mensah").await?, "kind": "staff", "name": "Kofi Mensah" });
+    let petra = json!({ "id": ensure_staff(db, "petra.novak@tidewater.example.com", "Petra Novak").await?, "kind": "staff", "name": "Petra Novak" });
+    Ok((kofi, petra))
+}
+
+/// The clubs and plans that an import brought.
+async fn brought(tx: &mut PgConnection) -> Result<HashMap<&'static str, Uuid>> {
     let mut ids = HashMap::new();
     for (word, name) in [("harbour", "Harbour"), ("north", "North Shore"), ("lakeside", "Lakeside"), ("foundry", "Foundry")] {
         let id = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = 'Tidewater ' || $1").bind(name).fetch_one(&mut *tx).await?;
@@ -184,6 +194,44 @@ pub async fn tidewater(app: &App) -> Result<()> {
         [("all", "All Clubs"), ("one", "One Club"), ("family", "Family"), ("offpeak", "Off Peak"), ("annual", "Annual"), ("swim", "Junior Swim Team")]
     {
         ids.insert(word, sqlx::query_scalar("SELECT id FROM catalog.plan WHERE name = $1").bind(name).fetch_one(&mut *tx).await?);
+    }
+    Ok(ids)
+}
+
+/// Publishes what the plans cost. Does nothing when any price is published.
+pub async fn prices(app: &App) -> Result<()> {
+    let mut tx = app.pool.begin().await?;
+    let begun: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM catalog.standing_version WHERE kind = 'price')").fetch_one(&mut *tx).await?;
+    if begun {
+        return Ok(());
+    }
+    let (writer, second) = staff(&mut tx).await?;
+    let ids = brought(&mut tx).await?;
+    let kinds = by_code(&mut tx).await?;
+    let today = super::today(&mut tx, &[]).await?;
+    let mut d = Demo { db: &mut tx, kinds, ids, writer, second, today };
+    for (word, plan, minor) in PLAN_PRICES {
+        d.live(word, "price", 139, json!({ "product": d.id(plan), "amount": usd(minor) })).await?;
+    }
+    d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
+    super::new_members::tidy(&mut tx).await?;
+    Ok(tx.commit().await?)
+}
+
+/// Fills an empty content area. Does nothing when there is more in it than an import brought and the plans cost.
+pub async fn tidewater(app: &App) -> Result<()> {
+    prices(app).await?;
+    let mut tx = app.pool.begin().await?;
+    let begun: bool =
+        sqlx::query_scalar(crate::db::fixed(format!("SELECT EXISTS ({} AND i.kind NOT IN ('plan', 'price'))", super::OWN))).fetch_one(&mut *tx).await?;
+    if begun {
+        return Ok(());
+    }
+    let (kofi, petra) = staff(&mut tx).await?;
+    let mut ids = brought(&mut tx).await?;
+    for (word, plan, _) in PLAN_PRICES {
+        let price = "SELECT item_id FROM catalog.standing_version WHERE kind = 'price' AND body ->> 'product' = $1 AND clubs = '{}' LIMIT 1";
+        ids.insert(word, sqlx::query_scalar(price).bind(ids[plan].to_string()).fetch_one(&mut *tx).await?);
     }
     for (id, photo) in photos::all() {
         let size = image::whole(photo.bytes)?;
@@ -252,8 +300,9 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         ),
     ] {
         let (cadence, covers, stay, notice) = terms;
-        let values = json!({ "name": name, "description": about, "image": d.id(picture), "story": text(&[more]), "billing_cadence": cadence,
-            "people_covered": covers, "commitment_months": stay, "notice_days": notice, "join_online": word != "swim" });
+        let joining = (word == "family").then(|| usd(7_500));
+        let values = json!({ "name": name, "description": about, "image": d.id(picture), "joining_fee": joining, "story": text(&[more]), "billing_cadence": cadence,
+            "people_covered": covers, "commitment_months": stay, "notice_days": notice, "join_online": word != "swim", "coaching": word == "all" });
         d.live(word, "plan", 140, values).await?;
     }
     let courts = d.all(&["lakeside", "foundry"]);
@@ -273,34 +322,19 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         let values = json!({ "name": name, "description": about, "image": d.id(picture), "sessions": sessions, "services": [d.id(service)], "good_for_days": days, "can_share": share });
         d.live(word, "pack", 140, values).await?;
     }
-    for (word, name, about, charged) in [
-        ("guest", "Guest for a day", "Bring a friend. They get the whole club.", "guest"),
-        ("noshow", "Missed class", "When a place stays empty and somebody was waiting for it.", "no_show"),
-    ] {
-        d.live(word, "fee", 140, json!({ "name": name, "description": about, "charged": charged })).await?;
-    }
     d.live("goggles", "retail", 140, json!({ "name": "Swim goggles", "description": "Clear or smoked.", "code": "0400000004608", "stock_kept": true })).await?;
     d.live("towel", "retail", 140, json!({ "name": "Towel to take home", "code": "0400000004615", "stock_kept": true })).await?;
     for (word, product, minor) in [
-        ("p_all", "all", 18_900),
-        ("p_one", "one", 12_900),
-        ("p_family", "family", 28_900),
-        ("p_offpeak", "offpeak", 7_900),
-        ("p_annual", "annual", 189_000),
-        ("p_swim", "swim", 14_500),
         ("p_lesson", "lesson", 4_500),
         ("p_training", "training", 9_500),
         ("p_court", "court", 4_000),
         ("p_pack10", "pack10", 85_000),
         ("p_pack5", "pack5", 20_000),
-        ("p_guest", "guest", 2_500),
-        ("p_noshow", "noshow", 1_000),
         ("p_goggles", "goggles", 1_850),
         ("p_towel", "towel", 2_200),
     ] {
         d.live(word, "price", 139, json!({ "product": d.id(product), "amount": usd(minor) })).await?;
     }
-    d.live("p_one_foundry", "price", 60, json!({ "product": d.id("one"), "amount": usd(9_900), "clubs": [d.id("foundry")] })).await?;
     d.live(
         "senior",
         "offer",
@@ -319,84 +353,38 @@ async fn sold(d: &mut Demo<'_>) -> Result<()> {
         "newyear",
         "offer",
         12,
-        json!({ "name": "New year, bring a friend for free", "change": "percent", "percent": 100, "products": [d.id("guest")], "code": "LANTERN",
+        json!({ "name": "New year", "change": "percent", "percent": 10, "products": d.all(&["one", "offpeak"]), "member_months_max": 0, "code": "LANTERN",
             "starts_on": d.today - Days::new(12), "ends_on": d.today + Days::new(40) }),
     )
     .await?;
-    for (word, name, account, tax, kinds) in [
-        ("a_plans", "Membership income", "4000", "Services", vec!["plan"]),
-        ("a_coaching", "Coaching income", "4100", "Services", vec!["pack", "service"]),
-        ("a_shop", "Shop", "4200", "Goods", vec!["retail"]),
-        ("a_fees", "Fees", "4300", "Services", vec!["fee"]),
-    ] {
-        d.live(word, "account_map", 139, json!({ "name": name, "account": account, "tax": tax, "kinds": kinds })).await?;
-    }
-    for (word, name, products, more) in [
-        ("e_all", "Every club, any time", vec!["all", "annual"], json!({ "allows": "enter" })),
-        ("e_one", "Their own club, any time", vec!["one", "family"], json!({ "allows": "enter", "home_only": true })),
-        (
-            "e_offpeak",
-            "Weekdays from ten to four",
-            vec!["offpeak"],
-            json!({ "allows": "enter", "from_time": "10:00", "to_time": "16:00", "days": ["mon", "tue", "wed", "thu", "fri"], "home_only": true }),
-        ),
-        ("e_guest", "Two guests a month", vec!["all", "annual", "family"], json!({ "allows": "enter", "areas": ["Gym", "Pool"], "times": 2, "per": "month" })),
-        ("e_swim", "Pool, three times a week", vec!["swim"], json!({ "allows": "enter", "areas": ["Pool"], "times": 3, "per": "week" })),
-        ("e_court", "Four court hours a month", vec!["all", "annual"], json!({ "allows": "book", "services": [d.id("court")], "times": 4, "per": "month" })),
-    ] {
-        let mut values = more;
-        values["name"] = json!(name);
-        values["products"] = json!(d.all(&products));
-        d.live(word, "entitlement", 139, values).await?;
+    for (word, name, products, home_only) in
+        [("e_all", "Every club", vec!["all", "annual"], false), ("e_one", "The club they joined", vec!["one", "family", "offpeak", "swim"], true)]
+    {
+        d.live(word, "entitlement", 139, json!({ "name": name, "products": d.all(&products), "home_only": home_only })).await?;
     }
     Ok(())
 }
 
 async fn rules(d: &mut Demo<'_>) -> Result<()> {
-    d.live(
-        "freeze",
-        "freeze_policy",
-        139,
-        json!({ "name": "Freeze", "min_days": 14, "max_days": 90, "times_a_year": 2, "notice_days": 3, "monthly_fee": usd(1_000), "extends_commitment": true }),
+    // The rules every membership goes by were there before anything was written here.
+    let ordinary: Uuid = sqlx::query_scalar("SELECT item_id FROM memberships.freeze_kind WHERE code = 'ordinary'").fetch_one(&mut *d.db).await?;
+    let freeze: Uuid = sqlx::query_scalar(
+        "SELECT i.id FROM catalog.item i JOIN catalog.version v ON v.item_id = i.id WHERE i.kind = 'freeze_policy' AND v.body ->> 'freeze_kind' = $1 LIMIT 1",
     )
+    .bind(ordinary.to_string())
+    .fetch_one(&mut *d.db)
     .await?;
+    d.ids.insert("freeze", freeze);
     d.live(
         "freeze_annual",
         "freeze_policy",
         139,
-        json!({ "name": "Freeze for Annual", "products": [d.id("annual")], "min_days": 30, "max_days": 60, "times_a_year": 1, "notice_days": 7 }),
+        json!({ "name": "Ordinary freeze for Annual", "freeze_kind": ordinary, "products": [d.id("annual")], "counts": true, "days_a_year": 60, "monthly_fee": usd(1_500), "extends_commitment": true }),
     )
     .await?;
-    d.live("leave", "cancel_policy", 139, json!({ "name": "Leaving", "notice_days": 30, "ends": "paid_period", "cooling_days": 14, "online": true })).await?;
-    d.live(
-        "leave_stay",
-        "cancel_policy",
-        139,
-        json!({ "name": "Leaving All Clubs and Family", "products": d.all(&["all", "family"]), "notice_days": 30, "commitment_months": 12, "ends": "paid_period",
-            "early_fee": usd(15_000), "cooling_days": 14, "online": true }),
-    )
-    .await?;
-    d.live(
-        "booking",
-        "booking_policy",
-        139,
-        json!({ "name": "Classes", "opens_days": 7, "opens_at": "06:00", "closes_minutes": 10, "most_open": 5, "cancel_hours": 12, "waitlist": true, "penalties": [
-            { "when": "late_cancel", "from_time": 1, "what": "nothing" },
-            { "when": "no_show", "from_time": 1, "what": "fee", "fee": usd(1_000) },
-            { "when": "no_show", "from_time": 3, "what": "pause", "pause_days": 7 }] }),
-    )
-    .await?;
-    d.live(
-        "debt",
-        "debt_policy",
-        139,
-        json!({ "name": "When a payment fails", "smallest": usd(500), "steps": [
-            { "after_days": 0, "action": "message" },
-            { "after_days": 3, "action": "retry" },
-            { "after_days": 10, "action": "call" },
-            { "after_days": 21, "action": "stop_entry" }] }),
-    )
-    .await
+    let second = json!({ "name": "Second person", "second_amount": usd(10_000), "second_days": 30 });
+    d.live("second", "exception_rule", 139, second).await?;
+    Ok(())
 }
 
 async fn words(d: &mut Demo<'_>) -> Result<()> {
@@ -478,7 +466,7 @@ async fn under_way(d: &mut Demo<'_>) -> Result<()> {
     d.ask("p_one", "Five dollars more, as we said in the budget meeting. Foundry keeps its own price.").await?;
     d.answer("p_all", true, None).await?;
     // Waiting, sent back, and half written.
-    d.draft("freeze", "freeze_policy", json!({ "max_days": 120, "notice_days": 1 })).await?;
+    d.draft("freeze", "freeze_policy", json!({ "days_a_year": 120 })).await?;
     d.ask("freeze", "People with a long injury keep asking for four months.").await?;
     d.draft("student", "offer", json!({ "name": "Students", "change": "percent", "percent": 20, "products": d.all(&["one", "offpeak"]), "max_age": 26 }))
         .await?;

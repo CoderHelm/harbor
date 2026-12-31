@@ -43,7 +43,7 @@ pub(crate) struct Given<'a> {
 /// Keeps what a payer agreed to, before the provider's page is opened.
 pub(crate) async fn keep(tx: &mut PgConnection, payer: &Payer, setup: Uuid, kind: &str, given: Given<'_>) -> Result<()> {
     if given.version != agree::VERSION {
-        return Err(Error::invalid("agreed", "The words have changed since. Read them again."));
+        return Err(Error::invalid("agreed", "The text has changed since you opened it. Read it again."));
     }
     let club: String = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(payer.club_id).fetch_one(&mut *tx).await?;
     let browser = given.headers.get("user-agent").and_then(|v| v.to_str().ok()).map(|v| v.chars().take(300).collect::<String>());

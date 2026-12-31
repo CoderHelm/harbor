@@ -466,6 +466,17 @@ pub struct Settle {
 pub struct SettleMany {
     /// 1 to 50, each of them once. Send more in parts, so that what is done can be shown.
     pub classes: Vec<Settle>,
+    /// When you send more than 50 in parts: what holds the parts together, so that each coach gets one message about all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<SettleSet>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct SettleSet {
+    /// Any new id, the same in every part.
+    pub id: Uuid,
+    /// Whether another part follows. Coaches are told after the last one, or 5 minutes after the newest when none follows.
+    pub more: bool,
 }
 
 /// What came of one class.
@@ -518,7 +529,12 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let ids: Vec<Uuid> = ids.into_iter().collect();
     lock(tx, &ids, body.classes.iter().filter_map(|c| c.instructor_id)).await?;
     let mut held = Together::read(tx, &caller, &ids, &body.classes).await?;
-    let part = Uuid::now_v7();
+    let request = Uuid::now_v7();
+    let set = match &body.set {
+        Some(set) => begin_set(tx, &caller, set.id).await?,
+        None => request,
+    };
+    let part = Part { request, set };
     let mut classes = Vec::new();
     let mut clubs: BTreeMap<Uuid, [i64; 3]> = BTreeMap::new();
     for c in &body.classes {
@@ -541,12 +557,72 @@ pub async fn settle(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         classes.push(out);
     }
     for (club, [given, asked, cancelled]) in clubs {
-        let about = json!({ "count": given + asked + cancelled, "given": given, "asked": asked, "cancelled": cancelled, "part_of": part, "club_id": club });
+        let about =
+            json!({ "count": given + asked + cancelled, "given": given, "asked": asked, "cancelled": cancelled, "part_of": part.request, "club_id": club });
         audit(tx, &caller.actor(), "cover.settled", ("club", club), None, None, Some(about)).await?;
     }
     let done = classes.iter().filter(|c| c.done).count();
+    match &body.set {
+        None if done > 0 => tell_of_set(tx, &caller.actor(), part.set, done as i32).await?,
+        None => {}
+        Some(set) => {
+            sqlx::query("UPDATE bookings.settling SET classes = classes + $2 WHERE id = $1").bind(part.set).bind(done as i32).execute(&mut **tx).await?;
+            if !set.more {
+                end_set(tx, part.set).await?;
+            }
+        }
+    }
     let answer = Answer::new(StatusCode::OK, 1, &SettledClasses { done, refused: classes.len() - done, classes })?;
     change.finish(&app, answer).await
+}
+
+/// The set a part belongs to. A part that comes after its set has ended begins a new one.
+async fn begin_set(tx: &mut PgConnection, caller: &Caller, set: Uuid) -> Result<Uuid> {
+    Ok(sqlx::query_scalar(
+        "INSERT INTO bookings.settling (id, set_id, by_id, actor) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (set_id, by_id) WHERE ended_at IS NULL DO UPDATE SET touched_at = now() RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(set)
+    .bind(caller.id())
+    .bind(caller.actor())
+    .fetch_one(tx)
+    .await?)
+}
+
+async fn end_set(tx: &mut PgConnection, set: Uuid) -> Result<()> {
+    let (actor, classes): (Value, i32) =
+        sqlx::query_as("UPDATE bookings.settling SET ended_at = now() WHERE id = $1 RETURNING actor, classes").bind(set).fetch_one(&mut *tx).await?;
+    if classes > 0 {
+        tell_of_set(tx, &actor, set, classes).await?;
+    }
+    Ok(())
+}
+
+async fn tell_of_set(tx: &mut PgConnection, actor: &Value, set: Uuid, classes: i32) -> Result<()> {
+    crate::change::event(tx, actor, "cover.settled", ("settling", set), 1, json!({ "part_of": set, "count": classes })).await
+}
+
+/// Ends the sets of which no part came any more, such as when the page was closed halfway. Says whether there was one.
+pub async fn end_sets_left_open(app: &App) -> Result<bool> {
+    let mut tx = app.pool.begin().await?;
+    let left: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM bookings.settling WHERE ended_at IS NULL AND touched_at < now() - interval '5 minutes' ORDER BY id FOR UPDATE SKIP LOCKED",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for set in &left {
+        end_set(&mut tx, *set).await?;
+    }
+    tx.commit().await?;
+    Ok(!left.is_empty())
+}
+
+/// What holds together the lines in the activity log of one request, and the events of all its parts.
+#[derive(Clone, Copy)]
+pub struct Part {
+    pub request: Uuid,
+    pub set: Uuid,
 }
 
 /// Holds the clubs, then the coaches, then the classes, each in the order of their ids, as everywhere in the schedule.
@@ -631,7 +707,7 @@ async fn settle_one(
     me: Option<Uuid>,
     held: &mut Together,
     c: &Settle,
-    part: Uuid,
+    part: Part,
     out: &mut SettledClass,
 ) -> Result<Uuid> {
     let members = By::telling(caller.actor(), c.tell_members);
@@ -708,10 +784,10 @@ async fn settle_one(
             let names: Vec<&str> = absent.iter().map(|t| t.name.as_str()).collect();
             let about = json!({
                 "name": s.name, "starts_local": s.starts_local, "instructor": coach, "instead_of": Some(names.join(", ")).filter(|n| !n.is_empty()),
-                "reason": optional(&c.reason), "part_of": part,
+                "reason": optional(&c.reason), "part_of": part.request,
             });
             audit(tx, &coaches, "cover.given", ("session", s.id), None, None, Some(about)).await?;
-            let data = json!({ "club_id": s.club_id, "session_id": s.id, "instructor_id": id, "instead_of": &instead, "part_of": part });
+            let data = json!({ "club_id": s.club_id, "session_id": s.id, "instructor_id": id, "instead_of": &instead, "part_of": part.set });
             event(tx, &coaches, "session.covered", ("session", s.id), after.version, data).await?;
             (out.coach, out.version) = (coach, Some(after.version));
             out.told_members = if c.tell_members { people } else { 0 };
@@ -724,7 +800,7 @@ async fn settle_one(
             let reason = super::filled("reason", c.reason.as_deref().unwrap_or_default())?;
             sessions::call_off(tx, &members, &s, &reason).await?;
             let about: Value =
-                json!({ "name": s.name, "starts_local": s.starts_local, "reason": reason, "booked": s.taken, "waiting": s.waiting, "part_of": part });
+                json!({ "name": s.name, "starts_local": s.starts_local, "reason": reason, "booked": s.taken, "waiting": s.waiting, "part_of": part.request });
             audit(tx, &members, "session.cancelled", ("session", s.id), None, None, Some(about)).await?;
             out.version = Some(s.version + 1);
             out.told_members = if c.tell_members { people } else { 0 };

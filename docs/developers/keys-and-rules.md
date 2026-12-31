@@ -48,7 +48,7 @@ A key has the permissions you give it, at the clubs you give it. A club that joi
 | `messages.send` | Write and send messages |
 | `webhooks.manage` | Choose the addresses that hear events |
 | `imports.run` | Move data in. What changes what somebody pays at a club that Harbor charges is loaded by a person |
-| `export.read` | Take a copy of everything |
+| `export.read` | Take a copy of everything. A person with it exports lists, and needs `settings.manage` as well for the copy |
 | `audit.read` | See activity |
 | `reports.read` | See reports about whole clubs. Each also asks for the permission of what it counts, and a list of members for `people.read`. The hours of coaches need this or `schedule.write` |
 | `staff.manage` | See staff and roles |
@@ -74,6 +74,12 @@ Where it depends on the account, the answer is `403` too, and says why:
 - **A promise to pay.** On an account that is charged automatically, a key can give more time and not less.
 - **Cash beside another payment.** While a card or bank payment has no final answer, a key records no cash, check or wire for the account. The answer is `409`, also with `even_if_open`, and `open_reason` is refused with `403`.
 - **A way to pay.** A key can start storing a card. For a bank account, send the payer a link, so that they agree to it themselves.
+
+A key never exports what Harbor holds about one person. `POST /v1/people/{id}/export` and the file it makes are for a person who signed in within the last ten minutes, with `export.read` and `health.read` at every club. A key gets `403`.
+
+These files too are only for a person with such a sign in: `GET /v1/payroll.csv`, `GET /v1/clubs/{id}/proving/methods.csv`, `GET /v1/clubs/{id}/moving/to-send.csv`, and the lists of payers, bills, shared bills and changes under `/v1/moves/{id}/turns/{turn}/`. A program that pays the coaches reads the same numbers from `GET /v1/payroll`.
+
+What a key reads about an import has file, line, number and reason, and no name, email or phone number. The rows and values of the files are shown to a person only.
 
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
 

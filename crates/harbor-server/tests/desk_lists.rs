@@ -5,6 +5,7 @@ mod common;
 
 use common::desk::{ALLOWED, Place, id, place};
 use common::{Browser, Client, with_person};
+use harbor::app::Job;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -179,5 +180,55 @@ async fn whoever_works_at_one_club_finds_nothing_of_another(pool: PgPool) {
         for what in ["page", "marks"] {
             assert_eq!(who.get(&format!("/v1/{list}/{what}")).await.status, 403, "{list} {what}");
         }
+    }
+}
+
+/// Asks for a file and gives its lines.
+async fn file(p: &Place, who: &Browser, body: Value) -> Vec<String> {
+    let r = who.post("/v1/list-exports", body).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let job: Uuid = r.body["job_id"].as_str().unwrap().parse().unwrap();
+    common::program(&p.app).await.run(Job::Long(job), None).await.unwrap();
+    let key: String = sqlx::query_scalar("SELECT object_key FROM platform.long_job WHERE id = $1").bind(job).fetch_one(&p.app.pool).await.unwrap();
+    let bytes = p.app.files.get(&key).await.unwrap().unwrap();
+    String::from_utf8(bytes).unwrap().trim_start_matches('\u{feff}').lines().map(String::from).collect()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn check_ins_and_stock_go_into_a_file_for_whoever_may_export_and_never_for_the_desk(pool: PgPool) {
+    let p = place(pool).await;
+    came(&p).await;
+    let water =
+        json!({ "club_id": p.club, "name": "Water", "category": "Drinks", "barcodes": ["0850001010000"], "price_minor": 250, "tax_rate": 0, "counted": true });
+    p.made("/v1/stock", water).await;
+    let boss = Browser::staff(&p.app, "boss@example.com", &[("Administrator", None)]).await;
+    let runs = Browser::staff(&p.app, "runs@example.com", &[("Club manager", Some(vec![p.club]))]).await;
+    let desk = Browser::staff(&p.app, "desk@example.com", &[("Front desk", None)]).await;
+
+    let all = file(&p, &boss, json!({ "list": "desk/entries", "sort": "happened_at" })).await;
+    assert_eq!(all[0], "When,Name,Number,Answer,Reason,Note,Where,With,Club,By");
+    assert_eq!(all.len(), 8);
+    // As the clock of the club showed it, which was still the day before.
+    assert!(all[1].starts_with("2030-01-01 23:58,Ada Moss,") && all[1].contains(",Checked in,,"), "{}", all[1]);
+    assert!(all[2].contains(",Checked in anyway,Overdue,Pays on Friday,Front desk,Without a card,"), "{}", all[2]);
+    assert!(all[4].contains(",Card not read,") && all[4].contains(",Not read,,"), "{}", all[4]);
+    let theirs = file(&p, &runs, json!({ "list": "desk/entries" })).await;
+    assert_eq!((theirs.len(), theirs.iter().any(|l| l.contains("Tidewater South"))), (7, false), "only the club they run");
+    let shelf = file(&p, &runs, json!({ "list": "stock", "columns": ["name", "price", "barcode", "on_hand"] })).await;
+    assert_eq!(shelf, ["Item,Price,Currency,Barcodes,On hand", "Water,2.50,USD,0850001010000,0"]);
+
+    // The desk sees these lists and keeps views of them. It takes nothing out, and members least of all.
+    for list in ["people", "desk/entries", "stock"] {
+        for dry_run in [true, false] {
+            let r = desk.post("/v1/list-exports", json!({ "list": list, "dry_run": dry_run })).await;
+            assert_eq!(r.status, 403, "{list}: {}", r.body);
+        }
+    }
+    assert_eq!(desk.get("/v1/bulk").await.body, json!([]));
+    let kept = desk.post("/v1/views", json!({ "list": "desk/entries", "name": "Not checked in", "query": "where=answer:any:refused" })).await;
+    assert_eq!(kept.status, 201, "{}", kept.body);
+    // What was sold is neither written to a file nor kept as a view, for nobody.
+    for path in ["/v1/list-exports", "/v1/views"] {
+        assert_eq!(boss.post(path, json!({ "list": "desk/sales", "name": "Cash", "query": "" })).await.status, 422, "{path}");
     }
 }

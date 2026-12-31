@@ -6,7 +6,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use harbor_core::access::{
-    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, SignedList,
+    self as rules, AllowList, Device, EntriesTaken, EntryDecision, Listed, MachineAnswer, MachineCheck, MachineEntry, MachineReport, Paired, Place, SignedList,
 };
 use ring::signature::KeyPair;
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::access::{Club, Found, MaybeClub, facts, may_enter, read, rule, signing, who};
+use crate::access::{Club, Found, MaybeClub, facts, may_enter, places, read, rule, signing, who};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, begin_change, event};
@@ -351,15 +351,15 @@ pub async fn check(State(app): State<App>, at: AtMachine, Json(body): Json<Machi
     let mut answer = match found {
         Found::Person(person, _) => MachineAnswer { person_id: Some(person), decision: may_enter(&mut db, person, at.club.id, now).await? },
         Found::No(person_id, decision) => MachineAnswer { person_id, decision },
-        Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests come in at the desk.") },
+        Found::Guest(_) => MachineAnswer { person_id: None, decision: EntryDecision::no("guest", "Guests, please check in at the front desk.") },
     };
     // A door does not say which numbers are nearly right.
     if answer.person_id.is_none() && ["unknown", "not_read"].contains(&answer.decision.reason.as_str()) {
-        answer.decision.words = "This card was not read. Scan it again, or ask at the front desk.".into();
+        answer.decision.words = "Please scan your card again, or go to the front desk.".into();
     }
     // Anybody near a door can read what it shows, so the reason for a block stays with the staff.
     if answer.decision.reason == "blocked" {
-        answer.decision.words = "Please ask at the front desk.".into();
+        answer.decision.words = "Please see the front desk.".into();
     }
     Ok(Json(answer))
 }
@@ -418,13 +418,21 @@ pub async fn entries(State(app): State<App>, at: AtMachine, Json(body): Json<Vec
 pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<SignedList>> {
     let mut db = app.pool.acquire().await?;
     let now = Utc::now();
-    let people: Vec<Uuid> = sqlx::query_scalar(
+    let rule = rule(&mut db, at.club.id).await?;
+    let good_until = now + Duration::hours(rule.allow_list_hours.into());
+    let mut classes: std::collections::HashMap<Uuid, Vec<Place>> = Default::default();
+    for (person, place) in places(&mut db, &at.club, None, now, good_until + Duration::minutes(Place::EARLY_MINUTES)).await? {
+        classes.entry(person).or_default().push(place);
+    }
+    let mut people: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT mp.person_id FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
          WHERE m.state <> 'ended' AND (m.club_id = $1 OR m.plan_id IN (SELECT plan_id FROM access.plan_access WHERE every_club))",
     )
     .bind(at.club.id)
     .fetch_all(&mut *db)
     .await?;
+    let members: std::collections::HashSet<Uuid> = people.iter().copied().collect();
+    people.extend(classes.keys().filter(|p| !members.contains(p)));
     let facts = facts(&mut db, &at.club, &people, now).await?;
     let cards: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT person_id, value FROM access.entry_credential WHERE ended_at IS NULL AND person_id = ANY($1)
@@ -443,20 +451,17 @@ pub async fn allow_list(State(app): State<App>, at: AtMachine) -> Result<Json<Si
     let mut listed: Vec<Listed> = facts
         .into_iter()
         .filter(|(_, f)| !f.closed && f.blocked.is_none() && f.owes.is_none() && f.unsigned.is_empty())
-        .map(|(id, f)| Listed { id, cards: prints.remove(&id).unwrap_or_default(), holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect() })
-        .filter(|l| !l.holds.is_empty())
+        .map(|(id, f)| Listed {
+            id,
+            cards: prints.remove(&id).unwrap_or_default(),
+            holds: f.holds.into_iter().filter(|h| !h.hours.is_empty()).collect(),
+            places: classes.remove(&id).unwrap_or_default(),
+        })
+        .filter(|l| !l.holds.is_empty() || !l.places.is_empty())
         .collect();
     listed.sort_by_key(|l| l.id);
-    let rule = rule(&mut db, at.club.id).await?;
-    let list = AllowList {
-        club: at.club.id,
-        time_zone: at.club.time_zone,
-        issued_at: now,
-        good_until: now + Duration::hours(rule.allow_list_hours.into()),
-        code_seconds: rule.code_seconds.into(),
-        salt,
-        people: listed,
-    };
+    let list =
+        AllowList { club: at.club.id, time_zone: at.club.time_zone, issued_at: now, good_until, code_seconds: rule.code_seconds.into(), salt, people: listed };
     Ok(Json(rules::sign_list(&signing(&mut db).await?.pair, &list)?))
 }
 

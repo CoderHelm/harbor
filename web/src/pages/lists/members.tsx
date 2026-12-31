@@ -35,8 +35,8 @@ const all: Col<Person>[] = [
 ];
 const owes = (r: Person) => (r.owes_minor && r.owes_minor > 0 && r.currency ? <span className="late">{money(r.owes_minor, r.currency)}</span> : null);
 const views: View[] = [
-  { id: "all", name: "All" }, { id: "owing", name: "Owing", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", where: ["status:any:frozen"] },
-  { id: "leaving", name: "Leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"], later: true },
+  { id: "all", name: "All" }, { id: "owing", name: "Owing", empty: "No members owe anything", where: ["owes:empty:no"], sort: "-owes" }, { id: "frozen", name: "Frozen", empty: "No members are frozen", where: ["status:any:frozen"] },
+  { id: "leaving", name: "Leaving soon", empty: "No members are leaving soon", where: ["status:any:leaving"] }, { id: "missing", name: "Something missing", where: ["needs:empty:no"], later: true },
 ];
 /** Who owes is for whoever sees the billing of the club. The others see it on the page of the one in front of them. */
 const withoutMoney = all.filter((c) => c.key !== "owes").map((c): Col<Person> => (c.key === "status" ? { ...c, cell: (r) => <Standing row={{ ...r, owes_minor: 0 }} />, small: undefined } : c));
@@ -71,6 +71,7 @@ function Everyone() {
   const fields: FilterField[] = [
     club, plan, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, ...(bills ? [{ key: "owes", name: `Owes, in ${currency}`, kind: "money" as const, currency, say: (m: number) => money(m, currency) }] : []), { key: "needs", name: "Missing", kind: "choice", options: options(needs).filter((o) => bills || o.value !== "way_to_pay") },
     { key: "joined", name: "Joined", kind: "day" }, { key: "age", name: "Age", kind: "number" }, ...(bills || keeps ? [{ key: "company_id", name: "Company", kind: "pick" as const, find: find("companies") }] : []),
+    ...(bills && scope.regions.length ? [{ key: "region_id", name: "Region", kind: "pick" as const, find: find("regions") }] : []),
   ];
   return (
     <>
@@ -91,7 +92,7 @@ function Beside({ row: r, onClose }: { row: Person; onClose: () => void }) {
   const reads = useMay("accounts.read");
   return (
     <Panel title={r.name} about={[r.number, r.club].filter(Boolean).join(", ")} to={`/members/${r.id}`} follows onClose={onClose}>
-      {reads && r.owes_minor !== 0 && <Balances person={r.id} />}
+      {reads && r.owes_minor !== 0 && <Balances of={r.id} />}
       <Contact row={r} more={[["Status", statuses[r.status]], ["Club", r.club], ["Age", r.age], ["Company", r.company], ["Joined", r.joined && date(r.joined)], ["Missing", r.needs && needs[r.needs]]]} />
     </Panel>
   );

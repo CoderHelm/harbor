@@ -120,6 +120,14 @@ jobs:
           shared-key: rust-tests
           save-if: ${{ matrix.part == 1 }}
       - run: .github/rust-tests.sh ${{ matrix.part }} 4
+      - name: Reading a MariaDB and a MySQL
+        if: ${{ !cancelled() && matrix.part == 1 }}
+        run: |
+          for image in mariadb:11.8 mysql:8.4; do
+            MARIADB_IMAGE=$image sh crates/harbor-server/tests/connect/mariadb.sh
+            cargo test --locked --features aws --test connect -- --ignored
+            docker rm -f harbor-test-mariadb
+          done
 
   # The one name that has to be green before a change goes into main.
   rust:
@@ -297,7 +305,7 @@ jobs:
         working-directory: infra
       - run: npm test
         working-directory: installer
-      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh .github/rust-tests.sh
+      - run: shellcheck install.sh infra/package.sh infra/fetch-release.sh infra/releases/last.sh infra/test/sign.sh .github/rust-tests.sh
       - name: CloudFormation accepts the template
         run: |
           pip install --quiet cfn-lint==1.64.0

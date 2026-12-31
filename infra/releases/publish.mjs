@@ -1,5 +1,5 @@
 /**
- * Puts a release's template where CloudFormation can fetch it. GitHub runs it (.github/workflows/release.yml),
+ * Puts a release's template where CloudFormation can fetch it. GitHub runs it (.github/workflows/install-page.yml),
  * after infra/fetch-release.sh has checked the signature.
  *
  *   node infra/releases/publish.mjs --dist dist

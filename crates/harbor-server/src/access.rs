@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Days, NaiveDate, Utc};
-use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours};
+use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
+use harbor_core::access::{self as rules, EntryDecision, Facts, Hold, Hours, Place};
 use harbor_core::zone::Zone;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -21,6 +21,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::debts::{self, Overdue};
 use crate::change::{Answer, audit, begin_change, event, expected_version, refused};
+use crate::db::fixed;
 use crate::documents;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
@@ -146,11 +147,7 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
     }
     let opens = opens(&mut *db).await?;
     for c in covered {
-        let hours = match opens.get(&c.plan_id) {
-            Some(rows) => rows.iter().filter(|(every, _)| *every || c.club_id == club.id).map(|(_, h)| h.clone()).collect(),
-            None if c.club_id == club.id => vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }],
-            None => vec![],
-        };
+        let hours = hours_at(&opens, c.plan_id, c.club_id == club.id);
         let yesterday = today - Days::new(1);
         // The state wins over a date that has not caught up with it.
         let to = if c.state == "ended" { Some(c.to_day.map_or(yesterday, |t| t.min(yesterday))) } else { c.to_day };
@@ -159,6 +156,13 @@ pub async fn facts(db: &mut PgConnection, club: &Club, people: &[Uuid], when: Da
         let covers_today = own.iter().any(|(f, t)| *f <= today && t.is_none_or(|t| t >= today));
         if let Some(f) = out.get_mut(&c.person_id) {
             f.holds.push(Hold { plan: c.plan, from, to, frozen: c.state == "frozen" && !covers_today, freezes: own, hours });
+        }
+    }
+
+    // While the clock of the club is not certain, a class within a day of now may be on now.
+    for (person, place) in places(&mut *db, club, Some(people), when - Duration::hours(25), when + Duration::hours(25)).await? {
+        if let Some(f) = out.get_mut(&person) {
+            f.places.push(place);
         }
     }
 
@@ -242,6 +246,45 @@ pub async fn blocked(db: &mut PgConnection, club: Uuid, people: &[Uuid], from: &
     .bind(day)
     .fetch_all(db)
     .await?)
+}
+
+/// The places held in classes of this club between two moments, for these people or for everybody. The wait list holds none. A place a
+/// membership paid for ends with it.
+pub async fn places(db: &mut PgConnection, club: &Club, people: Option<&[Uuid]>, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<(Uuid, Place)>> {
+    let whose = if people.is_some() { "b.person_id = ANY($4)" } else { "$4::uuid[] IS NULL" };
+    let rows: Vec<(Uuid, String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(fixed(format!(
+        "SELECT b.person_id, coalesce(s.title, o.name, a.name), s.starts_at, s.ends_at
+         FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN bookings.activity a ON a.id = s.activity_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+         WHERE {whose} AND s.club_id = $1 AND s.state = 'published' AND b.state IN ('booked', 'attended') AND s.starts_at < $3 AND s.ends_at > $2
+           AND (b.covered_by IS DISTINCT FROM 'membership' OR EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
+             WHERE mp.person_id = b.person_id AND m.state IN ('active', 'pending', 'frozen') AND greatest(m.starts_on, mp.starts_on) <= s.on_date
+               AND coalesce(least(m.ends_on, mp.ends_on), s.on_date) >= s.on_date
+               AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= s.on_date AND coalesce(f.ends_on, s.on_date) >= s.on_date)))
+         ORDER BY s.starts_at, b.id"
+    )))
+    .bind(club.id)
+    .bind(from)
+    .bind(to)
+    .bind(people)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(person, class, starts, ends)| (person, Place { class, starts: club.clock(starts), ends: club.clock(ends) })).collect())
+}
+
+/// When a plan opens a club: `own` is the club the membership was sold for. Empty when it does not. A plan that says nothing opens its own at any hour.
+fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) -> Vec<Hours> {
+    match opens.get(&plan) {
+        Some(rows) => rows.iter().filter(|(every, _)| *every || own).map(|(_, h)| h.clone()).collect(),
+        None if own => vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }],
+        None => vec![],
+    }
+}
+
+/// Whether a plan opens a club at this moment of its clock, or the sentence that says why not.
+pub async fn plan_opens(db: &mut PgConnection, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Result<Option<String>> {
+    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(&opens(db).await?, plan, own) };
+    let said = rules::decide(&Facts { holds: vec![hold], ..Default::default() }, at);
+    Ok((!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day."))))
 }
 
 /// Where and when each plan opens the door. True is every club.
@@ -362,9 +405,9 @@ pub async fn read(db: &mut PgConnection, text: &str, club: Uuid, now: DateTime<U
         Some(Found::Person(_, "card")) if !whole && part_of_a_card(&mut *db, text).await? => Ok(Found::No(None, rules::cut_short())),
         Some(found) => Ok(found),
         None if rules::is_part(text, if sure { &[] } else { &lengths }) => Ok(Found::No(None, rules::cut_short())),
-        None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Nothing matches that code."))),
+        None if whole || !lengths.is_empty() => Ok(Found::No(None, EntryDecision::no("unknown", "Card not recognized."))),
         None if part_of_a_card(db, text).await? => Ok(Found::No(None, rules::cut_short())),
-        None => Ok(Found::No(None, EntryDecision::no("not_read", "This card may not have been read completely. Scan it again."))),
+        None => Ok(Found::No(None, EntryDecision::no("not_read", "The card may not have scanned completely. Please scan it again, slowly."))),
     }
 }
 

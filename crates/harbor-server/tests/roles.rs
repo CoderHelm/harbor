@@ -6,10 +6,10 @@ mod town;
 
 use std::collections::{BTreeSet, HashMap};
 
-use common::{Browser, Client, actor, app, folder};
+use common::{Browser, Client, actor, app, described, folder};
 use harbor::app::App;
 use harbor::{auth, imports};
-use routes::Asks::{Any, Bills, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
+use routes::Asks::{Any, Bills, BillsAndSets, Both, ItsOwnKey, May, Nothing, PersonOnly, Report, SignedIn};
 use routes::Where::Its;
 use routes::{Asks, NOBODY};
 use serde_json::{Value, json};
@@ -19,22 +19,7 @@ use uuid::Uuid;
 
 /// Every route there is: its method, path and name.
 fn spec() -> Vec<(String, String, String)> {
-    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
-    let mut all = Vec::new();
-    for (path, methods) in spec["paths"].as_object().unwrap() {
-        for (method, about) in methods.as_object().unwrap() {
-            let filled = path.split('/').map(|part| match part {
-                "{day}" => "2030-01-07",
-                "{month}" => "2030-01-01",
-                "{width}" => "320",
-                part if part.starts_with('{') && part.ends_with('}') => NOBODY,
-                part => part,
-            });
-            let path = filled.collect::<Vec<_>>().join("/");
-            all.push((method.to_uppercase(), path, about["operationId"].as_str().unwrap().to_string()));
-        }
-    }
-    all
+    described().into_iter().map(|r| (r.method, r.path, r.name)).collect()
 }
 
 /// What a line asks for, with or without the rest of it being for people only.
@@ -61,6 +46,10 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
     assert!(forgotten.is_empty(), "say in tests/routes what these ask of their caller, as docs/routes.md describes: {forgotten:?}");
     let gone: Vec<_> = known.difference(&there).collect();
     assert!(gone.is_empty(), "these are in tests/routes and nowhere else: {gone:?}");
+    let routes = described();
+    let open: BTreeSet<&str> = routes.iter().filter(|r| r.open).map(|r| r.name.as_str()).collect();
+    let for_anyone: BTreeSet<&str> = table.iter().filter(|r| r.1 == Nothing).map(|r| r.0).collect();
+    assert_eq!(open, for_anyone, "a route that needs nobody signed in says security(()) beside its path and Nothing in tests/routes");
 
     let club = Uuid::now_v7();
     sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater North', 'America/New_York', 'USD', 'US')")
@@ -74,13 +63,14 @@ async fn every_route_checks_what_its_caller_may_do(pool: PgPool) {
         May(p, _) => vec![*p],
         Both(p, q) => vec![*p, *q],
         Bills(_) => vec!["billing.write", "billing.read"],
+        BillsAndSets(_) => vec!["billing.write", "billing.read", "settings.manage"],
         Report(p) => vec!["reports.read", *p],
         Any(list) => list.to_vec(),
         _ => vec![],
     };
     // Everything a route needs at once, or each thing that is enough by itself.
     let ways = |a: &Asks| match inside(a) {
-        Both(..) | Bills(_) | Report(_) => vec![needs(a)],
+        Both(..) | Bills(_) | BillsAndSets(_) | Report(_) => vec![needs(a)],
         _ => needs(a).into_iter().map(|p| vec![p]).collect(),
     };
     let needed: BTreeSet<&str> = table.iter().flat_map(|r| needs(&r.1)).collect();
@@ -186,8 +176,9 @@ const OPEN: [&str; 10] = [
 /// A key may do part of these, and which part stands in the request. A key may pause a run, and only a person starts one.
 const READ_FOR_A_KEY: [&str; 1] = ["changeBillingRun"];
 
-/// Freezing takes another permission than the other changes, and which one it is stands in the request.
-const READ_FOR_THE_KIND: [&str; 1] = ["changeMembership"];
+/// Freezing takes another permission than the other changes, a view the one of its list, and so does handing over the files of
+/// one system. Which one it is stands in the request.
+const READ_FOR_THE_KIND: [&str; 3] = ["changeMembership", "addView", "newImport"];
 
 /// Whoever may not do something does not learn what it asks for.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -216,6 +207,7 @@ async fn a_refusal_comes_before_the_request_is_read(pool: PgPool) {
             May(p, _) => &[*p],
             Both(p, q) => &[*p, *q],
             Bills(_) => &["billing.write", "billing.read"],
+            BillsAndSets(_) => &["billing.write", "billing.read", "settings.manage"],
             Report(p) => &["reports.read", *p],
             Any(list) => list,
             ItsOwnKey => {
@@ -303,6 +295,7 @@ fn what_a_key_can_do_with_money_is_named() {
         May(p, _) => *p == permission,
         Both(p, q) => [*p, *q].contains(&permission),
         Bills(_) => permission == "billing.write",
+        BillsAndSets(_) => ["billing.write", "settings.manage"].contains(&permission),
         Report(p) => ["reports.read", *p].contains(&permission),
         Any(list) => list.contains(&permission),
         _ => false,
@@ -594,6 +587,17 @@ async fn someone_at_one_club_sees_and_changes_that_club(pool: PgPool) {
     }
     assert_eq!(desk.post("/v1/exports", json!({})).await.status, 403);
     assert_eq!(desk.post("/v1/roles", json!({ "name": "Mine", "permissions": ["people.read"] })).await.status, 403);
+
+    let everywhere = Browser::staff(&c.app, "olive@example.com", &[("Club manager", None)]).await;
+    let live = async |who: &Browser, club: Uuid| {
+        let r = who.get(&format!("/v1/plans?club_id={club}")).await;
+        (r.status.as_u16(), r.body.as_array().map(|all| all.iter().map(|p| p["live"].as_i64().unwrap()).collect::<Vec<_>>()))
+    };
+    assert_eq!(everywhere.get("/v1/plans").await.body[0]["live"], 3);
+    assert_eq!((live(&everywhere, c.north).await, live(&everywhere, c.south).await), ((200, Some(vec![1])), (200, Some(vec![2]))));
+    assert_eq!(live(&desk, c.south).await.0, 404);
+    sqlx::query("DELETE FROM memberships.membership WHERE club_id = $1").bind(c.north).execute(&c.app.pool).await.unwrap();
+    assert_eq!(live(&everywhere, c.north).await, (200, Some(vec![])), "a plan that only another club has");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

@@ -15,6 +15,19 @@ type Key = Schemas["ApiKey"];
 const never = ["staff.manage", "settings.manage"];
 const gone = (k: Key) => Boolean(k.revoked_at) || Boolean(k.expires_at && new Date(k.expires_at) < new Date());
 
+/** On a phone: what the key can do, the sensitive things first, and where and how long. */
+function Short({ of: k, rights, at, off }: { of: Key; rights: { name: string; sensitive: boolean }[]; at: string; off?: boolean }) {
+  const [all, setAll] = useState(false);
+  const words = [...rights].sort((a, b) => Number(b.sensitive) - Number(a.sensitive)).map((r) => rightOfKey(r.name)), more = all ? 0 : words.length - 2;
+  return (
+    <>
+      {(more > 1 ? words.slice(0, 2) : words).map((w) => <span key={w} className="own-line">{w}</span>)}
+      {more > 1 && <span className="own-line"><TextButton aria-label={`and ${more} more permissions of ${k.name}`} onClick={() => setAll(true)}>and {more} more</TextButton></span>}
+      <span className="own-line">{at}{!off && `. ${k.expires_at ? `Expires ${when(k.expires_at).replace(/^Today/, "today")}` : "No end date"}`}</span>
+    </>
+  );
+}
+
 export function Keys() {
   const client = useQueryClient();
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => ask(api.GET("/v1/keys")), refetchOnMount: "always" });
@@ -29,10 +42,12 @@ export function Keys() {
   const list = (label: string, rows: Key[], off?: boolean) => (
     <List
       label={label} rows={rows} id={(k) => k.id} name={(k) => k.name} sub={(k) => <><span className="code">{k.key_prefix}…</span> made by {String((k.made_by as { name?: string } | null)?.name ?? "the command line")}</>}
+      short={(k) => <Short of={k} rights={(rights.data ?? []).filter((r) => k.permissions.includes(r.name))} at={clubNames(k.clubs, clubs.data ?? [])} off={off} />}
       columns={[
         { name: "Permissions", cell: (k) => (rights.data ?? []).filter((r) => k.permissions.includes(r.name)).map((r) => <span key={r.name} className="own-line">{rightOfKey(r.name)}{r.sensitive && <small>Sensitive</small>}</span>) },
         { name: "Clubs", cell: (k) => clubNames(k.clubs, clubs.data ?? []) },
         { name: "Last used", cell: (k) => <span title={k.last_used_at ? moment(k.last_used_at) : undefined}>{when(k.last_used_at)}</span> },
+        ...(rows.some((k) => k.permissions.includes("export.read")) ? [{ name: "Copy of everything", cell: (k: Key) => k.permissions.includes("export.read") && <span title={k.last_copy_at ? moment(k.last_copy_at) : undefined}>{k.last_copy_at ? `Taken ${when(k.last_copy_at)}` : "Never taken"}</span> }] : []),
         { name: off ? "Ended" : "Expires", phone: off, cell: (k) => (k.revoked_at ? `Turned off ${when(k.revoked_at)}` : when(k.expires_at, "No end date")) },
         ...(off ? [] : [{ name: "Turn off", quiet: true, right: true, phone: true, cell: (k: Key) => <TextButton aria-label={`Turn off ${k.name}`} onClick={() => { revoke.reset(); setEnding(k); }}>Turn off</TextButton> }]),
       ]}

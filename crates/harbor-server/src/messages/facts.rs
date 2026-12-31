@@ -78,7 +78,7 @@ pub fn money(minor: i64, currency: &str) -> String {
 }
 
 /// A day and a time on the club's clock.
-fn moment(club: &Club, country: &str, when: DateTime<Utc>) -> String {
+pub(super) fn moment(club: &Club, country: &str, when: DateTime<Utc>) -> String {
     let how = if ["US", "CA", "AU", "NZ", "PH", "IN"].contains(&country) { "%A, %B %-d at %-I:%M %p" } else { "%A, %-d %B at %H:%M" };
     club.clock(when).format(how).to_string()
 }
@@ -122,7 +122,8 @@ pub async fn gather(db: &mut PgConnection, about: About, e: &Happened) -> Result
             _ => payment(db, e).await,
         },
         // A text around others and a code are filled in by whoever sends them.
-        About::Frame | About::Code => Ok(None),
+        // What coaches are told has more than one reader, each with classes of their own.
+        About::Frame | About::Code | About::Cover => Ok(None),
     }
 }
 
@@ -440,7 +441,7 @@ async fn before(db: &mut PgConnection, e: &Happened) -> Result<Option<Facts>> {
     type Row = (Uuid, Option<Uuid>, String, Option<String>, String, i64, Option<i64>, NaiveDate, Vec<String>);
     let row: Option<Row> = sqlx::query_as(
         "SELECT r.club_id, a.person_id, i.how, (SELECT last_four FROM billing.payment_method WHERE id = i.method_id), i.currency::text,
-           (i.total_minor - greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0)))::bigint,
+           (i.total_minor - coalesce(i.credit_used_minor, greatest(0, -coalesce((SELECT sum(amount_minor) FROM billing.ledger_entry WHERE account_id = a.id AND ledger_code = 'credit'), 0))))::bigint,
            (SELECT amount_minor FROM billing.payment WHERE account_id = a.id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1), coalesce(platform.local(r.due_at, c.zone_moments, c.zone_offsets)::date, r.period_start),
            ARRAY(SELECT l ->> 'description' FROM jsonb_array_elements(i.lines) l WHERE l ->> 'description' IS NOT NULL LIMIT 4)
          FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id JOIN platform.club c ON c.id = r.club_id JOIN billing.account a ON a.id = i.account_id WHERE i.id = $1 AND r.state = 'ready' AND i.state = 'new'",

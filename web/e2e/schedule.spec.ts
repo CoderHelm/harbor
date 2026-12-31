@@ -11,7 +11,11 @@ const get = async <T>(page: Page, path: string) => (await (await page.request.ge
 const harbour = async (page: Page) => (await get<{ id: string; name: string }[]>(page, "/v1/clubs")).find((c) => c.name === "Tidewater Harbour")!.id;
 const shift = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 /** The Monday of a week from now on, so that every day of it is still to come. */
-const mondayIn = (weeks: number) => { const now = new Date(); return shift(now.toISOString().slice(0, 10), 1 - (now.getUTCDay() || 7) + 7 * weeks); };
+const mondayIn = (weeks: number) => {
+  // The day at the club, which on an evening is the day before the one in UTC.
+  const today = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "America/New_York" }).format(new Date());
+  return shift(today, 1 - (new Date(`${today}T00:00:00Z`).getUTCDay() || 7) + 7 * weeks);
+};
 const weekOf = async (page: Page, from: string) => get<Week>(page, `/v1/schedule?club_id=${await harbour(page)}&from=${from}&to=${shift(from, 6)}`);
 
 const minute = (s: Session) => Date.parse(`${s.starts_local}:00Z`) / 60_000;
@@ -83,7 +87,7 @@ test("a class moves with the pointer, a clash is named, and undo puts it back", 
   await pull(page, its(page, first.id), 0, other.y - at.y);
   await expect(ghost).toContainText(second.name);
   await page.mouse.up();
-  await expect(page.getByText(new RegExp(`${first.name} stays where it was`))).toBeVisible();
+  await expect(page.getByText(new RegExp(`${first.name} was not moved`))).toBeVisible();
   expect(await startOf(page, from, first.id)).toBe(first.starts_local);
 
   // Two classes of one room stand as far apart as they start, which gives the height of an hour.
@@ -240,8 +244,8 @@ test("a season is copied after a look at what is made", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Copy to a new season" }).click();
   const name = `Copied term ${Date.now()}`;
   await page.getByLabel("Name of the new season").fill(name);
-  await expect(page.getByRole("dialog")).toContainText("What is made");
-  await page.getByRole("button", { name: "Make the season" }).click();
+  await expect(page.getByRole("dialog")).toContainText("What will be created");
+  await page.getByRole("button", { name: "Create season" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
 });
 

@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use common::desk::{Place, id, place};
 use harbor::app::{Job, Work};
-use harbor::outside::{ALLOW_PRIVATE, End, Outcome, sign};
+use harbor::outside::{ALLOW_PRIVATE, End, Outcome, Parcel, sign};
 use harbor::routing::Word;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -165,6 +165,9 @@ async fn what_may_have_arrived_is_not_sent_again(pool: PgPool) {
     assert_eq!((&parcel["way"]["email"]["to"], &parcel["way"]["email"]["from"]), (&json!("ada@example.com"), &json!("Tidewater <desk@example.com>")));
     let state = async || p.one::<String>("SELECT state FROM messages.message WHERE kind = 'welcome'").await;
     assert_eq!(state().await, "sending");
+    // The function outside begins to send it.
+    let parcel: Parcel = serde_json::from_value(parcel).unwrap();
+    assert!(p.app.files.put_new(&parcel.mark(), Vec::new()).await.unwrap());
     // No word comes back: nobody knows, so it is not sent again.
     sqlx::query("UPDATE messages.message SET sending_since = now() - interval '20 minutes'").execute(&p.app.pool).await.unwrap();
     go(&p).await;

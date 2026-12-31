@@ -11,6 +11,7 @@ The guide is [Signing in](../sign-in.md). This is what holds.
 - **Who someone is** comes from the issuer and its id for them. An email alone never opens an account, also when the provider says it is verified.
 - **Directory only.** A club can take staff in with its directory alone, or let a role count only that way. It is checked on every request, so a session from before the rule ends with it. One named administrator can still come in with a password, for an hour, to a closed list of routes that repair the sign in. A test asks every other route and expects a refusal. The database refuses to lose the last directory or that administrator while the rule is on.
 - **Client secrets** are sealed before they leave the API and kept encrypted where only the directory function can read them. That function sends a secret only to the addresses that were checked with it, over TLS, to public addresses, and follows no redirect.
+- **The password of another system's database** is sealed the same way, for the reader function only, and is bound to the server, user and certificates it was typed for. Saving or removing it takes a person who has just signed in. The reader only makes encrypted connections with a checked certificate, and on AWS only to public addresses.
 - **Roles by club.** A role is a named list of permissions, held for every club or for named ones. A test asks every route as people with and without the permission, and as someone who has it at one club only. It fails when [a route](../routes.md) does not say what it needs.
 - **Nobody can raise their own rights,** or give anyone what they do not hold. The database refuses to lose the last administrator, also when two are removed at the same moment.
 - **Systems.** API keys with named permissions, clubs and an end date, shown once and stored as a hash. One that can change something or see something sensitive works for a year at most. A key can never decide who comes in, change a membership, take money from somebody or give it back.
@@ -22,6 +23,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Every route checks permission on the server. The screens hide what a person cannot do, and the server refuses it.
 - Payment provider keys are in AWS Secrets Manager. One function reads them, and it cannot reach the database.
 - Card and bank account numbers are never accepted. Imports refuse anything that looks like one.
+- The password for another system's database is asked for by the command or read from its environment. It is never an argument, never in a message and never sent to Harbor. A connection without encryption, or with a certificate that cannot be checked, is refused, and nothing turns that off.
 - Logs carry ids and never names, emails, phone numbers, tokens or request bodies.
 - Events carry ids only.
 - **Entry codes** change every 30 seconds and are signed. A door holds only the public half of the key, so a stolen machine cannot make a code.
@@ -39,6 +41,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.
+- **The camera** may be used by Harbor's own pages only, and only after somebody has pressed for it. A photo is sent when it is saved. When a code is scanned, its text is sent and no picture leaves the browser.
 
 ## Signed papers
 
@@ -88,8 +91,10 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - **Buckets** are private, encrypted and refuse plain HTTP. The one with signed papers and seals keeps every version and stays when the install is deleted.
 - **The account's number** is left out of the names people see in a new install. The signed addresses for uploads and downloads still carry an access key id, from which it can be worked out. Only someone who is signed in gets one.
 - **Requests** that did not come through the front door are refused.
-- **Releases** are built by a public workflow, with a signature and a build record that anyone can check. `install.sh` checks the signature before it runs anything. The installer and the updater check that the template is the one the release published, and the template pins the exact program by its hash. The updater itself does not check the signature.
-- **Updates** that would replace or remove the database, the files or the staff list are refused. An update that makes requests fail within ten minutes is taken back.
+- **Releases** are built by a public workflow, with a signature and a build record that anyone can check. `install.sh` checks the signature before it runs anything. The installer and the updater check that this workflow signed the list of files for exactly this version, and that a push of the version's tag in Harbor's own repository started it. The template and everything Harbor shows about a release have to be on that list, and the template pins the exact program by its hash. A release that isn't signed, or is signed by anything else, is not installed. The updater checks the program before it changes anything in AWS.
+- **What a signature doesn't show.** It shows who built a release, not that the release has no mistakes. An old release also keeps its signature. So Harbor remembers the newest release it has seen and never uses an older one. The installer shows the day a release was signed, and doesn't take one that is older than itself unless you ask for that version. If you install Harbor for the first time, check that day. **Settings**, **Updates** also shows it for the newest release. The signing certificate is only valid for ten minutes, so it has always expired when an install reads it, and Harbor doesn't check its dates. Harbor doesn't look into Sigstore's public log of signatures either.
+- **The key behind the signatures** belongs to Sigstore, and the updater and the installer have it built in. If Sigstore changes it, a release signed with the old key brings the new one. An install that is far behind goes through that release first. GitHub's list only tells the updater which release that is, and it has to pass the whole check itself. If there is no such release, or it doesn't pass, nothing is installed and **Settings**, **Updates** says what to do. Before a release is published, the updater and the installer of the release before have to accept its signature.
+- **Updates** that would replace or remove the database, the files, the staff list or the payment keys are refused. The role that makes updates can't delete them, or the database's backups. An update that makes requests fail within ten minutes is taken back.
 
 ## The public demo
 

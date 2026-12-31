@@ -51,13 +51,13 @@ test("the menu starts folded on a tablet, and stays as somebody leaves it", asyn
   await world(page, { at: "club-0-3" });
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.goto("/schedule");
-  await page.getByRole("button", { name: "Unfold the menu" }).click();
+  await page.getByRole("button", { name: "Expand the menu" }).click();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Fold the menu" })).toBeVisible();
-  await page.getByRole("button", { name: "Fold the menu" }).click();
+  await expect(page.getByRole("button", { name: "Collapse the menu" })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse the menu" }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload();
-  await expect(page.getByRole("button", { name: "Unfold the menu" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Expand the menu" })).toBeVisible();
   // On a phone the menu is behind a button, and never folded.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Menu", exact: true }).click();

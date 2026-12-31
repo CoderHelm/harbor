@@ -9,7 +9,19 @@ Harbor writes your clubs, people, families, plans, memberships, balances and not
 
 ## Export from Harbor
 
-Open **Settings**, then **Move data**, and choose **Make a copy**. When it is written, download the zip. Beside the button Harbor says how many rows it holds and how large it is. Harbor keeps it for a day and then deletes it.
+Open **Settings**, then **Move data**, and choose **Make a copy**. When it is written, download the zip. Beside the button Harbor says how many rows it holds and how large it is. Harbor deletes it within about a day.
+
+You need a sign in from the last ten minutes to make a copy and to download it. Every download is in the activity list. An administrator can do both. Another role needs **Export lists** and **Sign in, keys, updates**, each at every club.
+
+## Export a list
+
+To take out some rows for a spreadsheet, open the list, such as **Members**. Set the filters and choose the columns. Then open **More** and choose **Export these rows**.
+
+Harbor says how many rows the file will hold, and writes it while you go on. The clock at the top shows how far it is, and opens **Running work**, where you get the file. Only you can open it, and it is deleted within about a day.
+
+For a list that names people, such as members, invoices, payments or check-ins, Harbor asks you to sign in once more when your last sign in is over ten minutes ago. It asks when you export and when you get the file, so nobody takes it from a screen that was left open.
+
+The file holds only the clubs where your role lets you export. Harbor says how many clubs it left out.
 
 ## Export from a terminal
 
@@ -28,6 +40,8 @@ curl -X POST -H "X-Api-Key: $HARBOR_KEY" https://harbor.example.com/v1/exports
 curl -H "X-Api-Key: $HARBOR_KEY" https://harbor.example.com/v1/exports/$ID
 curl -L -H "X-Api-Key: $HARBOR_KEY" https://harbor.example.com/v1/exports/$ID/file -o harbor.zip
 ```
+
+Such a key can read everything about every member, so give it to one program only, with an end date. The list of keys shows when a copy was last taken with it, and the activity list has every start and every download.
 
 ## What an export contains
 

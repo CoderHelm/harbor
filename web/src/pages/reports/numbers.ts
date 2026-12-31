@@ -28,7 +28,7 @@ export function change(c: { now: number; before?: number | null; percent?: numbe
 /** Why there is nothing to compare. */
 export function whyNot(c: Compared): string {
   switch (c.why) {
-    case "day_not_over": return "Day not over";
+    case "day_not_over": return "Day not over yet";
     case "closed": return "Closed";
     case "closed_then": return `Closed on ${shortDay(c.on)}`;
     case "no_classes": return "No classes to compare";

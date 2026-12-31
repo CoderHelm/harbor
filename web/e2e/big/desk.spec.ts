@@ -1,7 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { problems } from "../readable";
+import { desk, someone } from "./at-desk";
 import { world } from "./open";
-import { answer, clubs, NOW, person } from "./world";
+import { answer, clubs, NOW } from "./world";
 
 const club = clubs[3]!, sizes = [[1440, 900], [1024, 768]] as const;
 const shot = async (page: Page, name: string) => {
@@ -36,7 +37,7 @@ test("check-ins have a column for each fact, and are found by day, answer and re
   await expect(rows(page).first()).toContainText(/\d:\d\d [AP]M (GMT|[A-Z]{2,4})/);
   await expect(heads(page)).toContainText(["Name", "When", "Answer", "Reason", "Note", "Where", "With", "Club"]);
   await shot(page, "check-ins");
-  await page.getByRole("link", { name: "Not let in", exact: true }).click();
+  await page.getByRole("link", { name: "Not checked in", exact: true }).click();
   await expect(heads(page).filter({ hasText: "Answer" })).toHaveCount(0);
   await expect(rows(page).first()).toBeVisible();
   await shot(page, "check-ins-refused");
@@ -153,39 +154,14 @@ test("one club's stock is all it sells, by name, and the desk does not change wh
   await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
 });
 
-const someone = (n: number) => person(4_000 + n * 911), at = (minutes: number) => new Date(Date.parse(`${NOW}T22:52:00Z`) - minutes * 60_000).toISOString();
-const shelf = [["Water", 250], ["Recovery shake", 850], ["Towel", 300], ["Oat bar", 375], ["Racket grip", 700], ["Padlock", 1200], ["Swim cap", 900], ["Chalk", 1100]] as const;
-/** The desk of one club, with so many in line for the same reason. */
-async function desk(page: Page, waiting: number, reasons = ["ended"], credit = 0, role: "front-desk" | "administrator" = "front-desk") {
-  await world(page, { role, at: "club-0-3" });
-  const entry = (n: number, more = {}) => ({ id: `e${n}`, happened_at: at(3 + n * 2), person_id: someone(n).id, name: someone(n).name, photo: null, point: "Front desk", let_in: true, how: "card", reason: "ok", words: "One Club", overruled: false, note: null, offline: false, undone: false, time_zone: club.time_zone, ...more });
-  const no = { let_in: false, reason: "owes", words: "Overdue: 89.00 USD." }, classes = ["Ride 45", "Mat Pilates", "Row 45", "Lane Coaching", "Barre", "Slow Yoga"];
-  const kept: Record<string, unknown> = {
-    "desk/floor": { waiting: Array.from({ length: waiting }, (_, n) => ({ person_id: someone(20 + n).id, name: someone(20 + n).name, photo: null, reason: reasons[n % reasons.length], words: "", since: at(1 + n), taken_by: null, mine: false, born_in: null })), came_in: Array.from({ length: 12 }, (_, n) => ({ entry_id: `e${n}`, person_id: someone(n).id, name: someone(n).name, photo: null, happened_at: at(3 + n * 2), how: "card", note: null, class: null, class_starts_local: null, times: 1, fresh: false })), in_today: 1204, card_lengths: [] },
-    "access/points": [{ id: "point-1", club_id: club.id, name: "Front desk", kind: "desk", state: "ok" }],
-    "desk/guests": [],
-    "desk/pay-methods": [["cash", "Cash"], ["on_account", "On account"], ...(credit ? [["credit", "Account credit"]] : [])].map(([code, name]) => ({ code, name, switched_on: true, asks: null })),
-    stock: shelf.map(([name, price], n) => ({ id: `item-${n}`, club_id: club.id, name, category: null, barcodes: [], price_minor: price, currency: club.currency, tax_rate: 0, tax_included: false, counted: false, on_hand: 0, sold_lately: 20 - n, rates: [], retired: false, version: 1 })),
-    schedule: { now_local: `${NOW}T17:52`, sessions: classes.map((name, n) => ({ id: `s${n}`, name, state: "published", starts_local: `${NOW}T${18 + Math.floor(n / 2)}:${n % 2 ? "30" : "00"}`, starts_at: at(-10), ends_at: at(-55), minutes: 45, capacity: 24, taken: 14 + n * 2, waiting: 0, waitlist_size: 5, staff: [{ name: "Ola Fenn" }], space: "Studio 2" })) },
-  };
-  await page.route((url) => url.pathname.slice(4) in kept || /^\/v1\/desk\/(entries|people\/\w+)$/.test(url.pathname), (route) => {
-    const url = new URL(route.request().url()), path = url.pathname.slice(4), q = url.searchParams, p = someone(0);
-    const body = path === "desk/entries" ? { next: null, in_today: 1204, entries: q.get("let_in") === "false" ? [entry(1, { ...no, person_id: null, name: null, reason: "not_read", words: "This card was not read completely. Scan it again." }), entry(2, { ...no, person_id: someone(20).id, name: someone(20).name }), entry(3, { ...no, person_id: someone(40).id, name: someone(40).name }), entry(4, { ...no, person_id: someone(1).id, name: someone(1).name })] : [entry(0), entry(700, no), entry(2200)] }
-      : path.startsWith("desk/people") ? { person_id: p.id, first_name: p.name.split(" ")[0], last_name: p.name.split(" ").slice(1).join(" "), goes_by: null, age: 34, photo: null, home_club: club.name, joined_on: p.joined, phone: p.phone, decision: { allowed: true, reason: "ok", words: "One Club", plan: "One Club", until: null }, classes: [{ session_id: "s1", booking_id: "b1", name: "Mat Pilates", space: "Studio 2", starts_local: `${NOW}T18:30`, state: "booked" }], household: [{ person_id: someone(9).id, name: someone(9).name, age: 9, photo: null, allowed: true, reason: "ok", inside: true }], loans: [], payers: [{ person_id: p.id, name: p.name, owes_minor: 0, credit_minor: credit, overdue_minor: 0 }], member_of: [], todos: [], guests_left: 2, visits_this_month: 11, last_in: at(3) }
-        : kept[path];
-    return route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
-  });
-  await page.goto("/desk");
-}
-
 test("between two people the desk names those who came in once, and who did not come in", async ({ page }) => {
   await desk(page, 12);
   await expect(page.getByRole("heading", { name: "Ready to scan" })).toBeVisible();
-  const not = page.getByRole("region", { name: "Not let in" });
+  const not = page.getByRole("region", { name: "Not checked in" });
   // Whoever waits or came in at the left is not named a second time.
   await expect(not.getByRole("listitem")).toHaveCount(2);
   await expect(not).toContainText("Card not read");
-  await expect(page.getByRole("region", { name: "Last entries" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Recent check-ins" })).toHaveCount(0);
   // Twelve for one reason need no heading of their own.
   await expect(page.locator(".line-group")).toHaveCount(0);
   await shot(page, "desk-empty");
@@ -196,8 +172,8 @@ test("between two people the desk names those who came in once, and who did not 
 test("one person fits above the buttons of the desk", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await desk(page, 3);
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
-  await expect(page.getByRole("region", { name: "Last entries" })).toBeVisible();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
+  await expect(page.getByRole("region", { name: "Recent check-ins" })).toBeVisible();
   await shot(page, "desk-person");
   const [last, bar] = [(await page.locator(".desk-last").boundingBox())!, (await page.locator(".desk-more").boundingBox())!];
   expect(last.y + last.height).toBeLessThanOrEqual(bar.y);
@@ -214,7 +190,7 @@ test("two things in the basket are taken in cash or put on the account", async (
   await expect(basket.getByRole("button", { name: "On account" })).toHaveCount(0);
   await shot(page, "desk-basket-nobody");
   await desk(page, 3);
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
   await goods.getByRole("button", { name: /^Water/ }).click();
   await goods.getByRole("button", { name: /^Recovery shake/ }).click();
   await expect(basket.getByRole("button", { name: "On account" })).toBeVisible();
@@ -231,11 +207,49 @@ test("two things in the basket are taken in cash or put on the account", async (
   expect(await problems(page)).toEqual([]);
 });
 
+test("the bar of the desk is one line on a phone, whatever the club is called and in longer words", async ({ page }) => {
+  await desk(page, 3);
+  const bar = page.locator(".desk-bar"), out = bar.locator(".desk-out > span");
+  const oneLine = async (note: string) => {
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      const seen = await bar.evaluate((e) => {
+        const all = [...e.querySelectorAll<HTMLElement>(".button, .icon-button, .desk-works")].filter((x) => !x.closest(".desk-search") && x.offsetParent), boxes = all.map((x) => x.getBoundingClientRect()), out = e.querySelector(".desk-out > span")!;
+        return { middles: Math.max(...boxes.map((b) => b.top + b.height / 2)) - Math.min(...boxes.map((b) => b.top + b.height / 2)), tall: out.getBoundingClientRect().height, cut: out.scrollWidth - out.clientWidth, over: document.documentElement.scrollWidth - innerWidth };
+      });
+      expect(seen.middles, `${note} at ${width}: everything stands in one line`).toBeLessThanOrEqual(1);
+      expect(seen.tall, `${note} at ${width}: the way out is one line`).toBeLessThanOrEqual(24);
+      expect([seen.cut, seen.over], `${note} at ${width}: nothing is cut or stands out`).toEqual([0, 0]);
+      await page.screenshot({ path: `shots/desk-bar-${note}-${width}.png` });
+    }
+  };
+  await oneLine("english");
+  await expect(bar.getByRole("button", { name: "New member" })).toBeVisible();
+  expect(await problems(page)).toEqual([]);
+  // A browser that translates the page puts longer words there.
+  await bar.evaluate((e) => {
+    const words: Record<string, string> = { Members: "Miembros", "New member": "Nuevo miembro", Sell: "Vender", More: "Más" }, texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) { const t = texts.currentNode as Text; if (words[t.data]) t.data = words[t.data]!; }
+  });
+  await expect(out).toHaveText("Miembros");
+  await oneLine("spanish");
+  // A club with two desks and a long name. The desk is chosen under More.
+  await page.route("**/v1/access/points?*", (r) => r.fulfill({ json: ["Front desk", "Swimming pool entrance, lower level"].map((name, n) => ({ id: `point-${n + 1}`, club_id: club.id, name, kind: "desk", state: "ok" })) }));
+  await page.route("**/v1/clubs", (route) => route.fulfill({ json: (answer("GET", route.request().url(), null, "front-desk").body as { name: string }[]).map((c) => ({ ...c, name: `${c.name} at the Old Harbor Warehouse` })) }));
+  await page.reload();
+  await oneLine("two-desks");
+  await bar.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitemradio", { name: "Swimming pool entrance, lower level" }).click();
+  await bar.getByRole("button", { name: "More" }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Swimming pool entrance, lower level" })).toBeChecked();
+  await page.screenshot({ path: "shots/desk-bar-more-360.png" });
+});
+
 test("credit pays as far as it goes, and the rest is paid another way", async ({ page }) => {
   await desk(page, 3, ["ended"], 600);
   let sent: { payments: { method: string; amount_minor: number; payer_id?: string }[] } | undefined;
   await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "conflict", title: "Conflict", status: 409, detail: "Only 4.00 USD of this credit can be spent now. Look at the member again." }) }); });
-  await page.getByRole("region", { name: "Came in" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
   await page.getByRole("complementary", { name: "Sell" }).getByRole("button", { name: /^Recovery shake/ }).click();
   await page.getByRole("region", { name: "Basket" }).getByRole("button", { name: "Take $8.50" }).click();
   const take = page.getByRole("dialog");
@@ -253,9 +267,59 @@ test("credit pays as far as it goes, and the rest is paid another way", async ({
   expect([sent!.payments[0]!.payer_id, sent!.payments[1]!.payer_id]).toEqual([someone(0).id, undefined]);
 });
 
+test("a gift card pays as far as it goes, and its code is not kept", async ({ page }) => {
+  await desk(page, 3, ["ended"], 0, "front-desk", true);
+  let left = 600, sent: { payments: { method: string; amount_minor: number; code?: string; reference?: string }[] } | undefined;
+  await page.route("**/v1/desk/gift-cards/look", (route) => {
+    const { code } = route.request().postDataJSON() as { code: string };
+    return code === "K3MPW7RTAB2C7QKX" ? route.fulfill({ json: { ends_with: "7QKX", left_minor: left, currency: "USD" } })
+      : route.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", status: 422, field: "code", detail: "No gift card has this code." } });
+  });
+  await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.abort(); });
+  await page.route("**/v1/desk/sales/ended", (route) => route.abort());
+  await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
+  await page.getByRole("complementary", { name: "Sell" }).getByRole("button", { name: /^Recovery shake/ }).click();
+  await page.getByRole("region", { name: "Basket" }).getByRole("button", { name: "Take $8.50" }).click();
+  const take = page.getByRole("dialog"), number = take.getByLabel("Code on the card");
+  await take.getByRole("radio", { name: "Gift card" }).check();
+  await expect(take.getByRole("button", { name: "Take $8.50" })).toBeDisabled();
+  await number.fill("K3MP W7RT AB2C 7QKY");
+  await expect(take).toContainText("No gift card has this code.");
+  await expect(take.getByRole("button", { name: "Take $8.50" })).toBeDisabled();
+  await number.fill("k3mp w7rt ab2c 7qkx");
+  await expect(take).toContainText("The card ending in 7QKX has $6.00.");
+  // Only what moves the money at once is blue.
+  await expect(take.getByRole("button", { name: "Add $6.00" })).toHaveClass(/main/);
+  await everywhere(page, "desk-gift-card");
+  expect(await problems(page)).toEqual([]);
+  await take.getByRole("button", { name: "Add $6.00" }).click();
+  await expect(take.getByRole("region", { name: "Paid so far" })).toContainText("Gift card, 7QKX");
+  // The rest is one press away.
+  await expect(take.getByRole("radio", { name: "Cash" })).toBeChecked();
+  await expect(number).toHaveCount(0);
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toBeEnabled();
+  // The same card has nothing more to give.
+  await take.getByRole("radio", { name: "Gift card" }).check();
+  await expect(number).toHaveValue("");
+  await number.fill("K3MPW7RTAB2C7QKX");
+  await expect(take).toContainText("Everything on the card ending in 7QKX is in this payment already.");
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toBeDisabled();
+  await expect(take.getByRole("button", { name: "Pay only a part this way" })).toHaveCount(0);
+  await everywhere(page, "desk-gift-card-parts");
+  await take.getByRole("radio", { name: "Cash" }).check();
+  left = 0;
+  await expect(take.getByRole("button", { name: "Take $2.50" })).toHaveClass(/blue/);
+  await take.getByRole("button", { name: "Take $2.50" }).click();
+  await expect.poll(() => sent?.payments.map((p) => [p.method, p.amount_minor, p.code ?? null, p.reference ?? null])).toEqual([["gift_card", 600, "K3MPW7RTAB2C7QKX", null], ["cash", 250, null, null]]);
+  // The answer was lost. The sale is asked about, and the code of the card is not kept for that.
+  const kept = await page.evaluate(() => sessionStorage.getItem("harbor-desk-sent"));
+  expect(kept).toContain("gift_card");
+  expect(kept).not.toMatch(/K3MP/i);
+});
+
 test("a file is added at the desk, and whoever may change a membership does it there", async ({ page }) => {
   await desk(page, 3);
-  const came = page.getByRole("region", { name: "Came in" }).getByRole("button").first(), more = page.getByRole("article").getByRole("button", { name: "More" }), item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  const came = page.getByRole("region", { name: "Checked in" }).getByRole("button").first(), more = page.getByRole("article").getByRole("button", { name: "More" }), item = (name: string) => page.getByRole("menuitem", { name, exact: true });
   await came.click();
   await more.click();
   // The front desk adds files. It does not end or change what somebody pays.
@@ -288,7 +352,7 @@ test("a file is added at the desk, and whoever may change a membership does it t
   await everywhere(page, "desk-plan");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText(/Checked in/)).toBeVisible();
+  await expect(page.locator(".answer-said")).toContainText("Checked in");
   await more.click();
   await item("End the membership").click();
   await dialog.getByRole("button", { name: "Choose One Club" }).click();

@@ -12,12 +12,17 @@ pub fn routes() -> Vec<Route> {
     let money = &["memberships.write", "billing.read"];
     vec![
         ("previewMembership", May("memberships.read", Named), sell()),
+        ("listPlansForSale", Any(&["memberships.read", "memberships.sell", "memberships.write"]), json!(format!("club_id={NOBODY}"))),
         ("joinMembership", person(May("memberships.sell", Named)), sell()),
         ("readMembership", May("memberships.read", Its), none()),
+        ("listFreezeWays", May("memberships.read", Its), none()),
         ("previewMembershipChange", May("memberships.read", Its), json!({ "kind": "cancel" })),
         ("changeMembership", person(May("memberships.write", Its)), json!({ "kind": "cancel", "reason": "x" })),
         ("undoMembershipChange", person(Any(&["memberships.sell", "memberships.write"])), none()),
         ("previewUndo", May("memberships.read", Its), none()),
+        // This needs memberships.read as well, which everyone in the test holds.
+        ("listMembershipExceptions", Any(&["memberships.write", "memberships.except", "billing.read"]), none()),
+        ("answerMembershipException", person(May("memberships.except", Its)), json!({ "approved": true })),
         ("listEndlessFreezes", May("memberships.read", Its), none()),
         ("readMembershipChoices", May("memberships.read", Its), none()),
         ("readPersonMemberships", May("memberships.read", Its), none()),

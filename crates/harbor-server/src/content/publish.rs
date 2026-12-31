@@ -14,12 +14,21 @@ use super::check::{first_day, look, pass};
 use super::{Going, ItemAnswer, Stored, by_code, covers, hold, item, reach, said, who};
 use crate::app::App;
 use crate::auth::Caller;
+use crate::bulk::actions::Part;
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::db::lock_key;
 use crate::error::{Error, Problem, Result, Sent};
 
-/// Publishes these drafts as one. The caller holds them, and has checked nothing yet.
-pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], asked: Option<NaiveDate>, release: Option<Uuid>) -> Result<NaiveDate> {
+/// Publishes these drafts as one. The caller holds them, and has checked nothing yet. `part` is the larger work they belong to,
+/// when that is no release.
+pub(super) async fn go(
+    tx: &mut PgConnection,
+    caller: &Caller,
+    set: &[Stored],
+    asked: Option<NaiveDate>,
+    release: Option<Uuid>,
+    part: Option<Part>,
+) -> Result<NaiveDate> {
     let kinds = by_code(tx).await?;
     let on = first_day(tx, &kinds, set, asked).await?;
     pass(&look(tx, caller, &kinds, set, on).await?)?;
@@ -56,7 +65,7 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
         .await?;
         sqlx::query("DELETE FROM catalog.draft WHERE item_id = $1").bind(d.item_id).execute(&mut *tx).await?;
         let what = if d.retires { "content.taken_away" } else { "content.published" };
-        let more = json!({ "number": number, "starts_on": on, "part_of": release, "count": release.map(|_| set.len()) });
+        let more = json!({ "number": number, "starts_on": on, "part_of": part.map(|p| p.of).or(release), "count": part.map(|p| p.count).or(release.map(|_| set.len() as i64)) });
         audit(tx, &actor, what, ("content", d.item_id), None, None, Some(said(&d.kind, &d.title, &d.body, more))).await?;
         event(
             tx,
@@ -67,6 +76,9 @@ pub(super) async fn go(tx: &mut PgConnection, caller: &Caller, set: &[Stored], a
             json!({ "kind": d.kind, "version_id": version, "number": number, "starts_on": on, "retires": d.retires }),
         )
         .await?;
+    }
+    if set.iter().any(|d| matches!(d.kind.as_str(), "plan" | "price")) {
+        super::new_members::tidy(tx).await?;
     }
     arrived(tx).await?;
     Ok(on)
@@ -112,17 +124,48 @@ pub(super) async fn arrived(tx: &mut PgConnection) -> Result<usize> {
         if v.kind == "plan" && !v.retires {
             // Memberships, imports and exports read this copy.
             sqlx::query(
-                "INSERT INTO catalog.plan AS t (id, name, description, billing_cadence, commitment_months, notice_days, people_covered, content_version_id)
-                 SELECT item_id, title, body ->> 'description', body ->> 'billing_cadence', (body ->> 'commitment_months')::int, (body ->> 'notice_days')::int, coalesce((body ->> 'people_covered')::int, 1), id
+                "INSERT INTO catalog.plan AS t (id, name, description, billing_cadence, commitment_months, notice_days, at_clubs, people_covered, joining_fee, joining_fee_tax, coaching, content_version_id)
+                 SELECT item_id, title, body ->> 'description', body ->> 'billing_cadence', (body ->> 'commitment_months')::int, (body ->> 'notice_days')::int, coalesce(body -> 'at_clubs', '[]'), coalesce((body ->> 'people_covered')::int, 1),
+                   body -> 'joining_fee', body ->> 'joining_fee_tax', coalesce((body ->> 'coaching')::boolean, false), id
                  FROM catalog.version WHERE id = $1
                  ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description, billing_cadence = excluded.billing_cadence, commitment_months = excluded.commitment_months,
-                   notice_days = excluded.notice_days, people_covered = excluded.people_covered, content_version_id = excluded.content_version_id, version = t.version + 1, updated_at = now()
+                   notice_days = excluded.notice_days, at_clubs = excluded.at_clubs, people_covered = excluded.people_covered, joining_fee = excluded.joining_fee, joining_fee_tax = excluded.joining_fee_tax,
+                   coaching = excluded.coaching, content_version_id = excluded.content_version_id, version = t.version + 1, updated_at = now()
                  WHERE t.content_version_id IS DISTINCT FROM excluded.content_version_id",
             )
             .bind(v.id)
             .execute(&mut *tx)
             .await?;
         }
+        if v.kind == "freeze_kind" && !v.retires {
+            // A freeze that was made is kept under the code, so that stays when the name changes.
+            sqlx::query(
+                "INSERT INTO memberships.freeze_kind AS k (code, name, has_fee, counts, position, item_id)
+                 SELECT CASE WHEN n.code = '' OR EXISTS (SELECT 1 FROM memberships.freeze_kind WHERE code = n.code) THEN v.item_id::text ELSE n.code END,
+                   v.title, true, true, (SELECT coalesce(max(position), 0) + 1 FROM memberships.freeze_kind), v.item_id
+                 FROM catalog.version v CROSS JOIN LATERAL (SELECT trim('_' FROM regexp_replace(lower(v.title), '[^a-z0-9]+', '_', 'g')) AS code) n WHERE v.id = $1
+                 ON CONFLICT (item_id) DO UPDATE SET name = excluded.name",
+            )
+            .bind(v.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    if come.iter().any(|v| v.kind == "reason") {
+        // One that was taken away is no longer offered. What was counted under it stays.
+        sqlx::query(
+            "INSERT INTO memberships.reason AS r (id, name, for_leaving, for_freezing, about_health, offered, sort)
+             SELECT item_id, title, coalesce((body ->> 'for_leaving')::boolean, false), coalesce((body ->> 'for_freezing')::boolean, false), coalesce((body ->> 'about_health')::boolean, false),
+               NOT retires, (SELECT coalesce(max(sort), 0) + 1 FROM memberships.reason WHERE sort < 1000)
+             FROM (SELECT DISTINCT ON (item_id) * FROM catalog.standing_version WHERE id = ANY($1) ORDER BY item_id, starts_on DESC, number DESC) v
+             WHERE item_id IN (SELECT id FROM catalog.item WHERE kind = 'reason')
+             ON CONFLICT (id) DO UPDATE SET offered = excluded.offered, name = CASE WHEN excluded.offered THEN excluded.name ELSE r.name END,
+               for_leaving = CASE WHEN excluded.offered THEN excluded.for_leaving ELSE r.for_leaving END, for_freezing = CASE WHEN excluded.offered THEN excluded.for_freezing ELSE r.for_freezing END,
+               about_health = CASE WHEN excluded.offered THEN excluded.about_health ELSE r.about_health END",
+        )
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
     }
     if come.iter().any(|v| matches!(v.kind.as_str(), "plan" | "entitlement")) {
         sqlx::query("SELECT catalog.note_plan_reach()").execute(&mut *tx).await?;
@@ -150,7 +193,7 @@ pub async fn publish_item(State(app): State<App>, caller: Caller, Path(id): Path
         let name: String = sqlx::query_scalar("SELECT name FROM catalog.release WHERE id = $1").bind(release).fetch_one(&mut **tx).await?;
         return Err(Error::conflict(format!("This goes out with the release {name}. Publish that, or take this out of it first.")));
     }
-    go(tx, &caller, &[draft], body.starts_on, None).await?;
+    go(tx, &caller, &[draft], body.starts_on, None, None).await?;
     let made = item(tx, &caller, id).await?;
     let answer = Answer::unversioned(StatusCode::OK, &made)?;
     change.finish(&app, answer).await

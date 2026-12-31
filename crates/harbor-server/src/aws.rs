@@ -36,6 +36,7 @@ use crate::hosted::teams::{self, FilesOf, Login, OtherServer, Parts, Teams};
 use crate::hosted::{Limits, keeper};
 use crate::messages::setup::{MessageWord, look_up};
 use crate::outside::{End, Outcome, Parcel, Way};
+use crate::reader::outside::Outside;
 use crate::routing::{Lookup, Word};
 
 /// A pass for the database works for 15 minutes. It is renewed well before.
@@ -56,6 +57,7 @@ pub async fn run() -> anyhow::Result<()> {
         "payments" => payments().await,
         "keeper" => keeper().await,
         "directory" => directory().await,
+        "reader" => reader().await,
         "courier" => courier().await,
         "operator" => operator().await,
         other => bail!("HARBOR_ROLE {other} is not known"),
@@ -117,17 +119,30 @@ async fn files_of(config: &aws_config::SdkConfig, role: &str, [bucket, kept]: [S
 
 fn only_its_own(bucket: &str, kept: &str, team: uuid::Uuid) -> Value {
     let place = |kind: &str| match kind {
-        "directory/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
+        "directory/public" | "reading/public" => format!("arn:aws:s3:::{bucket}/{kind}/{team}.json"),
         _ => format!("arn:aws:s3:::{bucket}/{kind}/{team}/*"),
     };
-    // The directory function writes the answers, and nobody else may answer for it. Each place stands here
-    // once, because AWS takes no policy of more than 2,048 characters.
-    let (answers, its): (Vec<&str>, Vec<&str>) =
-        TEAM_KINDS.iter().copied().filter(|k| ![KEPT, OUTBOX].contains(k)).partition(|k| matches!(*k, "directory/answers" | "directory/public"));
-    let places = |kinds: Vec<&str>| kinds.into_iter().map(place).collect::<Vec<_>>();
+    // The directory and the reader write these, and nobody else may answer for them.
+    let (answers, its): (Vec<&str>, Vec<&str>) = TEAM_KINDS
+        .iter()
+        .copied()
+        .filter(|k| ![KEPT, OUTBOX].contains(k))
+        .partition(|k| ["/answers", "/public", "incoming"].iter().any(|end| k.ends_with(end)));
+    // AWS takes no policy of more than 2,048 characters, so names of one length share a place. A name is shorter than an id,
+    // so no place reaches into another team's, and the role itself holds only these kinds.
+    let mut own: Vec<String> = Vec::new();
+    for k in &its {
+        let shared = its.iter().filter(|o| o.len() == k.len()).count() > 1 && !answers.iter().any(|a| a.len() == k.len());
+        let name = if shared { "?".repeat(k.len()) } else { k.to_string() };
+        if !own.contains(&name) {
+            own.push(name);
+        }
+    }
+    let places = |kinds: &[&str]| kinds.iter().map(|k| place(k)).collect::<Vec<_>>();
+    let own: Vec<&str> = own.iter().map(String::as_str).collect();
     json!({ "Version": "2012-10-17", "Statement": [
-        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(answers) },
-        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(its) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:DeleteObject"], "Resource": places(&answers) },
+        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], "Resource": places(&own) },
         // What it signed. The storage lets nobody change one, and lets it go only after its day.
         { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObjectVersion"], "Resource": format!("arn:aws:s3:::{kept}/{KEPT}/{team}/*") },
     ] })
@@ -211,6 +226,8 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         sign_in: Arc::new(serde_json::from_str(&var("HARBOR_SIGN_IN").unwrap_or_else(|_| "{}".into())).context("HARBOR_SIGN_IN could not be read")?),
         // A function outside this network does it.
         directory: None,
+        reader: None,
+        reads_from: var("HARBOR_READER_ADDRESS").ok().filter(|a| !a.is_empty()),
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         address: var("HARBOR_URL").ok().map(Into::into),
         asking: Asking::default(),
@@ -399,6 +416,25 @@ async fn directory() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
+/// Reads the databases of other systems. Runs outside the database's network and cannot reach the database.
+async fn reader() -> Result<(), lambda_runtime::Error> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true };
+    let keep = Keep::Parameters { client: aws_sdk_ssm::Client::new(&config), prefix: var("HARBOR_SECRETS")? };
+    let reader = Outside::new(keep, std::env::temp_dir().join("reading"), false);
+    let (files, reader) = (&files, &reader);
+    lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
+        // One that was cut off may have left files, and the next runs on the same disk.
+        reader.clean()?;
+        for key in keys(&event.payload)? {
+            let left = event.context.deadline().duration_since(std::time::SystemTime::now()).unwrap_or_default();
+            reader.act_on_file(files, &key, left.saturating_sub(Duration::from_secs(45))).await?;
+        }
+        Ok::<_, lambda_runtime::Error>(json!({}))
+    }))
+    .await
+}
+
 /// What whoever runs a server with many teams asks of it. Reached with an AWS sign in and in no other way.
 async fn operator() -> Result<(), lambda_runtime::Error> {
     let (database, app) = open(1).await?;
@@ -450,21 +486,27 @@ async fn relay() -> Result<(), lambda_runtime::Error> {
     .await
 }
 
-/// SQS keeps a message out of sight for at most 12 hours. A longer wait is that, more than once.
-const LONGEST_REST: i64 = 11 * 3600;
+/// How old a message about a later time gets, in seconds. The alarm about late work goes by the age of the oldest
+/// message, whether or not it is only resting.
+const LONGEST_REST: i64 = 25 * 60;
+
+/// How long a message of this age still rests when there are so many seconds left. None when a new one takes its place.
+fn rests(left: i64, age: i64) -> Option<i32> {
+    let rest = left.min(LONGEST_REST - age);
+    (rest > 0).then_some(rest as i32)
+}
 
 /// Sends messages and webhooks, and wakes the worker when something is due. Runs outside the
 /// database's network and cannot reach the database, so it writes down how each one ended.
 async fn courier() -> Result<(), lambda_runtime::Error> {
     let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
-    let (s3, bucket) = (aws_sdk_s3::Client::new(&config), var("HARBOR_BUCKET")?);
-    let files = Files::Bucket { client: s3.clone(), bucket: bucket.clone(), kept: String::new(), lists: true };
+    let files = Files::Bucket { client: aws_sdk_s3::Client::new(&config), bucket: var("HARBOR_BUCKET")?, kept: String::new(), lists: true };
     let (ses, sqs, queue) = (aws_sdk_sesv2::Client::new(&config), aws_sdk_sqs::Client::new(&config), var("HARBOR_QUEUE")?);
     let set = var("HARBOR_MAIL")?;
     // The address that all teams send from. Only this server's own name is proved for them, and no team can send as another.
     let shared = std::env::var("HARBOR_MAIL_FROM").ok();
     let (set, shared) = (&set, shared.as_deref());
-    let (s3, bucket, files, ses, sqs, queue) = (&s3, &bucket, &files, &ses, &sqs, &queue);
+    let (files, ses, sqs, queue) = (&files, &ses, &sqs, &queue);
     lambda_runtime::run(service_fn(move |event: LambdaEvent<Value>| async move {
         for (team, word) in came_back(&event.payload) {
             tell(&its(files, team), &Word::Heard(word)).await?;
@@ -479,13 +521,14 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
                 let left = (at - chrono::Utc::now()).num_seconds();
                 if left > 0 {
                     let record = &event.payload["Records"][0];
+                    let since: i64 = record["attributes"]["SentTimestamp"].as_str().and_then(|t| t.parse().ok()).context("a message has no time")?;
+                    let Some(rest) = rests(left, chrono::Utc::now().timestamp() - since / 1000) else {
+                        // Stored again, the file is announced again.
+                        files.put(&key, file).await?;
+                        continue;
+                    };
                     let handle = record["receiptHandle"].as_str().context("a message has no receipt")?;
-                    sqs.change_message_visibility()
-                        .queue_url(queue)
-                        .receipt_handle(handle)
-                        .visibility_timeout(left.clamp(1, LONGEST_REST) as i32)
-                        .send()
-                        .await?;
+                    sqs.change_message_visibility().queue_url(queue).receipt_handle(handle).visibility_timeout(rest).send().await?;
                     return Ok(json!({ "batchItemFailures": [{ "itemIdentifier": record["messageId"] }] }));
                 }
                 its.put(&format!("jobs/{}.json", uuid::Uuid::now_v7()), serde_json::to_vec(&Job::Send)?).await?;
@@ -500,15 +543,10 @@ async fn courier() -> Result<(), lambda_runtime::Error> {
                 continue;
             }
             let parcel: Parcel = serde_json::from_slice(&file)?;
-            // The queue may hand the same file over twice. The first to write this mark sends it.
-            let place = team.map(|t| format!("{t}/")).unwrap_or_default();
-            let mark = format!("sent/{place}{}-{}.mark", parcel.id, parcel.number);
-            if let Err(e) = s3.put_object().bucket(bucket).key(&mark).if_none_match("*").body(Vec::new().into()).send().await {
-                if e.raw_response().is_some_and(|r| r.status().as_u16() == 412) {
-                    files.remove(&key).await?;
-                    continue;
-                }
-                return Err(anyhow::Error::from(e).into());
+            // The queue may hand the same file over twice, and Harbor may have taken it back. The first to write this mark decides.
+            if !its.put_new(&parcel.mark(), Vec::new()).await? {
+                files.remove(&key).await?;
+                continue;
             }
             let outcome = match &parcel.way {
                 Way::Email { .. } => email(ses, set, &parcel, team, shared).await,
@@ -678,6 +716,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_message_about_a_later_time_never_grows_old() {
+        for left in [1, 90, 1_499, 1_500, 1_501, 40_000, 86_400] {
+            assert_eq!(rests(left, 0), Some(left.min(1_500) as i32));
+        }
+        assert_eq!((rests(40_000, 1_500), rests(40_000, 39_600), rests(600, 1_000), rests(20, 1_490)), (None, None, Some(500), Some(10)));
+    }
+
+    #[test]
     fn only_what_came_back_for_good_stops_an_address() {
         let id = uuid::Uuid::now_v7();
         let note = |detail: Value| json!({ "Records": [{ "body": json!({ "source": "aws.ses", "detail": detail }).to_string() }] });
@@ -728,6 +774,15 @@ mod tests {
         assert!(keys(&json!({ "source": "aws.scheduler" })).unwrap().is_empty());
     }
 
+    /// Kinds of one length share a place in the policy. A name as long as an id could fit where the id of another team stands.
+    #[test]
+    fn the_name_of_a_kind_is_shorter_than_the_id_of_a_team() {
+        let id = uuid::Uuid::nil().to_string().len();
+        for kind in TEAM_KINDS {
+            assert!(kind.len() < id, "{kind}");
+        }
+    }
+
     #[test]
     fn the_credentials_of_a_team_name_only_its_own_files() {
         let team = uuid::Uuid::now_v7();
@@ -735,9 +790,26 @@ mod tests {
         let (bucket, kept) = ("h".repeat(50), "k".repeat(50));
         let policy = only_its_own(&bucket, &kept, team);
         let places = |n: usize| policy["Statement"][n]["Resource"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>();
-        assert_eq!((places(0).len(), places(1).len()), (2, TEAM_KINDS.len() - 4));
-        assert!(!places(1).iter().any(|p| p.contains("answers") || p.contains("public") || p.contains(OUTBOX)));
-        assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public")) && !policy["Statement"][0]["Action"].to_string().contains("Put"));
+        assert_eq!(places(0).len(), 5);
+        assert!(places(0).iter().all(|p| p.contains("answers") || p.contains("public") || p.contains("incoming")));
+        assert!(!policy["Statement"][0]["Action"].to_string().contains("Put"));
+        // As AWS reads them: `?` is any one letter, and `*` at the end is the rest.
+        let fits = |place: &str, key: &str| {
+            let (place, open) = place.strip_suffix('*').map_or((place, false), |p| (p, true));
+            let (p, k): (Vec<char>, Vec<char>) = (place.chars().collect(), key.chars().collect());
+            (k.len() == p.len() || open && k.len() > p.len()) && p.iter().zip(&k).all(|(p, k)| *p == '?' || p == k)
+        };
+        let other = uuid::Uuid::now_v7();
+        let key = |kind: &str, of: uuid::Uuid| format!("arn:aws:s3:::{bucket}/{kind}/{of}/1.json");
+        for kind in TEAM_KINDS.iter().filter(|k| ![KEPT, OUTBOX].contains(k)) {
+            let only_read = ["answers", "public", "incoming"].iter().any(|end| kind.ends_with(end));
+            assert_eq!(places(1).iter().any(|p| fits(p, &key(kind, team))), !only_read, "{kind}");
+            for theirs in
+                [key(kind, other), format!("arn:aws:s3:::{bucket}/{kind}/{other}/{team}/1.json"), format!("arn:aws:s3:::{bucket}/{kind}/{other}.json")]
+            {
+                assert!(!places(0).into_iter().chain(places(1)).any(|p| fits(p, &theirs)), "{theirs}");
+            }
+        }
         for place in places(0).into_iter().chain(places(1)) {
             assert!(place.contains(&format!("/{team}")) && place.starts_with(&format!("arn:aws:s3:::{bucket}/")), "{place}");
             assert_eq!(place.matches('*').count(), usize::from(place.ends_with("/*")), "{place}");

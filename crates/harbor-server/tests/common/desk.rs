@@ -212,18 +212,28 @@ impl Place {
 }
 
 pub async fn owe(db: &PgPool, account: Uuid, amount: i64) {
+    owe_since(db, account, amount, 10).await;
+}
+
+/// The same, put on the account so many days ago by the club's clock.
+pub async fn owe_since(db: &PgPool, account: Uuid, amount: i64, days: i32) {
     let mut tx = db.begin().await.unwrap();
     let txn = Uuid::now_v7();
     for (code, a, n) in [("receivable", Some(account), amount), ("opening", None, -amount)] {
-        sqlx::query("INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor) VALUES ($1, $2, current_date, $3, $4, $5, 'USD', '{}')")
-            .bind(Uuid::now_v7())
-            .bind(txn)
-            .bind(code)
-            .bind(a)
-            .bind(n)
-            .execute(&mut *tx)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO billing.ledger_entry (id, txn_id, entry_date, ledger_code, account_id, amount_minor, currency, actor)
+             SELECT $1, $2, platform.today(a.club_id) - $7, $3, $4, $5, 'USD', '{}' FROM billing.account a WHERE a.id = $6",
+        )
+        .bind(Uuid::now_v7())
+        .bind(txn)
+        .bind(code)
+        .bind(a)
+        .bind(n)
+        .bind(account)
+        .bind(days)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     }
     tx.commit().await.unwrap();
 }

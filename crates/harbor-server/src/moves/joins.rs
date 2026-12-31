@@ -188,6 +188,40 @@ pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
 }
 
+/// Days still to come that the previous system billed already, up to the day given for each membership.
+pub async fn owed_ahead(db: &mut PgConnection, club: Uuid, through: &HashMap<Uuid, NaiveDate>) -> Result<Vec<Owed>> {
+    let today = settings::as_it_is(db, club).await?.today;
+    let mut month = owed::month_of(today).0;
+    let mut out = Vec::new();
+    // Longer than a year ahead is a mistake in the file, and its first year is enough to ask about it.
+    for _ in 0..14 {
+        let ids: Vec<Uuid> = through.iter().filter(|t| *t.1 >= month && *t.1 > today).map(|t| *t.0).collect();
+        if ids.is_empty() {
+            break;
+        }
+        let owed = owed::owed(db, club, month, Since::AnySystem, Some(&ids)).await?;
+        let ahead = |o: &Owed| o.what == owed::For::Plan && o.from > today && o.from >= month && through.get(&o.membership_id).is_some_and(|t| o.from <= *t);
+        out.extend(owed.into_iter().filter(ahead));
+        month = month + Months::new(1);
+    }
+    Ok(out)
+}
+
+/// Somebody of a switch who pays for a membership that stays in Harbor, and whose it is.
+pub async fn pays_for_who_stays(db: &mut PgConnection, club: Uuid, turn: Uuid) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "WITH these AS (SELECT person_id FROM platform.person_here WHERE turn_id = $2)
+         SELECT w.name, p.first_name || ' ' || p.last_name FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
+         JOIN people.person p ON p.id = o.person_id
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today($1)) AND w.person_id IN (SELECT person_id FROM these) AND p.id NOT IN (SELECT person_id FROM these)
+           AND platform.runner($1, 'payments', p.id) = 'here' ORDER BY 1, 2 LIMIT 1",
+    )
+    .bind(club)
+    .bind(turn)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// A paid membership from the previous system that has no last billed day. What was billed for it nobody has said.
 #[derive(FromRow)]
 pub struct Unsaid {
@@ -307,7 +341,7 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
          SELECT d.membership_id, d.first_day, d.last_day, own.id AS own, own.person_id AS holder, bill.id, bill.account_id, coalesce(bill.amount_minor, d.amount_minor, 0) AS amount_minor
          FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account own ON own.id = m.account_id
          LEFT JOIN LATERAL (SELECT i.id, i.account_id, sum(l.net_minor + l.tax_minor) AS amount_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
-           WHERE l.billed_days_id = d.id AND i.kind = 'invoice' GROUP BY i.id) bill ON true
+           WHERE l.billed_days_id = d.id AND l.period_start IS NOT NULL AND i.kind = 'invoice' GROUP BY i.id) bill ON true
          WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3
          UNION ALL
          SELECT x.membership_id, x.first_day, x.last_day, x.account_id, own.person_id, i.id, i.account_id, i.total_minor
@@ -411,8 +445,7 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
            FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
              LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, billing.today($1))
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= billing.today($1)) AND c.billing_cadence <> 'once'
-             AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
-               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= billing.today($1)))))
+             AND memberships.pays_from(m.id, billing.today($1)))
          SELECT w.payer AS id, w.person_id, w.name, w.state, w.label, r.reason, r.actor ->> 'name' AS reason_by
          FROM (SELECT DISTINCT ON (p.payer, p.account_id) p.*, t.label,
              CASE WHEN p.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state

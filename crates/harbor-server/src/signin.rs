@@ -17,11 +17,14 @@ use std::collections::BTreeMap;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::address::Address;
 use crate::app::App;
 use crate::auth::{self, Caller, Came, Cookie, PROOF_LASTS, Someone, hash, secret};
 use crate::change::audit;
+use crate::developer::limits;
 use crate::directory::{self, Answer, PASSWORD, Question, TroubleKind, Who};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::list_kinds::KINDS;
 use crate::providers;
 use crate::setup;
 use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
@@ -30,8 +33,11 @@ use crate::sign_in_rule::{self, EMERGENCY_HOURS, EmergencyNotice, Entry};
 const ASK_AFTER: Duration = Duration::minutes(40);
 const ANSWER_LASTS: Duration = Duration::minutes(60);
 const TRIP_LASTS: Duration = Duration::minutes(10);
-/// How long a request waits for the directory before it says so.
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(6);
+/// How long the first to come back waits for the directory before it says so. After that the page asks again.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+/// A provider has to say when somebody signed in only when it is told how old that may be. Coming in may be on a sign in
+/// that it remembers, however old, so there this asks for nothing but the time.
+const ANY_AGE: i64 = 365 * 24 * 60 * 60;
 /// Sent with requests a page makes by itself, so that an open screen nobody uses still locks.
 const QUIET_HEADER: &str = "x-harbor-quiet";
 
@@ -208,6 +214,12 @@ async fn provider(db: &mut PgConnection, id: Uuid) -> Result<Provider> {
     .ok_or_else(|| Error::because(404, "way_off", "This way to sign in is not on any more. Choose another."))
 }
 
+/// Where a directory sends people back to: the address this install knows as its own, which can change after a
+/// directory was connected. Where it knows none, the one that was saved then.
+pub fn back_at<'a>(app: &'a App, saved: &'a str) -> &'a str {
+    app.address.as_deref().unwrap_or(saved)
+}
+
 /// An address Harbor can be opened at: https, or this machine.
 pub fn origin(address: &str) -> Result<String> {
     let bad = || Error::invalid("address", "Send the address Harbor is open at, such as https://harbor.example.com.");
@@ -234,12 +246,36 @@ fn link_used_up(app: &App) -> &'static str {
     }
 }
 
+/// Said to somebody who has to wait before the next try, in the words of the page and in `Retry-After`.
+fn wait_first(what: &str, seconds: i32) -> Response {
+    let time = match seconds {
+        ..=1 => "1 second".into(),
+        2..=90 => format!("{seconds} seconds"),
+        _ => format!("{} minutes", (seconds + 59) / 60),
+    };
+    let problem = Error::because(429, "too_many", format!("{what} Try again in {time}."));
+    ([(header::RETRY_AFTER, seconds.to_string())], problem).into_response()
+}
+const FROM_HERE: &str = "Too many people are signing in from this address at once.";
+const TOO_OFTEN: &str = "This was tried too often.";
+
+/// Where the sign ins from one address are counted. The password page has a count of its own, so that the emergency
+/// administrator does not wait behind everybody who uses the directory.
+fn counted(from: &Address, way: &str) -> String {
+    format!("{} {}", from.network(), if way == PASSWORD { PASSWORD } else { "directory" })
+}
+
 /// Go to a sign-in page. The browser is remembered, and only it can come back.
 #[utoipa::path(post, path = "/v1/session/begin", operation_id = "beginSignIn", tag = "Session", security(()), request_body = Begin,
-    responses((status = 200, body = Trip), (status = 401, body = Problem), (status = 404, body = Problem)))]
-pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Begin>) -> Result<Response> {
+    responses((status = 200, body = Trip), (status = 401, body = Problem), (status = 404, body = Problem), (status = 429, body = Problem)))]
+pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, from: Address, Json(body): Json<Begin>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
     let mut db = app.pool.acquire().await?;
+    if body.purpose == Purpose::SignIn
+        && let Some(seconds) = limits::full(&mut db, &limits::STAFF_BEGIN, &counted(&from, body.way.as_deref().unwrap_or_default())).await?
+    {
+        return Ok(wait_first(FROM_HERE, seconds));
+    }
     let mut way = body.way;
     let session = match body.purpose {
         Purpose::SignIn => None,
@@ -263,6 +299,12 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             Some(here(&mut db, &app, &headers).await?.id)
         }
     };
+    // Whoever is in already is counted as themselves, and never waits for the others in the building.
+    if let Some(session) = session
+        && let Some(seconds) = limits::full(&mut db, &limits::STAFF_AGAIN, &session.to_string()).await?
+    {
+        return Ok(wait_first(TOO_OFTEN, seconds));
+    }
     let way = way.ok_or_else(|| Error::invalid("way", "Choose how to sign in."))?;
     let (nonce, verifier, state) = (secret(), secret(), secret());
     let challenge = {
@@ -284,8 +326,9 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             return Err(Error::because(404, "way_off", "This way to sign in is not on. Choose another."));
         }
         let url = p.authorize_url.ok_or_else(|| Error::conflict("Check this provider first."))?;
-        // Where people come back to was saved with the provider, and is never taken from the request.
-        (p.client_id, Some(p.id), p.address, (url, p.scopes, p.kind, p.proof_claim.is_some()))
+        // Never taken from the request.
+        let address = back_at(&app, &p.address).to_string();
+        (p.client_id, Some(p.id), address, (url, p.scopes, p.kind, p.proof_claim.is_some()))
     };
     let (authorize_url, scopes, kind, proof) = page;
     let mut url = url::Url::parse(&authorize_url).map_err(|e| Error::Broken(e.into()))?;
@@ -303,6 +346,10 @@ pub async fn begin(State(app): State<App>, method: Method, headers: HeaderMap, J
             }
         } else if body.purpose != Purpose::SignIn {
             q.append_pair("prompt", "login");
+        }
+        if kind == "openid" {
+            let oldest = if body.purpose == Purpose::SignIn { ANY_AGE } else { PROOF_LASTS.num_seconds() };
+            q.append_pair("max_age", &oldest.to_string());
         }
     }
     let door = Cookie::Door.read(&app, &headers).filter(|d| d.len() == 43).unwrap_or_else(secret);
@@ -358,8 +405,8 @@ struct Attempt {
 
 /// Come back from a sign-in page.
 #[utoipa::path(post, path = "/v1/session/return", operation_id = "finishSignIn", tag = "Session", security(()), request_body = Return,
-    responses((status = 200, body = Arrived), (status = 202, body = Arrived), (status = 401, body = Problem), (status = 403, body = Problem)))]
-pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMap, Json(body): Json<Return>) -> Result<Response> {
+    responses((status = 200, body = Arrived), (status = 202, body = Arrived), (status = 401, body = Problem), (status = 403, body = Problem), (status = 429, body = Problem)))]
+pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMap, from: Address, Json(body): Json<Return>) -> Result<Response> {
     auth::same_site(&method, &headers)?;
     let lost = || Error::because(401, "trip_over", "This sign in was already used, took too long, or began in another browser. Start again.");
     let door = Cookie::Door.read(&app, &headers).ok_or_else(lost)?;
@@ -373,8 +420,18 @@ pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMa
     .await?
     .ok_or_else(lost)?;
     let way = attempt.provider_id.map_or(PASSWORD.to_string(), |p| p.to_string());
+    if let Some(seconds) = limits::full(&mut *app.pool.acquire().await?, &limits::STAFF_TRIP, &attempt.id.to_string()).await? {
+        return Ok(wait_first(TOO_OFTEN, seconds));
+    }
 
+    let mut asked = false;
     if attempt.returned_at.is_none() {
+        // Before the code is used, so that the same request can be sent again later.
+        if attempt.session_id.is_none()
+            && let Some(seconds) = limits::full(&mut *app.pool.acquire().await?, &limits::STAFF_BACK, &counted(&from, &way)).await?
+        {
+            return Ok(wait_first(FROM_HERE, seconds));
+        }
         // Only the first to come back asks, so a code is never sent twice.
         let first = sqlx::query("UPDATE platform.sign_in_attempt SET returned_at = now() WHERE id = $1 AND returned_at IS NULL")
             .bind(attempt.id)
@@ -390,7 +447,7 @@ pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMa
                 } else {
                     format!("The sign-in page sent you back without signing you in ({why}). Try again, or ask an administrator.")
                 };
-                return Err(turn_away(&app, &attempt, &way, "", Error::because(403, "refused", told)).await?);
+                return Err(turn_away(&app, &from, &attempt, &way, "", "sent_back", Error::because(403, "refused", told)).await?);
             };
             let groups_claim = match attempt.provider_id {
                 Some(id) => provider(&mut *app.pool.acquire().await?, id).await?.groups_claim,
@@ -399,14 +456,17 @@ pub async fn come_back(State(app): State<App>, method: Method, headers: HeaderMa
             let back_to = format!("{}/sign-in", attempt.address);
             let ask = Question::Exchange { way: way.clone(), code, verifier: attempt.verifier.clone(), back_to, nonce: attempt.nonce.clone(), groups_claim };
             app.ask(attempt.id, ask).await?;
+            asked = true;
         }
     }
     let arrived = |done| Arrived { done, purpose: attempt.purpose.clone(), provider: attempt.provider_id };
-    let Some(answer) = wait(&app, attempt.id).await? else {
+    // One request at a time waits for each trip. Any other looks once, and the page asks again a moment later.
+    let answer = if asked { wait(&app, attempt.id).await? } else { directory::answer_to(&app.files, attempt.id).await? };
+    let Some(answer) = answer else {
         return Ok((StatusCode::ACCEPTED, Json(arrived(false))).into_response());
     };
     heard(&app, attempt.provider_id, &answer).await?;
-    let done = arrive(&app, &headers, &attempt, &way, answer).await;
+    let done = arrive(&app, &headers, &from, &attempt, &way, answer).await;
     directory::forget_answer(&app.files, attempt.id).await?;
     let session = done?;
     let mut response = Json(arrived(true)).into_response();
@@ -431,14 +491,22 @@ async fn wait(app: &App, id: Uuid) -> Result<Option<Answer>> {
     }
 }
 
-/// Writes a refusal down and gives it back.
-async fn turn_away(app: &App, attempt: &Attempt, way: &str, email: &str, why: Error) -> Result<Error> {
+/// Writes a refusal down and gives it back. One that names nobody can come from anybody, so in Activity there is one line
+/// an hour for each kind and address. The others are in the program's own log.
+async fn turn_away(app: &App, from: &Address, attempt: &Attempt, way: &str, email: &str, kind: &str, why: Error) -> Result<Error> {
     let Error::Told(problem) = &why else { return Ok(why) };
+    let unnamed = attempt.session_id.is_none() && email.is_empty();
+    let told_already =
+        unnamed && limits::full(&mut *app.pool.acquire().await?, &[limits::STAFF_REFUSED], &format!("{} {kind}", from.network())).await?.is_some();
     let mut tx = app.pool.begin().await?;
     sqlx::query("UPDATE platform.sign_in_attempt SET finished_at = now() WHERE id = $1").bind(attempt.id).execute(&mut *tx).await?;
     let actor = json!({ "kind": "harbor", "name": "Sign-in" });
     let after = json!({ "why": problem.detail, "way": way, "email": email, "purpose": attempt.purpose });
-    audit(&mut tx, &actor, "sign_in.refused", ("sign_in_attempt", attempt.id), None, None, Some(after)).await?;
+    if told_already {
+        tracing::info!(kind, way, "a sign in was refused");
+    } else {
+        audit(&mut tx, &actor, "sign_in.refused", ("sign_in_attempt", attempt.id), None, None, Some(after)).await?;
+    }
     if attempt.purpose == "try" {
         let trial = json!({ "at": Utc::now(), "problem": problem.detail, "email": email });
         sqlx::query("UPDATE platform.sign_in_provider SET trial = $2, tried_at = CASE WHEN on_at IS NULL THEN NULL ELSE tried_at END WHERE id = $1")
@@ -484,7 +552,7 @@ fn admit(p: &Provider, who: &Who) -> Result<()> {
 
 type NewSession = Option<(String, i64)>;
 
-async fn arrive(app: &App, headers: &HeaderMap, attempt: &Attempt, way: &str, answer: Answer) -> Result<NewSession> {
+async fn arrive(app: &App, headers: &HeaderMap, from: &Address, attempt: &Attempt, way: &str, answer: Answer) -> Result<NewSession> {
     let mut tx = app.pool.begin().await?;
     // Two tabs waiting for the same answer: one of them gets it.
     let mine = sqlx::query("UPDATE platform.sign_in_attempt SET finished_at = now() WHERE id = $1 AND finished_at IS NULL")
@@ -499,7 +567,13 @@ async fn arrive(app: &App, headers: &HeaderMap, attempt: &Attempt, way: &str, an
         Answer { trouble: Some(t), .. } => {
             drop(tx);
             let status = if t.kind == TroubleKind::Unreachable { 503 } else { 403 };
-            return Err(turn_away(app, attempt, way, "", Error::because(status, "refused", t.text)).await?);
+            let kind = match t.kind {
+                TroubleKind::Gone => "gone",
+                TroubleKind::Refused => "refused",
+                TroubleKind::Setup => "setup",
+                TroubleKind::Unreachable => "unreachable",
+            };
+            return Err(turn_away(app, from, attempt, way, "", kind, Error::because(status, "refused", t.text)).await?);
         }
         Answer { who: Some(who), sealed, .. } => (who, sealed),
         _ => return Err(Error::Broken(anyhow::anyhow!("the directory answered nothing"))),
@@ -512,7 +586,7 @@ async fn arrive(app: &App, headers: &HeaderMap, attempt: &Attempt, way: &str, an
         }
         Err(e @ Error::Told(_)) => {
             tx.rollback().await?;
-            Err(turn_away(app, attempt, way, &who.email, e).await?)
+            Err(turn_away(app, from, attempt, way, &who.email, "no_email", e).await?)
         }
         Err(e) => Err(e),
     }
@@ -569,7 +643,11 @@ async fn settle_arrival(
                 .execute(&mut *db)
                 .await?;
         }
-        return start(app, db, staff, Some(identity), &device(headers)).await.map(Some);
+        // Coming in on a sign in that the provider remembered proves no more than that one did. Google cannot be made to ask
+        // again, so there it counts from now.
+        let google = p.as_ref().is_some_and(|p| p.kind == "google");
+        let said = who.auth_time.filter(|_| !google).and_then(|t| DateTime::from_timestamp(t, 0));
+        return start(app, db, staff, Some(identity), said, &device(headers)).await.map(Some);
     }
 
     // Everything else happens inside a session that is still there, in this same browser.
@@ -740,8 +818,16 @@ pub(crate) fn device(headers: &HeaderMap) -> String {
     }
 }
 
-/// Starts a session for a staff member whose identity has been proven. Gives its token and how long it lasts.
-pub(crate) async fn start(app: &App, db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, device: &str) -> Result<(String, i64)> {
+/// Starts a session for a staff member whose identity has been proven, just now or when the provider said. Gives its token
+/// and how long it lasts.
+pub(crate) async fn start(
+    app: &App,
+    db: &mut PgConnection,
+    staff: Uuid,
+    identity: Option<Uuid>,
+    proved: Option<DateTime<Utc>>,
+    device: &str,
+) -> Result<(String, i64)> {
     let token = secret();
     let row: Option<(String,)> = sqlx::query_as("UPDATE platform.staff_user SET last_sign_in_at = now() WHERE id = $1 AND disabled_at IS NULL RETURNING name")
         .bind(staff)
@@ -750,8 +836,8 @@ pub(crate) async fn start(app: &App, db: &mut PgConnection, staff: Uuid, identit
     let (name,) = row.ok_or_else(|| Error::because(403, "refused", "Your access to Harbor was switched off. Ask an administrator."))?;
     let emergency = matches!(sign_in_rule::entry(db, staff, identity).await?, Entry::Emergency);
     let (hours,): (i32,) = sqlx::query_as(
-        "INSERT INTO platform.staff_session (token_hash, staff_user_id, identity_id, device, emergency, expires_at)
-         SELECT $1, $2, $3, $4, $5, now() + make_interval(hours => CASE WHEN $5 THEN LEAST(session_hours, $6) ELSE session_hours END)
+        "INSERT INTO platform.staff_session (token_hash, staff_user_id, identity_id, device, emergency, expires_at, proved_at)
+         SELECT $1, $2, $3, $4, $5, now() + make_interval(hours => CASE WHEN $5 THEN LEAST(session_hours, $6) ELSE session_hours END), LEAST(now(), $7)
          FROM platform.sign_in_setting RETURNING (extract(epoch FROM expires_at - now()) / 3600)::int",
     )
     .bind(hash(&token))
@@ -760,6 +846,7 @@ pub(crate) async fn start(app: &App, db: &mut PgConnection, staff: Uuid, identit
     .bind(device)
     .bind(emergency)
     .bind(EMERGENCY_HOURS)
+    .bind(proved)
     .fetch_one(&mut *db)
     .await?;
     let actor = json!({ "kind": "staff", "id": staff, "name": name });
@@ -801,7 +888,7 @@ pub async fn sign_in(State(app): State<App>, headers: HeaderMap, Json(body): Jso
     if let Some(old) = Cookie::Session.read(&app, &headers) {
         sqlx::query("UPDATE platform.staff_session SET ended_at = now() WHERE token_hash = $1 AND ended_at IS NULL").bind(hash(&old)).execute(&mut *tx).await?;
     }
-    let (token, seconds) = start(&app, &mut tx, staff, None, &device(&headers)).await?;
+    let (token, seconds) = start(&app, &mut tx, staff, None, None, &device(&headers)).await?;
     tx.commit().await?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, Cookie::Session.set(&app, &token, seconds)?)]).into_response())
 }
@@ -1011,6 +1098,10 @@ pub struct Session {
     pub setup: Option<setup::SetupLeft>,
     /// Whether this person teaches, so that they have a day of their own.
     pub coach: bool,
+    /// What this server can do that an older one cannot: `bulk` for work on many rows of a list, `views` for saved views.
+    pub has: Vec<String>,
+    /// The lists a view can be saved of, and that can be written to a file, among those this person sees.
+    pub lists: Vec<String>,
 }
 
 /// Who is signed in, and what they may do.
@@ -1024,6 +1115,9 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
         _ => vec![],
     };
     let team = app.team.as_ref().map(|t| t.name.clone());
+    let has = ["bulk", "views"].map(String::from).to_vec();
+    let kept = KINDS.iter().filter(|k| caller.person().is_ok() && k.mine(&caller).is_ok());
+    let lists = kept.map(|k| (k.list)().name.to_string()).collect();
     match caller {
         Caller::Key { id, name, .. } => Ok(Json(Session {
             id,
@@ -1041,6 +1135,8 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
             team,
             setup: None,
             coach: false,
+            has,
+            lists,
         })),
         Caller::Staff { id, name, email, session, proved_at, .. } => {
             type More = (i32, DateTime<Utc>, bool, Option<Uuid>, Option<String>, Option<String>, bool);
@@ -1078,6 +1174,8 @@ pub async fn current(State(app): State<App>, Someone(caller): Someone) -> Result
                 team,
                 setup,
                 coach,
+                has,
+                lists,
             }))
         }
     }

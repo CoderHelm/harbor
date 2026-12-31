@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::paying::{Cause, Next, cause};
 use harbor_core::zone::Zone;
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,7 @@ use super::failures::{COLLECTS_UNTIL, MISSING_SINCE};
 use super::invoices::{self, Payer, hold, limit, put, reason, settle};
 use super::ledger::{self, PAYER, Post, post};
 use super::provider::{
-    self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Refund as RefundAsk,
+    self, About, Answer as Said, Ask, CAPTURE_FAILED, Charge, Gate, MISSING, Moves, NOT_COLLECTED, Notice, Outcome, PageNow, Payout, Refund as RefundAsk,
     RefundOutcome, Seen, What, Whom,
 };
 use super::refusals::{self, REFUSED};
@@ -122,7 +122,17 @@ pub const PART_NOT_OURS: &str = "Harbor may not charge somebody else who pays a 
 
 /// Whether Harbor may take money from a payer at this moment.
 pub async fn may_charge(db: &mut PgConnection, account: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar("SELECT platform.may_charge(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
+    Ok(sqlx::query_scalar(
+        "SELECT platform.may_charge(club_id, person_id) AND NOT platform.credit_waits(club_id, person_id, company_id) FROM billing.account WHERE id = $1",
+    )
+    .bind(account)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Whether a person has confirmed that Harbor bills a payer, also while a charge has to wait for something.
+pub async fn began(db: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT platform.harbor_began(club_id, person_id) FROM billing.account WHERE id = $1").bind(account).fetch_one(db).await?)
 }
 
 /// Whether another system charged a payer beside Harbor and nobody has looked at that yet.
@@ -322,9 +332,21 @@ async fn stop_and_read(app: &App, of: Uuid) -> Result<provider::Asked> {
     })
 }
 
+const ASKED_LATELY: &str =
+    "Harbor asked the provider about this a few minutes ago, so the money can still be taken. Try again in five minutes, and look at the provider first.";
+const ASKED_AGAIN: &str = "A question to the provider stopped halfway and will be asked again, within two hours at most. Until then this cannot be let go.";
+
 /// The same for a person who lets go. A question that can still come back is not stopped, so that it brings its answer.
-pub(super) async fn stop_unless_asked(app: &App, of: Uuid) -> Result<bool> {
-    if leaves(app) && marks(app, of).await?.open { Ok(true) } else { stop(app, of).await }
+/// Gives back why it has to wait.
+pub(super) async fn stop_unless_asked(app: &App, of: Uuid) -> Result<Option<&'static str>> {
+    if leaves(app) {
+        let said = marks(app, of).await?;
+        if said.open {
+            // Later than that only a question that is still there holds it.
+            return Ok(Some(if said.lately { ASKED_LATELY } else { ASKED_AGAIN }));
+        }
+    }
+    Ok(stop(app, of).await?.then_some(ASKED_LATELY))
 }
 
 /// Records the answers of a provider that wait, so that nobody decides about a payment without them. One that cannot be
@@ -333,7 +355,7 @@ pub(super) async fn record_what_waits(app: &App, of: Uuid) -> Result<bool> {
     let mut all = true;
     if leaves(app) {
         for answer in marks(app, of).await?.answers {
-            if let Err(e) = Box::pin(heard_file_until(app, answer, Until::request())).await {
+            if let Err(e) = Box::pin(heard_file_until(app, answer, Until::request(), None)).await {
                 tracing::error!(%answer, error = %e, "the answer of a provider could not be recorded");
                 all = false;
             }
@@ -396,6 +418,21 @@ pub(super) fn unless_asked(went: Result<()>) -> Result<()> {
 /// The kind of refusal that is over as soon as the provider has answered.
 pub(super) const BEING_ASKED: &str = "being_asked";
 
+const CHARGED_NOW: &str =
+    "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money.";
+
+/// Says it to somebody who takes no money.
+fn nothing_was_changed(no: Error) -> Error {
+    match no {
+        Error::Told(p) if p.detail == CHARGED_NOW => Error::because(
+            p.status,
+            &p.kind,
+            "The card or bank account is being charged for this bill right now, so nothing was changed. Try again in a minute.",
+        ),
+        no => no,
+    }
+}
+
 fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
     let why = if !asked.answers.is_empty() {
         "The provider has just answered about a payment for this, and Harbor is writing that down. Nothing was changed. Look again in a minute, and before you take other money. If it still says this in an hour, tell whoever looks after Harbor."
@@ -404,7 +441,7 @@ fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {
     } else if at_reader {
         "The card reader is waiting for this payment. Cancel it there first. Nothing was written down."
     } else {
-        "The card or bank account is being charged for this right now. Nothing was written down. Look again in a minute, and before you take other money."
+        CHARGED_NOW
     };
     Some(Error::because(409, BEING_ASKED, why))
 }
@@ -508,15 +545,19 @@ pub struct Heard {
     pub said: Said,
 }
 
-pub async fn heard_file(app: &App, answer: Uuid) -> Result<()> {
-    heard_file_until(app, answer, Until::long()).await
+/// False when time ran out before all of it was recorded, so that the next run goes on.
+pub async fn heard_file(app: &App, answer: Uuid, deadline: Option<Instant>) -> Result<bool> {
+    heard_file_until(app, answer, Until::long(), deadline).await
 }
 
-async fn heard_file_until(app: &App, answer: Uuid, until: Until) -> Result<()> {
+async fn heard_file_until(app: &App, answer: Uuid, until: Until, deadline: Option<Instant>) -> Result<bool> {
     let key = format!("payments/answers/{answer}.json");
     // No file means it was recorded already.
-    let Some(bytes) = app.files.get(&key).await? else { return Ok(()) };
+    let Some(bytes) = app.files.get(&key).await? else { return Ok(true) };
     let h: Heard = serde_json::from_slice(&bytes)?;
+    if !book_payouts(app, &h, until, deadline).await? {
+        return Ok(false);
+    }
     heard_until(app, &h, until).await?;
     let about = provider::settled(&h.ask.what, &h.said);
     sqlx::query(
@@ -528,7 +569,19 @@ async fn heard_file_until(app: &App, answer: Uuid, until: Until) -> Result<()> {
     .execute(&app.pool)
     .await?;
     app.files.remove(&key).await?;
-    Ok(())
+    Ok(true)
+}
+
+/// Books the payouts an answer holds, one after the other. False when time ran out before the last.
+async fn book_payouts(app: &App, h: &Heard, until: Until, deadline: Option<Instant>) -> Result<bool> {
+    let payouts: Vec<&Payout> = match (&h.ask.what, &h.said) {
+        (What::Payouts { .. }, Said::Payouts(payouts)) => payouts.iter().collect(),
+        (What::Notice { .. }, Said::Notices(notices)) => {
+            notices.iter().filter_map(|n| if let About::Payouts(payouts) = &n.about { Some(payouts) } else { None }).flatten().collect()
+        }
+        _ => return Ok(true),
+    };
+    matching::book(app, h.ask.id, h.ask.provider_account, &payouts, until, deadline).await
 }
 
 /// What became of an answer, for whoever sent a notice.
@@ -562,6 +615,11 @@ impl Until {
         Self(Instant::now() + Duration::from_secs(8))
     }
 
+    /// A new start for each part of something that a job has until `deadline` for.
+    pub(super) fn each(self, deadline: Option<Instant>) -> Self {
+        deadline.map_or(self, |d| Self(d.min(Self::long().0)))
+    }
+
     /// Writes down what a provider said. When it had to wait for somebody else for too long, or in a circle, nothing of it was
     /// saved, and it is written again. `write` is told how long it may wait each time.
     pub(super) async fn written<T, F: Future<Output = Result<T>>>(self, mut write: impl FnMut(Duration) -> F) -> Result<T> {
@@ -581,6 +639,7 @@ pub async fn heard(app: &App, h: &Heard) -> Result<Taken> {
 }
 
 async fn heard_until(app: &App, h: &Heard, until: Until) -> Result<Taken> {
+    book_payouts(app, h, until, None).await?;
     if let What::Notice { .. } = h.ask.what {
         let notices = match &h.said {
             Said::Notices(notices) => notices,
@@ -1467,31 +1526,64 @@ pub(super) async fn took(tx: &mut PgConnection, club: &Club, payer: &Payer, pay:
 }
 
 /// What a payment leaves over that was taken after its bills were paid in another way.
-pub(super) const SURPLUS: &str = "Less was owed when the provider took this. What is left over is their credit, and Harbor puts it on no other bill by itself.";
+pub const SURPLUS: &str = "Less was owed when the provider took this. What is left over is their credit, and Harbor puts it on no other bill by itself.";
 const LINK_SURPLUS: &str = "They paid with a link, and less was owed by then. The rest is their credit. See whether it has to be given back.";
 pub(super) const TWICE_ON_PAGE: &str = "They paid twice on the same page. What is not owed is their credit. Give one of the two back.";
 const CAME_BACK: &str = "A refund came back and is kept as account credit.";
+/// Said in its place once nothing of it is left.
+const ALL_USED: &str = "A refund came back, and none of it is left as account credit.";
 const TOOK_MORE: &str = "The provider took more than it was asked for. What is left over pays no other bill by itself.";
 /// What is said for as long as the credit it speaks of is there.
 const LEFT_OVER: [&str; 5] = [SURPLUS, LINK_SURPLUS, TWICE_ON_PAGE, CAME_BACK, TOOK_MORE];
 /// Begins what is said when a payment came after all and the credit is from the other one.
 const CAME_TWICE: &str = "The money came twice";
 
-/// What Harbor puts on no other bill by itself, as SQL about a payment `p`.
+/// What Harbor puts on no other bill by itself, as SQL about a payment `p`. A refund that came back is theirs like any other
+/// credit, so it pays what they owe before a card is charged.
 pub(super) fn held_apart() -> String {
-    format!("(strpos(p.look, '{SURPLUS}') > 0 OR strpos(p.look, '{TOOK_MORE}') > 0)")
+    held_apart_of("p")
+}
+
+fn held_apart_of(payment: &str) -> String {
+    let marks = LEFT_OVER.into_iter().filter(|mark| *mark != CAME_BACK).chain([CAME_TWICE]);
+    format!("({})", marks.map(|mark| format!("strpos(coalesce({payment}.look, ''), '{mark}') > 0")).collect::<Vec<_>>().join(" OR "))
+}
+
+/// What is left of the refunds of a payment `p` that came back. Whatever credit pays is taken from such refunds first, from the
+/// oldest before the others. What was used before one came back was other credit. Null once their credit moved to another account.
+fn left_of_returned() -> String {
+    format!(
+        "(WITH back AS (SELECT r.payment_id, min(l.created_at) AS since FROM billing.ledger_line l JOIN billing.refund r ON r.id = l.source_id JOIN billing.payment q ON q.id = r.payment_id
+             WHERE l.account_id = p.account_id AND l.ledger_code = 'credit' AND l.kind = 'refund_returned' AND NOT {} GROUP BY r.payment_id),
+           moved AS (SELECT b.payment_id, b.since, l.created_at, l.id, -l.amount_minor AS amount
+             FROM billing.ledger_line l LEFT JOIN billing.refund r ON r.id = l.source_id AND l.kind IN ('refund', 'refund_returned') LEFT JOIN back b ON b.payment_id = r.payment_id
+             WHERE l.account_id = p.account_id AND l.ledger_code = 'credit' AND (l.kind = 'credit_used' OR l.created_at >= b.since)),
+           sums AS (SELECT sum(amount) OVER (ORDER BY created_at, id) AS has FROM moved),
+           pool AS (SELECT (SELECT sum(amount) FROM moved) - least(0, min(has)) AS left_over FROM sums)
+         SELECT greatest(0, least(m.own, pool.left_over - (SELECT coalesce(sum(o.amount), 0) FROM moved o WHERE (o.since, o.payment_id) > (m.since, p.id))))
+         FROM (SELECT since, sum(amount) AS own FROM moved WHERE payment_id = p.id GROUP BY since) m, pool)",
+        held_apart_of("q")
+    )
 }
 
 /// The part of a payment `p` that came twice, was never asked for or came back from a refund, and is still account credit.
-/// None once it was given back, used or kept, and for a payment that has no such note.
+/// None once it was given back, used or kept, and for a payment that has no such note. No more is left of it than the least
+/// credit they had since it came, so credit that somebody gave later is not taken for it.
+/// When two records became one, that counts from the day the credit moved.
 pub(super) fn twice() -> String {
     let says = |what: &str| format!("strpos(p.look, '{what}') > 0");
     let (any, came) = (LEFT_OVER.map(says).join(" OR "), says(CAME_TWICE));
+    let (came_back, held, returned) = (says(CAME_BACK), held_apart(), left_of_returned());
     let only_more = format!("{} AND NOT ({})", says(TOOK_MORE), LEFT_OVER.into_iter().filter(|m| *m != TOOK_MORE).map(says).collect::<Vec<_>>().join(" OR "));
     format!(
         "CASE WHEN p.state = 'paid' AND ({any} OR {came}) AND NOT EXISTS (SELECT 1 FROM billing.dispute WHERE payment_id = p.id AND state = 'lost') THEN nullif(greatest(least(
            p.taken_minor - (SELECT coalesce(sum(amount_minor), 0) FROM billing.refund WHERE payment_id = p.id AND state = 'done'),
-           (SELECT coalesce(-sum(amount_minor), 0) FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit'),
+           (SELECT coalesce(min(b.has), 0) FROM (SELECT created_at, -sum(amount_minor) OVER (ORDER BY created_at) AS has FROM billing.ledger_entry WHERE account_id = p.account_id AND ledger_code = 'credit') b
+             WHERE b.created_at >= greatest(
+               (SELECT max(e.created_at) FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT 'refund_returned', id FROM billing.refund WHERE payment_id = p.id UNION ALL SELECT 'there_after_all', id FROM billing.dispute WHERE payment_id = p.id) s
+                 JOIN billing.ledger_txn t ON t.kind = s.kind AND t.source_id = s.source_id JOIN billing.ledger_entry e ON e.txn_id = t.id AND e.ledger_code = 'credit' AND e.amount_minor < 0),
+               (SELECT max(e.created_at) FROM billing.ledger_entry e WHERE e.account_id = p.account_id AND e.ledger_code = 'credit' AND e.amount_minor < 0 AND NOT EXISTS (SELECT 1 FROM billing.ledger_txn WHERE id = e.txn_id)))),
+           CASE WHEN {came_back} AND NOT {held} THEN {returned} END,
            CASE WHEN {only_more} THEN p.taken_minor - p.amount_minor ELSE p.taken_minor END,
            CASE WHEN {came} THEN p.taken_minor ELSE (SELECT coalesce(-sum(e.amount_minor), 0)
              FROM (SELECT 'payment' AS kind, p.id AS source_id UNION ALL SELECT k.kind, r.id FROM billing.refund r CROSS JOIN (VALUES ('refund'), ('refund_returned')) k (kind) WHERE r.payment_id = p.id) s
@@ -1535,15 +1627,18 @@ fn besides_twice(look: &str) -> Option<String> {
 pub(super) async fn note(tx: &mut PgConnection, id: Uuid, look: Option<&str>) -> Result<()> {
     let before: Option<String> = sqlx::query_scalar("SELECT look FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
     let before = before.unwrap_or_default();
-    let mut all: Vec<&str> = look.into_iter().collect();
-    if before.contains(CAME_TWICE) && !look.is_some_and(|l| l.contains(CAME_TWICE)) {
+    // What stood beside it already stays where it stood.
+    let same = look.is_some() && besides_twice(&before).as_deref() == look;
+    let mut all: Vec<&str> = look.into_iter().filter(|_| !same).collect();
+    if same || before.contains(CAME_TWICE) && !look.is_some_and(|l| l.contains(CAME_TWICE)) {
         all.push(&before);
     } else {
         all.extend(LEFT_OVER.into_iter().filter(|mark| before.contains(mark) && !look.is_some_and(|l| l.contains(mark))));
     }
     let put = "UPDATE billing.payment SET look = nullif($2, ''), version = version + $3 WHERE id = $1";
-    sqlx::query(put).bind(id).bind(all.join(" ")).bind(1).execute(&mut *tx).await?;
-    if all.len() > look.iter().len() && still_twice(tx, id).await?.is_none() {
+    let said = all.join(" ");
+    sqlx::query(put).bind(id).bind(&said).bind(1).execute(&mut *tx).await?;
+    if said != look.unwrap_or_default() && still_twice(tx, id).await?.is_none() {
         sqlx::query(put).bind(id).bind(look.unwrap_or_default()).bind(0).execute(&mut *tx).await?;
     }
     Ok(())
@@ -1869,6 +1964,7 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
     }
     stops::here().await;
     let mut outcome = act_on(&mut tx, account, &notice.about).await?;
+    let answered = outcome == ANSWERED;
     if outcome == "not_ours" {
         outcome = history::told(&mut tx, account, notice).await?;
     }
@@ -1881,10 +1977,13 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
         .bind(account)
         .bind(&id)
         .bind(outcome)
-        .bind(if kept { Some(serde_json::to_value(&notice.about)?) } else { None })
+        .bind(if kept || answered { Some(serde_json::to_value(&notice.about)?) } else { None })
         .bind(if kept { Some(serde_json::to_value(&notice.seen)?) } else { None })
         .execute(&mut *tx)
         .await?;
+    if answered {
+        was_answered(&mut tx, account, &id, &notice.about, &notice.seen).await?;
+    }
     if KEPT.contains(&outcome) && unread(&mut tx, account, &id, &notice.about, &notice.seen).await? {
         stop_what_is_wrong(app, &mut tx, None).await?;
     }
@@ -1923,6 +2022,20 @@ pub(super) async fn take_notice(app: &App, account: Uuid, notice: &Notice, found
         let club = provider_account(&mut *app.pool.acquire().await?, account).await?.club_id;
         matching::ask_payouts(app, club).await?;
     }
+    Ok(())
+}
+
+/// What became of a notice that says that a dispute was answered. It is kept with its payment, since nothing else says when.
+pub(super) const ANSWERED: &str = "answered";
+
+async fn was_answered(tx: &mut PgConnection, account: Uuid, notice: &str, about: &About, seen: &Seen) -> Result<()> {
+    let payment = named(tx, account, about, seen).await?;
+    sqlx::query("UPDATE billing.provider_notice SET payment_id = $3 WHERE provider_account_id = $1 AND notice_id = $2")
+        .bind(account)
+        .bind(notice)
+        .bind(payment)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
@@ -2026,6 +2139,7 @@ pub(super) async fn is_ours(tx: &mut PgConnection, account: Uuid, notice: &Notic
 async fn says_more(tx: &mut PgConnection, pay: &Pay, about: &About) -> Result<bool> {
     let state = pay.state.as_str();
     Ok(match about {
+        About::Dispute { state, amount_minor: ..=0, .. } if state == ANSWERED => false,
         About::Charge { outcome, .. } => match outcome {
             _ if ["sent", "unknown"].contains(&state) => false,
             Outcome::Paid { .. } => state != "paid",
@@ -2110,8 +2224,10 @@ async fn read_after_all(tx: &mut PgConnection, account: Uuid, notice: &str) -> R
     .fetch_optional(&mut *tx)
     .await?;
     let Some(payment) = payment else { return Ok(()) };
-    let more: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_notice WHERE payment_id = $1)").bind(payment).fetch_one(&mut *tx).await?;
+    let more: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.provider_notice WHERE payment_id = $1 AND outcome <> 'answered')")
+        .bind(payment)
+        .fetch_one(&mut *tx)
+        .await?;
     if more {
         return Ok(());
     }
@@ -2128,12 +2244,12 @@ async fn read_after_all(tx: &mut PgConnection, account: Uuid, notice: &str) -> R
 }
 
 /// Whether news about payment `p` that Harbor could not act on still waits for somebody. The text on the payment can be replaced meanwhile, this cannot.
-const NEWS_WAITS: &str = "EXISTS (SELECT 1 FROM billing.provider_notice n JOIN billing.payment_failure f ON f.payment_id = n.payment_id WHERE n.payment_id = p.id AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))";
+const NEWS_WAITS: &str = "EXISTS (SELECT 1 FROM billing.provider_notice n JOIN billing.payment_failure f ON f.payment_id = n.payment_id WHERE n.payment_id = p.id AND n.outcome <> 'answered' AND f.lifted_at IS NULL AND f.next IN ('person', 'stop'))";
 
 /// Sets off the alarm while a notice about a payment could not be acted on and nobody has looked.
 pub async fn left_unread(app: &App) -> Result<()> {
     let left: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM billing.provider_notice n JOIN billing.payment_failure f ON f.payment_id = n.payment_id WHERE f.lifted_at IS NULL AND f.next IN ('person', 'stop')",
+        "SELECT count(*) FROM billing.provider_notice n JOIN billing.payment_failure f ON f.payment_id = n.payment_id WHERE n.outcome <> 'answered' AND f.lifted_at IS NULL AND f.next IN ('person', 'stop')",
     )
     .fetch_one(&app.pool)
     .await?;
@@ -2183,6 +2299,10 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
                 answer_by: *answer_by,
                 by: None,
             };
+            if *amount_minor <= 0 && state == ANSWERED {
+                // It opens nothing by itself.
+                return Ok(if meant(tx, &same, payment_ref, Some(provider_ref)).await?.is_some() { ANSWERED } else { "left_out" });
+            }
             if *amount_minor <= 0 {
                 return Ok("waiting");
             }
@@ -2194,6 +2314,9 @@ async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About) -> Result<&
             let Some((id, _)) = ours.filter(|o| o.1 == "paid") else { return Ok("waiting") };
             let (payer, pay) = held(tx, id).await?;
             dispute_said(tx, &payer, &pay, back).await?;
+            if state == ANSWERED {
+                return Ok(ANSWERED);
+            }
         }
         About::Warned { payment_ref, kind, code, answer_by } => {
             let ours = meant(tx, &same, payment_ref, None).await?;
@@ -2292,12 +2415,17 @@ async fn read_again(tx: &mut PgConnection, account: Uuid, notice: &str) -> Resul
         return unread(tx, account, notice, &about, &seen).await;
     }
     read_after_all(tx, account, notice).await?;
-    sqlx::query("UPDATE billing.provider_notice SET outcome = $3, about = NULL, seen = NULL WHERE provider_account_id = $1 AND notice_id = $2")
-        .bind(account)
-        .bind(notice)
-        .bind(outcome)
-        .execute(tx)
-        .await?;
+    sqlx::query(
+        "UPDATE billing.provider_notice SET outcome = $3, about = CASE WHEN $3 = 'answered' THEN about END, seen = NULL WHERE provider_account_id = $1 AND notice_id = $2",
+    )
+    .bind(account)
+    .bind(notice)
+    .bind(outcome)
+    .execute(&mut *tx)
+    .await?;
+    if outcome == ANSWERED {
+        was_answered(tx, account, notice, &about, &seen).await?;
+    }
     Ok(true)
 }
 
@@ -2466,8 +2594,8 @@ pub(crate) struct TakenBack<'a> {
     pub provider_ref: &'a str,
     pub amount: i64,
     /// `open`, `won` or `lost`. `back` when the money returned and the bank can still object,
-    /// `lost_again` when it had returned before it was lost, and `ended` when only the time to
-    /// answer is over.
+    /// `lost_again` when it had returned before it was lost, `ended` when only the time to
+    /// answer is over, and `answered` when the bank has the answer and has not decided.
     pub state: &'a str,
     pub reason: Option<&'a str>,
     pub code: &'a str,
@@ -2483,6 +2611,7 @@ impl TakenBack<'_> {
         match self.state {
             "back" => "won",
             "ended" | "lost_again" => "lost",
+            ANSWERED => "open",
             state => state,
         }
     }
@@ -2517,7 +2646,7 @@ async fn warned(tx: &mut PgConnection, payer: &Payer, pay: &Pay, kind: &str, cod
 
 pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay, back: TakenBack<'_>) -> Result<()> {
     let TakenBack { provider_ref, amount, state: said, reason: why, code, .. } = back;
-    if amount <= 0 || !["open", "won", "lost", "back", "ended", "lost_again"].contains(&said) {
+    if amount <= 0 || !["open", "won", "lost", "back", "ended", "lost_again", ANSWERED].contains(&said) {
         return Ok(());
     }
     let state = back.outcome();
@@ -2530,19 +2659,44 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
     let all = disputes(tx, pay.id).await?;
     let before = all.iter().find(|d| d.provider_ref == provider_ref);
     let counted: i64 = all.iter().filter(|d| d.state != "won").map(|d| d.counted_minor).sum();
+    let was_twice = still_twice(tx, pay.id).await?.is_some();
     let mut owed_again = false;
     let mut look: Option<String> = None;
+    // The provider has the last word over what somebody here recorded.
+    let recorded = match before {
+        Some(d) if back.by.is_none() && d.state != "open" => recorded_by(tx, d).await?,
+        _ => None,
+    };
+    let only_recorded = said == "ended" && recorded.is_some() && failures::is_recorded(tx, pay.id).await?;
+    let again = format!("{provider_ref}-second");
+    let known = all.iter().find(|d| d.provider_ref == again);
     if state == "open" && before.is_some_and(|d| d.state == "open") {
         failures::answer_until(tx, pay.id, back.answer_by).await?;
     }
     match before {
+        // Lost, as the provider had said against what was recorded, and then won.
+        Some(d) if d.state == "won" && state == "won" && recorded.is_some() && known.is_some_and(|k| k.state == "lost") => {
+            return Box::pin(dispute_said(tx, payer, pay, TakenBack { provider_ref: &again, ..back })).await;
+        }
+        // From here on it is the word of the provider, and only that the time to answer is over takes nothing back.
+        Some(d) if d.state == "won" && state == "won" && recorded.is_some() => return failures::confirmed(tx, pay.id).await,
         // Won for good, after the money had come back already.
         Some(d) if d.state == "won" && said == "won" => return failures::over(tx, pay.id, "The dispute was won.").await,
         // The bank objected after the money had come back, so it leaves a second time.
-        Some(d) if d.state == "won" && ["lost", "lost_again"].contains(&said) && !provider_ref.ends_with("-second") => {
-            let again = format!("{provider_ref}-second");
-            return Box::pin(dispute_said(tx, payer, pay, TakenBack { provider_ref: &again, ..back })).await;
+        Some(d) if d.state == "won" && (["lost", "lost_again"].contains(&said) || only_recorded) && !provider_ref.ends_with("-second") => {
+            let state = if said == "ended" { "lost" } else { said };
+            Box::pin(dispute_said(tx, payer, pay, TakenBack { provider_ref: &again, state, ..back })).await?;
+            if let (Some(recorded), None) = (recorded, known) {
+                sqlx::query("UPDATE billing.payment SET look = concat_ws(' ', $2, look) WHERE id = $1")
+                    .bind(pay.id)
+                    .bind(format!("{recorded} The provider says lost."))
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            return Ok(());
         }
+        // The same news again, after it has been counted.
+        Some(d) if d.state == "won" && said == "ended" && known.is_some() => return Ok(()),
         Some(d) if d.state == "won" && said == "ended" => {
             let ran_out = "The time to answer the dispute ran out after the money had come back. Nothing was changed. See at the provider how it ended.";
             return note(tx, pay.id, Some(ran_out)).await;
@@ -2555,7 +2709,8 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             if d.counted_minor == 0 {
                 return Ok(());
             }
-            look = Some(there_after_all(tx, &club, payer, pay, d).await?);
+            let there = there_after_all(tx, &club, payer, pay, d).await?;
+            look = Some(recorded.map_or(there.clone(), |recorded| format!("{recorded} The provider says won. {there}")));
         }
         Some(d) if d.state == "lost" && said == "lost_again" => {
             sqlx::query("UPDATE billing.dispute SET taken_again = true, updated_at = now() WHERE id = $1").bind(d.id).execute(&mut *tx).await?;
@@ -2576,7 +2731,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
                 .execute(&mut *tx)
                 .await?;
             if d.counted_minor > 0 {
-                over_now(tx, &club, payer, pay, d.id, d.counted_minor, state).await?;
+                over_now(tx, &club, payer, pay, d.id, d.counted_minor, (state, back.by)).await?;
                 owed_again = state == "lost";
                 if state == "won" && provider_ref.starts_with(NOT_COLLECTED) {
                     let kept = ledger::credit(tx, payer.id).await?.min(d.counted_minor);
@@ -2612,7 +2767,7 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             if counts > 0 {
                 money_left(tx, &club, pay, id, counts).await?;
                 if state != "open" {
-                    over_now(tx, &club, payer, pay, id, counts, state).await?;
+                    over_now(tx, &club, payer, pay, id, counts, (state, back.by)).await?;
                     owed_again = state == "lost";
                 }
             }
@@ -2659,7 +2814,24 @@ pub(crate) async fn dispute_said(tx: &mut PgConnection, payer: &Payer, pay: &Pay
             matching::learned(tx, account, &format!("{NOT_COLLECTED}{payment}")).await?;
         }
     }
+    // What the bank left of money that came twice waits for nobody any more, so it pays what is owed. News is never refused
+    // because of a charge, so beside one the credit is left to the regular work.
+    if was_twice && still_twice(tx, pay.id).await?.is_none() && !on_its_way(tx, payer.id).await? {
+        pay_with_kept(tx, &club, payer, pay.id, &harbor()).await?;
+        owed_again &= debts::overdue(tx, payer.id, club.today + Days::new(1)).await? > 0;
+    }
     if owed_again { debts::open(tx, &club, payer.id).await } else { debts::look(tx, &club, payer.id).await }
+}
+
+/// Whether money of a payer may be moving at this moment. A page they have open is closed when less is owed.
+async fn on_its_way(tx: &mut PgConnection, account: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = $1 AND (state = 'pending' OR (state IN ('sent', 'unknown') AND cause <> 'link')))
+           OR EXISTS (SELECT 1 FROM billing.refund r JOIN billing.payment p ON p.id = r.payment_id WHERE p.account_id = $1 AND r.state IN ('sent', 'unknown'))",
+    )
+    .bind(account)
+    .fetch_one(tx)
+    .await?)
 }
 
 #[derive(FromRow)]
@@ -2682,6 +2854,22 @@ async fn disputes(tx: &mut PgConnection, payment: Uuid) -> Result<Vec<Dispute>> 
         .await?)
 }
 
+/// What somebody at the club recorded about the end of a dispute, and when. None when the provider said it.
+async fn recorded_by(tx: &mut PgConnection, d: &Dispute) -> Result<Option<String>> {
+    if d.provider_ref.starts_with(NOT_COLLECTED) {
+        return Ok(None);
+    }
+    let said: Option<(String, NaiveDate)> = sqlx::query_as(
+        "SELECT coalesce(e.actor ->> 'name', 'Somebody'), e.entry_date FROM billing.ledger_txn t JOIN billing.ledger_entry e ON e.txn_id = t.id
+         WHERE t.kind = 'dispute_' || $1 AND t.source_id = $2 AND e.actor ->> 'kind' = 'staff' LIMIT 1",
+    )
+    .bind(&d.state)
+    .bind(d.id)
+    .fetch_optional(tx)
+    .await?;
+    Ok(said.map(|(who, on)| format!("{who} recorded {} on {}.", d.state, on.format("%b %-d"))))
+}
+
 /// Posts that the money left, while nobody knows yet for how long.
 async fn money_left(tx: &mut PgConnection, club: &Club, pay: &Pay, id: Uuid, amount: i64) -> Result<()> {
     let actor = harbor();
@@ -2698,8 +2886,8 @@ async fn money_left(tx: &mut PgConnection, club: &Club, pay: &Pay, id: Uuid, amo
 }
 
 /// Posts how it ended for money that had left.
-async fn over_now(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, id: Uuid, amount: i64, state: &str) -> Result<()> {
-    let actor = harbor();
+async fn over_now(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, id: Uuid, amount: i64, (state, by): (&str, Option<&Value>)) -> Result<()> {
+    let actor = by.cloned().unwrap_or_else(harbor);
     let (kind, memo) = if state == "won" { ("dispute_won", "Dispute won") } else { ("dispute_lost", "Payment taken back, owed again") };
     let p = Post { club: club.id, kind, source: id, on: club.today, currency: &pay.currency, memo, actor: &actor };
     if state == "won" {
@@ -2714,7 +2902,7 @@ async fn over_now(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, 
 async fn first_is_lost(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pay, all: &[Dispute], first: Option<Uuid>, amount: i64) -> Result<bool> {
     let Some(d) = all.iter().find(|d| Some(d.id) == first && d.state == "open" && d.amount_minor == amount) else { return Ok(false) };
     sqlx::query("UPDATE billing.dispute SET state = 'lost', updated_at = now() WHERE id = $1").bind(d.id).execute(&mut *tx).await?;
-    over_now(tx, club, payer, pay, d.id, d.counted_minor, "lost").await?;
+    over_now(tx, club, payer, pay, d.id, d.counted_minor, ("lost", None)).await?;
     Ok(true)
 }
 
@@ -2735,7 +2923,7 @@ async fn next_counts(tx: &mut PgConnection, club: &Club, payer: &Payer, pay: &Pa
             .await?;
         money_left(tx, club, pay, d.id, d.amount_minor).await?;
         if d.state == "lost" {
-            over_now(tx, club, payer, pay, d.id, d.amount_minor, "lost").await?;
+            over_now(tx, club, payer, pay, d.id, d.amount_minor, ("lost", None)).await?;
             lost = true;
         }
     }
@@ -3149,6 +3337,9 @@ impl PaymentRow {
             let look = self.look.as_deref().unwrap_or_default();
             self.look = Some(format!("{} {look}", still_there(look, minor, &self.currency)));
         }
+        if self.twice_minor.is_none() && self.look.as_deref().is_some_and(|look| look.contains(CAME_BACK)) {
+            self.look = self.look.map(|look| look.replace(CAME_BACK, ALL_USED));
+        }
         let Some(until) = self.collects_until else { return self };
         if until <= now {
             let reference = self.provider_ref.as_deref().unwrap_or_default();
@@ -3213,10 +3404,19 @@ pub(super) fn to_look_at(at: &str) -> String {
     )
 }
 
+/// Whether a row stands after payment `$7` where money that came twice comes first.
+fn after_twice(twice: &str, id: &str) -> String {
+    format!("({twice}, {id}) < ((SELECT {} FROM billing.payment p WHERE p.id = $7) IS NOT NULL, $7)", self::twice())
+}
+
 /// Picks the page before anything is joined to it. With one payer or a search the page is only known afterwards, so then it picks all of them.
 fn needs_a_look() -> String {
-    let these = to_look_at("($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) AND ($7::uuid IS NULL OR p.id < $7)");
-    format!("WHERE p.id IN ({these} ORDER BY id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)")
+    let these = to_look_at("($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2)");
+    let (twice, after) = (twice(), after_twice("n.twice", "n.id"));
+    format!(
+        "WHERE p.id IN (SELECT n.id FROM (SELECT p.id, {twice} IS NOT NULL AS twice FROM billing.payment p WHERE p.id IN ({these})) n
+           WHERE $7::uuid IS NULL OR {after} ORDER BY n.twice DESC, n.id DESC LIMIT CASE WHEN $3::uuid IS NULL AND $6::text IS NULL THEN $8 END)"
+    )
 }
 
 /// The newest of each club and then of all of them. Asked for several clubs in one go, the database walks past the payments of
@@ -3230,7 +3430,7 @@ pub struct PaymentPage {
     pub next: Option<Uuid>,
 }
 
-/// Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
+/// Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.
 #[utoipa::path(get, path = "/v1/payments", operation_id = "findPayments", tag = "Billing", params(PaymentFind), responses((status = 200, body = PaymentPage)))]
 pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<PaymentFind>) -> Result<Json<PaymentPage>> {
     let right = match q.account_id {
@@ -3256,9 +3456,12 @@ pub async fn find(State(app): State<App>, caller: Caller, Query(q): Query<Paymen
     } else {
         String::new()
     };
+    let (after, order) =
+        if look { (after_twice("twice_minor IS NOT NULL", "id"), "twice_minor IS NOT NULL DESC, id DESC") } else { ("id < $7".into(), "id DESC") };
     let sql = format!(
         "SELECT * FROM ({} {}) x WHERE ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR club_id = $2) AND ($3::uuid IS NULL OR account_id = $3) AND ($4::text[] IS NULL OR state = ANY($4))
-         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6) AND ($7::uuid IS NULL OR id < $7) ORDER BY id DESC LIMIT $8",
+         AND (NOT $5 OR look IS NOT NULL OR late OR collects_until <= now()) AND ($6::text IS NULL OR lower(payer) LIKE $6 OR lower(reference) LIKE $6)
+         AND ($7::uuid IS NULL OR {after}) ORDER BY {order} LIMIT $8",
         rows(),
         these
     );
@@ -3417,14 +3620,29 @@ pub(crate) async fn not_too_much(tx: &mut PgConnection, club: &Club, payer: &Pay
 }
 
 async fn owed_after_credit(tx: &mut PgConnection, club: &Club, payer: &Payer, amount: i64, meant: bool, actor: &Value) -> Result<()> {
+    let now = owed_now(tx, club, payer, actor).await?;
+    if amount <= now.owed || meant { Ok(()) } else { Err(now.less(payer)) }
+}
+
+/// What a payer still owes once their credit is used up, and how much of it that took.
+pub(super) struct OwedNow {
+    pub owed: i64,
+    used: i64,
+}
+
+pub(super) async fn owed_now(tx: &mut PgConnection, club: &Club, payer: &Payer, actor: &Value) -> Result<OwedNow> {
     let used = invoices::use_credit(tx, club, payer, actor).await?;
-    let owed = ledger::owes(tx, payer.id).await?.max(0);
-    if amount <= owed || meant {
-        return Ok(());
+    Ok(OwedNow { owed: ledger::owes(tx, payer.id).await?.max(0), used })
+}
+
+impl OwedNow {
+    /// Says that this is the most to take.
+    pub fn less(&self, payer: &Payer) -> Error {
+        let Self { owed, used } = *self;
+        let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
+        let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
+        Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed)))
     }
-    let shown = |minor| format!("{} {}", harbor_core::money::format(minor, &payer.currency), payer.currency);
-    let after = if used > 0 { format!(" after {} of their account credit", shown(used)) } else { String::new() };
-    Err(Error::invalid("amount_minor", format!("They owe {}{after}. Take that or less, or say that more is meant.", shown(owed))))
 }
 
 /// Two people who press at once are this far apart at most.
@@ -4088,9 +4306,8 @@ pub struct KeepCredit {
     pub reason: String,
 }
 
-/// Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays the next
-/// bills from then on, and the payment is no longer
-/// among those to look at. Only a person who signed in can do this.
+/// Keep what came twice, was never asked for or came back from a refund, as account credit, with a reason. It pays what they owe
+/// first, and then the next bills, and the payment is no longer among those to look at. Only a person who signed in can do this.
 #[utoipa::path(post, path = "/v1/payments/{id}/keep-credit", operation_id = "keepPaymentAsCredit", tag = "Billing", params(("id" = Uuid, Path)), request_body = KeepCredit,
     responses((status = 200, body = Payment), (status = 403, body = Problem), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
 pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, body: Sent<KeepCredit>) -> Result<Json<Payment>> {
@@ -4115,9 +4332,30 @@ pub async fn keep_credit(State(app): State<App>, caller: Caller, Path(id): Path<
         .await?;
     let about = json!({ "reason": reason, "club_id": pay.club_id, "amount_minor": minor, "currency": pay.currency });
     audit(&mut tx, &caller.actor(), "payment.kept_as_credit", ("payment", id), payer.person_id, None, Some(about)).await?;
+    let club = settings::club(&mut tx, pay.club_id).await?;
+    pay_with_kept(&mut tx, &club, &payer, id, &caller.actor()).await?;
+    debts::look(&mut tx, &club, payer.id).await?;
     let payment = one(&mut tx, id).await?;
+    stop_or_refuse(&app, &mut tx, Some(payer.id)).await.map_err(nothing_was_changed)?;
     tx.commit().await?;
+    app.publish().await;
     Ok(Json(payment))
+}
+
+/// Uses their credit for what they owe, now that the money of a payment is part of it, and says what each part of it paid.
+async fn pay_with_kept(tx: &mut PgConnection, club: &Club, payer: &Payer, payment: Uuid, actor: &Value) -> Result<()> {
+    let source = Uuid::now_v7();
+    let used = invoices::use_credit_as(tx, club, payer, source, actor).await?;
+    let bills: Vec<(Uuid, i64)> =
+        sqlx::query_as("SELECT invoice_id, amount_minor FROM billing.settlement WHERE source_id = $1 ORDER BY id").bind(source).fetch_all(&mut *tx).await?;
+    // What came over from an old system has no bill.
+    let rest = used - bills.iter().map(|b| b.1).sum::<i64>();
+    let paid = bills.into_iter().map(|(bill, minor)| ("invoice", bill, minor)).chain((rest > 0).then_some(("account", payer.id, rest)));
+    for (what, id, minor) in paid {
+        let about = json!({ "club_id": club.id, "amount_minor": minor, "currency": payer.currency, "with_id": payment });
+        audit(tx, actor, "credit.used", (what, id), payer.person_id, None, Some(about)).await?;
+    }
+    Ok(())
 }
 
 /// Clears the mark on a payment that somebody has looked at. Not while money that came twice is neither given back nor used:
@@ -4191,6 +4429,9 @@ pub async fn tell_until(
     if let (What::Notice { .. }, Said::Unknown { why }) = (&ask.what, &said) {
         anyhow::bail!("a notice could not be read yet: {why}");
     }
+    if let (What::Notice { .. }, Said::Refused { .. }) = (&ask.what, &said) {
+        provider::keep_unread(files, keys, &ask).await?;
+    }
     // What a notice says was read. It can hold the number of an account, which goes no further.
     if let What::Notice { headers, body } = &mut ask.what {
         headers.clear();
@@ -4202,7 +4443,15 @@ pub async fn tell_until(
     files.put(&provider::answer_file(answer), serde_json::to_vec(&heard)?).await?;
     files.put(&format!("jobs/{answer}.json"), serde_json::to_vec(&Job::Heard(answer))?).await?;
     gate.waits(&heard.ask.what, &heard.said, answer).await?;
-    files.remove(key).await
+    files.remove(key).await?;
+    // The question is over, and nothing about the notices of others changes that.
+    let soon = (tokio::time::Instant::now() + provider::LOOKS_FOR).min(until - Duration::from_secs(5));
+    match tokio::time::timeout_at(soon, provider::read_again(files, keys, &heard.ask)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!(error = %e, "notices from before the keys changed could not be put back yet"),
+        Err(_) => tracing::warn!("time ran out before all notices from before the keys changed were put back"),
+    }
+    Ok(())
 }
 
 /// The same with all the time there is.

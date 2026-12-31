@@ -213,9 +213,9 @@ test("what the invented clubs sell and say is there with its pictures", async ()
 
 test("a club that has not moved yet says so, and refuses a change with the reason", async () => {
   await page.goto("/payments");
-  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor charges none of them.");
+  const said = page.getByText("The other system still charges the members of Tidewater North Shore, and Harbor doesn't charge them.");
   await expect(said).toBeVisible();
-  await expect(page.getByText(/^Nobody has said who charges/)).toHaveCount(0);
+  await expect(page.getByText(/^Who charges members at/)).toHaveCount(0);
   await page.locator(".who-charges").filter({ has: said }).getByRole("link", { name: "Go to the move" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Tidewater North Shore" })).toBeVisible();
   await works("not-moved");
@@ -229,6 +229,22 @@ test("a club that has not moved yet says so, and refuses a change with the reaso
   });
   expect(refused.status, refused.body).toBe(409);
   expect(refused.body).toContain("still run by your current system");
+});
+
+test("the page about updates says on which day the newest release was signed", async () => {
+  const says = { running: "v1.2.0", can_update: true, state: "current", detail: "", look_failed: false, time_zones: { release: "2026f", unsure: [] } };
+  const newest = page.getByText("v1.2.0, signed on Dec 3, 2026", { exact: true });
+  await page.route("**/v1/updates", (route) => route.fulfill({ json: { ...says, latest: { version: "v1.2.0", notes: "", signed: "2026-12-03" } } }));
+  await page.goto("/updates");
+  await expect(newest).toBeVisible();
+  await works("updates-signed");
+  // An updater from before this wrote no day.
+  await page.unroute("**/v1/updates");
+  await page.route("**/v1/updates", (route) => route.fulfill({ json: { ...says, latest: { version: "v1.2.0", notes: "" } } }));
+  await page.reload();
+  await expect(page.getByText("Harbor is up to date.")).toBeVisible();
+  await expect(page.getByText("Newest release")).toHaveCount(0);
+  await page.unroute("**/v1/updates");
 });
 
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {
@@ -265,11 +281,14 @@ test("the invented export is moved in, from its own headings to its members", as
   await stays(".match > aside");
   await page.getByRole("button", { name: "Check every row" }).click();
   // The person with an impossible birth date is named by number, and everybody else can be loaded.
-  await expect(page.getByText("birth_date is not a date like", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("The birth date is not a date Harbor can read", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("20233").first()).toBeVisible();
   await works("checked");
   await page.getByRole("button", { name: /^Load [\d,]+ rows$/ }).click();
-  await expect(page.getByText("Every row is accounted for")).toBeVisible({ timeout: 30_000 });
+  // Two were refused. One of them had ended, so nobody pays for it.
+  await expect(page.getByRole("heading", { name: "1 membership did not come in" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Its price is $139.00 a month.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Every other row is accounted for, and its money agrees.")).toBeVisible();
 });
 
 const roles = [["Regional manager", "Nora Whitfield", "/"], ["Club manager", "Maya Lund", "/"], ["Front desk", "Jo Ek", "/desk"], ["Billing", "Ines Duarte", "/owed"], ["Coach", "Priya Santoro", "/my-day"], ["Administrator", "Grace Lin", "/"]] as const;
@@ -351,6 +370,72 @@ test("the front desk opens with people in line, and a sample card is scanned lik
 
 const screens = [[1440, 900], [1024, 768], [390, 844]] as const;
 
+test("nothing can be pressed while the role is changing, and a change that fails gives the page back", async () => {
+  const pages = page.getByRole("main"), menu = page.getByRole("navigation", { name: "Menu" }), sample = page.getByRole("button", { name: "Scan a sample card" });
+  await page.goto("/members");
+  await expect(pages).toBeVisible();
+  // Each page that is loaded writes down whether anything of Harbor stood in it.
+  await page.addInitScript(() => {
+    const loads = JSON.parse(sessionStorage.getItem("loads") ?? "[]") as { at: string; stood: boolean }[], mine = loads.push({ at: location.pathname, stood: false }) - 1;
+    const look = () => { loads[mine]!.stood ||= document.querySelector("main, nav, .desk") !== null; sessionStorage.setItem("loads", JSON.stringify(loads)); };
+    look();
+    new MutationObserver(look).observe(document, { childList: true, subtree: true });
+  });
+  let answer = () => {}, load = () => {};
+  const answered = new Promise<void>((go) => { answer = go; }), loaded = new Promise<void>((go) => { load = go; });
+  await page.route("**/v1/demo/staff", async (route) => { await answered; await route.continue(); }, { times: 1 });
+  const asked = page.waitForRequest("**/v1/demo/staff");
+  await page.goto("/?as=front-desk");
+  await asked;
+  // The bar says whose copy it is, and below it is only the empty frame.
+  await expect(bar()).toBeVisible();
+  for (const gone of [pages, menu, sample]) await expect(gone).toHaveCount(0);
+  // The server has changed the role, and the page is still on its way.
+  await page.route((url) => url.pathname === "/desk", async (route) => { await loaded; await route.continue(); }, { times: 1 });
+  const again = page.waitForRequest((r) => r.isNavigationRequest() && new URL(r.url()).pathname === "/desk");
+  answer();
+  await again;
+  await page.waitForTimeout(500);
+  load();
+  const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+  await sample.click();
+  await heard;
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("loads")!) as unknown)).toEqual([{ at: "/", stood: false }, { at: "/desk", stood: true }]);
+  await page.route("**/v1/demo/staff", (route) => route.fulfill({ status: 503, contentType: "application/problem+json", json: { type: "busy", status: 503, detail: "Harbor is busy. Try again." } }), { times: 1 });
+  await page.goto("/desk?as=administrator");
+  await expect(bar().getByRole("alert")).toHaveText("Harbor is busy. Try again.");
+  await expect(page).toHaveURL("/desk");
+  await expect(sample).toBeVisible();
+});
+
+test("the bar of the demo is one line on every screen, and a phone has the time in the menu of the roles", async () => {
+  await page.goto("/?as=front-desk");
+  await expect(page).toHaveURL("/desk");
+  const role = bar().getByRole("button", { name: "Viewing as Front desk. Change" });
+  const beside = bar().locator(".rest").getByText(/^Deleted at \d/);
+  const under = page.getByRole("menu").getByText(/^This copy is deleted at \d/);
+  for (const [width, height] of screens) {
+    await page.setViewportSize({ width, height });
+    const phone = width === 390;
+    await expect(beside).toBeVisible({ visible: !phone });
+    const tops = await bar().getByRole("button").evaluateAll((all) => all.map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.top), r.height]; }));
+    expect(new Set(tops.map(String)).size, `${width}`).toBe(1);
+    expect(await bar().evaluate((b) => b.getBoundingClientRect().height), `${width}`).toBeLessThanOrEqual(phone ? 41 : 33);
+    await role.click();
+    await expect(page.getByRole("menuitemradio")).toHaveCount(6);
+    await expect(under).toBeVisible({ visible: phone });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      expect(await problems(page), `${width} ${colorScheme}`).toEqual([]);
+      await page.screenshot({ path: `shots/demo-bar-${width}-${colorScheme}.png` });
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await become("Front desk", "Administrator");
+});
+
 test("what fills the window ends where the window ends, below the bar of the demo", async () => {
   await page.goto("/?as=front-desk");
   await expect(page).toHaveURL("/desk");
@@ -422,7 +507,7 @@ test("every entry of the menu opens a page, whoever looks", async () => {
     for (const to of all) {
       const refused: string[] = [];
       // A club without a last run of its old system is told so with a 404, and the page says what to bring.
-      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/(regions|jobs|bulk|views)$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
+      const hear = (r: { status: () => number; url: () => string }) => { if ([403, 404, 500].includes(r.status()) && !/\/v1\/regions$|\/moving\/last-run$/.test(new URL(r.url()).pathname)) refused.push(`${r.status()} ${new URL(r.url()).pathname}`); };
       page.on("response", hear);
       await page.goto(to);
       await expect(page.getByRole("heading", { level: 1 }), `${job}: ${to}`).toBeVisible();

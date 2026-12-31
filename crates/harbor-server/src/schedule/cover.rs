@@ -11,6 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{self, Assign, Session, SessionChange};
+use super::uncovered::Part;
 use super::{By, begin, event, instructors, lock_instructors, lock_schedule, optional, site};
 use crate::app::App;
 use crate::auth::Caller;
@@ -115,7 +116,7 @@ pub async fn ask_for(
     who: Option<Uuid>,
     by_name: &[Uuid],
     note: Option<String>,
-    part_of: Option<Uuid>,
+    part_of: Option<Part>,
 ) -> Result<Cover> {
     let staff: Option<Uuid> = sqlx::query_scalar("SELECT id FROM bookings.session_staff WHERE session_id = $1 AND instructor_id = $2 AND removed_at IS NULL")
         .bind(s.id)
@@ -156,8 +157,8 @@ pub async fn ask_for(
     let offered: Vec<Uuid> = cover.candidates.iter().map(|c| c.id).collect();
     let mut data = json!({ "club_id": s.club_id, "session_id": s.id, "offered_to": offered });
     if let Some(part) = part_of {
-        about["part_of"] = json!(part);
-        data["part_of"] = json!(part);
+        about["part_of"] = json!(part.request);
+        data["part_of"] = json!(part.set);
     }
     audit(tx, actor, "cover.asked", ("session", s.id), None, None, Some(about)).await?;
     event(tx, actor, "cover.asked", ("cover_request", made), 1, data).await?;

@@ -388,7 +388,7 @@ async fn entries(db: &mut PgConnection, club: Uuid, desk: Uuid, after: Option<Da
            came AS (SELECT v.*, m.person_id, platform.moment(platform.local($5, c.zone_moments, c.zone_offsets)::date - d + make_time(hour, minute, (k * 13) % 60), c.zone_moments, c.zone_offsets) AS at FROM visit v JOIN member m ON m.n = 1 + v.pick % m.many JOIN platform.club c ON c.id = $1)
          INSERT INTO access.entry (id, club_id, point_id, person_id, let_in, how, reason, words, overruled, note, actor, happened_at, recorded_at)
          SELECT gen_random_uuid(), $1, $2, person_id, k % 13 <> 0, CASE k % 5 WHEN 0 THEN 'card' WHEN 3 THEN 'no_card' ELSE 'code' END, CASE WHEN k % 13 = 0 THEN 'frozen' WHEN k % 29 = 0 THEN 'unsigned' ELSE 'ok' END,
-           CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'Waiver for juniors must be signed first.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $3, at, at
+           CASE WHEN k % 13 = 0 THEN 'The plan is frozen.' WHEN k % 29 = 0 THEN 'To sign first: Waiver for juniors.' ELSE 'Come in' END, k % 29 = 0, CASE WHEN k % 29 = 0 THEN 'A parent is on the way to sign' END, $3, at, at
          FROM came WHERE at < $5 AND ($4::timestamptz IS NULL OR at > $4)",
     )
     .bind(club)
@@ -402,7 +402,8 @@ async fn entries(db: &mut PgConnection, club: Uuid, desk: Uuid, after: Option<Da
 }
 
 /// Five who came in within the last half hour, and one whose plan is frozen and who still stands at the desk, whatever the
-/// hour is. Whoever the invented day already brought in that time counts.
+/// hour is. Whoever the invented day already brought in that time counts, but one who was refused only if their plan is
+/// frozen: the desk asks that again and would find nothing in the way.
 async fn just_now(db: &mut PgConnection, club: Uuid, desk: Uuid, now: DateTime<Utc>) -> sqlx::Result<()> {
     sqlx::query(
         "WITH plans AS (SELECT mp.person_id, bool_or(m.club_id = $1) AS here, bool_and(m.state = 'frozen') AS frozen, bool_or(m.state = 'frozen') AS partly
@@ -411,7 +412,8 @@ async fn just_now(db: &mut PgConnection, club: Uuid, desk: Uuid, now: DateTime<U
              FROM plans JOIN people.person p ON p.id = person_id CROSS JOIN LATERAL (SELECT coalesce(max(happened_at), '-infinity') AS at FROM access.entry WHERE person_id = p.id) seen
              WHERE here AND frozen = partly AND (frozen OR p.birth_date < $4::date - interval '18 years') AND seen.at < $4 - interval '30 minutes'),
            at AS (SELECT * FROM (VALUES (false, 1, 27), (false, 2, 19), (false, 3, 12), (false, 4, 6), (false, 5, 2), (true, 1, 4)) v(frozen, n, ago)
-             WHERE n > (SELECT count(*) FROM access.entry e WHERE e.club_id = $1 AND e.let_in <> v.frozen AND e.happened_at > $4 - interval '30 minutes'))
+             WHERE n > (SELECT count(*) FROM access.entry e WHERE e.club_id = $1 AND e.let_in <> v.frozen AND e.happened_at > $4 - interval '30 minutes'
+               AND (e.let_in OR e.person_id IN (SELECT person_id FROM plans WHERE frozen))))
          INSERT INTO access.entry (id, club_id, point_id, person_id, let_in, how, reason, words, actor, happened_at, recorded_at)
          SELECT gen_random_uuid(), $1, $2, person_id, NOT frozen, CASE WHEN n = 2 THEN 'card' ELSE 'code' END, CASE WHEN frozen THEN 'frozen' ELSE 'ok' END,
            CASE WHEN frozen THEN 'The plan is frozen.' ELSE 'Come in' END, $3, $4 - make_interval(mins => ago), $4 - make_interval(mins => ago)

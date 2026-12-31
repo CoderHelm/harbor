@@ -82,7 +82,7 @@ export const local = (text: string) =>
     .replace(/(-?\d+(?:\.\d+)?) ([A-Z]{3})\b/g, (_, amount: string, currency: string) => new Intl.NumberFormat(undefined, { style: "currency", currency }).format(Number(amount)));
 
 /** 12125550142 as +1 212 555 0142. Any other shape is shown as stored. */
-export const phone = (text: string) => text.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "+1 $1 $2 $3");
+export const phone = (text: string) => text.replace(/^(\+1)?(\d{3})(\d{3})(\d{4})$/, (_, country, ...parts) => [country, ...parts.slice(0, 3)].filter(Boolean).join(" "));
 
 export const every: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
 export const size = (bytes: number) => (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
@@ -126,3 +126,5 @@ export const dayOf = (moment: string) => {
   const d = new Date(moment);
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())).toISOString().slice(0, 10);
 };
+/** The time for a moment of today and the day for an earlier one, so that a column of them can be compared. */
+export const dayOrTime = (text: string) => (dayOf(text) === today() ? clock(text) : date(dayOf(text)));

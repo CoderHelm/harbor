@@ -594,6 +594,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 2,
    "way_to_pay": "chosen"
@@ -709,6 +710,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 1,
    "way_to_pay": "chosen"
@@ -1104,6 +1106,7 @@
    "by": "Docs2",
    "cadence": "monthly",
    "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
    "created_at": "2026-12-22T23:39:34.136733Z",
    "currency": "USD",
    "done": 0,
@@ -1154,6 +1157,7 @@
    "by": "Docs2",
    "cadence": "monthly",
    "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
    "created_at": "2026-12-22T23:39:34.136733Z",
    "currency": "USD",
    "done": 0,
@@ -1433,6 +1437,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 2,
    "way_to_pay": "chosen"
@@ -1450,25 +1455,6 @@
   "method": "GET",
   "path": "/v1/imports/template",
   "status": 200
- },
- "joinMembership": {
-  "method": "POST",
-  "path": "/v1/memberships",
-  "body": {
-   "plan_id": "{plan}",
-   "club_id": "{club}",
-   "holder_id": "{person}",
-   "payer_id": "{person}",
-   "reason": "Came for a visit"
-  },
-  "key": true,
-  "status": 201,
-  "answer": {
-   "id": "01a2a01f-e19e-77ee-9712-88fd365e584d",
-   "starts_on": "2026-12-22",
-   "state": "active",
-   "version": 1
-  }
  },
  "liftBlock": {
   "method": "POST",
@@ -1857,7 +1843,16 @@
     "warnings": 0,
     "mapped": false,
     "created_at": "2026-12-22T23:34:27.134475Z",
-    "finished_at": "2026-12-22T23:34:29.280711Z"
+    "finished_at": "2026-12-22T23:34:29.280711Z",
+    "sent_by_program": false,
+    "whole": true,
+    "needs_person": [],
+    "charged_there": [],
+    "held_why": [],
+    "loads_itself": false,
+    "never_billed": [],
+    "never_billed_count": 0,
+    "other_currency": []
    }
   ]
  },
@@ -2142,6 +2137,7 @@
     "state": "draft",
     "plan": "One Club",
     "cadence": "monthly",
+    "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
     "club": "Tidewater Harbour",
     "effective_on": "2027-03-01",
     "how": "to",
@@ -2163,6 +2159,7 @@
     "state": "draft",
     "plan": "Family",
     "cadence": "monthly",
+    "club_id": null,
     "club": null,
     "effective_on": "2027-02-14",
     "how": "percent",
@@ -2454,6 +2451,7 @@
      "plan": "One Club",
      "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
      "person": "June Harrow",
+     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
      "club": "Tidewater Harbour"
     },
     {
@@ -2475,6 +2473,7 @@
      "plan": "Family",
      "person_id": "01a2a01b-366a-716f-8207-f28ff3b24b55",
      "person": "Caleb Kaplan",
+     "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
      "club": "Tidewater Harbour"
     }
    ],
@@ -2577,6 +2576,7 @@
    "po_number": null,
    "provider": "demo",
    "splits": [],
+   "still_owed_minor": 0,
    "terms_days": null,
    "version": 1,
    "way_to_pay": "none_stored"
@@ -2760,66 +2760,6 @@
    "tax_minor": 0,
    "total_minor": 0,
    "version": 1
-  }
- },
- "previewMembership": {
-  "method": "POST",
-  "path": "/v1/memberships/preview",
-  "body": {
-   "plan_id": "{plan}",
-   "club_id": "{club}",
-   "holder_id": "{person}",
-   "payer_id": "{person}",
-   "reason": "Came for a visit"
-  },
-  "key": true,
-  "status": 200,
-  "answer": {
-   "plan": "One Club",
-   "cadence": "monthly",
-   "starts_on": "2026-12-22",
-   "currency": "USD",
-   "price_minor": 12900,
-   "list_minor": 12900,
-   "first_minor": 4162,
-   "first_until": "2026-12-31",
-   "company_minor": 0,
-   "company": null,
-   "outlook": {
-    "moments": [
-     {
-      "on": "2026-12-22",
-      "state": "active",
-      "plan": "One Club",
-      "pays_minor": 12900,
-      "cadence": "monthly",
-      "free": false
-     }
-    ],
-    "ends_on": null,
-    "commitment_ends_on": null,
-    "next_payment": {
-     "on": "2026-12-22",
-     "amount_minor": 4515,
-     "parts": [
-      {
-       "text": "One Club",
-       "from": "2026-12-22",
-       "to": "2026-12-31",
-       "days": 10,
-       "of_days": 31,
-       "amount_minor": 4162,
-       "company_minor": 0
-      }
-     ]
-    }
-   },
-   "commitment_ends_on": null,
-   "notice_days": 30,
-   "cool_off_until": "2027-01-05",
-   "warnings": [
-    "No way to pay is chosen for the payer at this club."
-   ]
   }
  },
  "previewMembershipChange": {
@@ -3027,19 +2967,17 @@
   "path": "/v1/billing/accounts/{account}",
   "status": 200,
   "answer": {
-   "id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
-   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
-   "club": "Tidewater Harbour",
-   "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
-   "company_id": null,
-   "payer": "June Harrow",
-   "currency": "USD",
-   "collect": "charge",
-   "terms_days": null,
-   "po_number": null,
    "blocked_since": null,
-   "owes_minor": 0,
+   "booking_fees": [],
+   "club": "Tidewater Harbour",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
+   "collect": "charge",
+   "company_id": null,
    "credit_minor": 0,
+   "currency": "USD",
+   "debt": null,
+   "entries": [],
+   "id": "01a2a01f-e192-768f-9964-65d1eab55ff3",
    "methods": [
     {
      "id": "01a2a01f-e95d-71ee-a5cf-3b869e9b521e",
@@ -3051,13 +2989,16 @@
      "provider": "demo"
     }
    ],
-   "way_to_pay": "chosen",
-   "splits": [],
-   "booking_fees": [],
-   "debt": null,
-   "entries": [],
+   "owes_minor": 0,
+   "payer": "June Harrow",
+   "person_id": "01a2a01f-e05d-7055-8d8f-b4d3fe0fd41f",
+   "po_number": null,
    "provider": "demo",
-   "version": 1
+   "splits": [],
+   "still_owed_minor": 0,
+   "terms_days": null,
+   "version": 1,
+   "way_to_pay": "chosen"
   }
  },
  "readAuditLog": {
@@ -3638,7 +3579,10 @@
      "reason": "List price",
      "for_a_while": false,
      "note": null,
-     "approved_by": null
+     "approved_by": null,
+     "versions": [
+      "01a2a01b-3b52-7d10-9c41-5e0b7a6f2c18"
+     ]
     }
    ],
    "freezes": [],
@@ -3652,22 +3596,6 @@
   "path": "/v1/membership-choices",
   "status": 200,
   "answer": {
-   "freeze_kinds": [
-    {
-     "code": "ordinary",
-     "name": "Ordinary",
-     "has_fee": true,
-     "counts": true,
-     "backdate_days": 0
-    },
-    {
-     "code": "medical",
-     "name": "Medical",
-     "has_fee": false,
-     "counts": false,
-     "backdate_days": 30
-    }
-   ],
    "price_reasons": [
     {
      "code": "staff_override",
@@ -3678,6 +3606,20 @@
      "code": "promotion",
      "name": "Campaign",
      "is_free": false
+    }
+   ],
+   "reasons": [
+    {
+     "id": "01a2a01b-3a11-7d24-8c06-2b71f0a4c913",
+     "name": "Moved away",
+     "for_leaving": true,
+     "for_freezing": false
+    },
+    {
+     "id": "01a2a01b-3a11-7d24-8c06-2b7a5d0e6f42",
+     "name": "Health",
+     "for_leaving": true,
+     "for_freezing": true
     }
    ],
    "approvers": [
@@ -3754,13 +3696,23 @@
    "attention": [
     {
      "code": "owes",
-     "count": 37
+     "count": 37,
+     "list": "unpaid",
+     "filters": [],
+     "filter": "owes:empty:no"
     },
     {
      "code": "no_payment_method",
-     "count": 16
+     "count": 16,
+     "list": "people",
+     "filters": [
+      "needs:any:way_to_pay",
+      "club_id:any:01a2a01b-365b-7524-9e54-4ee67f35a849"
+     ],
+     "filter": "needs:any:way_to_pay"
     }
-   ]
+   ],
+   "stands_still": []
   }
  },
  "readPayment": {
@@ -3958,7 +3910,10 @@
       "reason": "List price",
       "for_a_while": false,
       "note": null,
-      "approved_by": null
+      "approved_by": null,
+      "versions": [
+       "01a2a01b-3b52-7d10-9c41-5e0b7a6f2c18"
+      ]
      }
     ],
     "freezes": [],
@@ -3978,6 +3933,7 @@
    "state": "draft",
    "plan": "One Club",
    "cadence": "monthly",
+   "club_id": "01a2a01b-365b-7524-9e54-4ee67f35a849",
    "club": "Tidewater Harbour",
    "effective_on": "2027-03-01",
    "how": "to",
@@ -4561,7 +4517,11 @@
    "idle_minutes": null,
    "proved_until": null,
    "expires_at": null,
-   "way": null
+   "way": null,
+   "has": [
+    "bulk",
+    "views"
+   ]
   }
  },
  "readSetup": {

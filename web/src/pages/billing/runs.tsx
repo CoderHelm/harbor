@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useZone } from "../../club";
-import { count, date, many, money, month, monthName, soonIn } from "../../format";
+import { count, date, dayIn, many, money, month, monthName, soonIn } from "../../format";
 import { type Action, Button, type Col, Failed, Icon, LinkButton, List, Loading, Menu, Now, Page, Problem, Section } from "../../ui";
 import { hasNext, LateMonths, NextRun, PricesOf } from "./by-itself";
 import { NobodyCharges } from "./nobody";
-import { type ClubLine, OneClub, useCan, useDo, WhoCan, Wrong } from "./shared";
+import { type ClubLine, OneClub, less, useCan, useDo, WhoCan, Wrong } from "./shared";
 
 export const runWord: Record<string, string> = { previewing: "Being worked out", ready: "Ready to look at", running: "Billing now", paused: "Paused", done: "Done", failed: "Could not be worked out", dropped: "Dropped" };
 export const alive = (state: string) => ["previewing", "ready", "running", "paused"].includes(state);
@@ -27,7 +27,7 @@ const first = (c: ClubLine) => {
 };
 const newest = {
   sort: "-waits,name",
-  views: [{ id: "all", name: "All" }, { id: "waiting", name: "Waiting for somebody", where: ["waits:empty:no"] }],
+  views: [{ id: "all", name: "All" }, { id: "waiting", name: "To decide", empty: "No clubs need a decision", where: ["waits:empty:no"] }],
   columns: [
     { key: "waits", name: "Waiting", width: 90, right: true, sort: "waits", cell: (c) => (c.waits ? count(c.waits) : null) },
     { key: "first", name: "What to look at first", width: 330, cell: (c) => first(c) ?? <span className="quiet">Nothing</span>, phone: "below" },
@@ -76,9 +76,9 @@ function Those({ club }: { club: Schemas["Club"] }) {
         {!b.runs.length ? <p className="quiet">None yet. Working a month out bills nobody.</p> : (
           <List headed label="Runs" first="Month" rows={b.runs} id={(r) => r.id} to={(r) => `/billing/${r.id}`} name={(r) => month(r.period_start, true)} sub={(r) => (r.kind === "compare" ? "Only to compare" : r.started_by ? `${r.rest_of ? "Payers set aside before. " : ""}Started by ${r.started_by}` : null)} columns={[
             { name: "Status", cell: (r) => <><Stands run={r} paused={Boolean(b.by_itself.paused_at)} />{r.left_over ? <small><Problem>{count(r.left_over)} to look at</Problem></small> : null}</> },
-            { name: "Finished", cell: (r) => r.finished_at && date(r.finished_at.slice(0, 10)) },
+            { name: "Finished", cell: (r) => r.finished_at && date(dayIn(r.finished_at, club.time_zone)) },
             { name: "Payers", right: true, cell: (r) => count(r.payers) },
-            { name: "Total", right: true, phone: true, cell: (r) => money(r.total_minor, r.currency) },
+            { name: "Total", right: true, phone: true, cell: (r) => <>{money(r.total_minor, r.currency)}{less(r) && <small>{money(r.charged_minor!, r.currency)} charged</small>}{r.not_billed_minor > 0 && <small>{money(r.not_billed_minor, r.currency)} not billed</small>}</> },
           ]} />
         )}
       </Section>

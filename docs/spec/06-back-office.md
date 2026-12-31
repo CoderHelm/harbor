@@ -41,7 +41,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Products, Products | Plans, packs, services, fees, shop items and what they allow, with price, members and status | built |
 | Products, Prices | Prices | built |
 | Products, Discounts | Discounts, codes and other price rules | built |
-| Products, Policies | Freezes, cancellations, unpaid balances, bookings | built |
+| Products, Policies | Freezes, leaving, changing plan, exceptions, and the reasons | built |
 | Approvals | What waits for a second person, releases, and a calendar of what goes out when | built |
 | Settings, Club hours | Where each club is, when it is open and how to reach it | built |
 | Products, Images | The image library, each image with words for people who cannot see it | built |
@@ -49,8 +49,8 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Move data | Bring files, check, preview, load, reconcile, take data out | built |
 | Settings, Activity | The audit log in words | built |
 | Settings, Updates | The running version and the next one | built |
-| Front desk | Scan, see, let in or turn away, sell, count the drawer | built |
-| Front desk, Check-ins | Who came in, and who was not let in | built |
+| Front desk | Scan, see, check in, sell, count the drawer | built |
+| Front desk, Check-ins | Who came in, and who was not checked in | built |
 | Front desk, Sales | Receipts, returns and cash drawers | built |
 | Front desk, Stock | What is sold, counts, deliveries and what is running low | built |
 | Members, Signatures | Who still has to sign, the texts, letters and what must be signed | built |
@@ -76,7 +76,6 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Reports, Attendance | Who came to the classes, split by class, room, hour, weekday, club or coach | built |
 | Reports, Coaches' hours | Hours held and pay, by coach and by club | built |
 | Settings, Billing setup | Numbering, tax, accounts, the payment provider, the steps when somebody owes, bills to companies, and the export | built |
-| Settings, Tax and account codes | Which income account and tax category a sale belongs to | built |
 | Settings, Staff and Roles | Who may come in, what each role can do, and a check of what one person can do and why | built |
 | Settings, Sign in | Company directories, two step, how long a sign-in lasts | built |
 | Settings, API keys | Keys for other programs | built |

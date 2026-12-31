@@ -13,7 +13,7 @@ use super::facts::{self, Facts, Happened, To, tame};
 use super::kinds::{self, About, KINDS};
 use super::setup::stopped;
 use super::text::{Block, Frame, Mail, MessageText, Values, mail, put};
-use super::{ClubRule, after_quiet, agreed, club_rule, reader};
+use super::{ClubRule, after_quiet, agreed, club_rule, coaches, reader};
 use crate::access::Club;
 use crate::auth;
 use crate::error::{Error, Result};
@@ -161,6 +161,7 @@ pub async fn around(db: &mut PgConnection, club: Option<Uuid>) -> Result<Around>
     let mut links = setup.links.clone();
     if let Some(a) = &setup.address {
         links.insert("office".into(), a.clone());
+        links.insert("cover".into(), format!("{a}/my-day"));
     }
     Ok(Around { club, house, rule, setup, links })
 }
@@ -278,8 +279,8 @@ async fn readers(db: &mut PgConnection, facts: &Facts, channel: &str, club: Opti
             if channel != "email" {
                 return Ok(vec![]);
             }
-            let all: Vec<(Uuid, String, String)> =
-                sqlx::query_as("SELECT id, name, email FROM platform.staff_user WHERE disabled_at IS NULL AND CASE WHEN $1::uuid IS NULL THEN id IN (SELECT platform.staff_who_may('desk.use', $2)) ELSE id = $1 END ORDER BY id")
+            let all: Vec<(Uuid, String, String, Option<String>)> =
+                sqlx::query_as("SELECT id, name, email, (SELECT language FROM messages.staff_language WHERE staff_id = u.id) FROM platform.staff_user u WHERE disabled_at IS NULL AND CASE WHEN $1::uuid IS NULL THEN id IN (SELECT platform.staff_who_may('desk.use', $2)) ELSE id = $1 END ORDER BY id")
                     .bind(facts.about)
                     .bind(facts.club)
                     .fetch_all(db)
@@ -287,7 +288,7 @@ async fn readers(db: &mut PgConnection, facts: &Facts, channel: &str, club: Opti
             let first = |n: &str| n.split_whitespace().next().map(tame);
             Ok(all
                 .into_iter()
-                .map(|(id, name, email)| Reader { person: None, staff: Some(id), address: Some(email), first_name: first(&name), language: None })
+                .map(|(id, name, email, language)| Reader { person: None, staff: Some(id), address: Some(email), first_name: first(&name), language })
                 .collect())
         }
     }
@@ -295,9 +296,18 @@ async fn readers(db: &mut PgConnection, facts: &Facts, channel: &str, club: Opti
 
 /// Prepares what an event sends. Answers how many messages it made.
 pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
+    // Whoever did it chose to tell nobody.
+    if e.data["tell"] == false {
+        return Ok(0);
+    }
     let mut made = 0;
-    for kind in live(tx).await?.into_iter().filter(|k| k.on && k.event == e.kind) {
+    let settled = e.kind == coaches::SETTLED;
+    for kind in live(tx).await?.into_iter().filter(|k| k.on && (k.event == e.kind || settled && k.about == About::Cover)) {
         if !kinds::find(&kind.key).is_none_or(|k| (k.only)(&e.data)) {
+            continue;
+        }
+        if kind.about == About::Cover {
+            made += Box::pin(coaches::tell(tx, &kind, e)).await?;
             continue;
         }
         let Some(facts) = Box::pin(facts::gather(tx, kind.about, e)).await? else { continue };
@@ -610,6 +620,9 @@ pub async fn gather_kept(tx: &mut PgConnection) -> Result<bool> {
 pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool> {
     let Some(h) = holds else { return Ok(true) };
     let id = |name: &str| h[name].as_str().and_then(|v| Uuid::try_parse(v).ok());
+    if h["coach"].is_string() {
+        return Ok(sqlx::query_scalar("SELECT messages.coach_holds($1)").bind(h).fetch_one(db).await?);
+    }
     if let (Some(booking), Some(at)) = (id("booking"), h["starts_at"].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok())) {
         // Only a reminder can be overtaken: the others say what happened, and that stays true. All of them end when the class begins.
         let reminder = h["reminder"] == true;

@@ -8,9 +8,9 @@ also: owe debt overdue balance door check first block entry unpaid suspend acces
 
 # Speak about overdue bills at the door
 
-When a bill has stayed unpaid for two weeks, the desk says **Check first** in place of **Checked in**, with the sum and the day, such as "Overdue: $45.00 since December 1".
+When a bill has stayed unpaid for two weeks, the desk says **Not checked in yet** in place of **Checked in**, with the sum and the day, such as "Payment overdue, $45.00 since Dec 1".
 
-Staff can take the payment there, or press **Let in anyway** and write why. The reason stays with their name. A door without staff stays closed and sends the person to the desk. Paying ends it at once.
+Staff can take the payment there, or press **Check in anyway** and write why. The reason stays with their name. A door without staff stays closed and sends the person to the desk. Paying ends it at once.
 
 ## Choose another day
 
@@ -26,6 +26,8 @@ Staff can take the payment there, or press **Let in anyway** and write why. The 
 4. Press **Save rules**.
 
 The desk begins to ask when your days of grace are over, which is also when the first letter can go out. With 3 days of grace, a bill that was due on December 1 is asked about from December 5. Until then the desk only shows it. You set the days in **Billing**, **Setup**.
+
+Something bought on account, or a balance you brought from another system, has no bill. Its days of grace count from the day it was put on the account. For a balance that you brought, this is the day in your file. A payment counts for the oldest part first.
 
 The desk never asks about:
 

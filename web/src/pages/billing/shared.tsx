@@ -17,12 +17,12 @@ export type Sum = Schemas["Sum"];
  * Does something that moves money. The key stays the same until Harbor has answered, so pressing
  * again after a lost connection never does it twice.
  */
-export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void) {
+export function useDo<A, R>(act: (what: A, key: Key) => Promise<R>, done?: (result: R) => void, failed?: (e: Error) => void) {
   const client = useQueryClient();
   return useKept(act, async (result: R) => {
     await Promise.all(["billing", "person", "people", "list", "audit"].map((k) => client.invalidateQueries({ queryKey: [k] })));
     done?.(result);
-  });
+  }, failed);
 }
 
 /** Whether something was asked for so lately that the provider's answer can still come while somebody looks. */
@@ -30,9 +30,9 @@ export const lately = (at?: string | null) => Boolean(at) && Date.now() - Date.p
 /** Accounts are read again while a payment that was just asked for has no answer. */
 export const followed = (all: (Schemas["BillingAccount"] | undefined)[]) => (all.some((a) => a?.debt?.in_flight && lately(a.debt.last_at)) ? 3000 : false);
 
-/** What one person has to pay, at each club. */
-export const useAccounts = (person: string) => useQuery({
-  queryKey: ["billing", "accounts", { person }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: { person_id: person } } })),
+/** What one person or one company has to pay, at each club. */
+export const useAccounts = (id: string, company = false) => useQuery({
+  queryKey: ["billing", "accounts", company ? { company: id } : { person: id }], queryFn: () => ask(api.GET("/v1/billing/accounts", { params: { query: company ? { company_id: id } : { person_id: id } } })),
   refetchInterval: (it) => followed(it.state.data ?? []),
 });
 
@@ -58,7 +58,7 @@ export const wrong = (error: unknown, field: string) => (error instanceof Failur
 export const Wrong = ({ error, fields = [] }: { error: unknown; fields?: string[] }) => (error && !(error instanceof Failure && error.field && fields.includes(error.field)) ? <Failed error={error} /> : null);
 
 export type ClubLine = Schemas["ClubBillingRow"];
-type Every = { columns: Col<ClubLine>[]; views: View[]; sort: string };
+type Every = { columns: Col<ClubLine>[]; views: View[]; sort: string; actions?: ReactNode };
 
 /** Billing is done one club at a time, since each has its own numbers, taxes and bank. With all clubs chosen it opens with a line about each. */
 export function OneClub({ title, every, children }: { title: string; every: Every; children: (club: Schemas["Club"]) => ReactNode }) {
@@ -66,7 +66,7 @@ export function OneClub({ title, every, children }: { title: string; every: Ever
   const { pathname } = useLocation(), asked = useClubAsked();
   if (asked) return <Navigate to={pathname} replace />;
   if (only) return children(only);
-  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
+  return <ListPage<ClubLine> list="billing/clubs" title={title} noun={["club", "clubs"]} hint="Name of a club" first={{ name: "Club", width: 260, sort: "name", cell: (c) => c.name }} fields={[]} about={["name", ...every.columns.flatMap((c) => c.sort ?? [])]} to={(c) => `${pathname}?club=${c.id}`} empty={{ title: "No clubs yet" }} {...every} />;
 }
 
 export const useSettings = (club: string) => useQuery({ queryKey: ["billing", "settings", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/billing", { params: { path: { id: club } } })), enabled: Boolean(club) });
@@ -115,7 +115,11 @@ export function Beside({ error, button, busy, onGo, onClose }: { error: unknown;
 /** A change with its sign, so that a list of them reads as a sum. */
 export const signed = (minor: number, currency: string) => (minor > 0 ? `+${money(minor, currency)}` : money(minor, currency));
 
-export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay" };
+export const how: Record<string, string> = { card: "Card", bank: "Bank account", cash: "Cash", check: "Check", wire: "Wire", invoice: "Sent an invoice", none: "No way to pay", credit: "Account credit" };
+/** Whom a run leaves out, and what they would have been billed. */
+export const leftOut = (r: { not_billed_minor: number; not_billed_payers: number; currency: string }) => `${many(r.not_billed_payers, "payer")}, ${money(r.not_billed_minor, r.currency)}`;
+/** Whether cards and bank accounts are charged something else than what is billed. */
+export const less = (x: { charged_minor?: number | null; total_minor: number }) => x.charged_minor !== null && x.charged_minor !== undefined && x.charged_minor !== x.total_minor;
 export const paymentWord: Record<string, string> = { sent: "Being charged", unknown: "No answer yet", pending: "On its way", paid: "Paid", declined: "Declined", missed: "Never charged", refunded: "Refunded", partly_refunded: "Partly refunded", disputed: "Disputed", taken_back: "Taken back", not_collected: "Not collected yet" };
 /** When a provider last sent word, and what is wrong when it did not. */
 export function lastNotice(p: Schemas["ProviderAccount"]) {

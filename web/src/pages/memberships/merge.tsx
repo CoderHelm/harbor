@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
+import { useDay } from "../../club";
 import { date, local, many, phone } from "../../format";
+import { useGoAfter } from "../../kept";
 import { Button, Empty, Failed, Field, Finish, Loading, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { seen } from "./data";
 import { useSave, wrongIn } from "./saving";
@@ -13,8 +15,8 @@ const fields: [take: string, name: string, show: (s: Side) => string | null | un
   ["birth_date", "Birth date", (s) => s.birth_date && date(s.birth_date)], ["email", "Email", (s) => s.email], ["phone", "Phone", (s) => s.phone && phone(s.phone)], ["address", "Address", (s) => s.address],
   ["home_club", "Home club", (s) => s.home_club], ["category", "Category", (s) => s.category],
 ];
-const facts: [name: string, show: (s: Side) => string][] = [
-  ["Memberships", (s) => (s.memberships ? `${many(s.memberships, "membership")}, ${s.live_memberships} now` : "None")], ["Household", (s) => s.household ?? "None"], ["Notes", (s) => String(s.notes)], ["Known since", (s) => date(s.joined_on ?? s.created_at.slice(0, 10))],
+const facts: [name: string, show: (s: Side, day: (moment: string) => string) => string][] = [
+  ["Memberships", (s) => (s.memberships ? `${many(s.memberships, "membership")}, ${s.live_memberships} now` : "None")], ["Household", (s) => s.household ?? "None"], ["Notes", (s) => String(s.notes)], ["Known since", (s, day) => date(s.joined_on ?? day(s.created_at))],
 ];
 
 /** Two records of one person, side by side, made one. */
@@ -29,13 +31,13 @@ export function Merge({ person, name }: { person: string; name: string }) {
 }
 
 function Compare({ person, other, onOther }: { person: string; other: string; onOther: () => void }) {
-  const go = useNavigate();
+  const go = useNavigate(), leave = useGoAfter(), day = useDay();
   const q = useQuery({ queryKey: ["family", person, "merge", other], queryFn: () => ask(api.GET("/v1/people/{id}/merge/{other}", { params: { path: { id: person, other } } })), retry: false });
   const [take, setTake] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const save = useSave(
     (key) => ask(api.POST("/v1/people/{id}/merge", { params: seen(person, q.data!.keep.version), headers: key, body: { other_id: other, other_version: q.data!.other.version, take, reason } })),
-    () => go(`/members/${person}`), () => "The two records are one now.",
+    () => leave(`/members/${person}`), () => "The two records are one now.",
   );
   if (q.error) return <><Failed error={q.error} /><Button onClick={onOther}>Choose another</Button></>;
   if (!q.data) return <Loading rows={8} />;
@@ -58,7 +60,7 @@ function Compare({ person, other, onOther }: { person: string; other: string; on
                 : <span className={text ? undefined : "quiet"}>{text || "Empty"}</span>);
               return <tr key={code}><th scope="row">{word}</th><td>{cell(a, true)}</td><td>{cell(b, false)}</td></tr>;
             })}
-            {facts.map(([word, show]) => <tr key={word}><th scope="row">{word}</th><td>{show(keep)}</td><td>{show(gone)}</td></tr>)}
+            {facts.map(([word, show]) => <tr key={word}><th scope="row">{word}</th><td>{show(keep, day)}</td><td>{show(gone, day)}</td></tr>)}
           </tbody>
         </table>
       </div>

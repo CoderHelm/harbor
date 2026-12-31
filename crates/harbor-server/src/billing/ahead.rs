@@ -9,7 +9,7 @@ use super::corrections::{self, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
 use super::runs::{Part, Ways, books, dues, payers};
-use super::{invoices, ledger, settings};
+use super::{invoices, settings};
 use crate::error::Result;
 use crate::memberships::Known;
 use crate::memberships::effect::{ExpectedPart, ExpectedPayment};
@@ -68,7 +68,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     if tax != 0 {
         parts.push(part("Tax".into(), None, tax));
     }
-    let credit = ledger::free_credit(db, own).await? + invoices::paid_ahead(db, own).await?;
+    let credit = invoices::usable(db, &[own]).await?.get(&own).map_or(0, |u| u.all());
     if left < 0 {
         parts.push(part("Kept as account credit".into(), None, -left));
     } else if credit.min(left) > 0 {
@@ -94,6 +94,8 @@ fn parts(life: &Life, owed: &[Owed], own: Uuid) -> Vec<ExpectedPart> {
                 Item::Frozen => if l.amount_minor > 0 { "Freeze fee" } else { "Frozen" }.into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
+                Item::Once { what, .. } if what == "joining" => "Joining fee".into(),
+                Item::Once { what, .. } if what == "freeze" => "Cost of the freeze".into(),
                 Item::Once { .. } => "To leave before the commitment ends".into(),
             };
             let dated = !matches!(l.item, Item::Once { .. });

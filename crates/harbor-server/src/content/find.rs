@@ -5,7 +5,8 @@ use axum::extract::State;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use harbor_core::content::Values;
 use serde::Serialize;
-use sqlx::FromRow;
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -13,6 +14,7 @@ use super::{by_code, drafts, ids_in, kind_of, names, read::summary};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::error::{Error, Problem, Result};
+use crate::list_kinds::covers;
 use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 
 /// Every record with the words it has now, or will have when its day or its first publication comes. What is sold has the
@@ -24,12 +26,12 @@ const RECORDS_FROM: &str = "(WITH version AS MATERIALIZED (SELECT * FROM catalog
           record AS MATERIALIZED (
             SELECT i.id, i.kind, k.definition ->> 'title_from' AS title_from, b.body, b.body ->> 'name' AS called,
               ARRAY(SELECT c::uuid FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(b.body -> 'clubs') = 'array' THEN b.body -> 'clubs' ELSE '[]' END) c) AS clubs,
-              CASE WHEN NOT l.retires THEN 'live' WHEN NOT f.retires THEN 'later' WHEN d.item_id IS NOT NULL THEN 'draft' ELSE 'gone' END AS state,
+              CASE WHEN x.version_id IS NOT NULL THEN 'not_applied' WHEN NOT l.retires THEN 'live' WHEN NOT f.retires THEN 'later' WHEN d.item_id IS NOT NULL THEN 'draft' ELSE 'gone' END AS state,
               CASE WHEN d.item_id IS NULL THEN NULL WHEN a.approved THEN 'approved' WHEN NOT a.approved THEN 'sent_back' WHEN d.asked ->> 'draft_version' = d.version::text THEN 'asked' ELSE 'writing' END AS draft,
               greatest(d.updated_at, g.published_at) AS changed_at, CASE WHEN d.item_id IS NOT NULL THEN d.writers -> -1 ->> 'name' ELSE g.published_by ->> 'name' END AS changed_by,
               f.starts_on AS comes_on, CASE WHEN NOT f.retires THEN f.body END AS comes
             FROM catalog.item i JOIN catalog.kind k ON k.code = i.kind LEFT JOIN now l ON l.item_id = i.id LEFT JOIN coming f ON f.item_id = i.id
-              LEFT JOIN latest g ON g.item_id = i.id LEFT JOIN catalog.draft d ON d.item_id = i.id
+              LEFT JOIN latest g ON g.item_id = i.id LEFT JOIN catalog.not_applied x ON x.version_id = g.id LEFT JOIN catalog.draft d ON d.item_id = i.id
               LEFT JOIN LATERAL (SELECT x.approved FROM catalog.approval x WHERE x.item_id = d.item_id AND x.draft_version = d.version AND x.created_at >= d.created_at ORDER BY x.created_at DESC LIMIT 1) a ON true
               CROSS JOIN LATERAL (SELECT CASE WHEN NOT l.retires THEN l.body ELSE coalesce(d.body, f.body, g.body) END AS body) b
             WHERE b.body IS NOT NULL),
@@ -48,7 +50,7 @@ const RECORDS_FROM: &str = "(WITH version AS MATERIALIZED (SELECT * FROM catalog
           counted AS MATERIALIZED (SELECT plan_id, currency::text AS currency, sum(members)::bigint AS members, sum(month_minor)::bigint AS billed FROM catalog.plan_counts({today})
             WHERE ({at}::uuid[] IS NULL OR club_id = ANY({at})) AND ({currency}::text IS NULL OR currency = {currency}) GROUP BY plan_id, 2)
         SELECT t.id, t.kind, t.body, t.clubs, t.state, t.draft, t.changed_at, t.changed_by, coalesce(n.name, '') AS name,
-          CASE cardinality(t.clubs) WHEN 0 THEN 'Every club' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
+          CASE cardinality(t.clubs) WHEN 0 THEN 'All clubs' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(t.clubs) || ' clubs' END AS place,
           (m.amount ->> 'amount_minor')::bigint AS amount_minor, coalesce(m.amount ->> 'currency', w.currency) AS currency, CASE WHEN 'plan' IN (t.kind, o.kind) THEN coalesce(t.body ->> 'billing_cadence', o.body ->> 'billing_cadence', 'monthly') END AS every,
           CASE WHEN t.kind IN ('price', 'offer') THEN (t.body ->> 'starts_on')::date END AS starts_on, CASE WHEN t.kind IN ('price', 'offer') THEN (t.body ->> 'ends_on')::date END AS ends_on,
           coalesce(w.members, 0) AS members, coalesce(b.billed, 0) AS billed, CASE WHEN t.kind = 'price' THEN t.comes_on ELSE z.starts_on END AS changes_on,
@@ -63,7 +65,7 @@ const RECORDS_FROM: &str = "(WITH version AS MATERIALIZED (SELECT * FROM catalog
         WHERE {currency}::text IS NULL OR t.kind <> 'price' OR coalesce(m.amount ->> 'currency' = {currency}, true)) r";
 
 const AT: &str = "cardinality(r.clubs) = 0 OR r.clubs && {}";
-pub(crate) const RECORDS: List = List {
+pub(crate) static RECORDS: List = List {
     name: "content",
     from: RECORDS_FROM,
     mine: AT,
@@ -86,6 +88,10 @@ pub(crate) const RECORDS: List = List {
                 "entitlement",
                 "freeze_policy",
                 "cancel_policy",
+                "plan_change",
+                "exception_rule",
+                "freeze_kind",
+                "reason",
                 "debt_policy",
                 "booking_policy",
                 "account_map",
@@ -98,7 +104,7 @@ pub(crate) const RECORDS: List = List {
         )
         .is("r.kind = ANY({})")
         .sort(&["r.kind"]),
-        Field::new("state", Holds::OneOf(&["live", "later", "draft", "gone"])).is("r.state = ANY({})").sort(&["r.state"]),
+        Field::new("state", Holds::OneOf(&["live", "later", "draft", "not_applied", "gone"])).is("r.state = ANY({})").sort(&["r.state"]),
         Field::new("draft", Holds::OneOf(&["writing", "asked", "sent_back", "approved"])).is("r.draft = ANY({})").empty("r.draft IS NULL"),
         Field::new("club_id", Holds::Id).is(AT),
         // What is for every club stands above what is for some of them.
@@ -153,7 +159,8 @@ pub struct RecordRow {
     /// The club it is for, or how many there are.
     #[serde(rename = "where")]
     pub place: String,
-    /// `live`, `later` when its day has not come, `draft` when it was never published, or `gone`.
+    /// `live`, `later` when its day has not come, `draft` when it was never published, `not_applied` when it was
+    /// published before Harbor followed it, or `gone`.
     pub state: String,
     /// How far its draft is: `writing`, `asked`, `sent_back` or `approved`. Null without one.
     pub draft: Option<String>,
@@ -183,19 +190,11 @@ pub struct RecordPage {
     pub place: ListPlace,
 }
 
-/// Whether the caller has a permission at every club this question is about.
-fn all_over(caller: &Caller, permission: &str, asked: &Asked) -> bool {
-    match (caller.clubs(permission), asked.clubs()) {
-        (Ok(None), _) => true,
-        (Ok(Some(may)), Some(clubs)) => clubs.iter().all(|c| may.contains(c)),
-        _ => false,
-    }
-}
-
-/// Reads the question, and says whether the caller may know the members and what they are billed.
-async fn ask(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, bool, bool)> {
+/// Reads the question. Who may not see the members or what they are billed cannot ask about it either.
+async fn ask(app: &App, caller: &Caller, ask: &Ask) -> Result<Asked> {
     let asked = RECORDS.read(&mut *app.pool.acquire().await?, ask, drafts(caller)?).await?;
-    let (people, bills) = (all_over(caller, "people.read", &asked), all_over(caller, "billing.read", &asked));
+    let clubs = asked.clubs().map(Vec::as_slice);
+    let (people, bills) = (covers(caller, "people.read", clubs), covers(caller, "billing.read", clubs));
     for (field, may, words) in [("members", people, "How many members there are"), ("billed", bills, "What is billed")] {
         let about = ask.filters.iter().any(|w| w.starts_with(&format!("{field}:")))
             || ask.sort.as_deref().is_some_and(|s| s.split(',').any(|s| s.trim().trim_start_matches('-') == field));
@@ -203,20 +202,17 @@ async fn ask(app: &App, caller: &Caller, ask: &Ask) -> Result<(Asked, bool, bool
             return Err(Error::invalid("where", format!("{words} can be asked for by whoever may see that at these clubs.")));
         }
     }
-    Ok((asked, people, bills))
+    Ok(asked)
 }
 
-/// A page of the records, each kind with what is said about it.
-#[utoipa::path(get, path = "/v1/content/page", operation_id = "pageContent", tag = "Content", params(Ask),
-    responses((status = 200, body = RecordPage), (status = 422, body = Problem)))]
-pub async fn page_records(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<RecordPage>> {
-    let (asked, people, bills) = ask(&app, &caller, &question).await?;
-    let (ids, place) = asked.page(&app.pool).await?;
-    let found: Vec<Found> = asked.read(&app.pool, "r.*", &ids).await?;
-    let mut db = app.pool.acquire().await?;
-    let kinds = by_code(&mut db).await?;
-    let known = names(&mut db, &found.iter().flat_map(|r| ids_in(&r.body)).collect::<Vec<_>>()).await?;
-    let rows = found
+/// These rows of the list of records, in this order, with as much as the caller may know.
+pub(crate) async fn record_rows(db: &mut PgConnection, caller: &Caller, asked: &Asked, ids: &[Uuid]) -> Result<Vec<RecordRow>> {
+    let clubs = asked.clubs().map(Vec::as_slice);
+    let (people, bills) = (covers(caller, "people.read", clubs), covers(caller, "billing.read", clubs));
+    let found: Vec<Found> = asked.read(&mut *db, "r.*", ids).await?;
+    let kinds = by_code(db).await?;
+    let known = names(db, &found.iter().flat_map(|r| ids_in(&r.body)).collect::<Vec<_>>()).await?;
+    found
         .into_iter()
         .map(|r| {
             let kind = kind_of(&kinds, &r.kind)?;
@@ -246,15 +242,23 @@ pub async fn page_records(State(app): State<App>, caller: Caller, question: Ask)
                 changed_by: r.changed_by,
             })
         })
-        .collect::<Result<_>>()?;
-    Ok(Json(RecordPage { rows, place }))
+        .collect()
+}
+
+/// A page of the records, each kind with what is said about it.
+#[utoipa::path(get, path = "/v1/content/page", operation_id = "pageContent", tag = "Content", params(Ask),
+    responses((status = 200, body = RecordPage), (status = 422, body = Problem)))]
+pub async fn page_records(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<RecordPage>> {
+    let asked = ask(&app, &caller, &question).await?;
+    let (ids, place) = asked.page(&app.pool).await?;
+    Ok(Json(RecordPage { rows: record_rows(&mut *app.pool.acquire().await?, &caller, &asked, &ids).await?, place }))
 }
 
 /// Places spread over the list of records, for moving through it quickly.
 #[utoipa::path(get, path = "/v1/content/marks", operation_id = "markContent", tag = "Content", params(Ask),
     responses((status = 200, body = ListMarks), (status = 422, body = Problem)))]
 pub async fn mark_records(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<ListMarks>> {
-    Ok(Json(ask(&app, &caller, &question).await?.0.marks(&app.pool).await?))
+    Ok(Json(ask(&app, &caller, &question).await?.marks(&app.pool).await?))
 }
 
 /// Every open club with the record that says its hours, if there is one. A record can be for several clubs.
@@ -272,7 +276,7 @@ const HOURS_FROM: &str = "(WITH now AS (SELECT DISTINCT ON (item_id) * FROM cata
           LEFT JOIN LATERAL (SELECT * FROM said WHERE cardinality(said.clubs) = 0 OR c.id = ANY (said.clubs) ORDER BY said.body IS NULL, said.id LIMIT 1) s ON true
         WHERE c.state <> 'closed') r";
 
-const HOURS: List = List {
+pub(crate) static HOURS: List = List {
     name: "club-hours",
     from: HOURS_FROM,
     mine: "r.id = ANY({})",
@@ -396,14 +400,10 @@ fn open_on(body: &Values, on: NaiveDate) -> Vec<OpenFor> {
     all
 }
 
-/// A page of the clubs, with when each is open.
-#[utoipa::path(get, path = "/v1/club-hours/page", operation_id = "pageClubHours", tag = "Content", params(Ask),
-    responses((status = 200, body = ClubHoursPage), (status = 422, body = Problem)))]
-pub async fn page_hours(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<ClubHoursPage>> {
-    let asked = HOURS.read(&mut *app.pool.acquire().await?, &question, drafts(&caller)?).await?;
-    let (ids, place) = asked.page(&app.pool).await?;
-    let found: Vec<Kept> = asked.read(&app.pool, "r.*", &ids).await?;
-    let rows = found
+/// These clubs with their hours, in this order.
+pub(crate) async fn hours_rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<ClubHoursRow>> {
+    let found: Vec<Kept> = asked.read(db, "r.*", ids).await?;
+    Ok(found
         .into_iter()
         .map(|r| {
             let body = r.body.as_ref();
@@ -421,8 +421,35 @@ pub async fn page_hours(State(app): State<App>, caller: Caller, question: Ask) -
                 changed_by: r.changed_by,
             }
         })
-        .collect();
-    Ok(Json(ClubHoursPage { rows, place }))
+        .collect())
+}
+
+/// The same in words, for a file.
+pub(crate) async fn hours_in_words(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let said = |hours: &[OpenFor]| {
+        let all: Vec<_> = hours.iter().map(|h| format!("{} to {}", h.opens, h.closes)).collect();
+        if all.is_empty() { "Closed".to_string() } else { all.join(", ") }
+    };
+    let row = |r: ClubHoursRow| {
+        let today = match (&r.item_id, r.live) {
+            (None, _) => "Not set".to_string(),
+            (_, false) => "Not published".to_string(),
+            _ => said(&r.today),
+        };
+        let next = r.ahead.first();
+        json!({ "name": r.name, "today": today, "next_on": next.map(|o| o.on), "next": next.map(|o| said(o.hours.as_slice())), "why": next.and_then(|o| o.why.as_ref()),
+            "phone": r.phone, "changed_at": r.changed_at, "changed_by": r.changed_by })
+    };
+    Ok(hours_rows(db, asked, ids).await?.into_iter().map(row).collect())
+}
+
+/// A page of the clubs, with when each is open.
+#[utoipa::path(get, path = "/v1/club-hours/page", operation_id = "pageClubHours", tag = "Content", params(Ask),
+    responses((status = 200, body = ClubHoursPage), (status = 422, body = Problem)))]
+pub async fn page_hours(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<ClubHoursPage>> {
+    let asked = HOURS.read(&mut *app.pool.acquire().await?, &question, drafts(&caller)?).await?;
+    let (ids, place) = asked.page(&app.pool).await?;
+    Ok(Json(ClubHoursPage { rows: hours_rows(&mut *app.pool.acquire().await?, &asked, &ids).await?, place }))
 }
 
 /// Places spread over the list of clubs and their hours, for moving through it quickly.
@@ -434,8 +461,6 @@ pub async fn mark_hours(State(app): State<App>, caller: Caller, question: Ask) -
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]

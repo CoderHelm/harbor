@@ -4,7 +4,7 @@
 mod common;
 mod town;
 
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use common::{Browser, program, with_key};
 use harbor::schedule::time;
 use serde_json::{Value, json};
@@ -415,6 +415,60 @@ async fn everyone_sees_the_numbers_of_their_own_clubs(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn every_report_can_be_asked_for_a_region(pool: PgPool) {
+    let t = Town::new(pool).await;
+    long_open(&t).await;
+    let (outer, inner, empty) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    for (region, name, inside) in [(outer, "Coast", None), (inner, "East", Some(outer)), (empty, "Nothing yet", None)] {
+        sqlx::query("INSERT INTO platform.region (id, name, inside) VALUES ($1, $2, $3)")
+            .bind(region)
+            .bind(name)
+            .bind(inside)
+            .execute(&t.app.pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO platform.club_region (club_id, region_id) VALUES ($1, $2)").bind(t.club).bind(inner).execute(&t.app.pool).await.unwrap();
+    for at in [t.club, t.other] {
+        class(&t, at, 1, 10, [3, 0, 0, 0]).await;
+        membership(&t, at, 1).await;
+    }
+    let me = with_key(&t.app, ALL).await;
+    let day = ago(1);
+    for path in [
+        format!("overview?day={day}"),
+        format!("unusual?day={day}"),
+        "attendance?by=club&days=7".into(),
+        "members?by=club".into(),
+        "coaches?by=club&days=7".into(),
+        "staying?".into(),
+        format!("rows/page?number=joined&day={day}"),
+    ] {
+        let ask = async |scope: String| {
+            let mut r = me.get(&format!("/v1/reports/{path}&scope={scope}")).await;
+            // The moment it was read is another one each time.
+            r.body.as_object_mut().map(|b| b.remove("as_of"));
+            r
+        };
+        let here = ask(format!("club:{}", t.club)).await;
+        assert_eq!(here.status, 200, "{path}: {}", here.body);
+        // The club lies in the inner region, and so in the outer one.
+        for region in [inner, outer] {
+            assert_eq!(ask(format!("region:{region}")).await.body, here.body, "{path}");
+        }
+        let nobody = ask(format!("region:{empty}")).await;
+        assert_eq!((nobody.status.as_u16(), &nobody.body["field"]), (422, &json!("scope")), "{path}");
+    }
+    let whole = me.get(&format!("/v1/reports/overview?day={day}")).await.body;
+    assert_eq!(whole["clubs"].as_array().unwrap().len(), 2, "without a region there is more than the club in it");
+    // Whoever comes first is the administrator.
+    Browser::staff(&t.app, "grace@example.com", &[]).await;
+    sqlx::query("INSERT INTO platform.role (id, name, permissions) VALUES (gen_random_uuid(), 'Reads', $1)").bind(ALL).execute(&t.app.pool).await.unwrap();
+    let elsewhere = Browser::staff(&t.app, "ada@example.com", &[("Reads", Some(vec![t.other]))]).await;
+    assert_eq!(elsewhere.get(&format!("/v1/reports/overview?scope=region:{outer}")).await.status, 422);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_day_that_is_not_over_is_not_compared(pool: PgPool) {
     let t = Town::new(pool).await;
     long_open(&t).await;
@@ -452,18 +506,18 @@ async fn sums(t: &Town) -> Sums {
     .unwrap()
 }
 
-/// Counts what is due, and then everything from nothing. Answers both.
-async fn kept_and_counted(t: &Town) -> (Sums, Sums) {
-    assert_eq!(harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap(), 0);
+/// Counts what is due at a moment, and then everything from nothing. Answers both.
+async fn kept_and_counted(t: &Town, now: DateTime<Utc>) -> (Sums, Sums) {
+    assert_eq!(harbor::reports::keep(&program(&t.app).await, now).await.unwrap(), 0);
     let kept = sums(t).await;
     t.sql("DELETE FROM platform.report_day; DELETE FROM platform.report_day_split").await.unwrap();
-    harbor::reports::keep(&program(&t.app).await, Utc::now()).await.unwrap();
+    harbor::reports::keep(&program(&t.app).await, now).await.unwrap();
     (kept, sums(t).await)
 }
 
 /// Holds what is kept against sums made from nothing. Answers whether something is other than before.
 async fn keeps_up(t: &Town, before: &mut Sums) -> bool {
-    let (kept, counted) = kept_and_counted(t).await;
+    let (kept, counted) = kept_and_counted(t, Utc::now()).await;
     assert!(kept == counted, "a change was not seen");
     let other = kept != *before;
     *before = kept;
@@ -508,7 +562,12 @@ async fn a_kept_sum_follows_every_change(pool: PgPool) {
     ))
     .await
     .unwrap();
-    let (kept, counted) = kept_and_counted(&t).await;
+    // One older day is counted once more in every hour, and would be put right. So this is an hour whose day is before all of these.
+    let mut now = Utc::now();
+    while harbor::reports::once_more(now) > ago(60) {
+        now += Duration::hours(1);
+    }
+    let (kept, counted) = kept_and_counted(&t, now).await;
     assert_ne!(kept, counted);
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM platform.report_day_changed").fetch_one(&t.app.pool).await.unwrap(), 0);
 }

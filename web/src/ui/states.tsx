@@ -15,8 +15,8 @@ export function useSlow(waits: boolean) {
  */
 export function State({ error, again, title, children, action }: { error?: unknown; again?: () => void; title?: string; children?: ReactNode; action?: ReactNode }) {
   const offline = Boolean(error) && !navigator.onLine, refused = error instanceof Failure && error.status === 403;
-  const says: [string, ReactNode, ReactNode] = offline ? ["You are offline", "It loads by itself once there is a connection.", undefined]
-    : refused ? ["Your role does not include this", "An administrator can give it to you.", undefined]
+  const says: [string, ReactNode, ReactNode] = offline ? ["You are offline", "This page will load when you are back online.", undefined]
+    : refused ? ["Your role does not include this", "Ask an administrator for access.", undefined]
     : error ? ["This did not load", error instanceof Error ? error.message : undefined, again && <Button onClick={again}>Try again</Button>]
     : [title ?? "Nothing here yet", children, action];
   useEffect(() => { if (!offline || !again) return; window.addEventListener("online", again); return () => window.removeEventListener("online", again); }, [offline, again]);

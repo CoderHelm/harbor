@@ -28,9 +28,9 @@ Read the top of the page first. If something needs you, such as money that is ow
 
 1. Open **Front desk**, and type the name of your club the first time.
 2. Scan a card or the code on a phone, or type a name and press Enter.
-3. If it says **Checked in**, you are done. **Check first** and **No entry** have the reason below, and the button that settles it.
+3. If it says **Checked in**, you are done. **Not checked in yet** and **Can’t check in** have the reason below, and the button that settles it.
 
-[Let somebody in](../desk/let-somebody-in.md) has the rest.
+[Check somebody in](../desk/let-somebody-in.md) has the rest.
 
 ## Book a class
 

@@ -5,20 +5,20 @@ needs: Your current system open on one half of the screen, and Harbor on the oth
 also: verify sample spot check compare review staff
 ---
 
-# 5. Look
+# 5. Compare
 
 Staff who know your members compare them in both systems and confirm that they are right. Harbor picks the members, and includes the difficult cases: families, frozen members, members who owe, and members another person pays for.
 
-1. Open your move, choose **Look**, and press **Pick members**.
-2. Press **Look at the next**. You see why this member was picked, and what to compare.
+1. Open your move, choose **Compare**, and press **Pick members**.
+2. Press **Compare next**. You see why this member was picked, and what to compare.
 3. Find the same member in your current system and compare line by line.
 4. Press **Right**, or press **Wrong** and write what is wrong. Write it so that a colleague understands: "pays 79 there, 89 here".
-5. When the list is through, read **To put right** together. Three members with the same note usually have one cause, in the [matching](02-match.md).
+5. When the list is through, read **Corrections** together. Three members with the same note usually have one cause, in the [matching](02-match.md).
 6. Correct the cause, send the files again, and compare those members again.
 
 ![Comparing one member: why they were picked, and what Harbor knows about them](../images/move-look-light.webp)
 
-If the data of a member changes after a colleague pressed **Right**, the list says **Look again**.
+If the data of a member changes after a colleague pressed **Right**, the list says **Compare again**.
 
 Also compare the members your front desk often deals with, even if Harbor did not pick them.
 

@@ -28,7 +28,7 @@ const STALE: TimeDelta = TimeDelta::hours(3);
 const HOUR: TimeDelta = TimeDelta::hours(1);
 
 /// Every step, in the order to do them: the AWS account, the people, the club, the front desk.
-const STEPS: [&str; 15] = [
+const STEPS: [&str; 16] = [
     "address",
     "alarms",
     "backups",
@@ -40,6 +40,7 @@ const STEPS: [&str; 15] = [
     "data",
     "payments",
     "test_payment",
+    "billing",
     "doors",
     "pay_ways",
     "papers",
@@ -344,7 +345,7 @@ async fn sign_in(db: &mut PgConnection) -> Result<Seen> {
     })
 }
 
-/// Clubs that are open, with whether they have opening hours, something to sell in their own currency, and a payment provider.
+/// Clubs that are open, with what each one has of what a club needs.
 #[derive(sqlx::FromRow)]
 struct ClubNow {
     name: String,
@@ -353,6 +354,13 @@ struct ClubNow {
     provider: Option<String>,
     real: bool,
     refused: bool,
+    /// Another system charges the members.
+    elsewhere: bool,
+    /// Whether Harbor bills by itself. Nothing where nobody has decided.
+    bills: Option<bool>,
+    bill_day: Option<i32>,
+    /// Harbor paused it, and not a person.
+    stopped: bool,
     points: bool,
     pay_ways: bool,
     papers: bool,
@@ -385,11 +393,13 @@ async fn clubs(db: &mut PgConnection) -> Result<Vec<ClubNow>> {
            (SELECT min(provider) FROM billing.provider_account WHERE club_id = c.id AND state = 'on') AS provider,
            EXISTS (SELECT 1 FROM billing.provider_account WHERE club_id = c.id AND state = 'on' AND provider <> $1) AS real,
            EXISTS (SELECT 1 FROM billing.provider_refusal r JOIN billing.provider_account a ON a.id = r.provider_account_id WHERE a.club_id = c.id AND a.state = 'on' AND r.ended_at IS NULL) AS refused,
+           EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = c.id AND area = 'payments' AND runner = 'there') AS elsewhere,
+           b.bills, b.day AS bill_day, coalesce(b.bills AND b.paused_at IS NOT NULL AND b.paused_why IS NOT NULL, false) AS stopped,
            EXISTS (SELECT 1 FROM access.point WHERE club_id = c.id AND closed_at IS NULL) AS points,
            EXISTS (SELECT 1 FROM desk.club_pay_method WHERE club_id = c.id) AS pay_ways,
            EXISTS (SELECT 1 FROM documents.requirement WHERE (club_id IS NULL OR club_id = c.id) AND ended_at IS NULL) AS papers,
            EXISTS (SELECT 1 FROM messages.club_rule WHERE club_id = c.id AND sends_from IS NOT NULL) AS sends
-         FROM platform.club c WHERE c.state <> 'closed' ORDER BY c.name, c.id"
+         FROM platform.club c LEFT JOIN billing.by_itself b ON b.club_id = c.id WHERE c.state <> 'closed' ORDER BY c.name, c.id"
     );
     Ok(sqlx::query_as(crate::db::fixed(sql)).bind(PRETEND).fetch_all(db).await?)
 }
@@ -437,15 +447,11 @@ async fn plans(db: &mut PgConnection, clubs: &[ClubNow]) -> Result<Seen> {
         seen(
             "waiting",
             "A plan or a price is written and not published yet.",
-            "Somebody else approves it, never the one who wrote it. A plan is published together with its price and its account: put them in one release.",
+            "Somebody else approves it, never the one who wrote it. A plan is published together with its price: put them in one release.",
         )
         .part("changes")
     } else if live == 0 {
-        seen(
-            "todo",
-            "There is no plan yet.",
-            "Write a plan, its price and the account its income belongs to. Somebody else has to approve them, so a second administrator comes first.",
-        )
+        seen("todo", "There is no plan yet.", "Write a plan and its price. Somebody else has to approve them, so a second administrator comes first.")
     } else {
         seen(
             "wrong",
@@ -559,6 +565,48 @@ async fn test_payment(app: &App, db: &mut PgConnection) -> Result<Seen> {
             .part("payments")
             .takes("A card takes seconds, and a bank payment takes days."),
     })
+}
+
+/// Who bills each club, and on which day. Where another system still charges the members, there is nothing to decide yet.
+fn billing(clubs: &[ClubNow]) -> Seen {
+    let stopped = without(clubs, |c| c.elsewhere || !c.stopped);
+    let open = without(clubs, |c| c.elsewhere || c.bills.is_some());
+    let own: Vec<&ClubNow> = clubs.iter().filter(|c| !c.elsewhere && c.bills == Some(true)).collect();
+    let by_hand = clubs.iter().filter(|c| !c.elsewhere && c.bills == Some(false)).count();
+    if clubs.is_empty() {
+        seen("todo", "Add a club first. Every club has its own billing day.", "Then choose the day of the month, and who starts the billing.").part("club")
+    } else if !stopped.is_empty() {
+        seen(
+            "wrong",
+            format!("Harbor paused billing for {}. Nobody is billed there.", some(&stopped)),
+            "Open Billing runs, read why, and press Go on once it is right.",
+        )
+        .part("runs")
+    } else if !open.is_empty() {
+        let decide = seen(
+            "todo",
+            format!("Nobody has decided who bills {}.", some(&open)),
+            "Choose the day of the month, and whether Harbor bills by itself on that day or a person starts each month.",
+        );
+        if clubs.len() > 1 { decide.part("clubs") } else { decide }
+    } else {
+        let by_itself = match own[..] {
+            [] => String::new(),
+            [one] => format!("Harbor bills {} by itself on day {} of each month.", one.name, one.bill_day.unwrap_or(1)),
+            [first, ..] if own.iter().all(|c| c.bill_day == first.bill_day) => {
+                format!("Harbor bills {} clubs by itself on day {} of each month.", own.len(), first.bill_day.unwrap_or(1))
+            }
+            _ => format!("Harbor bills {} clubs by itself, each on its own day.", own.len()),
+        };
+        let person = match by_hand {
+            0 => String::new(),
+            1 if clubs.len() == 1 => "A person starts the billing of each month.".into(),
+            1 => "A person starts the billing of one club.".into(),
+            n => format!("A person starts the billing of {n} clubs."),
+        };
+        let there = if own.is_empty() && by_hand == 0 { "Another system charges the members. Harbor bills nobody." } else { "" };
+        seen("done", [by_itself.as_str(), person.as_str(), there].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "), "")
+    }
 }
 
 async fn password(db: &mut PgConnection, me: Uuid) -> Result<Seen> {
@@ -695,6 +743,7 @@ fn who(step: &str) -> (&'static str, Option<&'static str>) {
         "plans" => ("Somebody who writes plans, and somebody else who approves them", Some("content.write")),
         "data" => ("An administrator, with the files of your old system", Some("imports.run")),
         "payments" => ("An administrator. The keys need an administrator of the AWS account", Some("settings.manage")),
+        "billing" => ("An administrator who also bills members", Some("billing.write")),
         "doors" | "pay_ways" => ("Somebody who manages doors, entry and what is sold", Some("access.manage")),
         "papers" => ("Somebody who writes what is signed", Some("documents.write")),
         "messages" => ("An administrator", Some("settings.manage")),
@@ -790,6 +839,7 @@ async fn look(app: &App, by: Option<(&Caller, Uuid)>) -> Result<Setup> {
             "plans" => plans(db, &open).await?,
             "data" => data(db).await?,
             "payments" => payments(app, db, &open).await?,
+            "billing" => billing(&open),
             "doors" => doors(db, &open).await?,
             "pay_ways" => pay_ways(&open),
             "papers" => papers(db, &open).await?,

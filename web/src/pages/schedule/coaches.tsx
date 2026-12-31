@@ -3,12 +3,14 @@ import { type ReactNode, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
+import { useFile } from "../../file";
 import { count, many, money } from "../../format";
 import { useMay, useSession } from "../../session";
 import { Button, Choose, type Col, DateField, Empty, Failed, LinkButton, List, Loading, Page, Panel, Problem, Rows, Section, Segments, State, TextButton, ViewLine } from "../../ui";
 import { Facts } from "../lists/shared";
 import { Needs } from "../settings/entry";
 import { ask, dayName, longDay, shortDay, useChange, useOneClub } from "./data";
+import { when as toldAt } from "../settings/parts";
 import { places } from "./grid";
 import { clockOf, dayOf, monday, shift, span } from "./plan";
 import { SessionPanel } from "./session";
@@ -133,6 +135,7 @@ function Taught() {
   const [first, setFrom] = useState<string | null>(), [last, setTo] = useState<string | null>();
   const from = first === undefined ? `${today.slice(0, 8)}01` : first, to = last === undefined ? today : last;
   const q = useQuery({ queryKey: ["schedule", "payroll", id, from, to], enabled: Boolean(id && from && to), queryFn: () => ask(api.GET("/v1/payroll", { params: { query: { club_id: id, from: from!, to: to! } } })) });
+  const file = useFile(() => api.GET("/v1/payroll.csv", { params: { query: { club_id: id, from: from!, to: to! } }, parseAs: "blob" }), `payroll-${from}-to-${to}.csv`);
   const rows = useMemo(() => {
     const out = new Map<string, Line>();
     for (const t of q.data ?? []) {
@@ -146,7 +149,7 @@ function Taught() {
   const [only, setOnly] = useState(false), without = useMemo(() => rows.filter((r) => r.unpaid), [rows]), unrated = without.reduce((n, r) => n + r.unpaid, 0);
   const days = <span className="in-days"><DateField label="From" value={from} onChange={setFrom} /><DateField label="To" value={to} min={from ?? undefined} onChange={setTo} /></span>;
   return (
-    <Frame at="pay" actions={rows.length > 0 && <a className="button main" href={`/v1/payroll.csv?club_id=${id}&from=${from}&to=${to}`} download>Download for payroll</a>}>
+    <Frame at="pay" actions={rows.length > 0 && <Button kind="main" busy={file.isPending} onClick={() => file.mutate()}>Download for payroll</Button>}>
       {q.error ? <State error={q.error} again={() => q.refetch()} /> : (
         <Rows<Line>
           name="payroll" label="Hours and pay" noun={["coach", "coaches"]} rows={from && to ? q.data && (only && unrated ? without : rows) : []} first={{ name: "Coach", width: 240, sort: "name", cell: (r) => r.name }} columns={lines} by={order} sort="name" to={(r) => `/coaches/${r.id}`} hint="Find a coach" words={(r) => r.name} tools={days}
@@ -176,6 +179,9 @@ export function MyDay() {
       <nav className="days" aria-label="Days"><ol>{Array.from({ length: 7 }, (_, n) => shift(monday(at), n)).map((x) => (
         <li key={x}><button type="button" aria-current={x === at ? "date" : undefined} onClick={() => setDay(x)}><span><span className="long">{dayName(x)}</span><span className="short" aria-hidden="true">{dayName(x, true)}</span></span><b>{Number(x.slice(8))}</b>{d.busy_days.includes(x) && <span className="hidden">, you teach</span>}</button></li>
       ))}</ol></nav>
+      {d.news.length > 0 && (
+        <Section title="Changes to your classes"><List label="Changes to your classes" first="What changed" rows={d.news} id={(n) => n.id} name={(n) => n.text} columns={[{ name: "Told", quiet: true, cell: (n) => toldAt(n.said_at) }]} /></Section>
+      )}
       {d.sessions.length > 0 && (
         <div className="section"><List label="Your classes" first="Class" rows={d.sessions} id={(s) => s.id} name={(s) => `${clockOf(s.starts_local)} ${s.name}`} sub={(s) => `${s.minutes} min, ${s.space ?? "no room"}`} to={looks ? (s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}` : undefined} open={(s) => setOpen(s.id)} columns={[{ name: "Booked", phone: true, right: true, cell: (s) => (s.state === "cancelled" ? "Cancelled" : places(s)) }]} /></div>
       )}

@@ -24,22 +24,22 @@ struct Coming {
     find: &'static str,
 }
 
-/// Everybody a run that is ready will charge, once it is approved where that is needed: the day it begins, and what is taken after their credit.
-/// One that starts by itself begins on the billing day of the club, unless that is paused, and leaves out whoever waits for a person's answer.
+/// Everybody a run that is ready will charge, once it is approved where that is needed: the day it begins, and what is taken after their credit, as the run says.
+/// One that starts by itself begins on the billing day of the club, unless that is paused. Whoever waits for a person's answer is left out.
 /// `usual` is what the last run took from them. A run worked out again tells nobody the same twice.
 macro_rules! approved {
     () => {
         "SELECT i.id, d.day::text AS due, jsonb_build_object('club_id', r.club_id) AS data
    FROM billing.run r JOIN billing.run_item i ON i.run_id = r.id JOIN sending s ON s.club_id = r.club_id JOIN platform.club c ON c.id = r.club_id
    CROSS JOIN LATERAL (SELECT coalesce(platform.local(r.due_at, c.zone_moments, c.zone_offsets)::date, r.period_start) AS day) d
-   CROSS JOIN LATERAL (SELECT i.total_minor - greatest(0, -coalesce(sum(amount_minor), 0)) AS amount FROM billing.ledger_entry WHERE account_id = i.account_id AND ledger_code = 'credit') t
+   CROSS JOIN LATERAL (SELECT i.total_minor - coalesce(i.credit_used_minor, greatest(0, -coalesce(sum(amount_minor), 0))) AS amount FROM billing.ledger_entry WHERE account_id = i.account_id AND ledger_code = 'credit') t
    LEFT JOIN LATERAL (SELECT amount_minor AS usual FROM billing.payment WHERE account_id = i.account_id AND cause = 'run' AND state = 'paid' ORDER BY id DESC LIMIT 1) u ON true
    WHERE r.kind = 'bill' AND r.state = 'ready' AND (r.approved_by IS NOT NULL OR NOT r.needs_approval) AND i.state = 'new' AND i.how IN ('card', 'bank') AND t.amount > 0
      AND s.today BETWEEN d.day - $2::int AND d.day - 1
      AND (NOT r.by_itself OR EXISTS (SELECT 1 FROM billing.by_itself b WHERE b.club_id = r.club_id AND b.bills AND b.paused_at IS NULL))
-     AND (NOT r.by_itself OR r.approved_by IS NOT NULL OR i.group_no = 0 OR NOT EXISTS (SELECT 1 FROM billing.run_item o WHERE o.run_id = r.id AND o.group_no = i.group_no AND o.odd && '{large,raised}' AND o.confirmed_at IS NULL))
+     AND (i.group_no = 0 OR NOT EXISTS (SELECT 1 FROM billing.run_item o WHERE o.run_id = r.id AND o.group_no = i.group_no AND o.odd && '{large,raised}' AND o.confirmed_at IS NULL))
              AND NOT EXISTS (SELECT 1 FROM messages.reminded m JOIN billing.run_item o ON o.id = m.subject_id JOIN billing.run q ON q.id = o.run_id WHERE m.kind IN ('payment_coming', 'payment_differs')
-               AND q.club_id = r.club_id AND q.period_start = r.period_start AND m.due = d.day::text AND o.account_id = i.account_id AND o.id <> i.id AND o.total_minor = i.total_minor)"
+               AND q.club_id = r.club_id AND q.period_start = r.period_start AND m.due = d.day::text AND o.account_id = i.account_id AND o.id <> i.id AND o.total_minor - coalesce(o.credit_used_minor, 0) = i.total_minor - coalesce(i.credit_used_minor, 0))"
     };
 }
 
@@ -79,8 +79,9 @@ const COMING: &[Coming] = &[
            FROM (SELECT e.id, e.offering_id, e.person_id, e.created_at, n.club_id, coalesce(greatest(e.starts_on, p.first), p.first, e.starts_on, n.starts_on) AS first
              FROM bookings.enrolment e JOIN bookings.offering o ON o.id = e.offering_id JOIN bookings.season n ON n.id = o.season_id
              LEFT JOIN LATERAL (SELECT min(op.starts_on) AS first FROM bookings.enrolment_part ep JOIN bookings.offering_part op ON op.id = ep.part_id WHERE ep.enrolment_id = e.id) p ON true
-             WHERE e.state = 'enrolled' AND o.state = 'published') x JOIN sending s ON s.club_id = x.club_id
-           WHERE s.today BETWEEN x.first - $2::int AND x.first AND x.first - $2::int >= s.since AND x.created_at::date < x.first - $2::int",
+             WHERE e.state = 'enrolled' AND o.state = 'published') x JOIN sending s ON s.club_id = x.club_id JOIN platform.club c ON c.id = x.club_id
+           WHERE s.today BETWEEN x.first - $2::int AND x.first AND x.first - $2::int >= s.since
+             AND platform.local(x.created_at, c.zone_moments, c.zone_offsets)::date < x.first - $2::int",
     },
     Coming {
         kind: "payment_differs",
@@ -102,13 +103,15 @@ const COMING: &[Coming] = &[
            WHERE p.is_default AND s.today BETWEEN p.expires_on - $2::int AND p.expires_on AND p.expires_on - $2::int >= s.since
              AND EXISTS (SELECT 1 FROM memberships.membership m WHERE m.account_id = a.id AND m.state <> 'ended')",
     },
+    // One reminder for each link, also when the time zone of the club was put right in between.
     Coming {
         kind: "paper_reminder",
         event: "sign_link.waiting",
         subject: "sign_link",
-        find: "SELECT l.id, l.created_at::date::text AS due, jsonb_build_object('club_id', i.club_id, 'signer_id', l.signer_person_id) AS data
-           FROM documents.sign_link l CROSS JOIN LATERAL (SELECT club_id FROM documents.link_item WHERE link_id = l.id AND document_id IS NULL LIMIT 1) i JOIN sending s ON s.club_id = i.club_id
-           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.made_by->>'kind' <> 'harbor' AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()",
+        find: "SELECT l.id, platform.local(l.created_at, c.zone_moments, c.zone_offsets)::date::text AS due, jsonb_build_object('club_id', i.club_id, 'signer_id', l.signer_person_id) AS data
+           FROM documents.sign_link l CROSS JOIN LATERAL (SELECT club_id FROM documents.link_item WHERE link_id = l.id AND document_id IS NULL LIMIT 1) i JOIN sending s ON s.club_id = i.club_id JOIN platform.club c ON c.id = i.club_id
+           WHERE l.purpose = 'sign' AND l.handed <> 'desk' AND l.after_link IS NULL AND l.made_by->>'kind' <> 'harbor' AND l.finished_at IS NULL AND l.ended_at IS NULL AND l.created_at + make_interval(days => $2) BETWEEN s.sends_from AND now()
+             AND NOT EXISTS (SELECT 1 FROM messages.reminded m WHERE m.kind = 'paper_reminder' AND m.subject_id = l.id)",
     },
     // Somebody born on 29 February has theirs on the 28th in the years between.
     Coming {

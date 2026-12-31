@@ -1,9 +1,11 @@
 import type { Schemas } from "../../api";
+import { dayAt, useClub } from "../../club";
 import { date, local } from "../../format";
 import { find } from "../../lists";
 import { may, useSession } from "../../session";
 import { Button, type Col, type FilterField, ListPage, Panel, type View } from "../../ui";
 import { changeNames, nameOf, rightToUndo } from "../memberships/data";
+import { because } from "../memberships/history";
 import { useTakeBack } from "../memberships/take-back";
 import { club, Facts, options, useColumns } from "./shared";
 
@@ -20,7 +22,7 @@ const all: Col<Change>[] = [
   { key: "text", name: "Details", width: 190, spare: 3, cell: (e) => <span title={said(e.text)}>{short(e)}</span> },
   { key: "on", name: "On", width: 120, sort: "on", cell: (e) => (e.why_not ? <span className="late">Will not happen</span> : date(e.on)), phone: "right" },
   { key: "by", name: "By", width: 140, spare: 2, cell: (e) => e.by },
-  { key: "reason", name: "Reason", width: 180, spare: 1, cell: (e) => e.reason },
+  { key: "reason", name: "Reason", width: 180, spare: 1, cell: because },
   { key: "plan", name: "Membership", width: 160, off: true, cell: (e) => e.plan },
 ];
 const views: View[] = [
@@ -31,7 +33,7 @@ const fields: FilterField[] = [{ key: "kind", name: "Change", kind: "choice", op
 
 /** Every change that was planned and has not happened yet, soonest first. */
 export function Coming() {
-  const session = useSession().data, [takeBack, sure] = useTakeBack(), columns = useColumns(all);
+  const session = useSession().data, [takeBack, sure] = useTakeBack(), columns = useColumns(all), { clubs } = useClub();
   const undoes = (e: Change) => e.can_undo && may(session, [rightToUndo(e.kind)]), page = (e: Change) => (e.person_id ? `/members/${e.person_id}` : "/coming");
   return (
     <>
@@ -41,7 +43,7 @@ export function Coming() {
       empty={{ title: "Nothing is planned", children: "A freeze, a new plan or a last day that is still ahead shows here." }}
       panel={(e, close) => (
         <Panel key={e.id} title={e.person ?? "Nobody"} about={[e.plan, e.club].filter(Boolean).join(", ")} to={e.person_id ? page(e) : undefined} follows onClose={close} foot={undoes(e) && <Button onClick={() => takeBack(e, close)}>Undo this change</Button>}>
-          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(e.at.slice(0, 10))}`], ["Reason", e.reason]]} />
+          <Facts rows={[["Change", nameOf(e)], ["Details", said(e.text)], ["On", date(e.on)], ["Will not happen", e.why_not && <span className="late">{said(e.why_not)}</span>], ["By", `${e.by}, ${date(dayAt(e.at, clubs, clubs.find((c) => c.id === e.club_id)))}`], ["Reason", because(e)]]} />
         </Panel>
       )}
     />
