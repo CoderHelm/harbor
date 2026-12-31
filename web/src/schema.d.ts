@@ -18478,6 +18478,8 @@ export interface components {
             publishes?: boolean | null;
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][] | null;
+            /** @description Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
             weekdays?: number[] | null;
             /** Format: int32 */
             weeks_ahead?: number | null;

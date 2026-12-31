@@ -4,7 +4,7 @@
 mod common;
 mod town;
 
-use chrono::Duration;
+use chrono::{Datelike, Duration};
 use common::{Browser, Client, with_key, with_person};
 use harbor::app::Job;
 use serde_json::{Value, json};
@@ -381,4 +381,71 @@ async fn classes_taken_back_together_are_one_message_to_each(pool: PgPool) {
     assert!(now[0].3.contains("2 classes") && now[1].3.contains("4 classes"), "{now:?}");
     let off: String = sqlx::query_scalar("SELECT body FROM messages.message WHERE kind = 'cover_off'").fetch_one(&t.app.pool).await.unwrap();
     assert_eq!(off.matches("now Maya").count(), 2, "{off}");
+}
+
+/// A day some days from now, the way a message writes it, and its day of the week.
+fn day_of(days: i64) -> (String, String) {
+    let d = today() + Duration::days(days);
+    (d.format("%A").to_string(), d.format("%B %-d").to_string())
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_whole_weekly_class_is_one_message_to_each(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let on = |days: i64| (today() + Duration::days(days)).weekday().number_from_monday();
+    let weekly = json!({ "activity_id": t.class, "club_id": t.club, "space_id": t.room, "weekdays": [on(1)], "at_time": "18:00",
+        "starts_on": today() + Duration::days(1), "weeks_ahead": 6, "publishes": true, "staff": by(&t.coaches[0]) });
+    let mut pattern = t.made("/v1/schedule/patterns", weekly).await["pattern"].clone();
+    let path = format!("/v1/schedule/patterns/{}", id(&pattern));
+    let mut change = async |with: Value| {
+        let mut body = json!({ "from": today() });
+        body.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
+        let r = t.change("PATCH", &path, &pattern["version"], body).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        if !r.body["pattern"].is_null() {
+            pattern = r.body["pattern"].clone();
+        }
+        r.body
+    };
+    // One week is changed on its own, and stays out of everything after.
+    let span = format!("/v1/schedule?club_id={}&from={}&to={}", t.club, today(), today() + Duration::days(44));
+    let second = t.get(&span).await["sessions"][1].clone();
+    staffed(&t, &second, by(&t.coaches[1]), json!({})).await;
+
+    let look = change(json!({ "staff": by(&t.coaches[2]), "tell_coaches": true, "dry_run": true })).await;
+    assert_eq!(look["changed"], 5);
+    assert_eq!((told(&t).await, t.events("session.covered").await), (vec![], vec![]), "a look sends nothing");
+
+    change(json!({ "staff": by(&t.coaches[2]), "tell_coaches": true })).await;
+    let now = told(&t).await;
+    let (day, date) = day_of(1);
+    let every = format!("Row every {day} at 6:00 PM from {date}");
+    assert_eq!(who(&now), [("cover_given", "coach2@example.com"), ("cover_lost", "coach0@example.com")], "and not the one of the week that stays");
+    assert_eq!((now[0].3.clone(), now[1].3.clone()), (format!("You are teaching {every}"), format!("{every}: given to Ines")));
+    let lines: Vec<String> = sqlx::query_scalar("SELECT body FROM messages.message").fetch_all(&t.app.pool).await.unwrap();
+    assert!(lines.iter().all(|b| b.contains(&format!("every {day} at 6:00 PM from {date}, 5 classes")) && b.matches("6:00 PM").count() == 1), "{lines:?}");
+    assert_eq!(told(&t).await, [], "once is enough");
+
+    // Nobody hears of another time, or of a coach when it was not chosen.
+    change(json!({ "at_time": "19:00", "tell_coaches": true })).await;
+    change(json!({ "staff": by(&t.coaches[0]) })).await;
+    assert_eq!(told(&t).await, []);
+
+    // On another day of the week its classes are new ones, and go to the new coach all the same.
+    change(json!({ "staff": by(&t.coaches[1]), "weekdays": [on(2)], "tell_coaches": true })).await;
+    let now = told(&t).await;
+    let (day, date) = day_of(2);
+    let every = format!("Row every {day} at 7:00 PM from {date}");
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_lost", "coach0@example.com")]);
+    assert_eq!((now[0].3.clone(), now[1].3.clone()), (format!("You are teaching {every}"), format!("{every}: given to Omar")));
+
+    // Weeks made later are not told each time.
+    change(json!({ "weeks_ahead": 8 })).await;
+    assert_eq!(told(&t).await, []);
+
+    change(json!({ "staff": [], "tell_coaches": true })).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_off", "coach1@example.com")]);
+    assert_eq!(now[0].3, format!("You are no longer teaching {every}"));
 }

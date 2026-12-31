@@ -11,7 +11,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::facts::{Facts, Happened, To, moment, names, tame};
+use super::facts::{Facts, Happened, To, every_week, moment, names, tame};
 use super::prepare::{self, Live};
 use crate::access::Club;
 use crate::error::Result;
@@ -136,6 +136,7 @@ pub async fn tell(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<us
     let known: Vec<(Uuid, String, Option<Uuid>)> =
         sqlx::query_as("SELECT id, name, staff_user_id FROM bookings.instructor WHERE id = ANY($1)").bind(&known).fetch_all(&mut *tx).await?;
     let known: HashMap<Uuid, (String, Option<Uuid>)> = known.into_iter().map(|(id, name, staff)| (id, (tame(&name), staff))).collect();
+    let weekly = e.id_in("pattern_id").is_some();
     let mut made = 0;
     for (coach, said) in readers {
         let Some((_, Some(staff))) = known.get(&coach) else { continue };
@@ -150,15 +151,38 @@ pub async fn tell(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<us
             }
         }
         let several_clubs = theirs.iter().any(|(c, _)| c.club_id != first.club_id);
-        let line = |(c, s): &(&Class, &Said)| {
+        // Of a change to a whole weekly class, all that is alike is one line.
+        let mut lines: Vec<Vec<(&Class, &Said)>> = Vec::new();
+        for &(c, s) in &theirs {
+            let at = |c: &Class| clubs.get(&c.club_id).map(|club| club.clock(c.starts_at).time());
+            let alike = |l: &&mut Vec<(&Class, &Said)>| {
+                l.first().is_some_and(|(x, y)| (&x.name, &x.room, x.club_id, at(x), y.by) == (&c.name, &c.room, c.club_id, at(c), s.by))
+            };
+            match lines.iter_mut().filter(|_| weekly).find(alike) {
+                Some(l) => l.push((c, s)),
+                None => lines.push(vec![(c, s)]),
+            }
+        }
+        let every = |l: &[(&Class, &Said)]| {
+            let all: Vec<_> = l.iter().map(|(c, _)| c.starts_at).collect();
+            l.first().and_then(|(c, _)| clubs.get(&c.club_id).map(|club| every_week(club, &c.country, &all))).unwrap_or_default()
+        };
+        let line = |l: &Vec<(&Class, &Said)>| {
+            let (c, s) = l.first()?;
             let club = clubs.get(&c.club_id).filter(|_| several_clubs).map(|club| tame(&club.name));
             let now = name(s).filter(|_| by.len() > 1 || kind.key == "cover_off").map(|n| format!("now {n}"));
-            let parts = [Some(tame(&c.name)), Some(when(c)), c.room.as_deref().map(tame), club, now];
-            format!("- {}", parts.into_iter().flatten().collect::<Vec<_>>().join(", "))
+            let (when, many) = if l.len() > 1 { (every(l), Some(format!("{} classes", l.len()))) } else { (when(c), None) };
+            let parts = [Some(tame(&c.name)), Some(when), many, c.room.as_deref().map(tame), club, now];
+            Some(format!("- {}", parts.into_iter().flatten().collect::<Vec<_>>().join(", ")))
         };
         let mut f = Facts::new(Some(first.club_id), To::Staff, Some(*staff));
-        f.say("what", if theirs.len() == 1 { format!("{} on {}", tame(&first.name), when(first)) } else { format!("{} classes", theirs.len()) });
-        f.say("classes", theirs.iter().map(line).collect::<Vec<_>>().join("\n"));
+        let what = match lines.as_slice() {
+            _ if theirs.len() == 1 => format!("{} on {}", tame(&first.name), when(first)),
+            [one] => format!("{} {}", tame(&first.name), every(one)),
+            _ => format!("{} classes", theirs.len()),
+        };
+        f.say("what", what);
+        f.say("classes", lines.iter().filter_map(line).collect::<Vec<_>>().join("\n"));
         f.say("coach", names(by.clone()));
         let is = match kind.key.as_str() {
             "cover_asked" => "asked",
