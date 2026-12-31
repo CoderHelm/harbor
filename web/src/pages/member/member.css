@@ -58,7 +58,7 @@
 .m-child { margin-top: 20px; } .m-child + .m-child { margin-top: 44px; } .m-child > header { display: flex; align-items: center; gap: 14px; } .my .m-child > header h2 { font-size: 1.125rem; line-height: 1.5rem; } .m-child .m-part { margin-top: 18px; }
 .m-face { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--tint); color: var(--club); font-weight: 600; }
 .m-back { margin: 0 0 8px; } .m-total { margin-top: 4px; }
-.m-pages { margin-top: 12px; border-top: 1px solid var(--line); } .m-pages .m-row:hover b { color: var(--club); }
+.m-news { font-weight: 600; } strong.m-news { display: block; color: var(--ink); } .m-pages { margin-top: 12px; border-top: 1px solid var(--line); } .m-pages .m-row:hover b { color: var(--club); }
 .my .sign { margin: 0 auto; padding: 0 0 32px; }
 @media (max-width: 480px) { .m-foot .button { flex: 1 1 100%; height: 48px; } .m-foot .button.main { order: -1; } }
 /* On a wide window. The phone beside the staff's page stays a phone there */

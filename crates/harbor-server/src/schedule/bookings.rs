@@ -569,12 +569,17 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
             .bind(session)
             .fetch_all(&mut *tx)
             .await?;
-    for (id, person, version) in &all {
+    for (id, ..) in &all {
         refund(tx, *id).await?;
-        sqlx::query("UPDATE bookings.booking SET state = 'cancelled', cancelled_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+    }
+    sqlx::query(
+        "UPDATE bookings.booking SET state = 'cancelled', called_off = true, cancelled_at = now(), version = version + 1, updated_at = now()
+         WHERE session_id = $1 AND state <> 'cancelled'",
+    )
+    .bind(session)
+    .execute(&mut *tx)
+    .await?;
+    for (id, person, version) in &all {
         event(tx, actor, "booking.cancelled", ("booking", *id), version + 1, json!({ "session_id": session, "person_id": person, "by_club": true })).await?;
     }
     Ok(all.len())
@@ -594,6 +599,17 @@ pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, 
         data["person_id"] = json!(person);
         event(tx, actor, kind, ("booking", id), version, data).await?;
     }
+    Ok(())
+}
+
+/// Keeps the start they booked, however often the class moves. Back at that start, nothing has changed for them.
+pub async fn moved(tx: &mut PgConnection, session: Uuid, was: DateTime<Utc>, now: DateTime<Utc>) -> Result<()> {
+    sqlx::query("UPDATE bookings.booking SET moved_from = nullif(coalesce(moved_from, $2), $3) WHERE session_id = $1 AND state IN ('booked', 'waiting')")
+        .bind(session)
+        .bind(was)
+        .bind(now)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 

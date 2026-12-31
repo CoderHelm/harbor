@@ -359,6 +359,28 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
         assert!(waits.body["in_line"].as_i64().unwrap() >= 1);
     }
 
+    // What a place can cost is there before it is booked.
+    let days = a.get(&format!("/classes?club_id={club}")).await;
+    let costs = days["classes"].as_array().unwrap();
+    assert!(costs.iter().any(|c| c["late_cost"].is_string()), "{days:?}");
+    assert!(costs.iter().all(|c| c["late_cost"].is_string() == c["free_until"].is_string()), "{days:?}");
+
+    // Moved by the club, the member reads the start they booked. Cancelled by the club, it stays until its day is over.
+    a.mine("POST", "/bookings", json!({ "class_id": class, "or_wait": true })).await;
+    let mine = async |a: &mut Visitor| {
+        let all = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().clone();
+        all.into_iter().find(|b| b["class_id"] == json!(class) && b["person_id"] == json!(me)).unwrap()
+    };
+    let read = mine(&mut a).await;
+    assert_eq!((&read["moved_from"], &read["cancelled_by_club"]), (&Value::Null, &json!(false)));
+    sqlx::query("UPDATE bookings.booking SET moved_from = now() WHERE id = $1").bind(uuid(&read["id"])).execute(&place.pool).await.unwrap();
+    assert!(mine(&mut a).await["moved_from"].is_string());
+    let off = a.staff("POST", &format!("{roster}/cancel"), json!({ "reason": "The coach owes the club money" })).await;
+    assert_eq!(off.status, 200, "{:?}", off.body);
+    let read = mine(&mut a).await;
+    assert_eq!((&read["state"], &read["cancelled_by_club"], &read["can_cancel"]), (&json!("cancelled"), &json!(true), &json!(false)));
+    assert!(read["moved_from"].is_null() && !read.to_string().contains("owes"), "why it was cancelled is for staff: {read:?}");
+
     // The code at the door is the member's own.
     let code = a.mine("GET", "/entry-code", Value::Null).await;
     assert_eq!(code.headers[header::CACHE_CONTROL], "no-store");

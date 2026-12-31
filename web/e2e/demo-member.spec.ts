@@ -168,6 +168,50 @@ test("a booking is given up, and what it costs is said first", async () => {
   await expect(lines).toHaveCount(before - 1);
 });
 
+test("a class the club moves or cancels says so to the member", async () => {
+  const theirs = () => page.evaluate(async () => {
+    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
+    const headers = { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` };
+    return (await (await fetch("/v1/demo/me/bookings?limit=100", { headers })).json() as { bookings: { name: string; class_id: string; state: string; can_cancel: boolean }[] }).bookings;
+  });
+  // The next one the member goes to, so that the picture on Home says it as well.
+  const its = (await theirs()).find((b) => b.state === "booked")!;
+  const staff = async (what: "move" | "cancel") => {
+    await side("Run the club").click();
+    await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+    const said = await page.evaluate(async ([id, does]) => {
+      const path = `/v1/schedule/sessions/${id}`, now = await (await fetch(path)).json() as { version: number; starts_local: string };
+      const headers = { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), "if-match": `"${now.version}"` };
+      // Half an hour later in no room and with nobody, so nothing else is in the way.
+      const later = new Date(Date.parse(`${now.starts_local}Z`) + 1_800_000).toISOString().slice(0, 16);
+      const answer = does === "move"
+        ? await fetch(path, { method: "PATCH", headers, body: JSON.stringify({ starts_local: later, space_id: "", staff: [] }) })
+        : await fetch(`${path}/cancel`, { method: "POST", headers, body: JSON.stringify({ reason: "Water in the room" }) });
+      return `${answer.status} ${answer.ok ? "" : await answer.text()}`;
+    }, [its.class_id, what] as const);
+    expect(said).toBe("200 ");
+    await side("Member").click();
+    await expect(page).toHaveURL("/my");
+    await loaded();
+  };
+  await staff("move");
+  await expect(page.getByText(/^New time: .+, it was .+$/).first()).toBeVisible();
+  await works("moved");
+  await staff("cancel");
+  await go("/my/bookings", "Your bookings");
+  await loaded();
+  const row = page.getByRole("listitem").filter({ hasText: "Cancelled by the club" }).filter({ hasText: its.name }).first();
+  await expect(row).toBeVisible();
+  await expect(page.getByText("Water in the room")).toHaveCount(0);
+  await works("called-off");
+  await row.getByRole("button").click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: /Cancel booking|Leave waitlist/ })).toHaveCount(0);
+  await works("called-off-open");
+  await page.getByRole("dialog").getByRole("link", { name: "Find another class" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Classes" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("both sides stand next to each other, and each shows what is done on the other", async () => {
   await go("/my", "Home");
   await side("Side by side").click();
