@@ -3530,11 +3530,13 @@ async fn the_release_before_finds_nothing_to_bill_in_days_that_were_given_back(p
     let given: Vec<&Row> = rows.iter().filter(|r| r.4 == next(11)).collect();
     assert_eq!(given.len(), 1);
     assert_eq!((open(&bills, given[0]), open(&[], given[0])), (0, 1), "only the bill they are on keeps them from being asked for");
-    // If it billed them all the same, the database would refuse the day.
+    // If it billed them all the same, the database would refuse the day, whoever is in charge of the club.
     let again = "INSERT INTO billing.billed_days (id, membership_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
          SELECT gen_random_uuid(), membership_id, $2, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of FROM billing.billed_days WHERE membership_id = $1 AND first_day = $3";
-    let refused = sqlx::query(again).bind(fay.m4).bind(next(11)).bind(month(1)).execute(&pool).await.unwrap_err();
-    assert!(refused.as_database_error().is_some(), "{refused}");
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = replica").execute(&mut *tx).await.unwrap();
+    let refused = sqlx::query(again).bind(fay.m4).bind(next(11)).bind(month(1)).execute(&mut *tx).await.unwrap_err();
+    assert_eq!(refused.as_database_error().and_then(|e| e.constraint()), Some("billed_once"), "{refused}");
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
