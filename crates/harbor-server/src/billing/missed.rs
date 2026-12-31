@@ -91,7 +91,7 @@ async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>)
     for (row, found) in kept {
         for o in found {
             if row.billed_before {
-                again.insert((month_of(o.from).0, row.club_id, row.membership_id, false));
+                again.insert((month_of(o.from).0, row.club_id, row.membership_id, true));
             }
             add(row.club_id, None, Some(row.id), o);
         }
