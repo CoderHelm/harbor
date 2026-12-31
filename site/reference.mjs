@@ -1032,7 +1032,7 @@ export const SAMPLES = {
   "ReportStaying.clubs": 1, "ReportStaying.after": [1, 3, 6, 12, 24], "ReportStaying.brought_in": 812, "ReportStayingRow.month": "2027-12-01", "ReportStayingRow.joined": 40, "ReportStayingRow.stayed": [38, 35, 31, 27, 21],
   "ReportRowsTotal.count": 14, "ReportRowsTotal.exact": true, "ReportRowsTotal.value": 188,
   "ClassSession.minutes": 45, "ClassSession.needs_coach": false, "Cover.minutes": 45, "Offering.name": "Junior Sailing", "Offering.activity": "Learn to Sail", "Offering.capacity": 24, "Offering.taken": 21, "Offering.planned_sessions": 10, "Offering.sessions": 10, "Meets.weekdays": [1],
-  "Offering.money": "here", "SetProgramPrice.money": "here", "SetProgramPrice.amount_minor": 40000, "ProgramPrice.amount_minor": 40000, "PlaceQuote.amount_minor": 40000, "PlaceQuote.total_minor": 40000, "PlaceQuote.credit_minor": 0, "PlaceQuote.left_minor": 40000, "PlaceQuote.why_not": null,
+  "Offering.money": "here", "MayPay.name": "Ada Moss", "SetProgramPrice.money": "here", "SetProgramPrice.amount_minor": 40000, "ProgramPrice.amount_minor": 40000, "PlaceQuote.amount_minor": 40000, "PlaceQuote.total_minor": 40000, "PlaceQuote.credit_minor": 0, "PlaceQuote.left_minor": 40000, "PlaceQuote.why_not": null,
   "SoldPlace.how": "billed", "SoldPlace.total_minor": 40000, "SoldPlace.open_minor": 40000, "BilledPlace.program": "Junior Sailing",
   "Enrolment.state": "enrolled", "Rental.purpose": "Choir practice",
   "Company.agreements": 1, "Company.employees": 1, "Company.members": 1, "Agreement.used_by": 1, "OfferedAgreement.name": "Staff membership", "OfferedAgreement.company": "Larkfield Studios",
@@ -1168,6 +1168,7 @@ const TAKEN_ON = { account_id: "01a2a01b-365b-7524-9e54-4ee67f35a849", membershi
 export const ALSO_SENT = {
   foundPaymentAtProvider: { provider_ref: "example-payment-0117" },
   openMethodLink: { agreed: CARD_WORDS.version },
+  setProgramPrice: { amount_minor: 40000 },
 };
 
 /**
@@ -1175,6 +1176,7 @@ export const ALSO_SENT = {
  * `commitPriceIncrease` the increase is no draft any more. Only for answers that are not recorded.
  */
 export const AFTER = {
+  setProgramPrice: { price: { id: "01a2a01b-365b-7524-9e54-4ee67f35a849", amount_minor: 40000, currency: "USD" } },
   makeDeliveryKey: { key: "example-delivery-key" },
   readReaderAddress: { changing: false, address: "203.0.113.24" },
   nextDelivery: { whole: false, since: "2030-01-15T05:00:00Z", seen: "2030-01-15T05:00:00Z" },
