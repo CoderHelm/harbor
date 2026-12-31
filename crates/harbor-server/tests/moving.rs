@@ -378,7 +378,9 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     assert_eq!((early.status.as_u16(), early.body["detail"].as_str().unwrap()), (422, "What is your club called?"));
     recipe["defaults"] = json!({ "club": "Tidewater", "time_zone": "America/New_York", "currency": "USD", "country": "US", "cadence": "monthly" });
     recipe["source"] = json!("tidewater-old");
-    let tried = boss.send("POST", &format!("{path}/try"), Some(recipe.clone())).await.body;
+    // Names and values are for a person to look at.
+    let person = with_person(&app, &["imports.run"]).await;
+    let tried = person.send("POST", &format!("{path}/try"), Some(recipe.clone())).await.body;
     assert_eq!((&tried["needs"], &tried["unknown"][0]["value"], &tried["examples"][0]["name"]), (&json!([]), &json!("Trial"), &json!("Ada Moss")));
     recipe["values"] = json!({ "state": { "trial": "skip" } });
     let mut twice = recipe.clone();
@@ -397,7 +399,6 @@ async fn another_systems_files_are_asked_about_then_loaded_and_remembered(pool: 
     let load = format!("/v1/imports/{id}/load");
     assert_eq!(boss.send("POST", &load, Some(json!({}))).await.status, 403);
     let sum = boss.get(&format!("/v1/imports/{id}")).await.body["files_sum"].clone();
-    let person = with_person(&app, &["imports.run"]).await;
     assert_eq!(person.send("POST", &load, Some(json!({ "files_sum": sum }))).await.status, 202);
     crate::common::program(&app).await.run(Job::Load(id), None).await.unwrap();
     let done = boss.get(&format!("/v1/imports/{id}")).await.body;

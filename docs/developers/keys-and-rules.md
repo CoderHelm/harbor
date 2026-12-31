@@ -79,6 +79,8 @@ A key never exports what Harbor holds about one person. `POST /v1/people/{id}/ex
 
 These files too are only for a person with such a sign in: `GET /v1/payroll.csv`, `GET /v1/clubs/{id}/proving/methods.csv`, `GET /v1/clubs/{id}/moving/to-send.csv`, and the lists of payers, bills, shared bills and changes under `/v1/moves/{id}/turns/{turn}/`. A program that pays the coaches reads the same numbers from `GET /v1/payroll`.
 
+What a key reads about an import has file, line, number and reason, and no name, email or phone number. The rows and values of the files are shown to a person only.
+
 What `memberships.sell`, `memberships.write`, `memberships.except` and `billing.refund` are for takes a person, so no key can be given them. Neither can `schedule.own` and `schedule.away`, with which a coach sees their own classes and says when they are away. With `schedule.write` a key can write down that a coach is away and settle the classes, but it never reads why.
 
 ## At the front desk

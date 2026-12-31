@@ -665,6 +665,7 @@ async fn payouts_are_matched_and_what_does_not_match_is_listed(pool: PgPool) {
     w.billed().await;
     let (a, b) = (w.last(0).await, w.last(1).await);
     let line = |n: &str, provider_ref: Option<String>, gross_minor: i64| PayoutLine {
+        what: None,
         line_ref: n.into(),
         kind: "payment".into(),
         provider_ref,
@@ -1155,6 +1156,7 @@ async fn a_payout_heard_of_before_its_payments_is_matched_when_they_are(pool: Pg
     w.billed().await;
     let ids = [w.last(0).await.0, w.last(1).await.0];
     let line = |n: usize, gross_minor: i64| PayoutLine {
+        what: None,
         line_ref: n.to_string(),
         kind: "payment".into(),
         provider_ref: Some(format!("demo_{}", ids[n].simple())),
@@ -1228,6 +1230,7 @@ async fn a_payout_and_a_notice_match_in_either_order(pool: PgPool) {
                 says(about_refund(RefundOutcome::Accepted { provider_ref: format!("re_{n}") }), "accepted").await;
             }
             let line = |kind: &str, provider_ref: String, gross_minor| PayoutLine {
+                what: None,
                 line_ref: kind.into(),
                 kind: kind.into(),
                 provider_ref: Some(provider_ref),
@@ -1285,6 +1288,7 @@ async fn the_regular_work_looks_again_and_leaves_what_a_person_settled(pool: PgP
     let w = world(app(pool), &["pending", "pending"]).await;
     w.billed().await;
     let line = |provider_ref: String| PayoutLine {
+        what: None,
         line_ref: provider_ref.clone(),
         kind: "payment".into(),
         provider_ref: Some(provider_ref),
@@ -1326,6 +1330,7 @@ async fn a_payout_heard_of_before_a_refund_or_a_dispute_is_matched_when_they_are
     w.done("POST", &format!("/v1/payments/{}/refunds", ids[0]), json!({ "reason": "Moved away" })).await;
     let refund: Uuid = sqlx::query_scalar("SELECT id FROM billing.refund").fetch_one(&w.pool).await.unwrap();
     let line = |kind: &str, provider_ref: String| PayoutLine {
+        what: None,
         line_ref: kind.into(),
         kind: kind.into(),
         provider_ref: Some(provider_ref),
@@ -1385,11 +1390,13 @@ async fn at_once(w: &billing_help::World, name: &str, first: About, second: Abou
     tokio::join!(one, other, open);
 }
 
-/// The first notice stops before it is saved, until the test lets it go on.
+/// The first of the two stops before it is saved, until the test lets it go on.
 async fn the_first_is_held(pool: &PgPool) {
     sqlx::raw_sql(
         "CREATE FUNCTION public.held() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1, 1); RETURN NULL; END $$;
-         CREATE TRIGGER held AFTER UPDATE ON billing.provider_notice FOR EACH ROW WHEN (NEW.notice_id LIKE '% first') EXECUTE FUNCTION public.held()",
+         CREATE TRIGGER held AFTER UPDATE ON billing.provider_notice FOR EACH ROW WHEN (NEW.notice_id LIKE '% first') EXECUTE FUNCTION public.held();
+         CREATE CONSTRAINT TRIGGER held AFTER INSERT ON billing.payout DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+           WHEN (NEW.provider_ref LIKE '%, payout first') EXECUTE FUNCTION public.held()",
     )
     .execute(pool)
     .await
@@ -1398,6 +1405,7 @@ async fn the_first_is_held(pool: &PgPool) {
 
 fn in_a_payout(name: &str, lines: &[(&str, String, i64)]) -> About {
     let line = |(kind, provider_ref, gross_minor): &(&str, String, i64)| PayoutLine {
+        what: None,
         line_ref: format!("{kind} {provider_ref}"),
         kind: (*kind).into(),
         provider_ref: Some(provider_ref.clone()),
@@ -1486,6 +1494,7 @@ async fn a_dispute_that_only_a_payout_names_counts_like_its_notice(pool: PgPool)
     sqlx::query("UPDATE billing.payment SET how = 'bank' WHERE account_id = $1").bind(w.accounts[1]).execute(&w.pool).await.unwrap();
     let ids = [w.last(0).await, w.last(1).await, w.last(2).await];
     let line = |n: usize| PayoutLine {
+        what: None,
         line_ref: n.to_string(),
         kind: "dispute".into(),
         provider_ref: Some(format!("dp_{}", ids[n].0.simple())),
@@ -1528,6 +1537,7 @@ async fn a_payout_alone_tells_what_did_not_come(pool: PgPool) {
         let (refund, refund_ref): (Uuid, String) =
             sqlx::query_as("SELECT id, provider_ref FROM billing.refund WHERE payment_id = $1").bind(ids[1].0).fetch_one(&w.pool).await.unwrap();
         let line = |line_ref: &str, kind: &str, provider_ref: &str, gross_minor| PayoutLine {
+            what: None,
             line_ref: line_ref.into(),
             kind: kind.into(),
             provider_ref: Some(provider_ref.into()),
@@ -1597,6 +1607,7 @@ async fn money_that_comes_after_all_counts_once(pool: PgPool) {
         let (payment, _, payment_ref) = w.last(0).await;
         let payment_ref = payment_ref.unwrap();
         let line = |kind: &str, provider_ref: String, gross_minor| PayoutLine {
+            what: None,
             line_ref: kind.into(),
             kind: kind.into(),
             provider_ref: Some(provider_ref),

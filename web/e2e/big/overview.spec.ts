@@ -108,7 +108,10 @@ test("what waits is counted for the club that is chosen", async ({ page }) => {
 });
 
 test("a region holds for the day, what waits, the balances and every report", async ({ page }) => {
+  // The last question about every club, so that none is still to come when the region is chosen.
+  const last = page.waitForRequest(/\/v1\/reports\/unusual/);
   await open(page);
+  await last;
   const waits = page.getByRole("region", { name: "Needs attention" }), own = clubs.filter((c) => c.region === 0).length;
   const owing = async () => big(await waits.getByRole("link", { name: /owes? money/ }).locator("b").textContent());
   const all = await owing();

@@ -6251,6 +6251,257 @@
         ]
       }
     },
+    "/v1/billing/shared-fees/{id}": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Change which club a kind of fee goes to from now on, or end that. What is in the books already stays there.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "changeSharedFee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeFee"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivenTo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/shared-lines/{id}/club": {
+      "post": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "Say which club a line of a shared payout belongs to. It takes the right to bill at every club of the account, and only a person can say it.",
+        "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
+        "operationId": "giveSharedLine",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiveLine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GivenTo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/billing/shared-payouts": {
+      "get": {
+        "tags": [
+          "Billing"
+        ],
+        "summary": "List the payouts of provider accounts that several clubs share. Only for somebody who may bill at every club of the account.\nEverybody else sees the part of their own club with `readMatching`.",
+        "operationId": "listSharedPayouts",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedPayouts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/billing/splits": {
       "post": {
         "tags": [
@@ -7907,7 +8158,7 @@
         "tags": [
           "Lists"
         ],
-        "summary": "The names of what you may do to many rows. `export` is writing a list to a file.",
+        "summary": "What you may do to many rows of a list at once. `export` is writing them to a file, and the others are sent to `/v1/bulk/{action}`.",
         "operationId": "listBulkActions",
         "responses": {
           "200": {
@@ -7935,6 +8186,106 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/bulk/{action}": {
+      "post": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "Do one thing to many rows.",
+        "description": "First with `dry_run`: nothing changes, and the answer says what would happen, to whom, and who is left out and why. Then the same\nwith the `mark` of that answer. When something has changed since, the answer is `409`, and you look again.",
+        "operationId": "doToMany",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A look, with `dry_run`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkLook"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted, and still to be done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkStart"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -23068,7 +23419,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What the files hold and what Harbor takes each column to be.",
+        "summary": "What the files hold and what Harbor takes each column to be. A key gets the headings, and no row and no value.",
         "operationId": "readMapping",
         "parameters": [
           {
@@ -23286,7 +23637,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "Try answers without saving them. Shows people as they will be in Harbor.",
+        "summary": "Try answers without saving them. Shows a person how people will be in Harbor.",
         "operationId": "tryMapping",
         "parameters": [
           {
@@ -23548,7 +23899,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "What was refused or is worth knowing, 100 at a time.",
+        "summary": "What was refused or is worth knowing, 100 at a time. For a key no reason names a person.",
         "operationId": "importProblems",
         "parameters": [
           {
@@ -23629,7 +23980,7 @@
         "tags": [
           "Moving data"
         ],
-        "summary": "The same list as a spreadsheet file.",
+        "summary": "The same list as a spreadsheet file. For a key no reason names a person.",
         "operationId": "importProblemsFile",
         "parameters": [
           {
@@ -26110,6 +26461,79 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{id}/problems": {
+      "get": {
+        "tags": [
+          "Lists"
+        ],
+        "summary": "The rows a job could not do, and why. The first 1,000.",
+        "operationId": "listJobProblems",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LongJobProblem"
+                  }
                 }
               }
             }
@@ -36809,7 +37233,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Find payments, newest first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.",
+        "summary": "Find payments, newest first. Among those to look at, money that came twice stands first. With the account of one member it takes `accounts.read`, otherwise `billing.read`.",
         "operationId": "findPayments",
         "parameters": [
           {
@@ -37702,7 +38126,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and at once when a card reader says that it does not know the payment. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
+        "summary": "Stop waiting for a payment, after looking in the provider's own records. Until then nothing else is charged. It is possible after two days without an answer, or after 20 hours for a stored way to pay at Adyen, after ten days for a bank payment on its way, after a day for a page to pay on, and without that wait when a card reader says that it does not know the payment. In every case five minutes have to pass after the last question to the provider, or two hours at most when a question waits to be asked again. A card reader is asked once more at that moment. Nothing is charged from the payer by itself after that until somebody allows it.",
         "operationId": "letGoOfPayment",
         "parameters": [
           {
@@ -42071,7 +42495,7 @@
         "tags": [
           "Memberships"
         ],
-        "summary": "Schedule a drafted increase for everyone in it. Only a person can.",
+        "summary": "Schedule a drafted increase for everyone in it, or go on with one that stands still. Only a person can.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "commitPriceIncrease",
         "parameters": [
@@ -48272,9 +48696,135 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": []
+      }
+    },
+    "/v1/session/language": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "The language Harbor writes to you in.",
+        "operationId": "readOwnLanguage",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLanguage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Choose the language Harbor writes to you in. A message without a text in it comes in that of the club.",
+        "operationId": "changeOwnLanguage",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonLanguage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
       }
     },
     "/v1/session/lock": {
@@ -48513,6 +49063,16 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -49889,7 +50449,7 @@
             }
           },
           "429": {
-            "description": "See the problem",
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -54915,10 +55475,11 @@
           },
           "payer": {
             "type": "string",
-            "description": "Who pays."
+            "description": "Who pays. Empty for a key, which has the number in `numbers`."
           },
           "person": {
-            "type": "string"
+            "type": "string",
+            "description": "Whom it covers. Empty for a key."
           },
           "plan": {
             "type": "string"
@@ -55823,7 +56384,7 @@
           },
           "payer": {
             "type": "string",
-            "description": "Whoever the row names, by name when Harbor has them."
+            "description": "Whoever the row names, by name when Harbor has them. Empty for a key."
           },
           "person_id": {
             "type": [
@@ -56903,6 +57464,241 @@
           }
         }
       },
+      "BulkAsk": {
+        "type": "object",
+        "required": [
+          "select"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only look. Nothing changes."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "How many rows the look shows, 5 when it is left out and 200 at most.",
+            "minimum": 0
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The `mark` of the look. Needed to do it."
+          },
+          "select": {
+            "$ref": "#/components/schemas/BulkSelect"
+          },
+          "set": {
+            "type": "object",
+            "description": "What to do, as the action takes it."
+          },
+          "show": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which rows the look shows: `can`, or the `key` of a reason. `can` when it is left out."
+          }
+        }
+      },
+      "BulkEffect": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkLook": {
+        "type": "object",
+        "description": "What would happen. `can` and the counts of `cannot` add up to `count`.",
+        "required": [
+          "count",
+          "can",
+          "cannot",
+          "effect",
+          "rows"
+        ],
+        "properties": {
+          "can": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cannot": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkReason"
+            },
+            "description": "Why some are left out. Each row counts for one reason, the first that holds."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "effect": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkEffect"
+            }
+          },
+          "mark": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send this to do it. It lasts an hour. Null when there is nothing to do, or when the look shows the rows of a reason."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkRow"
+            }
+          }
+        }
+      },
+      "BulkReason": {
+        "type": "object",
+        "required": [
+          "key",
+          "why",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "BulkRow": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it will be."
+          },
+          "was": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How it is now."
+          }
+        }
+      },
+      "BulkSelect": {
+        "type": "object",
+        "description": "Which rows: by their ids, or all that a question finds.",
+        "properties": {
+          "except": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Rows of the question that are not meant."
+          },
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "list": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the list, with `scope`, `search`, `where` and `sort` as its page takes them."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "where": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BulkStart": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The work, to be followed at `/v1/jobs/{id}`. Up to 100 rows are done already."
+          }
+        }
+      },
       "Busy": {
         "type": "object",
         "description": "Time an instructor cannot be given: away, or teaching at another club.",
@@ -57503,6 +58299,25 @@
               "Frozen from January 3 to January 31.",
               "Your next payment is $145.00 on February 1."
             ]
+          }
+        }
+      },
+      "ChangeFee": {
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The club that gets such fees from now on. Without one, somebody is asked for each of them again."
+          },
+          "note": {
+            "type": "string"
           }
         }
       },
@@ -59019,6 +59834,34 @@
             "type": "integer",
             "format": "int64",
             "description": "Payout lines and deposits that do not match, and payments that no payout has named in time."
+          }
+        }
+      },
+      "CoachNews": {
+        "type": "object",
+        "description": "Something that was told to a coach and is still so.",
+        "required": [
+          "id",
+          "kind",
+          "text",
+          "said_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`cover_given`, `cover_lost` or `cover_taken`."
+          },
+          "said_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": "string",
+            "description": "In the language of the coach."
           }
         }
       },
@@ -62125,7 +62968,7 @@
         "properties": {
           "action": {
             "type": "string",
-            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today."
+            "description": "`allow` to charge this way to pay again. For a payment the provider could not collect at first,\n`collected` when it did after all, or `not_collected` when it will not try again. For one that is `refused`, `again` to charge\nit now, or `ask_for_card` when another way to pay is needed. Then the bill is a debt from today. For a dispute with `no_end`,\n`won` or `lost`, as it stands at the provider."
           },
           "provider_says_final": {
             "type": "boolean",
@@ -64217,9 +65060,15 @@
         "required": [
           "id",
           "state",
-          "created_at"
+          "created_at",
+          "asked_at"
         ],
         "properties": {
+          "asked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was asked for first. One about a person keeps this when it is asked for again because the one before never came."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -64227,6 +65076,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there is none, once Harbor has given up."
           },
           "rows": {
             "type": [
@@ -64409,6 +65265,21 @@
           "next": {
             "type": "string",
             "description": "`again`, `nobodys_fault`, `link`, `rest`, `person`, `another` or `stop`."
+          },
+          "no_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the provider should have said how a dispute ended and has not: `ended` when the time to answer is over,\n`answered` when it was answered long ago, or `open` when neither is known."
+          },
+          "no_end_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The day the time to answer ended, the dispute was answered, or it was opened."
           },
           "payer": {
             "type": [
@@ -65485,6 +66356,27 @@
           }
         }
       },
+      "GiveLine": {
+        "type": "object",
+        "required": [
+          "club_id",
+          "note"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_now_on": {
+            "type": "boolean",
+            "description": "For a fee that names no payment: such fees go to this club from now on. It never counts for any other line."
+          },
+          "note": {
+            "type": "string",
+            "description": "How you know that it belongs there."
+          }
+        }
+      },
       "GivenAgreement": {
         "type": "object",
         "required": [
@@ -65555,6 +66447,26 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "GivenTo": {
+        "type": "object",
+        "description": "Which club has it now.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -67018,6 +67930,14 @@
               "null"
             ]
           },
+          "club_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Empty when it is for every club."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -67064,6 +67984,13 @@
           "refused": {
             "type": "integer",
             "format": "int64"
+          },
+          "stands_still": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it stands still. Harbor began it three times, and a person has to go on with it."
           },
           "state": {
             "type": "string",
@@ -69528,7 +70455,7 @@
             "properties": {
               "status": {
                 "type": "string",
-                "description": "`draft`, `scheduling`, `planned`, or `in_effect` from its day on."
+                "description": "`draft`, `scheduling`, `stands_still` until a person goes on with it, `planned`, or `in_effect` from its day on."
               }
             }
           }
@@ -69930,6 +70857,7 @@
           "name",
           "state",
           "done",
+          "failed",
           "clubs_left_out",
           "created_at",
           "fetched"
@@ -69948,6 +70876,11 @@
             "type": "integer",
             "format": "int64",
             "description": "How many rows are done."
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many rows could not be done. `/v1/jobs/{id}/problems` says which, and why."
           },
           "fetched": {
             "type": "boolean",
@@ -69973,7 +70906,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`export` for a list that is written to a file."
+            "description": "`export` for a list that is written to a file, `bulk` for one thing done to many rows."
           },
           "name": {
             "type": "string"
@@ -70003,6 +70936,27 @@
             ],
             "format": "int64",
             "description": "How many there are. About so many until it is done."
+          }
+        }
+      },
+      "LongJobProblem": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The row it could not be done to."
+          },
+          "name": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
           }
         }
       },
@@ -70420,6 +71374,7 @@
         "type": "object",
         "required": [
           "payouts",
+          "reading",
           "problems",
           "reports",
           "late",
@@ -70466,6 +71421,13 @@
             "items": {
               "$ref": "#/components/schemas/PayoutLine"
             }
+          },
+          "reading": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayoutReport"
+            },
+            "description": "Payout reports that are not in the books to their end yet."
           },
           "reports": {
             "type": "boolean",
@@ -72704,7 +73666,8 @@
           "sessions",
           "busy_days",
           "covers",
-          "away"
+          "away",
+          "news"
         ],
         "properties": {
           "away": {
@@ -72743,6 +73706,13 @@
                 "type": "null"
               }
             ]
+          },
+          "news": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CoachNews"
+            },
+            "description": "What was told to you about classes that went from one coach to another and are still to come. Empty on somebody else's day."
           },
           "sessions": {
             "type": "array",
@@ -72975,7 +73945,7 @@
           },
           "payer": {
             "type": "string",
-            "description": "Who pays, by name."
+            "description": "Who pays, by name. Empty for a key."
           },
           "starts_on": {
             "type": "string",
@@ -79438,6 +80408,39 @@
           }
         }
       },
+      "PayoutReport": {
+        "type": "object",
+        "description": "A payout report that is not in the books to its end yet. Each payout of it that is in is there whole.",
+        "required": [
+          "id",
+          "provider",
+          "arrived_at",
+          "payouts",
+          "late"
+        ],
+        "properties": {
+          "arrived_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "late": {
+            "type": "boolean",
+            "description": "It should have been read long ago, so somebody has to look why it was not."
+          },
+          "payouts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many payouts are in it."
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
       "PayoutRow": {
         "type": "object",
         "required": [
@@ -83014,7 +84017,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Some of the values that are wrong, when the rows differ."
+            "description": "Some of the values that are wrong, when the rows differ. Empty for a key."
           }
         }
       },
@@ -86875,7 +87878,8 @@
           "waiting_roles",
           "notices",
           "coach",
-          "has"
+          "has",
+          "lists"
         ],
         "properties": {
           "coach": {
@@ -86918,6 +87922,13 @@
           "kind": {
             "type": "string",
             "description": "`staff` or `key`."
+          },
+          "lists": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The lists a view can be saved of, and that can be written to a file, among those this person sees."
           },
           "name": {
             "type": "string"
@@ -87709,6 +88720,35 @@
               "$ref": "#/components/schemas/SettleClass"
             },
             "description": "1 to 50, each of them once. Send more in parts, so that what is done can be shown."
+          },
+          "set": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SettleSet",
+                "description": "When you send more than 50 in parts: what holds the parts together, so that each coach gets one message about all of them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SettleSet": {
+        "type": "object",
+        "required": [
+          "id",
+          "more"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Any new id, the same in every part."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether another part follows. Coaches are told after the last one, or 5 minutes after the newest when none follows."
           }
         }
       },
@@ -88269,6 +89309,223 @@
             "items": {
               "$ref": "#/components/schemas/SharedBill"
             }
+          }
+        }
+      },
+      "SharedFee": {
+        "type": "object",
+        "description": "Which club a kind of fee goes to from now on.",
+        "required": [
+          "id",
+          "provider",
+          "what",
+          "club_id",
+          "club",
+          "note",
+          "made_at",
+          "club_ids"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The clubs that share the account."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "made_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "made_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        }
+      },
+      "SharedLine": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "gross_minor",
+          "fee_minor",
+          "can_repeat"
+        ],
+        "properties": {
+          "can_repeat": {
+            "type": "boolean",
+            "description": "Whether the choice of a club can count for such fees from now on."
+          },
+          "fee_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "gross_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`payment`, `refund`, `dispute`, `fee` or `other`."
+          },
+          "provider_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "what": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's own word for a fee."
+          }
+        }
+      },
+      "SharedPart": {
+        "type": "object",
+        "required": [
+          "payout_id",
+          "club_id",
+          "club",
+          "net_minor"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "net_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "payout_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SharedPayout": {
+        "type": "object",
+        "description": "A payout as it stands at the bank, with what each club got of it.",
+        "required": [
+          "id",
+          "provider",
+          "provider_ref",
+          "arrived_on",
+          "net_minor",
+          "currency",
+          "waiting",
+          "waiting_minor",
+          "club_ids",
+          "parts",
+          "lines"
+        ],
+        "properties": {
+          "arrived_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "club_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The clubs that share the account, which are the ones a line can belong to."
+          },
+          "currency": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedLine"
+            },
+            "description": "The first 50 lines that wait."
+          },
+          "net_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedPart"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_ref": {
+            "type": "string"
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many lines are in no club's books yet, and what they come to."
+          },
+          "waiting_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SharedPayouts": {
+        "type": "object",
+        "required": [
+          "payouts",
+          "fees"
+        ],
+        "properties": {
+          "fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedFee"
+            }
+          },
+          "payouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedPayout"
+            },
+            "description": "The latest 60, the ones with something that waits first."
           }
         }
       },
@@ -92273,11 +93530,16 @@
           {
             "type": "object",
             "required": [
+              "club_id",
               "club"
             ],
             "properties": {
               "club": {
                 "type": "string"
+              },
+              "club_id": {
+                "type": "string",
+                "format": "uuid"
               },
               "person": {
                 "type": [
@@ -92384,6 +93646,10 @@
               }
             ]
           },
+          "look_failed": {
+            "type": "boolean",
+            "description": "The last look for a new release went wrong, and `detail` says why."
+          },
           "running": {
             "type": "string",
             "description": "The release running now."
@@ -92393,7 +93659,7 @@
               "string",
               "null"
             ],
-            "description": "`current`, `available`, `updating`, `taken_back`, `busy` or `problem`."
+            "description": "`current`, `available`, `updating`, `taken_back`, `needs_rights`, `stuck`, `busy` or `problem`."
           },
           "target": {
             "type": [
