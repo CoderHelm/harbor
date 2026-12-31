@@ -50,6 +50,16 @@ async fn measured(pool: PgPool, late: i32) {
         after.push(t.elapsed().as_millis());
         stopped = [&old, &new].map(|all| all.values().filter(|f| f.owes.is_some()).count());
     }
+    // Once more, and the database says how it went about each question.
+    let _ = tracing_subscriber::fmt().with_env_filter("sqlx::postgres::notice=trace").with_ansi(false).with_test_writer().try_init();
+    let explain = "LOAD 'auto_explain'; SET auto_explain.log_min_duration = 20; SET auto_explain.log_analyze = on; SET auto_explain.log_buffers = on; SET client_min_messages = log";
+    sqlx::raw_sql(explain).execute(&mut *db).await.unwrap();
+    println!("PLANS BEFORE");
+    facts_before(&mut db, &club, &people, now).await.unwrap();
+    println!("PLANS AFTER");
+    facts(&mut db, &club, &people, now).await.unwrap();
+    println!("PLANS END");
+    sqlx::raw_sql("SET client_min_messages = warning").execute(&mut *db).await.unwrap();
     panic!("MEASURED {} people, {late} of 100 payers late: before {before:?} ms, after {after:?} ms, stopped {stopped:?}", people.len());
 }
 
