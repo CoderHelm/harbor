@@ -24,7 +24,7 @@ test("the row of a club shows what is known of it, and its name and address can 
   const panel = page.getByRole("complementary", { name: "Tidewater North Shore" });
   await expect(panel).toContainText("None yet");
   await expect(panel).toContainText("United States");
-  await expect(panel).toContainText("These stay as they were when the club was added");
+  await expect(panel).toContainText("These can't be changed after a club is added");
   await expect(panel.getByRole("link")).toHaveText(["Members", "Calendar", "Club hours", "Billing setup"]);
 
   await panel.getByRole("button", { name: "Edit name and address" }).click();

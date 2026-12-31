@@ -70,12 +70,12 @@ test("the copy of everything is offered only to whom it opens", async ({ page })
 test("running work shows how far it is, the file and what went wrong", async ({ page }) => {
   await world(page);
   await page.goto("/members");
-  await page.getByRole("link", { name: "Running work, 1 going on, 2 to look at" }).click();
+  await page.getByRole("link", { name: "Running work, 1 running, 2 to review" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Running work" })).toBeVisible();
   const row = (name: string) => page.getByRole("table", { name: "Running work" }).locator("tbody tr").filter({ has: page.getByRole("rowheader", { name }) });
   await expect(row("Members")).toContainText("412,000 of about 998,000 rows");
   await expect(row("Members").getByRole("button")).toHaveCount(0);
-  await expect(row("Unpaid")).toContainText("Without 3 clubs your role does not let you export");
+  await expect(row("Unpaid")).toContainText("3 clubs left out, because your role doesn't include exports there");
   await page.route("**/v1/jobs/j2/link", (r) => r.fulfill(said({ url: "/v1/jobs/j2/file" })));
   await page.route("**/v1/jobs/j2/file", (r) => r.fulfill({ contentType: "text/csv", headers: { "content-disposition": 'attachment; filename="unpaid-2026-12-24.csv"' }, body: "Name\n" }));
   const file = page.waitForEvent("download");
@@ -111,10 +111,10 @@ test("work on many rows says which were not done, and why", async ({ page }) => 
   await page.route("**/v1/jobs", (r) => r.fulfill(said([{ ...its, id: "b1", name: "Hours on one day", state: "done", done: 229, failed: 1, total: 230 }])));
   await page.route("**/v1/jobs/b1/problems", (r) => r.fulfill(said([{ id: "c1", name: "Tidewater Foundry", why: "Has a draft" }])));
   await page.goto("/members");
-  await page.getByRole("link", { name: "Running work, 1 to look at" }).click();
+  await page.getByRole("link", { name: "Running work, 1 to review" }).click();
   const row = page.getByRole("table", { name: "Running work" }).locator("tbody tr");
   await expect(row).toContainText("229 done");
-  await expect(row).toContainText("1 not done");
+  await expect(row).toContainText("1 failed");
   await row.getByRole("button", { name: "Show which" }).click();
   await expect(row.getByRole("listitem")).toHaveText("Tidewater Foundry Has a draft");
   expect(await problems(page)).toEqual([]);
@@ -171,10 +171,10 @@ test("the button for running work goes when nothing goes on and every file was t
   await page.route("**/v1/jobs", (r) => r.fulfill(said(work)));
   await page.goto("/members");
   const button = page.getByRole("link", { name: /^Running work/ }), done = { ...(work[0] as object), state: "done", done: 5, finished_at: "2026-12-23T22:51:00Z", file: "/v1/jobs/j1/file" };
-  await expect(button).toHaveAccessibleName("Running work, 1 going on");
+  await expect(button).toHaveAccessibleName("Running work, 1 running");
   work = [done];
   await page.clock.runFor(6000);
-  await expect(button).toHaveAccessibleName("Running work, 1 to look at");
+  await expect(button).toHaveAccessibleName("Running work, 1 to review");
   work = [{ ...done, fetched: true }];
   await page.reload();
   await expect(page.locator(".row:not(.wait)").first()).toBeVisible();
