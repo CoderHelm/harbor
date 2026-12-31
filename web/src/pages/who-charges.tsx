@@ -30,9 +30,9 @@ export function WhoCharges() {
         <div key={n.club_id} className="who-charges"><p><strong>{nobodySaid(n)}.</strong> {notCharged(n)}</p><SayWho of={n} /></div>
       )} />
       {there.length > 1 && !all ? (
-        <div className="who-charges"><p>The other system still charges the members of {count(there.length)} clubs, and Harbor charges none of them.</p><button type="button" className="link" onClick={() => setAll(true)}>Show them</button></div>
+        <div className="who-charges"><p>The other system still charges the members of {count(there.length)} clubs. Harbor doesn't charge them.</p><button type="button" className="link" onClick={() => setAll(true)}>Show them</button></div>
       ) : there.map((r) => (
-        <div key={r.club_id} className="who-charges"><p>The other system still charges the members of {name(r.club_id)}, and Harbor charges none of them.</p><LinkButton small to={r.move_id ? `/move/club/${r.move_id}` : "/move"}>{r.move_id ? "Go to the move" : "Start the move"}</LinkButton></div>
+        <div key={r.club_id} className="who-charges"><p>The other system still charges the members of {name(r.club_id)}, and Harbor doesn't charge them.</p><LinkButton small to={r.move_id ? `/move/club/${r.move_id}` : "/move"}>{r.move_id ? "Go to the move" : "Start the move"}</LinkButton></div>
       ))}
     </div>
   );

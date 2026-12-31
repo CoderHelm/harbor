@@ -26,7 +26,7 @@ const TOLD: usize = 30;
 pub async fn clubs(db: &mut PgConnection, region: Uuid, field: &str) -> Result<Vec<Uuid>> {
     let found: Option<Vec<Uuid>> =
         sqlx::query_scalar("SELECT platform.region_clubs(id) FROM platform.region WHERE id = $1").bind(region).fetch_optional(db).await?;
-    found.ok_or_else(|| Error::invalid(field, "There is no such region any more. Load the page again."))
+    found.ok_or_else(|| Error::invalid(field, "This region no longer exists. Reload the page."))
 }
 
 pub async fn name(db: &mut PgConnection, region: Option<Uuid>) -> Result<Option<String>> {
@@ -52,9 +52,9 @@ fn refused(e: sqlx::Error) -> Error {
     let Some(d) = e.as_database_error() else { return e.into() };
     match d.constraint() {
         Some("region_name") => Error::invalid("name", "There is already a region with that name."),
-        Some("region_depth") => Error::invalid("inside", "A region cannot lie inside itself, and regions lie at most four deep."),
-        _ if d.is_check_violation() => Error::invalid("clubs", "One of these clubs is not there any more. Load the page again."),
-        _ if d.is_foreign_key_violation() => Error::invalid("inside", "There is no such region any more. Load the page again."),
+        Some("region_depth") => Error::invalid("inside", "A region can't be inside itself, and regions can be at most four levels deep."),
+        _ if d.is_check_violation() => Error::invalid("clubs", "One of these clubs no longer exists. Reload the page."),
+        _ if d.is_foreign_key_violation() => Error::invalid("inside", "This region no longer exists. Reload the page."),
         _ => e.into(),
     }
 }
@@ -369,7 +369,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Err(Error::because(
             409,
             "look_first",
-            "This changes what people may do, and that is not what was looked at. Look at it again before you save it.",
+            "The changes to people's permissions are different from what you reviewed. Review them again before you save.",
         ));
     }
     let now = as_told(&mut c.tx, id).await?;
@@ -448,7 +448,7 @@ pub async fn remove(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let was = one(&mut c.tx, id).await?;
     sqlx::query("DELETE FROM platform.region WHERE id = $1").bind(id).execute(&mut *c.tx).await.map_err(|e| match e.as_database_error() {
         Some(d) if d.is_foreign_key_violation() => {
-            Error::conflict("There are still clubs or regions in it, or people or groups with a role over it. Move those first.")
+            Error::conflict("This region still has clubs or regions in it, or people or groups with a role over it. Move those first.")
         }
         _ => e.into(),
     })?;

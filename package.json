@@ -1,6 +1,6 @@
 {
   "name": "harbor-install",
-  "version": "0.1.0",
+  "version": "0.0.4",
   "private": true,
   "description": "Installs Harbor in your own AWS account: npx github:CoderHelm/harbor",
   "license": "Apache-2.0",

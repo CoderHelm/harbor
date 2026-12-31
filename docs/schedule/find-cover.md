@@ -40,7 +40,7 @@ If the coach can teach after all, press the class and **Not needed**.
 
 A class that somebody else changed meanwhile stays in the list and says why. The absence itself is saved.
 
-The coach stays on every class you leave open until someone else takes it, and is not offered as free on those days. If the coach comes back sooner, open the coach's page and press **Take back** beside the days. The classes nobody took are theirs again.
+The coach stays on every class you leave open until someone else takes it, and is not offered as free on those days. If the coach comes back sooner, open the coach's page and press **Remove** beside the days. The classes nobody took are theirs again.
 
 ## Give many classes a coach
 

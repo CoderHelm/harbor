@@ -20,7 +20,7 @@ const all: Col<Increase>[] = [
   { key: "created", name: "Made on", width: 120, off: true, sort: "created", cell: (r) => <MadeOn of={r} /> },
 ];
 const views: View[] = [
-  { id: "all", name: "All" }, { id: "draft", name: "Not decided", where: ["status:any:draft"] },
+  { id: "all", name: "All" }, { id: "draft", name: "Not decided", empty: "No price changes to decide on", where: ["status:any:draft"] },
   { id: "planned", name: "Planned", where: ["status:any:scheduling,stands_still,planned"], sort: "effective_on" }, { id: "on", name: "In effect", where: ["status:any:in_effect"], sort: "-effective_on" },
 ];
 const fields: FilterField[] = [{ key: "status", name: "Status", kind: "choice", options: options(standings) }, club, plan, { key: "effective_on", name: "From", kind: "day" }];

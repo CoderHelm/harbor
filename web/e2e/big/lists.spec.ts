@@ -421,6 +421,66 @@ test("one holiday is set for several clubs at once", async ({ page }) => {
   expect(sent.map((s) => s.set)).toEqual([{ on: "2027-01-01", closed: true, why: null }]);
 });
 
+for (const all of [false, true]) test(`work on ${all ? "all rows that match" : "chosen rows"} waits for a fresh sign in, and then goes out once`, async ({ page }) => {
+  await world(page);
+  let proved = false;
+  const sent: { key?: string; body: unknown; done: boolean }[] = [];
+  await page.route("**/v1/bulk/club-hours.day", (r) => {
+    const body = r.request().postDataJSON();
+    if (body.dry_run) return r.fallback();
+    sent.push({ key: r.request().headers()["idempotency-key"], body, done: proved });
+    return proved ? r.fallback() : r.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({ type: "prove_again", detail: "Sign in again to do this." }) });
+  });
+  await page.goto("/settings/club-hours");
+  await row(page, 1).locator(".pick").click();
+  if (all) await page.getByRole("button", { name: /^Choose all/ }).click();
+  else await row(page, 3).locator(".pick").click();
+  const chosen = page.getByRole("region", { name: "Chosen rows" }).getByRole("status"), before = await chosen.textContent();
+  await page.getByRole("button", { name: "Set a different day" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Set a different day" }), box = page.getByRole("dialog").filter({ hasNotText: "Set a different day" });
+  await dialog.getByLabel("Day", { exact: true }).fill("1/1/2027");
+  await dialog.getByLabel("Day", { exact: true }).press("Tab");
+  const go = dialog.getByRole("button", { name: /^Set for/ });
+  await go.click();
+  await expect(box).toBeVisible();
+  // Whoever closes it has changed nothing, and has the same rows chosen.
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(dialog.getByText("Nothing was changed. This needs a fresh sign in.")).toBeVisible();
+  await expect(chosen).toHaveText(before!);
+  expect(sent).toHaveLength(1);
+  await go.click();
+  await expect(box).toBeVisible();
+  proved = true;
+  await page.evaluate(() => { const c = new BroadcastChannel("harbor-sign-in"); c.postMessage("again"); c.close(); });
+  await expect(dialog).toHaveCount(0);
+  expect(sent.filter((s) => s.done)).toHaveLength(1);
+  expect(sent).toHaveLength(3);
+  expect(sent[0]!.key).toBeTruthy();
+  for (const s of sent) expect([s.key, s.body]).toEqual([sent[0]!.key, sent[0]!.body]);
+  expect(Object.keys((sent[0]!.body as { select: object }).select).includes("except")).toBe(all);
+});
+
+test("a view with nothing in it says so, and only a search or a filter can be cleared", async ({ page }) => {
+  await world(page);
+  await page.route((url) => url.pathname === "/v1/club-hours/page", (r) => r.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.goto("/settings/club-hours?view=missing");
+  const clear = page.getByRole("button", { name: "Clear search and filters" });
+  await expect(page.locator(".state").getByRole("heading", { name: "No club is missing its hours" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search clubs" }).fill("harbour");
+  await expect(page.locator(".state").getByRole("heading", { name: "No clubs match" })).toBeVisible();
+  await clear.click();
+  // The view stays, and only what was typed is gone.
+  await expect(page.locator(".state").getByRole("heading", { name: "No club is missing its hours" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+  // One without words of its own.
+  await page.route((url) => url.pathname === "/v1/invoices/page", (r) => r.fulfill({ json: { rows: [], next: null, total: { count: 0, exact: true } } }));
+  await page.goto("/invoices?view=written_off");
+  await expect(page.locator(".state").getByRole("heading", { name: "No invoices here" })).toBeVisible();
+  await expect(clear).toHaveCount(0);
+});
+
 test("prices are one row a product, and the clubs without one are named", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await world(page);
@@ -545,7 +605,7 @@ test("the overview says what is overdue at each club, and each row opens that cl
   await page.goto("/?view=balances&page=10");
   const last = table.locator(".row");
   await expect(last.nth(-3).locator('[data-col="overdue"]')).toContainText("€");
-  for (const says of ["Billed in your other system", "Nobody has said who bills"]) {
+  for (const says of ["Billed in your other system", "Billing not set"]) {
     const row = last.filter({ hasText: says });
     await expect(row).toHaveCount(1);
     await expect(row).not.toContainText(/[$€£]/);
@@ -555,7 +615,7 @@ test("the overview says what is overdue at each club, and each row opens that cl
   // On a phone the words stand below the name, which is there whole.
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 900 });
-  const phone = last.filter({ hasText: "Nobody has said who bills" });
+  const phone = last.filter({ hasText: "Billing not set" });
   await expect(phone).toHaveCount(1);
   expect(await phone.locator(".lead a").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   // A laptop has no room for the frozen ones.

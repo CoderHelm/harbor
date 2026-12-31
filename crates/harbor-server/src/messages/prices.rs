@@ -287,7 +287,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;
     if loading(tx).await? {
-        return Err(Error::conflict("Records are being moved in right now. Answer once that has finished."));
+        return Err(Error::conflict("An import is running. Answer once it has finished."));
     }
     if !body.send {
         // Kept for each price, so that a yes about others later does not bring them back.

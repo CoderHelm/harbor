@@ -41,7 +41,7 @@ test("what a club says is written beside its preview, published, changed and bro
   for (const bad of ["javascript:alert(1)", "//example.com", "/\\example.com"]) {
     await linking.getByLabel("Address").fill(bad);
     await linking.getByRole("button", { name: "Add link" }).click();
-    await expect(linking).toContainText("Write a web address");
+    await expect(linking).toContainText("Enter a web address");
   }
   await linking.getByLabel("Address").fill("example.com/lanes");
   await linking.getByRole("button", { name: "Add link" }).click();
@@ -241,8 +241,8 @@ test("an image is described before it is added", async () => {
   await expect(dialog.locator("canvas.sending")).toBeVisible();
   expect(await dialog.locator("canvas.sending").evaluate((c: HTMLCanvasElement) => [c.width, c.height, c.getContext("2d")!.getImageData(5, 5, 1, 1).data[3]])).toEqual([10, 10, 255]);
   await dialog.getByRole("button", { name: "Add image" }).click();
-  await expect(dialog).toContainText("Say in a few words what it shows.");
-  await dialog.getByLabel("What it shows").fill("A red lane marker");
+  await expect(dialog).toContainText("Describe the image in a few words.");
+  await dialog.getByLabel("Description").fill("A red lane marker");
   await dialog.getByRole("button", { name: "Add image" }).click();
   await expect(page.getByRole("complementary", { name: "Image" })).toContainText("Nothing yet");
 });
