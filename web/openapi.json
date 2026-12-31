@@ -18372,7 +18372,7 @@
         "tags": [
           "Front desk"
         ],
-        "summary": "Whether somebody who was refused has been let in since, so that the screen can say so while they still stand in front of it.",
+        "summary": "Whether someone who was not checked in has been checked in at the desk since, so that the screen can welcome them while they still stand there.",
         "operationId": "readScreenEntry",
         "parameters": [
           {
@@ -18437,12 +18437,87 @@
         ]
       }
     },
+    "/v1/desk/screen/photos/{id}": {
+      "get": {
+        "tags": [
+          "Front desk"
+        ],
+        "summary": "The photo that belongs to an answer. It can be read for two minutes.",
+        "operationId": "readScreenPhoto",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/desk/screen/scan": {
       "post": {
         "tags": [
           "Front desk"
         ],
-        "summary": "Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is\nrefused stands in line there. The barcode of an item is nobody's card here. Only a person can do this.",
+        "summary": "Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is\nnot checked in is on the list there, with the reason. The barcode of an item is not a card here. Only a person can do this.",
         "operationId": "scanAtScreen",
         "requestBody": {
           "content": {
@@ -56112,8 +56187,7 @@
         "enum": [
           "yes",
           "no",
-          "again",
-          "ask"
+          "again"
         ]
       },
       "Attachment": {
@@ -57988,6 +58062,7 @@
         "description": "Somebody who came in today, once however often they came.",
         "required": [
           "entry_id",
+          "photo_needed",
           "happened_at",
           "times",
           "how",
@@ -58050,6 +58125,10 @@
               "null"
             ],
             "format": "int32"
+          },
+          "photo_needed": {
+            "type": "boolean",
+            "description": "The front desk asks them for a photo: there is none, and they did not say that they do not want one."
           },
           "times": {
             "type": "integer",
@@ -66090,6 +66169,7 @@
         "type": "object",
         "required": [
           "waiting",
+          "sent",
           "came_in",
           "in_today",
           "card_lengths",
@@ -66129,68 +66209,19 @@
             },
             "description": "What of them does not work now, machines that are quiet first."
           },
+          "sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentHere"
+            },
+            "description": "Guests who scanned at a screen, for two hours or until they are checked in, and cards that were not recognized there, for ten minutes."
+          },
           "waiting": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InLine"
             },
             "description": "The one who waits longest first."
-          }
-        }
-      },
-      "ForStaff": {
-        "type": "object",
-        "description": "What staff compare with whoever stands there.",
-        "required": [
-          "words"
-        ],
-        "properties": {
-          "came_in_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time",
-            "description": "They came in earlier today, at this time."
-          },
-          "class": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The first class of today they are booked into and that is not over."
-          },
-          "class_starts_local": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Its start as the clock of the club shows it, such as `2030-01-31T18:00`."
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "person_id": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
-          },
-          "photo": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "Changes when the photo does. Empty when there is none."
-          },
-          "words": {
-            "type": "string",
-            "description": "The plan that lets them in, or why they are not let in."
           }
         }
       },
@@ -69871,9 +69902,16 @@
           "let_in"
         ],
         "properties": {
+          "first_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whom the screen may greet now."
+          },
           "let_in": {
             "type": "boolean",
-            "description": "They came in after they were refused, and it was not taken back."
+            "description": "They have been checked in since, and it was not undone."
           }
         }
       },
@@ -87884,7 +87922,8 @@
       "ScreenAnswer": {
         "type": "object",
         "required": [
-          "answer"
+          "answer",
+          "photo_missing"
         ],
         "properties": {
           "answer": {
@@ -87902,18 +87941,20 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Empty when they are not checked in."
           },
-          "staff": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ForStaff",
-                "description": "Only for a screen that staff look at."
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "photo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What the photo is read with for two minutes. Empty when it is not shown there, as with anybody who may be under 18."
+          },
+          "photo_missing": {
+            "type": "boolean",
+            "description": "They are checked in, and the front desk asks them for a photo. Never said of whoever does not want one."
           }
         }
       },
@@ -87937,8 +87978,7 @@
         "type": "object",
         "required": [
           "club_id",
-          "text",
-          "seen_by"
+          "text"
         ],
         "properties": {
           "again": {
@@ -87955,10 +87995,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The desk that sees to whoever is refused here."
-          },
-          "seen_by": {
-            "$ref": "#/components/schemas/SeenBy"
+            "description": "The desk that helps when someone is not checked in here."
           },
           "text": {
             "type": "string",
@@ -88140,13 +88177,6 @@
         "type": "string",
         "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
       },
-      "SeenBy": {
-        "type": "string",
-        "enum": [
-          "members",
-          "staff"
-        ]
-      },
       "SendTo": {
         "type": "object",
         "required": [
@@ -88228,6 +88258,39 @@
           "state": {
             "type": "string",
             "description": "`good`, `weak`, `missing`, or `unknown` when it could not be read."
+          }
+        }
+      },
+      "SentHere": {
+        "type": "object",
+        "description": "Somebody a screen sent to the desk who is no member that Harbor knows.",
+        "required": [
+          "entry_id",
+          "happened_at",
+          "reason"
+        ],
+        "properties": {
+          "entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "guest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Guest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "happened_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`guest`, or why the card is nobody's here, as in `EntryDecision`."
           }
         }
       },

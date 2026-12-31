@@ -3374,8 +3374,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether somebody who was refused has been let in since, so that the screen can say so while they still stand in front of it. */
+        /** Whether someone who was not checked in has been checked in at the desk since, so that the screen can welcome them while they still stand there. */
         get: operations["readScreenEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/screen/photos/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The photo that belongs to an answer. It can be read for two minutes. */
+        get: operations["readScreenPhoto"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3395,7 +3412,7 @@ export interface paths {
         put?: never;
         /**
          * Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is
-         *     refused stands in line there. The barcode of an item is nobody's card here. Only a person can do this.
+         *     not checked in is on the list there, with the reason. The barcode of an item is not a card here. Only a person can do this.
          */
         post: operations["scanAtScreen"];
         delete?: never;
@@ -14200,7 +14217,6 @@ export interface components {
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
-        /** @description What staff compare with whoever stands there. */
         /** @description Somebody asked for their papers to be deleted. */
         ForgetRequest: {
             /** Format: date-time */
@@ -15450,8 +15466,9 @@ export interface components {
             reason: string;
         };
         LetInSince: {
-            /** @description They came in after they were refused, and it was not taken back. */
+            /** @description Whom the screen may greet now. */
             first_name?: string | null;
+            /** @description They have been checked in since, and it was not undone. */
             let_in: boolean;
         };
         LetMonthGo: {
@@ -21810,8 +21827,14 @@ export interface components {
              * @description What was written in the entry log.
              */
             entry_id?: string | null;
+            /** @description Empty when they are not checked in. */
             first_name?: string | null;
+            /**
+             * Format: uuid
+             * @description What the photo is read with for two minutes. Empty when it is not shown there, as with anybody who may be under 18.
+             */
             photo?: string | null;
+            /** @description They are checked in, and the front desk asks them for a photo. Never said of whoever does not want one. */
             photo_missing: boolean;
         };
         ScreenRule: {
@@ -21826,7 +21849,7 @@ export interface components {
             club_id: string;
             /**
              * Format: uuid
-             * @description The desk that sees to whoever is refused here.
+             * @description The desk that helps when someone is not checked in here.
              */
             point_id?: string | null;
             /** @description What the scanner typed, or the camera read. */
@@ -21886,15 +21909,6 @@ export interface components {
         };
         /** @description Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept. */
         Secret: string;
-        SentHere: {
-            /** Format: uuid */
-            entry_id: string;
-            guest?: components["schemas"]["Guest"] | null;
-            /** Format: date-time */
-            happened_at: string;
-            /** @description `guest`, or why the card is nobody's here, as in `EntryDecision`. */
-            reason: string;
-        };
         SendTo: {
             name: string;
             url?: components["schemas"]["Secret"] | null;
@@ -21919,6 +21933,16 @@ export interface components {
             says: string;
             /** @description `good`, `weak`, `missing`, or `unknown` when it could not be read. */
             state: string;
+        };
+        /** @description Somebody a screen sent to the desk who is no member that Harbor knows. */
+        SentHere: {
+            /** Format: uuid */
+            entry_id: string;
+            guest?: components["schemas"]["Guest"] | null;
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `guest`, or why the card is nobody's here, as in `EntryDecision`. */
+            reason: string;
         };
         /** @description A row of a file as it was sent. */
         SentRow: {
@@ -36301,6 +36325,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LetInSince"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScreenPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": number[];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */

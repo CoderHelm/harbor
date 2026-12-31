@@ -92,7 +92,7 @@ async fn everybody_who_has_to_see_the_desk_gets_the_same_answer(pool: PgPool) {
     let since = p.staff.get(&format!("/v1/desk/screen/entries/{}", guest["entry_id"].as_str().unwrap())).await.body;
     assert_eq!(since, json!({ "let_in": true, "first_name": "Una" }));
     // A card that was not recognized is forgotten after a while.
-    entries_at(db, "now() - interval '11 minutes'").await;
+    entries_at(db, "happened_at - interval '11 minutes'").await;
     assert_eq!(floor().await["sent"], json!([]));
     // A card nobody has that was scanned at the desk itself is seen to there.
     p.post("/v1/desk/scan", json!({ "club_id": p.club, "point_id": p.desk, "text": "ZZ990099", "again": true })).await;
