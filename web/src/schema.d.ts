@@ -11880,7 +11880,7 @@ export interface components {
         CoachNews: {
             /** Format: uuid */
             id: string;
-            /** @description `cover_given`, `cover_lost`, `cover_off` or `cover_taken`. */
+            /** @description `cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`. */
             kind: string;
             /** Format: date-time */
             said_at: string;
@@ -17971,14 +17971,14 @@ export interface components {
             name: string;
             /** @description Needed to cancel. Told to everyone enrolled. */
             reason?: string | null;
-            /** @description When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out. */
-            tell_coaches?: boolean | null;
             /** Format: uuid */
             season_id: string;
             /** @description `planned`, `published` or `cancelled`. */
             state?: string | null;
             /** Format: int32 */
             team_size?: number | null;
+            /** @description When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
             /** @description `fixed` starts with everyone together. `rolling` can be joined at any time. */
             timing?: string | null;
             /** Format: int32 */
@@ -18598,7 +18598,10 @@ export interface components {
             publishes?: boolean | null;
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][] | null;
-            /** @description Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out. */
+            /**
+             * @description Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message
+             *     about all its sessions. Nobody is told when it is left out.
+             */
             tell_coaches?: boolean | null;
             weekdays?: number[] | null;
             /** Format: int32 */
@@ -21722,7 +21725,7 @@ export interface components {
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
             starts_local?: string | null;
-            /** @description Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out. */
+            /** @description Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out. */
             tell_coaches?: boolean | null;
             /** @description Whether everyone booked is told of a new time, room or instructor. They are when it is left out. */
             tell_members?: boolean | null;
