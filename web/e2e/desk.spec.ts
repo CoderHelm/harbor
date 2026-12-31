@@ -879,7 +879,7 @@ test("a class is booked for whoever stands there, and the basket stays with one 
   if (await book.isVisible().catch(() => false)) {
     await book.click();
     const anyway = page.getByRole("dialog");
-    await expect(anyway.or(page.getByText(/is booked into/)).first()).toBeVisible();
+    await expect(anyway.or(page.getByText(/is booked for/)).first()).toBeVisible();
     if (await anyway.isVisible()) await anyway.getByRole("button", { name: /Close|Cancel/ }).last().click();
   }
   await digits("0850001000061");
@@ -1306,7 +1306,7 @@ test("whoever signs in next hears that a sale has no answer, and nothing more", 
   const sold = await newSales(), asked = changes();
   await openDesk();
   await sellGoggles();
-  await expect(page.getByRole("status").filter({ hasText: /^Harbor has not said yet/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Not confirmed yet/ })).toBeVisible();
   // Somebody else is signed in now.
   const session = await get<Record<string, unknown>>("/v1/session");
   await page.route("**/v1/session", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { ...session, id: "0190a000-0000-7000-8000-000000000001", name: "Ada Brandt" } }) : route.continue()));
