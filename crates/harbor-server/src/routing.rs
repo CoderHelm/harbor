@@ -12,7 +12,7 @@ use crate::error::{Error, Result};
 use crate::files::Put;
 use crate::hosted::teams::allowance;
 use crate::messages::kinds::About;
-use crate::messages::{self, coaches, facts, prepare};
+use crate::messages::{self, coaches, facts, prepare, together};
 use crate::outside::{self, End, Outcome, Parcel, Way, sign};
 use crate::schedule::uncovered;
 use crate::webhooks;
@@ -40,6 +40,9 @@ pub async fn anything_wanted(app: &App) -> Result<bool> {
     let mut events: Vec<String> = kinds.iter().filter(|k| k.on && !k.event.is_empty()).map(|k| k.event.clone()).collect();
     if kinds.iter().any(|k| k.on && k.about == About::Cover) {
         events.push(coaches::SETTLED.into());
+    }
+    if kinds.iter().any(|k| k.on && together::HELD.contains(&k.event.as_str())) {
+        events.push(together::ENDED.into());
     }
     sqlx::query(crate::db::fixed(format!("UPDATE platform.outbox_event e SET routed_at = now() WHERE routed_at IS NULL AND NOT ({WANTED})")))
         .bind(events)
