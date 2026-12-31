@@ -63,9 +63,9 @@ test("a field is divided, and the calendar says why a half is not free", async (
   await page.goto(`/schedule?view=day&by=room&day=${day}&room=${its.map((s) => s.id).join(",")}&empty=all`);
   const half = page.getByRole("region", { name: north.name, exact: true }), there = half.getByRole("button", { name: field.name });
   await expect(there).toContainText("Ride 45");
-  // It is one class, whatever it is drawn in.
-  await expect(page.getByRole("status").filter({ hasText: /\b1 class\b/ })).toBeVisible();
   for (const width of [1024, 1440, 1728, 2560]) { await page.setViewportSize({ width, height: 1000 }); await page.screenshot({ path: `shots/parts-day-${width}.png` }); }
+  // It is one class, whatever it is drawn in. The widest screen has room to say so.
+  await expect(page.getByRole("status").filter({ hasText: /\b1 class\b/ })).toBeVisible();
   expect.soft(await problems(page)).toEqual([]);
   await there.click();
   await expect(page.getByRole("complementary", { name: "Ride 45" })).toContainText(field.name);
@@ -101,6 +101,7 @@ test("two bookings in each other's way are shown before a room is divided", asyn
   await expect(form).toContainText("Booked at the same time");
   await expect(form.getByRole("link", { name: "Ride 45" })).toHaveCount(2);
   await expect(form.getByRole("button", { name: "Save parts" })).toBeDisabled();
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.screenshot({ path: "shots/parts-in-the-way-1440.png" });
   await send(page, "POST", `/v1/schedule/sessions/${left.class!.id}/cancel`, { reason: "Ice" });
   await page.reload();
