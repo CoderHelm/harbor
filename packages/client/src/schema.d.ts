@@ -12246,7 +12246,7 @@ export interface components {
         CoachNews: {
             /** Format: uuid */
             id: string;
-            /** @description `cover_given`, `cover_lost` or `cover_taken`. */
+            /** @description `cover_given`, `cover_lost`, `cover_off` or `cover_taken`. */
             kind: string;
             /** Format: date-time */
             said_at: string;
@@ -19251,6 +19251,8 @@ export interface components {
             publishes?: boolean | null;
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][] | null;
+            /** @description Tell a coach who is new on it, and whoever it is taken from, in one message about all its sessions. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
             weekdays?: number[] | null;
             /** Format: int32 */
             weeks_ahead?: number | null;
@@ -22493,6 +22495,7 @@ export interface components {
             /** Format: int32 */
             minutes?: number | null;
             note?: string | null;
+            set?: components["schemas"]["SettleSet"] | null;
             space_id?: string | null;
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
