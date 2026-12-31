@@ -231,6 +231,22 @@ test("a club that has not moved yet says so, and refuses a change with the reaso
   expect(refused.body).toContain("still run by your current system");
 });
 
+test("the page about updates says on which day the newest release was signed", async () => {
+  const says = { running: "v1.2.0", can_update: true, state: "current", detail: "", look_failed: false, time_zones: { release: "2026f", unsure: [] } };
+  const newest = page.getByText("v1.2.0, signed on Dec 3, 2026", { exact: true });
+  await page.route("**/v1/updates", (route) => route.fulfill({ json: { ...says, latest: { version: "v1.2.0", notes: "", signed: "2026-12-03" } } }));
+  await page.goto("/updates");
+  await expect(newest).toBeVisible();
+  await works("updates-signed");
+  // An updater from before this wrote no day.
+  await page.unroute("**/v1/updates");
+  await page.route("**/v1/updates", (route) => route.fulfill({ json: { ...says, latest: { version: "v1.2.0", notes: "" } } }));
+  await page.reload();
+  await expect(page.getByText("Harbor is up to date.")).toBeVisible();
+  await expect(page.getByText("Newest release")).toHaveCount(0);
+  await page.unroute("**/v1/updates");
+});
+
 test("who comes in can be looked at, and the page says it cannot be changed", async () => {
   for (const [name, path, title] of [["users", "/settings/staff", "Staff"], ["roles", "/settings/roles", "Roles"], ["sign-in", "/settings/sign-in", "Sign in"], ["keys", "/settings/keys", "API keys"], ["updates", "/updates", "Updates"]] as const) {
     await page.goto(path);

@@ -1,0 +1,42 @@
+name: Install page
+
+# CloudFormation only takes a template from S3, so this puts the one of a release where the install page finds it.
+# The release workflow starts it on the tag of a release that is out. If it fails, start it again on that tag.
+# See infra/releases/README.md.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  template:
+    name: The template for CloudFormation
+    if: contains(vars.DEPLOYS, 'releases') && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    concurrency:
+      group: releases-bucket
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # the role in AWS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The release, signed by its own workflow
+        run: infra/fetch-release.sh "$GITHUB_REF_NAME" dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - run: node infra/releases/publish.mjs --dist dist
