@@ -26,8 +26,9 @@ There is one email when an alarm starts to ring. More work can be put aside whil
 
 - **A notice does not come again.** Harbor has told the provider that it has the notice, so the provider does not send it a second time. Until it is taken in, a payment can look paid although it was disputed, or open although it was paid.
 - **It is kept for 14 days.** After that it is gone.
+- **One with a signature that does not fit is not in the holding queue.** Harbor keeps it apart for 30 days, and reads it by itself once the key is right.
 
-Harbor asks again by itself about payments that have no answer. It cannot ask for a notice.
+Harbor asks again by itself about payments that have no answer.
 
 ## Send it back
 
@@ -43,7 +44,7 @@ AWS describes the same steps in [its own guide](https://docs.aws.amazon.com/AWSS
 
 **A payment that was let go stays let go.** The same goes for one that was paid in cash meanwhile. Harbor marks such a payment, and a question about it that comes back only looks for it and takes nothing. If the provider took the money before that, its notice still counts: the payment is listed for a person, and what is too much is kept as credit.
 
-**Harbor may refuse to let go of a payment.** It says that it waits for a question. The provider was asked for that money, and the question stopped halfway. It says so for two hours at most, or until you send the work back. Then look at the provider again before you let go, also when you looked there before.
+**Harbor may refuse to let go of a payment.** It does so until five minutes have passed after the last question to the provider about it. When a question stopped halfway and waits to be asked again, it does so for two hours at most, or until you send the work back. Then look at the provider again before you let go, also when you looked there before.
 
 **A payment can say that Harbor could not write an answer down.** The provider has answered, and saving it fails each time. Harbor tries again every hour, and nobody can let go of the payment until it works. The reason is in the log of `harbor-prod-worker`.
 

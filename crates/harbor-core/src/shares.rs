@@ -690,7 +690,7 @@ pub(crate) fn settle(
     }
     let paid_again: HashSet<&str> = broken.iter().filter(|u| u.prices != [0]).map(|u| u.id.as_str()).collect();
     // What the later rows of one membership say, so that all of them are looked at and answered as one.
-    let mut alike: HashMap<u64, String> = HashMap::new();
+    let mut alike: HashMap<u64, (String, String)> = HashMap::new();
     {
         let about = About::read(files);
         for r in rows(files, "memberships") {
@@ -751,9 +751,11 @@ pub(crate) fn settle(
             if let Some((cause, reason)) = reason {
                 let message = format!("{reason} {}", told_payers(r, mine, &own_payer, &price));
                 if two {
-                    alike.extend(again.iter().map(|t| (t.line, message.clone())));
+                    alike.extend(again.iter().map(|t| (t.line, (message.clone(), cause.clone()))));
                 }
-                found.push(problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), message));
+                let one = problem(Severity::Refused, "memberships", Some(r), Some("payer_person_id"), message);
+                // The full one repeats what the rows say, whatever stands there.
+                found.push(Problem { kind: two.then(|| cause.clone()), ..one });
                 if is_paid(&about, r) || two && paid {
                     let mut u = unbilled(&about, r);
                     if two {
@@ -793,8 +795,8 @@ pub(crate) fn settle(
         }
     }
     for p in problems.iter_mut().filter(|p| p.file == "memberships" && p.column.as_deref() == Some("id")) {
-        if let Some(message) = p.line.and_then(|line| alike.remove(&line)) {
-            (p.column, p.message) = (Some("payer_person_id".into()), message);
+        if let Some((message, cause)) = p.line.and_then(|line| alike.remove(&line)) {
+            (p.column, p.message, p.kind, p.value) = (Some("payer_person_id".into()), message, Some(cause), None);
         }
     }
     let gone: HashSet<&str> = unsettled.iter().map(|u| u.id.as_str()).collect();

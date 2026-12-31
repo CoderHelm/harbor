@@ -129,7 +129,7 @@ function partsLimit(stage) {
   const { name, id, making } = forStage(stage);
   // Some of it is only for a server with many teams.
   const all = access().Boundary.Properties.PolicyDocument.Statement.map((s) => (!s["Fn::If"] ? s : stage === "hosted" ? s["Fn::If"][1] : null)).filter(Boolean);
-  const own = all.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager|ses):/.test(a)));
+  const own = all.filter((s) => ![s.Action].flat().some((a) => /^(cloudformation|iam|secretsmanager|ses):/.test(a)) && !JSON.stringify(s.Resource).includes("role/harbor-update/"));
   const here = JSON.parse(JSON.stringify(own), (_, value) => {
     const text = value?.["Fn::Sub"];
     if (!text) return value;
