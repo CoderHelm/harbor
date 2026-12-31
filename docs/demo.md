@@ -116,7 +116,7 @@ AWS prices for `us-east-1`, read in December 2026. Taxes and free tiers are left
 
 | When nobody is there | A month |
 | --- | --- |
-| [Firewall](https://aws.amazon.com/waf/pricing/): $5 and four rules at $1. AWS changes this price in February 2027 | $9.00 |
+| [Firewall](https://aws.amazon.com/waf/pricing/): $5 and seven rules at $1. From February 1, 2027 it is $7.30 | $12.00 |
 | [Route 53 zone](https://aws.amazon.com/route53/pricing/), which you may already have | $0.50 |
 | [The database's password](https://aws.amazon.com/secrets-manager/pricing/) in Secrets Manager | $0.40 |
 | [33 alarms](https://aws.amazon.com/cloudwatch/pricing/), which look at 39 numbers for $0.10 each. The first ten in an account are free | $3.90 |

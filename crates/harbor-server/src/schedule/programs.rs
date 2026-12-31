@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::bookings::Refusal;
 use super::patterns::{self, Gap, NewPattern, Pattern};
-use super::sessions::{self, Assign, Make, SESSION, Session};
+use super::sessions::{self, Assign, Heard, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
 use crate::access::blocked;
 use crate::app::App;
@@ -340,6 +340,8 @@ pub struct OfferingForm {
     pub state: Option<String>,
     /// Needed to cancel. Told to everyone enrolled.
     pub reason: Option<String>,
+    /// When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out.
+    pub tell_coaches: Option<bool>,
 }
 
 /// Add a program to a season.
@@ -460,7 +462,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
     let mut kind = if before.is_some() { "program.updated" } else { "program.created" };
     if state == "cancelled" {
         let reason = filled("reason", body.reason.as_deref().unwrap_or_default())?;
-        call_off(tx, &actor, new_id, &reason).await?;
+        call_off(tx, &actor, new_id, &reason, body.tell_coaches == Some(true)).await?;
         places::look_again(tx, within_season.club_id, &payers).await?;
         kind = "program.cancelled";
     } else if let Some(b) = &before
@@ -498,7 +500,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
 }
 
 /// Ends everything about a program: its patterns, its sessions and its enrollments.
-async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> Result<()> {
+async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str, tell_coaches: bool) -> Result<()> {
     sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, platform.today(club_id) - 1), version = version + 1 WHERE offering_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -507,9 +509,13 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str) -> 
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
-    for (session,) in ahead {
-        let s = sessions::held(tx, actor, session).await?;
-        sessions::call_off(tx, actor, &s, reason).await?;
+    let set = tell_coaches.then(Uuid::now_v7);
+    for (session,) in &ahead {
+        let s = sessions::held(tx, actor, *session).await?;
+        sessions::call_off(tx, actor, &s, reason, set.map(|set| Heard { part_of: Some(set) })).await?;
+    }
+    if let Some(set) = set.filter(|_| !ahead.is_empty()) {
+        event(tx, actor, "cover.settled", ("settling", set), 1, json!({ "part_of": set, "offering_id": id, "count": ahead.len() })).await?;
     }
     let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
         "UPDATE bookings.enrolment SET state = 'cancelled', reason = $2, version = version + 1, updated_at = now() WHERE offering_id = $1 AND state <> 'cancelled' RETURNING id, person_id, version",

@@ -48,7 +48,7 @@ impl Visitor {
         if !self.cookies.is_empty() {
             r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
-        if path == "/v1/invoices" {
+        if path.starts_with("/v1/invoices") {
             r = r.header("idempotency-key", Uuid::now_v7().to_string());
         }
         if let Some(key) = self.key {

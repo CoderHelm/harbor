@@ -8,10 +8,11 @@ import { useMay } from "../../session";
 import { useCan } from "../billing/shared";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { ClassForm } from "./class-form";
-import { ask, longDay, loose, match, useChange, useLists, weekdays, wrong } from "./data";
+import { ask, longDay, loose, match, useChange, useInstructors, useLists, weekdays, wrong } from "./data";
 import { clockOf, dayOf, sayTime, span } from "./plan";
 import { Bill, BillStays, EnrolForm, PriceForm, priceOf } from "./enroll";
 import { ages, ProgramForm } from "./programs";
+import { heardOf, TellCoaches } from "./tell";
 import { until } from "./weekly";
 import "../schedule.css";
 
@@ -137,8 +138,9 @@ function LevelForm({ e, o, onClose }: { e: Enrolment; o: Detail; onClose: () => 
 }
 
 function CancelProgram({ o, onClose }: { o: Detail; onClose: () => void }) {
-  const [reason, setReason] = useState("");
-  const body: Schemas["OfferingForm"] = { season_id: o.season_id, activity_id: o.activity_id, name: o.name, description: o.description, level_taught_id: o.level_taught_id, level_needed_id: o.level_needed_id, min_age: o.min_age, max_age: o.max_age, capacity: o.capacity, waitlist_size: o.waitlist_size, timing: o.timing, team_size: o.team_size, win_points: o.win_points, draw_points: o.draw_points, state: "cancelled", reason };
+  const [reason, setReason] = useState(""), [tell, setTell] = useState(true);
+  const heard = heardOf([...o.next_sessions, ...o.games].filter((s) => s.state !== "cancelled" && new Date(s.starts_at) > new Date()).flatMap((s) => s.staff), useInstructors().data ?? []);
+  const body: Schemas["OfferingForm"] = { season_id: o.season_id, activity_id: o.activity_id, name: o.name, description: o.description, level_taught_id: o.level_taught_id, level_needed_id: o.level_needed_id, min_age: o.min_age, max_age: o.max_age, capacity: o.capacity, waitlist_size: o.waitlist_size, timing: o.timing, team_size: o.team_size, win_points: o.win_points, draw_points: o.draw_points, state: "cancelled", reason, ...(heard.told.length ? { tell_coaches: tell } : {}) };
   const save = useChange((_: void, key) => ask(api.PUT("/v1/programs/{id}", { params: { path: { id: o.id }, header: match(o.version) }, headers: key, body })), () => { onClose(); return `${o.name} is cancelled.`; });
   return (
     <Dialog title={`Cancel ${o.name}?`} onClose={onClose}>
@@ -146,6 +148,7 @@ function CancelProgram({ o, onClose }: { o: Detail; onClose: () => void }) {
         {loose(save.error, "reason") && <Failed error={save.error} />}
         <p>Every class still to come is cancelled, and {many(o.taken + o.waiting, "enrollment")} {o.taken + o.waiting === 1 ? "ends" : "end"}. {o.enrolments.some((e) => e.place?.invoice_id) ? <>Bills stay as they are, and nothing more on them is charged automatically. Find them in <Link className="link" to="/invoices?view=undecided">Invoices</Link>, to keep them or to take an amount off.</> : "Money that was paid is not given back by this."}</p>
         <Field label="Reason" hint="People who are enrolled can read it." value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
+        <TellCoaches heard={heard} checked={tell} onChange={setTell} />
         <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!reason.trim()}>Cancel program</Button></footer>
       </form>
     </Dialog>
