@@ -341,6 +341,11 @@ test("a bill is paid with an invented card", async () => {
   page.off("request", counts);
   await newest.getByRole("link", { name }).click();
   await expect(page.getByText("Asked for by the member")).toBeVisible();
+  // Nothing of the list shows through the panel that lies over it.
+  expect(await page.locator("#beside > .panel").evaluate((panel) => {
+    const { left, right, top, bottom } = panel.getBoundingClientRect();
+    return Array.from({ length: 20 }, (_, n) => [left + ((right - left) * (n % 5 + 0.5)) / 5, top + ((bottom - top) * (n + 0.5)) / 20] as const).every(([x, y]) => panel.contains(document.elementFromPoint(x, y)));
+  })).toBe(true);
   await page.screenshot({ path: "shots/side-payment-1440.png" });
   await side("Member").click();
   await expect(page).toHaveURL("/my/bills");

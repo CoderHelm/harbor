@@ -18,7 +18,7 @@
 .phone .m-foot .button { flex: 1 1 100%; height: 48px; } .phone .m-foot .button.main { order: -1; }
 @media (min-width: 1440px) { :root[data-beside] { --phone-w: 432px; dialog:not(.shut, .phone *)::backdrop { right: 432px; } } }
 /* The staff's page has as much room here as on a narrower window, and does what it does there */
-@media (max-width: 1800px) { :root[data-beside] { #beside { position: fixed; z-index: 2; inset: var(--under) var(--phone-w) 0 auto; } .panel { position: static; } .frame:has(> #beside > .panel) > main .tool-row { padding-right: calc(var(--panel-w) + 20px); .wide-only { display: none; } } } }
+@media (max-width: 1800px) { :root[data-beside] { #beside { position: fixed; z-index: 6; inset: var(--under) var(--phone-w) 0 auto; } .panel { position: static; } .frame:has(> #beside > .panel) > main .tool-row { padding-right: calc(var(--panel-w) + 20px); .wide-only { display: none; } } } }
 @media (max-width: 1539px) { :root[data-beside] .desk-where > span.quiet { display: none; } }
 @media (max-width: 1439px) { :root[data-beside] .desk-clock { display: none; } }
 @media (min-width: 1600px) and (max-width: 2031px) { :root[data-beside] .desk-body { grid-template-columns: 340px minmax(0, 1fr) 336px; } }
