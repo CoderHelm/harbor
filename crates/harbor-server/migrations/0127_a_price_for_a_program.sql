@@ -187,3 +187,5 @@ CREATE CONSTRAINT TRIGGER place_was_sold AFTER INSERT ON bookings.enrolment DEFE
   EXECUTE FUNCTION billing.place_was_sold();
 CREATE CONSTRAINT TRIGGER place_was_sold_later AFTER UPDATE OF state ON bookings.enrolment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
   WHEN (NEW.state = 'enrolled' AND OLD.state <> 'enrolled') EXECUTE FUNCTION billing.place_was_sold();
+
+ANALYZE bookings.offering (money);

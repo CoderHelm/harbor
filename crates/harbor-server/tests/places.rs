@@ -183,6 +183,7 @@ async fn whoever_gets_a_place_gets_one_bill_at_the_price_that_was_shown(pool: Pg
     assert!(kept.contains("435.50") && !kept.contains("Moss") && !kept.contains("Ada"), "{kept}");
 
     // The payment for exactly this bill, at the desk and on the page.
+    c.ok("PUT", "/v1/desk/pay-methods", json!({ "club_id": c.w.club, "methods": ["cash", "check"] })).await;
     let pay = |minor: i64| json!({ "club_id": c.w.club, "person_id": c.ada, "payments": [{ "method": "check", "amount_minor": minor, "reference": "17" }], "owed_minor": 43_550, "invoice_id": bill["id"] });
     assert_eq!(c.ask("POST", "/v1/desk/payments", pay(43_551)).await.status, 422);
     c.ok("POST", "/v1/desk/payments", pay(13_550)).await;
