@@ -1,14 +1,14 @@
 -- What a program costs, and what was agreed when somebody got a place in it.
 
 -- 'outside': Harbor asks for no money, as before this step. 'here': whoever gets a place gets a bill, or a price of zero.
-ALTER TABLE bookings.offering ADD COLUMN money text NOT NULL DEFAULT 'outside' CHECK (money IN ('here', 'outside'));
+ALTER TABLE bookings.offering ADD COLUMN money text NOT NULL DEFAULT 'outside' CONSTRAINT offering_money CHECK (money IN ('here', 'outside'));
 
 -- A price is never edited. It ends, and another one begins. Only a price for the whole program and for everybody is sold so
 -- far. The other kinds have their columns already, so that a later release can add them and this one does not take them for its own.
 CREATE TABLE billing.price (
   id            uuid PRIMARY KEY,
-  offering_id   uuid NOT NULL REFERENCES bookings.offering (id),
-  covers        text NOT NULL DEFAULT 'whole' CHECK (covers IN ('whole', 'part', 'parts', 'all')),
+  offering_id   uuid REFERENCES bookings.offering (id),
+  covers        text NOT NULL DEFAULT 'whole' CONSTRAINT price_covers CHECK (covers IN ('whole', 'part', 'parts', 'all')),
   part_id       uuid REFERENCES bookings.offering_part (id),
   parts         int CHECK (parts > 1),
   name          text CHECK (name <> ''),
@@ -16,7 +16,7 @@ CREATE TABLE billing.price (
   amount_minor  bigint NOT NULL CHECK (amount_minor >= 0),
   sold_from     date,
   sold_to       date CHECK (sold_to >= sold_from),
-  for_whom      text NOT NULL DEFAULT 'everyone' CHECK (for_whom IN ('everyone', 'members', 'plans')),
+  for_whom      text NOT NULL DEFAULT 'everyone' CONSTRAINT price_for_whom CHECK (for_whom IN ('everyone', 'members', 'plans')),
   plan_ids      uuid[] NOT NULL DEFAULT '{}',
   desk_only     boolean NOT NULL DEFAULT false,
   -- the club's usual tax, and the account for programs, when left empty
@@ -26,8 +26,10 @@ CREATE TABLE billing.price (
   created_at    timestamptz NOT NULL DEFAULT now(),
   ended_at      timestamptz,
   ended_by      jsonb,
-  CHECK ((covers = 'part') = (part_id IS NOT NULL) AND (covers = 'parts') = (parts IS NOT NULL)),
-  CHECK ((ended_at IS NULL) = (ended_by IS NULL)),
+  -- what it is the price of: exactly one. A later step adds its column here
+  CONSTRAINT price_of_one CHECK (num_nonnulls(offering_id) = 1),
+  CONSTRAINT price_covers_what CHECK ((covers = 'part') = (part_id IS NOT NULL) AND (covers = 'parts') = (parts IS NOT NULL)),
+  CONSTRAINT price_ended CHECK ((ended_at IS NULL) = (ended_by IS NULL)),
   CONSTRAINT price_one_at_a_time EXCLUDE USING gist (offering_id WITH =, daterange(sold_from, sold_to, '[]') WITH &&)
     WHERE (ended_at IS NULL AND covers = 'whole' AND for_whom = 'everyone' AND NOT desk_only)
 );
@@ -50,11 +52,12 @@ INSERT INTO billing.ledger_account VALUES ('program_income', 'Program income', '
 CREATE TABLE billing.place (
   id            uuid PRIMARY KEY,
   club_id       uuid NOT NULL REFERENCES platform.club (id),
-  enrolment_id  uuid NOT NULL UNIQUE REFERENCES bookings.enrolment (id),
-  person_id     uuid NOT NULL REFERENCES people.person (id),
+  enrolment_id  uuid UNIQUE REFERENCES bookings.enrolment (id),
+  -- who it is for. What is not an enrollment can be for nobody we know as a person, such as a school
+  person_id     uuid REFERENCES people.person (id),
   account_id    uuid REFERENCES billing.account (id),
   -- billed: there is a bill. free: the price is zero. outside: paid outside Harbor, as staff said
-  how           text NOT NULL CHECK (how IN ('billed', 'free', 'outside')),
+  how           text NOT NULL CONSTRAINT place_how CHECK (how IN ('billed', 'free', 'outside')),
   invoice_id    uuid REFERENCES billing.invoice (id),
   amount_minor  bigint NOT NULL CHECK (amount_minor >= 0),
   tax_minor     bigint NOT NULL CHECK (tax_minor >= 0),
@@ -72,8 +75,11 @@ CREATE TABLE billing.place (
   agreed        jsonb,
   actor         jsonb NOT NULL,
   sold_at       timestamptz NOT NULL DEFAULT now(),
-  CHECK ((how = 'billed') = (invoice_id IS NOT NULL)),
-  CHECK (how = 'billed' AND account_id IS NOT NULL AND total_minor > 0 OR how <> 'billed' AND total_minor = 0)
+  -- what was sold: exactly one. A later step adds its column here
+  CONSTRAINT place_of_one CHECK (num_nonnulls(enrolment_id) = 1),
+  CONSTRAINT place_enrolled_person CHECK (enrolment_id IS NULL OR person_id IS NOT NULL),
+  CONSTRAINT place_billed CHECK ((how = 'billed') = (invoice_id IS NOT NULL)),
+  CONSTRAINT place_sums CHECK (how = 'billed' AND account_id IS NOT NULL AND total_minor > 0 OR how <> 'billed' AND total_minor = 0)
 );
 CREATE INDEX place_person ON billing.place (person_id);
 CREATE INDEX place_account ON billing.place (account_id) WHERE account_id IS NOT NULL;
@@ -98,10 +104,10 @@ CREATE TABLE billing.place_end (
   invoice_id  uuid NOT NULL REFERENCES billing.invoice (id),
   ended_at    timestamptz NOT NULL DEFAULT now(),
   -- kept: the bill stays as it is. taken_off: an amount came off it. changed: both, in a later release
-  decided     text CHECK (decided IN ('kept', 'taken_off', 'changed')),
+  decided     text CONSTRAINT place_end_decided CHECK (decided IN ('kept', 'taken_off', 'changed')),
   decided_at  timestamptz,
   decided_by  jsonb,
-  CHECK ((decided IS NULL) = (decided_at IS NULL) AND (decided IS NULL) = (decided_by IS NULL))
+  CONSTRAINT place_end_decided_by CHECK ((decided IS NULL) = (decided_at IS NULL) AND (decided IS NULL) = (decided_by IS NULL))
 );
 CREATE INDEX place_end_waits ON billing.place_end (invoice_id) WHERE decided_at IS NULL;
 

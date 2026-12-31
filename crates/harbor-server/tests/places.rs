@@ -509,6 +509,8 @@ async fn what_was_sold_stays_as_it_was_sold(pool: PgPool) {
     for sql in [
         "UPDATE billing.place SET total_minor = 1",
         "UPDATE billing.place SET reason = 'x'",
+        // A place in a program always has its person.
+        "UPDATE billing.place SET person_id = NULL",
         "DELETE FROM billing.place",
         "UPDATE billing.price SET amount_minor = 1",
         "UPDATE billing.price SET ended_at = now(), ended_by = '{}', amount_minor = 1",
