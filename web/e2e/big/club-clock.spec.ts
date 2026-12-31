@@ -28,9 +28,9 @@ for (const [timezoneId, away] of [["Pacific/Auckland", true], ["America/New_York
   test("a dispute has to be answered by the day at the club", async ({ page }) => {
     await disputed(page);
     await page.goto("/owed?filter=decide");
-    await expect(list(page).getByText("Dec 17, 2026")).toBeVisible();
+    await expect(list(page).getByText("Dec 17, 2026", { exact: true })).toBeVisible();
     // The zone is named only to whoever has another clock.
-    await expect(list(page).getByText(/5:00\sPM EST/)).toHaveCount(away ? 1 : 0);
+    await expect(list(page).getByText(/^5:00\sPM EST$/)).toHaveCount(away ? 1 : 0);
     await expect(list(page).getByText("Dec 1, 2026")).toBeVisible();
     expect(await problems(page)).toEqual([]);
 
@@ -40,6 +40,14 @@ for (const [timezoneId, away] of [["Pacific/Auckland", true], ["America/New_York
     await expect(fact("When")).toHaveText(/^Dec 1, 8:00\sPM$/);
     // Given back, and disputed.
     await expect(page.locator("dt", { hasText: /^Dec 1, 2026$/ })).toHaveCount(2);
+    expect(await problems(page)).toEqual([]);
+  });
+
+  test("a phone names the same day and zone in one line", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await disputed(page);
+    await page.goto("/owed?filter=decide");
+    await expect(list(page).getByText(away ? /answer by Dec 17, 2026, 5:00\sPM EST$/ : /answer by Dec 17, 2026$/).filter({ visible: true }).first()).toBeVisible();
     expect(await problems(page)).toEqual([]);
   });
 });

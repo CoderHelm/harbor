@@ -34,11 +34,12 @@ const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.colle
 const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment" };
 
 /** The last day to answer a dispute, by the clock of the club. The zone is named to whoever has another clock, because a day off can lose the dispute. */
-function AnswerBy({ of: f, hour }: { of: PaymentFailure; hour?: boolean }) {
+function AnswerBy({ of: f, hour, short }: { of: PaymentFailure; hour?: boolean; short?: boolean }) {
   const at = useClock();
   if (!f.answer_by) return f.to_answer && <Problem>{noDay}</Problem>;
   const zone = at.zone(f.answer_by, f.club_id), away = !sameClock(f.answer_by, zone) && zoneName(f.answer_by, zone);
   if (hour) return <Problem>{at.moment(f.answer_by, f.club_id)}{away && ` ${away}`}</Problem>;
+  if (short) return <Problem>answer by {date(at.day(f.answer_by, f.club_id))}{away && `, ${clockIn(f.answer_by, zone)} ${away}`}</Problem>;
   return <><Problem>{date(at.day(f.answer_by, f.club_id))}</Problem>{away && <small>{clockIn(f.answer_by, zone)} {away}</small>}</>;
 }
 
@@ -55,7 +56,7 @@ export function ToDecide({ club }: { club?: string }) {
   return (
     <>
       {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
-        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f, at)}</Problem> : <>{happened(f)}{f.answer_by ? <>, <Problem>answer by {date(at.day(f.answer_by, f.club_id))}</Problem></> : f.to_answer && <>. <Problem>{noDay}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
+        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f, at)}</Problem> : <>{happened(f)}{f.answer_by ? <>, <AnswerBy of={f} short /></> : f.to_answer && <>. <Problem>{noDay}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
           { name: "What happened", wraps: true, cell: (f) => <>{happened(f)}<small>{f.no_end ? <Problem>{silent(f, at)}</Problem> : f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(at.day(f.collects_until, f.club_id))}` : why(f)}</small></> },
           { name: "Answer by", cell: (f) => !f.no_end && <AnswerBy of={f} /> },
           { name: "Since", right: true, cell: (f) => <>{date(at.day(f.happened_at, f.club_id))}{f.waits_long && <small><Problem>Over a week</Problem></small>}</> },
