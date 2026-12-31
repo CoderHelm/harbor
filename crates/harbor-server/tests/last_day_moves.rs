@@ -202,6 +202,26 @@ async fn days_that_open_beside_kept_ones_are_listed_with_them(pool: PgPool) {
     w.sound().await;
 }
 
+/// A person decides about a month after the run was started, so the run bills the member nothing. It still bills the member's payer for
+/// a part of another membership.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn days_a_run_left_out_of_a_bill_are_listed_until_the_next_one(pool: PgPool) {
+    let w = club(app(pool), "a", &["good", "good"]).await;
+    w.let_days_go_back().await;
+    let back = "UPDATE memberships.membership SET billed_through = $2 WHERE account_id = $1";
+    sqlx::query(back).bind(w.accounts[1]).bind(ago(1) - Days::new(1)).execute(&w.pool).await.unwrap();
+    shared(&w, json!({ "amount_minor": 5_000 })).await;
+    left_out(&w, 1, 1).await;
+    let run = w.started().await;
+    decide(&w, 1, ago(1), "let-go", PRICE).await;
+    assert!(harbor::billing::runs::bill(&common::program(&w.app).await, run, None).await.unwrap());
+    assert_eq!(paid_by(&w, ago(0)).await, (PRICE - 5_000, 5_000));
+    assert_eq!((waits(&w, 1, ago(1)).await, waits(&w, 1, ago(0)).await, billed_for(&w, 1, ago(0)).await), (0, PRICE, 0));
+    w.billed().await;
+    assert_eq!((waits(&w, 1, ago(0)).await, billed_for(&w, 1, ago(0)).await, billed_for(&w, 1, ago(1)).await), (0, PRICE, 0));
+    w.sound().await;
+}
+
 /// Another payer has a part of what the first member pays.
 async fn shared(w: &World, part: Value) {
     let split = "INSERT INTO billing.split (id, membership_id, account_id, amount_minor, share_ppm, starts_on)
