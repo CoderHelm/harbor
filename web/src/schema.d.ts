@@ -11809,7 +11809,7 @@ export interface components {
         CoachNews: {
             /** Format: uuid */
             id: string;
-            /** @description `cover_given`, `cover_lost` or `cover_taken`. */
+            /** @description `cover_given`, `cover_lost`, `cover_off` or `cover_taken`. */
             kind: string;
             /** Format: date-time */
             said_at: string;
