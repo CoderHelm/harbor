@@ -5,7 +5,7 @@ import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useOnly, useToday } from "../../club";
 import { date, dayOf, money } from "../../format";
 import { addMonths } from "../../ui/dates";
-import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
+import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Now, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { useMay } from "../../session";
 import { PaymentPanel, TakePayment } from "./payment";
 import { how, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
@@ -33,6 +33,7 @@ export function InvoicePage() {
   const go = useNavigate(), list = useMay("billing.read"), [payment, setPayment] = useState<string>();
   useOnly(q.data?.club_id ?? "", (id) => { choose(id); go(list ? "/invoices" : "/members"); });
   const can = useCan(q.data?.club_id ?? ""), writes = can("billing.write"), today = useToday(q.data?.club_id);
+  const keep = useDo((_: void, key) => ask(api.POST("/v1/invoices/{id}/keep", { params: { path: { id } }, headers: key })), () => toast("The bill stays as it is."));
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to={list ? "/invoices" : "/members"}>{list ? "Go to invoices" : "Go to members"}</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Invoice"><Loading rows={8} /></Page>;
@@ -47,6 +48,12 @@ export function InvoicePage() {
         {writes && open && <Button kind="blue" disabled={!account.data} onClick={() => setAsking("pay")}>Take payment</Button>}
       </>
     }>
+      {i.place?.waits_since && (
+        <Now title={`The place in ${i.place.program} ended on ${date(dayOf(i.place.waits_since))}`} label="What happens to this bill" action={writes && <><Button busy={keep.isPending} onClick={() => keep.mutate()}>Keep the bill</Button>{i.can_come_off_minor > 0 && <Button kind="main" onClick={() => setAsking("credit")}>Take an amount off</Button>}</>}>
+          <p>Nothing more on this bill is charged automatically and no reminder goes out until someone decides. {open && writes && "You can still take a payment."}</p>
+        </Now>
+      )}
+      <Wrong error={keep.error} />
       {bill && i.state !== "credited" && <WhoCan to={open ? "take a payment or change what is owed" : "take an amount off"} needs={["billing.write"]} club={i.club_id} />}
       {i.installments.length > 0 && <Section title="Paid in parts"><Facts rows={i.installments.map((p) => [date(p.due_on), <>{money(p.amount_minor, i.currency)}<small>{p.paid_minor >= p.amount_minor ? "Paid" : p.paid_minor > 0 ? `${money(p.paid_minor, i.currency)} paid` : p.due_on < today ? <Problem>Overdue</Problem> : "Not due yet"}</small></>])} /></Section>}
       {(i.settlements.length > 0 || i.credit_notes.length > 0) && (

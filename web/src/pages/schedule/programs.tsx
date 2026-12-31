@@ -5,8 +5,10 @@ import { useToday } from "../../club";
 import { date, many } from "../../format";
 import { useMay } from "../../session";
 import { Button, Choose, DateField, Dialog, Effect, Empty, Failed, Field, List, Loading, Menu, Page, Problem, Section } from "../../ui";
+import { useCan } from "../billing/shared";
 import { Gaps } from "./class-form";
 import { ask, clubLocal, clubMoment, loose, match, momentOf, useChange, useLists, useOneClub, useSetup, weekdays, wrong } from "./data";
+import { PriceForm, priceOf } from "./enroll";
 import { sayTime, shift } from "./plan";
 import { until } from "./weekly";
 import "../schedule.css";
@@ -21,9 +23,9 @@ const when = (o: Offering) => (o.meets.length ? o.meets.slice(0, 2).map((m) => <
 export function Programs() {
   const { club, id } = useOneClub();
   const q = useQuery({ queryKey: ["schedule", "seasons", id], enabled: id !== "", queryFn: () => ask(api.GET("/v1/seasons", { params: { query: { club_id: id } } })) });
-  const [doing, setDoing] = useState<{ what: "season" | "roll" | "program"; season?: Season }>();
+  const [doing, setDoing] = useState<{ what: "season" | "roll" | "program"; season?: Season } | { what: "price"; o: Offering }>();
   const writes = useMay("schedule.write");
-  const today = useToday(id);
+  const today = useToday(id), can = useCan(id);
   const over = q.data?.filter((s) => s.ends_on < today) ?? [], now = q.data?.filter((s) => s.ends_on >= today) ?? [];
   const open = useChange((s: Season, key) => ask(api.PUT("/v1/seasons/{id}", { params: { path: { id: s.id }, header: match(s.version) }, headers: key, body: { ...season(s), state: "published" } })), (s) => `${s.name} is open to people.`);
   const people = now.flatMap((s) => s.offerings).reduce((n, o) => n + o.taken, 0);
@@ -37,6 +39,7 @@ export function Programs() {
             {s.offerings.length ? <List label={s.name} first="Program" rows={s.offerings} id={(o) => o.id} to={(o) => `/programs/${o.id}`} name={(o) => o.name} sub={(o) => <>{ages(o)}<span className="on-phone">{when(o)}</span></>} columns={[
               { name: "When", cell: (o) => when(o) },
               { name: "Coach", cell: (o) => [...new Set(o.meets.map((m) => m.instructor).filter(Boolean))].join(", ") },
+              { name: "Price", right: true, cell: (o) => priceOf(o) },
               { name: "Enrolled", phone: true, right: true, cell: (o) => <>{o.state === "cancelled" ? "Cancelled" : `${o.taken} of ${o.capacity}`}{o.waiting > 0 && <small>{o.waiting} waiting</small>}</> },
             ]} /> : <p className="quiet">Nothing runs in it yet.</p>}
           </Section>
@@ -44,7 +47,8 @@ export function Programs() {
       )}
       {doing?.what === "season" && club && <SeasonForm club={club} s={doing.season} onClose={() => setDoing(undefined)} />}
       {doing?.what === "roll" && <RollForm s={doing.season!} onClose={() => setDoing(undefined)} />}
-      {doing?.what === "program" && <ProgramForm season={doing.season!} onClose={() => setDoing(undefined)} />}
+      {doing?.what === "program" && <ProgramForm season={doing.season!} onClose={() => setDoing(undefined)} onMade={(o) => can("billing.write") && setDoing({ what: "price", o })} />}
+      {doing?.what === "price" && <PriceForm o={doing.o} onClose={() => setDoing(undefined)} />}
     </Page>
   );
 }
@@ -115,14 +119,14 @@ function RollForm({ s, onClose }: { s: Season; onClose: () => void }) {
 
 const number = (text: string) => (text.trim() === "" ? null : Number(text.replace(/\D/g, "")));
 
-export function ProgramForm({ season: s, o, onClose }: { season: Schemas["Season"]; o?: Offering; onClose: () => void }) {
+export function ProgramForm({ season: s, o, onClose, onMade }: { season: Schemas["Season"]; o?: Offering; onClose: () => void; /** Asks for the price next. */ onMade?: (o: Offering) => void }) {
   const lists = useLists(s.club_id);
   const [form, setForm] = useState({ activity: o?.activity_id ?? "", name: o?.name ?? "", description: o?.description ?? "", taught: o?.level_taught_id ?? "", needed: o?.level_needed_id ?? "", min: String(o?.min_age ?? ""), max: String(o?.max_age ?? ""), places: String(o?.capacity ?? ""), wait: String(o?.waitlist_size ?? "5"), timing: o?.timing ?? "fixed", team: String(o?.team_size ?? "") });
   const set = (change: Partial<typeof form>) => setForm({ ...form, ...change });
   const group = lists.activities.find((a) => a.id === form.activity)?.group_id;
   const levels = lists.setup?.levels.filter((l) => l.group_id === group) ?? [];
   const body: Schemas["OfferingForm"] = { season_id: s.id, activity_id: form.activity, name: form.name, description: form.description || null, level_taught_id: form.taught || null, level_needed_id: form.needed || null, min_age: number(form.min), max_age: number(form.max), capacity: number(form.places) ?? 0, waitlist_size: number(form.wait) ?? 0, timing: form.timing, team_size: number(form.team), win_points: o?.win_points, draw_points: o?.draw_points, state: o?.state ?? (s.state === "published" ? "published" : null) };
-  const save = useChange((_: void, key) => (o ? ask(api.PUT("/v1/programs/{id}", { params: { path: { id: o.id }, header: match(o.version) }, headers: key, body })) : ask(api.POST("/v1/programs", { headers: key, body }))), () => { onClose(); return o ? "Program saved." : `${form.name} is added.`; });
+  const save = useChange((_: void, key) => (o ? ask(api.PUT("/v1/programs/{id}", { params: { path: { id: o.id }, header: match(o.version) }, headers: key, body })) : ask(api.POST("/v1/programs", { headers: key, body }))), (made) => { onClose(); if (!o) onMade?.(made); return o ? "Program saved." : `${form.name} is added.`; });
   const own = ["activity_id", "name", "min_age", "max_age", "capacity", "waitlist_size", "level_taught_id", "level_needed_id", "team_size"];
   return (
     <Dialog title={o ? `Edit ${o.name}` : `Add to ${s.name}`} wide onClose={onClose}>

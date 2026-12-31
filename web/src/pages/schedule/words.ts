@@ -20,6 +20,8 @@ export function scheduleWords(action: string, after: Record<string, unknown>, be
     case "booking.attendance_undone": return to(`took back the check in to ${it ?? "a class"}`);
     case "enrolment.made": return to(after.state === "waiting" ? `added to the waitlist of ${it}` : `enrolled in ${it}`);
     case "enrolment.cancelled": return to(`ended the enrollment in ${it}`);
+    case "place.sold": return to(after.how === "billed" ? `billed a place in ${it}` : after.how === "free" ? `gave a free place in ${it}` : `gave a place in ${it} that is paid outside Harbor`);
+    case "program.price_set": return `changed the price of ${it}`;
     case "level.passed": return to(`recorded ${it} as passed`);
     case "team.invited": return to(`sent an invitation to ${it}`);
     case "team.playing": return to(`added a player to ${it}`);

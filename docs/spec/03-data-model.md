@@ -101,6 +101,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `billed_days` | Days a membership or one of its extras was billed for, by Harbor or by the system before it | built |
 | `run`, `run_item`, `comparison` | A monthly run, one payer in it, and a run held against another system's file | built |
 | `installment_plan`, `installment`, `gift_card`, `gift_card_move` | Ways of paying over time and ahead | built |
+| `price`, `place`, `place_end` | What a program costs, each place as it was sold with its bill, and what was decided about the bill of a place that ended | built |
 | `debt_step`, `debt_case`, `debt_step_done`, `write_off` | A club's steps, an unpaid balance, each step taken, and a debt given up | built |
 | `payment_failure`, `unread` | Why a payment did not work or came back, and what follows, and the payments whose failure has not been read yet | built |
 | `method_link` | A link with which a payer stores a way to pay, or pays what is due | built |
@@ -136,7 +137,7 @@ A weekly pattern makes dated sessions a set number of weeks ahead and keeps doin
 
 A club that is moving can keep its classes in its old system for a while and have them copied here. A copy is found again by its outside id, so sending it twice changes nothing. Nobody is told and nothing is charged. A copied pattern has `makes` off: Harbor makes no sessions from it and staff cannot change them. Turning it on is the moment Harbor takes over, and the pattern carries on after the last copied session. The functions for this are in `schedule/outside.rs`.
 
-A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
+A course, a camp or a league season is an `offering` that people enroll in. An enrollment gives a place in each of its sessions. A program with a price in `billing.price` gives no place without a row in `billing.place`, which holds what was sold, to whom, and the bill. When a billed place ends, `billing.place_end` waits for a decision, and until then the database takes no automatic charge for that bill. A room held for upkeep is a `space_hold`, so nobody needs to invent a fake class to block a room.
 
 ### Access
 

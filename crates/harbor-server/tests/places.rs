@@ -364,7 +364,7 @@ async fn nothing_is_charged_for_an_ended_place_until_somebody_decides(pool: PgPo
     c.days(10).await;
     c.days(10).await;
     assert_eq!((c.w.provider_took().await, c.told().await, c.w.owes(0).await), (0, 0, 40_000));
-    let list = c.get("/v1/invoices/page?filter=undecided:yes").await;
+    let list = c.get("/v1/invoices/page?where=undecided:is:yes").await;
     assert_eq!((list["rows"].as_array().unwrap().len(), list["rows"][0]["undecided_since"].is_string()), (1, true), "{list}");
 
     // Another bill of the same payer is charged, once and for itself only.

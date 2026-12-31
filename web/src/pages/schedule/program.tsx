@@ -1,21 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
 import { useOnly } from "../../club";
 import { age, date, many } from "../../format";
 import { useMay } from "../../session";
+import { useCan } from "../billing/shared";
 import { Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, Menu, Page, PersonField, Problem, Section, type Someone, TextButton } from "../../ui";
 import { ClassForm } from "./class-form";
 import { ask, longDay, loose, match, useChange, useLists, weekdays, wrong } from "./data";
 import { clockOf, dayOf, sayTime, span } from "./plan";
+import { Bill, BillStays, EnrolForm, PriceForm, priceOf } from "./enroll";
 import { ages, ProgramForm } from "./programs";
 import { until } from "./weekly";
 import "../schedule.css";
 
 type Detail = Schemas["OfferingDetail"];
 type Enrolment = Schemas["Enrolment"];
-type Doing = { what: "enrol" | "edit" | "part" | "when" | "cancel" | "team" | "game" } | { what: "leave" | "level"; who: Enrolment } | { what: "invite"; team: Schemas["Team"] } | { what: "score"; game: Schemas["ClassSession"] };
+type Doing = { what: "enrol"; who?: Enrolment } | { what: "edit" | "price" | "part" | "when" | "cancel" | "team" | "game" } | { what: "leave" | "level"; who: Enrolment } | { what: "invite"; team: Schemas["Team"] } | { what: "score"; game: Schemas["ClassSession"] };
 
 /** One program: who is in it, who waits, and when it meets. */
 export function Program() {
@@ -24,21 +26,22 @@ export function Program() {
   const go = useNavigate();
   useOnly(q.data?.season.club_id ?? "", () => go("/programs"));
   const [doing, setDoing] = useState<Doing>();
-  const writes = useMay("schedule.write"), books = useMay("bookings.write");
+  const writes = useMay("schedule.write"), books = useMay("bookings.write"), can = useCan(q.data?.club_id ?? "");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such program" action={<LinkButton to="/programs">Go to programs</LinkButton>} /></Page>;
   if (q.error) return <Page title="Program"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Program"><Loading rows={8} /></Page>;
-  const o = q.data, live = o.state !== "cancelled", league = o.team_size != null;
+  const o = q.data, live = o.state !== "cancelled", league = o.team_size != null, priced = o.money === "here", bills = can("billing.read") && [...o.enrolments, ...o.waitlist].some((e) => e.place);
   const close = () => setDoing(undefined);
   const parts = (e: Enrolment) => o.parts.filter((p) => e.part_ids.includes(p.id)).map((p) => p.name).join(", ");
   const old = (e: Enrolment) => (e.birth_date ? `${age(e.birth_date)} years old` : undefined);
   return (
     <Page title={o.name} about={`${o.season.name}. ${live ? `${many(o.taken, "person", "people")} enrolled, ${many(Math.max(0, o.capacity - o.taken), "place")} left.` : "Cancelled."}`} actions={live && <>
-      {writes && <Menu label={`More for ${o.name}`} words="More" items={[{ name: "Edit program", do: () => setDoing({ what: "edit" }) }, { name: "Add a weekly time", do: () => setDoing({ what: "when" }) }, { name: "Add a part or a choice", do: () => setDoing({ what: "part" }) }, { name: "Cancel program", line: true, do: () => setDoing({ what: "cancel" }) }]} />}
+      {writes && <Menu label={`More for ${o.name}`} words="More" items={[{ name: "Edit program", do: () => setDoing({ what: "edit" }) }, ...(can("billing.write") ? [{ name: "Change price", do: () => setDoing({ what: "price" as const }) }] : []), { name: "Add a weekly time", do: () => setDoing({ what: "when" }) }, { name: "Add a part or a choice", do: () => setDoing({ what: "part" }) }, { name: "Cancel program", line: true, do: () => setDoing({ what: "cancel" }) }]} />}
       {books && <Button kind="main" onClick={() => setDoing({ what: "enrol" })}>Enroll someone</Button>}
     </>}>
       <Columns aside={<>
         <Aside title="When">{o.meets.length ? <ul>{o.meets.map((m) => <li key={m.at_time + m.weekdays + m.part_id}>{weekdays(m.weekdays)}, {sayTime(m.at_time)} to {until(m.at_time, m.minutes)}<small>{[o.parts.find((p) => p.id === m.part_id)?.name, m.space, m.instructor].filter(Boolean).join(", ")}</small></li>)}</ul> : <p className="quiet">{league ? "By game" : "No dates yet"}</p>}</Aside>
+        <Aside title="Price"><p>{priceOf(o)}</p></Aside>
         <Aside title="For"><p>{ages(o) || "Everyone"}</p></Aside>
         {o.parts.length > 0 && <Aside title="Parts"><ul>{o.parts.map((p) => <li key={p.id}>{p.name}<small>{[p.choice && `One choice for ${p.choice}`, p.starts_on && `${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ""}`, p.capacity != null ? `${p.taken} of ${p.capacity}` : `${p.taken} enrolled`].filter(Boolean).join(", ")}</small></li>)}</ul></Aside>}
         {o.description && <Aside title="About it"><p>{o.description}</p></Aside>}
@@ -48,6 +51,7 @@ export function Program() {
           {o.enrolments.length ? <List label="Enrolled" rows={o.enrolments} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => [old(e), e.booked_by && `enrolled by ${e.booked_by}`].filter(Boolean).join(", ")} columns={[
             ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
             ...(o.level_taught ? [{ name: "Level passed", cell: (e: Enrolment): ReactNode => e.level ?? <span className="quiet">None yet</span> }] : []),
+            ...(bills ? [{ name: "Bill", phone: true, cell: (e: Enrolment): ReactNode => <Bill place={e.place} /> }, { name: "Payer", cell: (e: Enrolment): ReactNode => e.place?.payer_id && <Link className="link" to={`/members/${e.place.payer_id}/payments`}>{e.place.payer}</Link> }] : []),
             { name: "Came", cell: (e) => (e.came + e.missed ? `Came to ${e.came} of ${e.came + e.missed}` : "") },
             { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <Menu label={`More for ${e.first_name} ${e.last_name}`} words="More" look="button plain small" items={[...(o.level_taught ? [{ name: "Passed a level", do: () => setDoing({ what: "level" as const, who: e }) }] : []), { name: "End enrollment", do: () => setDoing({ what: "leave", who: e }) }]} /> },
           ]} /> : <p className="quiet">Nobody yet.</p>}
@@ -55,14 +59,15 @@ export function Program() {
         {o.waitlist.length > 0 && <Section title={`${o.waitlist.length} waiting`}><List label="Waiting" rows={o.waitlist} id={(e) => e.id} name={(e) => `${e.first_name} ${e.last_name}`} to={(e) => `/members/${e.person_id}`} sub={(e) => <>{old(e)}<span className="on-phone">Number {o.waitlist.indexOf(e) + 1}{parts(e) && `, ${parts(e)}`}</span></>} columns={[
           ...(o.parts.length ? [{ name: "Parts", cell: parts }] : []),
           { name: "Number", cell: (e) => `Number ${o.waitlist.indexOf(e) + 1}` },
-          { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button> },
+          { name: "Do", quiet: true, right: true, phone: true, cell: (e) => books && <>{priced && o.taken < o.capacity && <Button small onClick={() => setDoing({ what: "enrol", who: e })}>Enroll</Button>} <Button small onClick={() => setDoing({ what: "leave", who: e })}>Remove</Button></> },
         ]} /></Section>}
         {!league && <Section title="Next dates">{o.next_sessions.length ? <List label="Next dates" first="Date" rows={o.next_sessions} id={(s) => s.id} name={(s) => longDay(dayOf(s.starts_local))} sub={(s) => span(s)} to={(s) => `/schedule?day=${dayOf(s.starts_local)}&class=${s.id}`} columns={[
           { name: "Coach", cell: (s) => (s.staff.length ? s.staff.map((x) => x.name).join(", ") : s.needs_coach && <Problem>No coach</Problem>) }, { name: "Room", phone: true, cell: (s) => s.space ?? "No room" },
         ]} /> : <p className="quiet">None yet. {writes && <TextButton onClick={() => setDoing({ what: "when" })}>Add a weekly time</TextButton>}</p>}</Section>}
       </Columns>
-      {doing?.what === "enrol" && <EnrolForm o={o} onClose={close} />}
+      {doing?.what === "enrol" && <EnrolForm o={o} waiting={doing.who} onClose={close} />}
       {doing?.what === "edit" && <ProgramForm season={o.season} o={o} onClose={close} />}
+      {doing?.what === "price" && <PriceForm o={o} onClose={close} />}
       {doing?.what === "part" && <PartForm o={o} onClose={close} />}
       {doing?.what === "when" && <ClassForm club={o.club_id} weekly offering={o} start={{ local: `${o.season.starts_on}T17:00` }} onClose={close} />}
       {doing?.what === "leave" && <Leave e={doing.who} o={o} onClose={close} />}
@@ -73,31 +78,6 @@ export function Program() {
       {doing?.what === "game" && <GameForm o={o} onClose={close} />}
       {doing?.what === "score" && <ScoreForm s={doing.game} o={o} onClose={close} />}
     </Page>
-  );
-}
-
-function EnrolForm({ o, onClose }: { o: Detail; onClose: () => void }) {
-  const [who, setWho] = useState<Someone | null>(null);
-  const [parts, setParts] = useState<string[]>([]);
-  const [reason, setReason] = useState("");
-  const [wait, setWait] = useState(false);
-  const save = useChange((_: void, key) => ask(api.POST("/v1/programs/{id}/enrolments", { params: { path: { id: o.id } }, headers: key, body: { person_id: who!.id, part_ids: parts, or_wait: wait, reason: reason || null } })), (e) => { onClose(); return e.state === "waiting" ? `${e.first_name} is on the waitlist.` : `${e.first_name} is enrolled.`; });
-  const choices = [...new Set(o.parts.map((p) => p.choice).filter((c): c is string => Boolean(c)))];
-  const full = o.taken >= o.capacity || (save.error instanceof Failure && save.error.status === 409);
-  const refused = wrong(save.error, "person_id");
-  return (
-    <Dialog title={`Enroll in ${o.name}`} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
-        {loose(save.error, "person_id", "part_ids") && <Failed error={save.error} />}
-        <PersonField label="Person" value={who} error={refused} onChange={(p) => { setWho(p); save.reset(); }} />
-        {o.parts.some((p) => !p.choice) && <fieldset className="which"><legend>Which parts</legend>{o.parts.filter((p) => !p.choice).map((p) => <label className="tick" key={p.id}><input type="checkbox" checked={parts.includes(p.id)} onChange={(e) => setParts(e.target.checked ? [...parts, p.id] : parts.filter((x) => x !== p.id))} />{p.name}{p.capacity != null && p.taken >= p.capacity && <span className="problem">Full</span>}</label>)}</fieldset>}
-        {choices.map((c) => <Choose key={c} label={c} value={parts.find((x) => o.parts.some((p) => p.id === x && p.choice === c)) ?? ""} onChange={(e) => setParts([...parts.filter((x) => !o.parts.some((p) => p.id === x && p.choice === c)), ...(e.target.value ? [e.target.value] : [])])}><option value="">Choose one</option>{o.parts.filter((p) => p.choice === c).map((p) => <option key={p.id} value={p.id}>{p.name}{p.capacity != null && p.taken >= p.capacity ? ", full" : ""}</option>)}</Choose>)}
-        {wrong(save.error, "part_ids") && <p className="wrong">{wrong(save.error, "part_ids")}</p>}
-        {(refused || reason) && <Field label="Let them in anyway because" value={reason} onChange={(e) => setReason(e.target.value)} />}
-        {full && o.waitlist_size > 0 && <label className="tick"><input type="checkbox" checked={wait} onChange={(e) => setWait(e.target.checked)} />Add to the waitlist when it is full</label>}
-        <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!who}>Enroll</Button></footer>
-      </form>
-    </Dialog>
   );
 }
 
@@ -124,13 +104,14 @@ function PartForm({ o, onClose }: { o: Detail; onClose: () => void }) {
 
 function Leave({ e, o, onClose }: { e: Enrolment; o: Detail; onClose: () => void }) {
   const [reason, setReason] = useState("");
-  const waiting = e.state === "waiting";
+  const waiting = e.state === "waiting", can = useCan(o.club_id);
   const save = useChange((_: void, key) => ask(api.POST("/v1/enrolments/{id}/cancel", { params: { path: { id: e.id } }, headers: key, body: { reason: reason || null } })), () => { onClose(); return `${e.first_name} ${waiting ? "is off the waitlist" : "is no longer enrolled"}.`; });
   return (
     <Dialog title={waiting ? `Take ${e.first_name} off the waitlist?` : `End the enrollment of ${e.first_name}?`} onClose={onClose}>
       <form onSubmit={(x) => { x.preventDefault(); if (!save.isPending) save.mutate(); }}>
         {save.error && <Failed error={save.error} />}
-        {!waiting && <p>{e.first_name} loses the places in every class still to come.{o.waitlist.length > 0 && ` ${o.waitlist[0]!.first_name} is next on the waitlist.`} Money that was paid is not given back by this.</p>}
+        {!waiting && <p>{e.first_name} loses the places in every class still to come.{o.waitlist.length > 0 && ` ${o.waitlist[0]!.first_name} is next on the waitlist.`}{!e.place?.invoice_id && " Money that was paid is not given back by this."}</p>}
+        {!waiting && <BillStays place={e.place} only={o.money === "here" && !can("billing.read")} />}
         <Field label="Reason" optional value={reason} onChange={(x) => setReason(x.target.value)} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.isPending}>{waiting ? "Take off" : "End enrollment"}</Button></footer>
       </form>
@@ -163,7 +144,7 @@ function CancelProgram({ o, onClose }: { o: Detail; onClose: () => void }) {
     <Dialog title={`Cancel ${o.name}?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }}>
         {loose(save.error, "reason") && <Failed error={save.error} />}
-        <p>Every class still to come is cancelled, and {many(o.taken + o.waiting, "enrollment")} {o.taken + o.waiting === 1 ? "ends" : "end"}. Money that was paid is not given back by this.</p>
+        <p>Every class still to come is cancelled, and {many(o.taken + o.waiting, "enrollment")} {o.taken + o.waiting === 1 ? "ends" : "end"}. {o.enrolments.some((e) => e.place?.invoice_id) ? <>Bills stay as they are, and nothing more on them is charged automatically. Find them in <Link className="link" to="/invoices?view=undecided">Invoices</Link>, to keep them or to take an amount off.</> : "Money that was paid is not given back by this."}</p>
         <Field label="Reason" hint="People who are enrolled can read it." value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
         <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!reason.trim()}>Cancel program</Button></footer>
       </form>

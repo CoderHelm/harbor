@@ -9,6 +9,7 @@ const statuses: Record<string, string> = { open: "Not due yet", overdue: "Overdu
 
 /** Most are paid, so that is said quietly. An overdue one says for how long, which is what one asks next, and one that was written off what was paid of it. */
 function Standing({ row: r }: { row: Invoice }) {
+  if (r.undecided_since) return <span className="stands">Place ended {date(r.undecided_since)}</span>;
   if (r.status === "overdue") return <span className="late">{many(r.late_days, "day")} overdue</span>;
   if (r.status === "written_off") return <span className="quiet">{statuses.written_off}{r.paid_minor > 0 && `, ${money(r.paid_minor, r.currency)} paid`}</span>;
   return r.status === "open" ? <span className="stands">{statuses.open}</span> : <span className="quiet">{statuses[r.status]}</span>;
@@ -25,6 +26,7 @@ const all: Col<Invoice>[] = [
 ];
 const views: View[] = [
   { id: "all", name: "All" }, { id: "open", name: "Not paid", where: ["status:any:open,overdue"], sort: "due_on", without: ["issued_on"] }, { id: "overdue", name: "Overdue", where: ["status:any:overdue"], sort: "due_on", without: ["issued_on"] },
+  { id: "undecided", name: "Ended, not decided", where: ["undecided:is:yes"], sort: "issued_on" },
   { id: "paid", name: "Paid", where: ["status:any:paid"], without: ["status", "open"] }, { id: "written_off", name: "Written off", where: ["status:any:written_off"], without: ["open"] }, { id: "credit_notes", name: "Credit notes", where: ["status:any:credit_note"], without: ["status", "open"], later: true },
 ];
 
@@ -33,7 +35,7 @@ export function Invoices() {
   const [params] = useSearchParams(), currency = useCurrency(), columns = useColumns(all), before = params.get("state");
   if (before) return <Navigate to={`/invoices?view=${before}`} replace />;
   const fields: FilterField[] = [
-    club, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, { key: "issued_on", name: "Date", kind: "day" }, { key: "due_on", name: "Due", kind: "day" },
+    club, { key: "status", name: "Status", kind: "choice", options: options(statuses) }, { key: "undecided", name: "Ended, not decided", kind: "yes" }, { key: "issued_on", name: "Date", kind: "day" }, { key: "due_on", name: "Due", kind: "day" },
     { key: "open", name: `Not paid, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) }, { key: "total", name: `Total, in ${currency}`, kind: "money", currency, say: (m) => money(m, currency) },
   ];
   return (

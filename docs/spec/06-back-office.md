@@ -61,7 +61,7 @@ The shared parts are in `web/src/ui`: page, sections, facts, lists, views, field
 | Settings, Webhooks | Addresses, their deliveries and each try | built |
 | Calendar | The day and the week, moving classes, rosters and check in | built |
 | Calendar, Edit the usual week | Classes that repeat, made weeks ahead, published after a look at what changes | built |
-| Calendar, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built, payment comes with billing |
+| Calendar, Programs | Seasons, lessons, camps and leagues with enrollment and waitlists | built. A program has one price or is free, and enrolling makes the bill |
 | Calendar, Room bookings | One day in every room, side by side | built |
 | Calendar, Coaches | Qualifications, cover, hours and pay | built |
 | Calendar, Room bookings, Closures | Closed rooms and requests to rent one | built |
