@@ -45,6 +45,7 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
     let wire = json!({ "club_id": there.club, "kind": "wire", "amount_minor": 900, "received_on": month().0, "payment_ids": [] });
     let deposit = id(&there.done("POST", "/v1/billing/deposits", wire.clone()).await);
     let line = PayoutLine {
+        what: None,
         line_ref: "1".into(),
         kind: "payment".into(),
         provider_ref: Some("demo_nobody".into()),
@@ -138,6 +139,23 @@ async fn the_money_of_another_club_is_not_there(pool: PgPool) {
             (desk.post(path, named("person_id", body.clone(), &s(stranger))).await, desk.post(path, named("person_id", body, NOBODY)).await);
         assert_eq!((theirs.status.as_u16(), &theirs.body["field"], &theirs.body), (422, &json!("person_id"), &missing.body), "{path}");
     }
+    // A payout that this club shares with others says nothing about them, and nothing about the whole.
+    let whole: Uuid = sqlx::query_scalar(
+        "WITH s AS (INSERT INTO billing.shared_payout (id, provider, key_name, provider_ref, accounts, arrived_on, net_minor, currency)
+           SELECT gen_random_uuid(), 'stripe', 'shared', 'po_shared', array_agg(id), '2030-01-07', 700, 'USD' FROM billing.provider_account WHERE club_id = ANY($1) RETURNING id)
+         INSERT INTO billing.shared_line (id, shared_payout_id, line_ref, kind, gross_minor, fee_minor) SELECT gen_random_uuid(), id, '1', 'other', 700, 0 FROM s RETURNING id",
+    )
+    .bind(vec![here.club, there.club])
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(desk.get("/v1/billing/shared-payouts").await.body, json!({ "payouts": [], "fees": [] }));
+    let give = json!({ "club_id": here.club, "note": "x" });
+    let (theirs, missing) = (
+        desk.post(&format!("/v1/billing/shared-lines/{whole}/club"), give.clone()).await,
+        desk.post(&format!("/v1/billing/shared-lines/{NOBODY}/club"), give).await,
+    );
+    assert_eq!((theirs.status.as_u16(), &theirs.body), (404, &missing.body));
     // A club that is named is refused.
     for path in ["billing", "billing/unbilled", "billing/ledger", "billing/matching", "billing/journal", "billing/journal.csv"] {
         assert_eq!(desk.get(&format!("/v1/{path}?club_id={}&from={}&to={}", there.club, month().0, month().1)).await.status, 403, "{path}");

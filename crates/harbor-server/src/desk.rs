@@ -119,6 +119,8 @@ pub struct DeskCard {
     pub joined_on: Option<NaiveDate>,
     /// Changes when the photo does. Empty when there is none.
     pub photo: Option<i32>,
+    /// The day the photo was saved.
+    pub photo_from: Option<NaiveDate>,
     pub decision: EntryDecision,
     /// The plans by which they pay a member's price here today. Empty when they pay the usual one.
     pub member_of: Vec<Uuid>,
@@ -183,9 +185,10 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         home_club: Option<String>,
         joined_on: Option<NaiveDate>,
         photo: Option<i32>,
+        photo_at: Option<DateTime<Utc>>,
     }
     let who: Option<Who> = sqlx::query_as(
-        "SELECT p.first_name, p.last_name, p.preferred_name, p.birth_date, c.name AS home_club, p.joined_on, ph.version AS photo
+        "SELECT p.first_name, p.last_name, p.preferred_name, p.birth_date, c.name AS home_club, p.joined_on, ph.version AS photo, ph.updated_at AS photo_at
          FROM people.person p LEFT JOIN platform.club c ON c.id = p.home_club_id LEFT JOIN people.person_photo ph ON ph.person_id = p.id WHERE p.id = $1",
     )
     .bind(person)
@@ -264,7 +267,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
     let mut todos = todos(&mut *db, person, club, today, &who.first_name, who.birth_date, &payers, &decision).await?;
     if facts.get(&person).is_some_and(|f| f.clock_unsure) {
         let text = format!(
-            "Harbor is not certain of the clock at {}, so it refuses nobody because of a day, an hour or a late payment. Let people in as usual. If this is still here in an hour, tell whoever looks after Harbor.",
+            "Harbor isn't sure of the time at {}. For now, nobody is stopped because of a date, their plan's hours or a late payment. Check people in as usual. If this message is still here in an hour, tell the person who manages Harbor.",
             club.name
         );
         todos.insert(0, Todo { code: "clock".into(), text, about_id: None, amount_minor: None, currency: None });
@@ -317,6 +320,7 @@ pub async fn card(db: &mut PgConnection, person: Uuid, club: &Club, now: DateTim
         home_club: who.home_club,
         joined_on: who.joined_on,
         photo: who.photo,
+        photo_from: who.photo_at.map(|at| club.clock(at).date()),
         decision,
         member_of: member_of(&mut *db, person, club).await?,
         todos,
@@ -501,7 +505,7 @@ async fn point_at(db: &mut PgConnection, point: Option<Uuid>, club: Uuid) -> Res
     Ok(())
 }
 
-/// Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this.
+/// Read a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this.
 #[utoipa::path(post, path = "/v1/desk/scan", operation_id = "scan", tag = "Front desk", request_body = Scan, responses((status = 200, body = ScanAnswer)))]
 pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<Scan>) -> Result<Answer> {
     caller.need_any(&["desk.use"])?;
@@ -771,7 +775,7 @@ pub async fn read_card(State(app): State<App>, caller: Caller, Path(id): Path<Uu
 pub struct EntryFilter {
     pub club_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
-    /// Only those let in, or only those refused.
+    /// True for check-ins only, false for those who were not checked in.
     pub let_in: Option<bool>,
     /// Only those with this reason, such as `not_read`.
     pub reason: Option<String>,
@@ -784,7 +788,7 @@ pub struct EntryFilter {
 pub struct EntryPage {
     pub entries: Vec<EntryRow>,
     pub next: Option<Uuid>,
-    /// Different people let in today, when a club was asked for.
+    /// Different people checked in today, when a club was asked for.
     pub in_today: Option<i64>,
 }
 
@@ -892,9 +896,9 @@ pub struct NewDeskEntry {
     /// The person, or the guest pass.
     pub person_id: Option<Uuid>,
     pub guest_pass_id: Option<Uuid>,
-    /// True lets them in. False turns them away.
+    /// True checks them in. False declines the check-in.
     pub let_in: bool,
-    /// Why. Needed to turn someone away, and to let in someone Harbor refuses.
+    /// Why. Needed to decline a check-in, and to check someone in anyway.
     pub note: Option<String>,
 }
 
@@ -926,18 +930,18 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
     };
     let overruled = body.let_in && !decision.allowed;
     if overruled && decision.reason == "blocked" {
-        return Err(Error::conflict(format!("{} Whoever may change members can lift it on their page.", decision.words)));
+        return Err(Error::conflict(format!("{} Someone who can edit members can remove it on the member's page.", decision.words)));
     }
     if overruled {
         caller.may_except(body.club_id)?;
     }
     if overruled && note.is_none() {
-        return Err(Error::invalid("note", format!("{} Give a reason for letting them in.", decision.words)));
+        return Err(Error::invalid("note", format!("{} Give a reason for checking them in anyway.", decision.words)));
     }
     if !body.let_in && note.is_none() {
-        return Err(Error::invalid("note", "Give a reason for turning them away."));
+        return Err(Error::invalid("note", "Give a reason for declining the check-in."));
     }
-    let decision = if body.let_in { decision } else { EntryDecision::no("turned_away", "Turned away at the desk.") };
+    let decision = if body.let_in { decision } else { EntryDecision::no("turned_away", "Check-in declined at the desk.") };
     let new = NewEntry {
         club: club.id,
         point: body.point_id,

@@ -76,7 +76,7 @@ pub struct Floor {
     pub waiting: Vec<InLine>,
     /// The last forty people, newest first.
     pub came_in: Vec<CameIn>,
-    /// Different people let in today.
+    /// Different people checked in today.
     pub in_today: i64,
     /// How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for.
     pub card_lengths: Vec<i32>,

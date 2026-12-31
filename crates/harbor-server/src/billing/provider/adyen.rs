@@ -498,6 +498,7 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
             continue;
         }
         let gross = if gross_in == net_in { amount("Gross Credit (GC)", "Gross Debit (GC)", &gross_in)? } else { net };
+        let word = kind.clone();
         let (kind, provider_ref) = match kind.as_str() {
             "Settled" | "SettledBulk" => ("payment", get("Psp Reference")),
             "CaptureFailed" | "SettledReversed" => ("dispute", format!("{NOT_COLLECTED}{}", get("Psp Reference"))),
@@ -512,6 +513,7 @@ pub fn settlement(bytes: &[u8], account: &str) -> Result<Vec<Payout>, String> {
         p.lines.push(PayoutLine {
             line_ref: (n + 2).to_string(),
             kind: kind.into(),
+            what: (kind == "fee").then_some(word),
             provider_ref: Some(provider_ref).filter(|r| !r.is_empty()),
             payment_ref: Some(get("Psp Reference")).filter(|r| !r.is_empty()),
             gross_minor,

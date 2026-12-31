@@ -3,7 +3,7 @@ import type { Schemas } from "../../api";
 import { count, date, money } from "../../format";
 import { inWords } from "../schedule/data";
 import { Face } from "./common";
-import { shortWhy } from "./why";
+import { isForManager, shortWhy } from "./why";
 
 /** The letters that were typed, where they stand in a name. One or two count only where a word begins, as in the search itself. */
 export function Marked({ text, typed }: { text: string; typed: string }) {
@@ -26,13 +26,13 @@ export const personHit = (p: Schemas["FoundPerson"], typed: string, go: () => vo
       <Face id={p.person_id} name={p.name} photo={p.photo} />
       <span><strong><Marked text={p.name} typed={typed} /></strong><small>{[p.plan ?? "No membership", p.home_club, (p.same ? whole : part)[p.matched]].filter(Boolean).join(", ")}</small></span>
       <span className="hit-born">{p.here_today ? "Here today" : p.birth_date && date(p.birth_date)}</span>
-      <span className={p.allowed ? "hit-may yes" : "hit-may no"} title={p.allowed ? undefined : inWords(p.words)}>{p.allowed ? "May come in" : shortWhy(p.reason)}</span>
+      <span className={p.allowed ? "hit-may yes" : "hit-may no"} title={p.allowed || isForManager(p.reason) ? undefined : inWords(p.words)}>{p.allowed ? shortWhy("ok") : shortWhy(p.reason)}</span>
     </>
   ),
 });
 export const guestHit = (g: Schemas["Guest"], go: () => void): Hit => ({
   id: g.id, do: go,
-  row: <><Face id={g.id} name={g.name} /><span><strong>{g.name}</strong><small>{g.host ? `Guest of ${g.host}` : "Guest"}</small></span><span className="hit-born">Today</span><span className="hit-may">{g.used_at ? "Came in" : "Expected"}</span></>,
+  row: <><Face id={g.id} name={g.name} /><span><strong>{g.name}</strong><small>{g.host ? `Guest of ${g.host}` : "Guest"}</small></span><span className="hit-born">Today</span><span className="hit-may">{g.used_at ? "Checked in" : "Expected"}</span></>,
 });
 export const itemHit = (i: Schemas["Shelf"], go: () => void): Hit => ({
   id: i.id, do: go,

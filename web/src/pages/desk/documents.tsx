@@ -5,7 +5,7 @@ import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
 import { age, count, date, dayOf, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
-import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Problem, Section, Tick, toast, Views } from "../../ui";
+import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Section, Tick, toast, Views } from "../../ui";
 import { ChooseClub } from "../choose-club";
 import { Before } from "./before";
 import { eventWords, Sure, useChange, useEvents, useOneClub } from "./common";
@@ -52,7 +52,7 @@ function Unsigned() {
       {send.error && <Failed error={send.error} />}
       <List label="People with something to sign" rows={people.data.people} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => (p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : p.email ?? "No email")} to={(p) => `/members/${p.person_id}/documents`} columns={[
         { name: "What", cell: (p) => p.papers.map((n) => <span key={n.requirement_id} className="line">{n.title}<small>{whyWords(n)}</small></span>) },
-        { name: "At the door", cell: (p) => (p.papers.some((n) => n.stops_entry) ? <Problem>Not let in yet</Problem> : "May come in") },
+        { name: "At check-in", cell: (p) => (p.papers.some((n) => n.stops_entry) ? "Can’t check in yet" : "Can check in") },
         ...(writes ? [{ name: "Send", quiet: true, right: true, phone: true, cell: (p: Schemas["Unsigned"]) => (sent[p.person_id] ? <span className="quiet">Sent to {sent[p.person_id]}</span> : <Button small disabled={send.busy} onClick={() => send.go(p.person_id)}>Send link</Button>) }] : []),
       ]} />
     </>

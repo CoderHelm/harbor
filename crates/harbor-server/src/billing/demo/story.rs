@@ -550,6 +550,7 @@ async fn disputed(app: &App, club: Uuid, state: &str, days_to_answer: Option<i64
 }
 
 /// Two charges from today: the bank has not said yet whether the first went through, and nobody has heard about the second.
+/// On the first of a month few people are left who were not charged that day, so this takes the last of up to twelve.
 async fn still_open(app: &App, id: Uuid) -> Result<()> {
     let actor = staff();
     let mut tx = app.pool.begin().await?;
@@ -557,10 +558,10 @@ async fn still_open(app: &App, id: Uuid) -> Result<()> {
     let mut asks = Vec::new();
     for (kind, word) in [("bank", "_pending"), ("card", "_silent")] {
         let method: Option<(Uuid, Uuid)> = sqlx::query_as(fixed(format!(
-            "SELECT m.id, m.account_id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND a.collect = 'charge' AND m.is_default AND m.kind = $2
+            "SELECT id, account_id FROM (SELECT m.id, m.account_id, row_number() OVER (ORDER BY {BY_NAME}) AS n FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.club_id = $1 AND a.person_id IS NOT NULL AND a.collect = 'charge' AND m.is_default AND m.kind = $2
                AND m.token_ref !~ '_(pending|stolen|expired|declined)' AND coalesce(m.expires_on >= $3, true) AND NOT EXISTS (SELECT 1 FROM billing.debt_case WHERE account_id = a.id)
                AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE account_id = a.id AND (state IN ('sent', 'unknown', 'pending') OR tried_on = $3))
-               AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active') ORDER BY {BY_NAME} OFFSET 11 LIMIT 1"
+               AND EXISTS (SELECT 1 FROM memberships.membership s WHERE s.account_id = a.id AND s.state = 'active')) x WHERE n <= 12 ORDER BY n DESC LIMIT 1"
         )))
         .bind(id)
         .bind(kind)
@@ -662,6 +663,7 @@ async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<bool> {
         .into_iter()
         .enumerate()
         .map(|(n, (provider_ref, amount))| PayoutLine {
+            what: None,
             line_ref: provider_ref.clone(),
             kind: "payment".into(),
             provider_ref: Some(provider_ref),
@@ -672,6 +674,7 @@ async fn payout(app: &App, id: Uuid, falls_short: bool) -> Result<bool> {
         .collect();
     if falls_short {
         lines.push(PayoutLine {
+            what: None,
             line_ref: "terminal_0041".into(),
             kind: "payment".into(),
             provider_ref: Some("terminal_0041".into()),

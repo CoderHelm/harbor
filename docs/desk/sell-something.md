@@ -36,7 +36,7 @@ The basket belongs to the person who stands there. Before you go on to somebody 
 
 ## Take money that is owed
 
-Open the person on the **Front desk** and press the button with the sum. It names the card on file, such as **Charge Visa 4417**. To be paid another way, or only a part, change it before you press **Charge** or **Take**.
+Open the person on the **Front desk** and press **Take** with the sum. The window names the card on file, such as **Visa 4417**. To be paid another way, or only a part, change it before you press **Charge** or **Take** there.
 
 A gift card can pay what is owed too, as far as it goes.
 

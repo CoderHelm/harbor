@@ -366,7 +366,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 - A payment that did not work has a message of its own, sent when the bank says so. On the later days for a message Harbor writes the event `debt.message_due` with the cause, and the message Still owed starts from it. A debt that no payment opened gets Still owed on the first day too. Both go out once the club sends messages, and say what the payer can do in the words that staff see as `to_say`. The bank's own words are shown to staff and never sent.
 - Where trying again could not take any money, the page asks for a card and says why.
 - A promise to pay holds the steps back until its day has passed.
-- From the step `block` on, the door answers `owes` and the desk says "Don’t let in yet" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
+- From the step `block` on, the door answers `owes` and the desk says "Not checked in yet" with the sum. Staff let the person in with a reason, which is logged as `door.opened_by_hand`. A door without staff stays closed and sends the person to the desk. A club without that step does not ask, also for debts that reached it before.
 - Paying ends the debt and what the door asks at once.
 - A debt is written off only when somebody other than the person who asked approves it.
 - What was written off was never paid, so a credit note on that bill never gives it back. The write off gets smaller first, and only what was really paid for the bill becomes account credit. Money that a card holder disputes, or that a refund on its way takes back, does not become credit until that has ended. The invoice says how much can come off now, and why the rest has to wait.
@@ -382,6 +382,14 @@ One action, for all or a part of a payment, with a reason. The person also owes 
 ## Matching with the bank
 
 Each night Harbor asks the provider for its payouts and matches every line with a payment, a refund or a dispute. Whatever it cannot place is listed with the reason and held apart in the ledger until somebody says what it was. A line can come before the notice about its payment, refund or dispute. Harbor looks at it again when it hears of that, and each night, and places it by itself. What a person has settled stays. Cash, checks and wires are matched by hand: a deposit is made of payments, or waits until it is known whose money it is.
+
+A payout is known by the number the provider gave it, so a report that comes twice books nothing twice. Each payout is booked whole or not at all, and each by itself: when reading a report stops, the next try goes on with the payout after the last one that is in. Until the last is in, the page says that the report is still being read.
+
+Several clubs can use one account at the provider: the same key, and at Adyen the same merchant account. The bank then gets one sum for all of them. Harbor splits it. Each club gets a payout of its own with the lines of its own payments, refunds and disputes, and only that part is in its books. A line that fits no club, such as a monthly fee, goes into nobody's books and waits. The parts and what waits always come to the sum at the bank.
+
+With all clubs chosen, **Payouts** lists these payouts with the part of each club and the lines that wait. Only somebody who may bill at every one of these clubs sees the list. Everybody else sees the part of their own club, and nothing about the others. A line that names a payment goes to its club by itself once Harbor hears of that payment. For any other line a person says which club it belongs to, and how they know. For a fee that names no payment they can tick **Do the same with such fees from now on**, after a sign in within the last ten minutes. The same goes for choosing another club later. The choice covers that kind of fee at that account only, and never a payment, a refund or a dispute. It is listed on the same page, where it can be changed or ended, and it is in Activity.
+
+A payout that was split stays as it is when a club gets a key of its own later.
 
 A card or bank payment that no payout has named is listed once it has waited longer than usual at this club. Usual is what nineteen of twenty payments took, in the ninety days up to the provider's last payout, and never less than a day. Before a payout report has named a payment, Harbor cannot know, and the page says so. Payments from before the first report are left out. The list only shows: nobody owes anything because of it.
 

@@ -1229,6 +1229,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/billing/shared-fees/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change which club a kind of fee goes to from now on, or end that. What is in the books already stays there.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["changeSharedFee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/shared-lines/{id}/club": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say which club a line of a shared payout belongs to. It takes the right to bill at every club of the account, and only a person can say it.
+         * @description Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.
+         */
+        post: operations["giveSharedLine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/billing/shared-payouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the payouts of provider accounts that several clubs share. Only for somebody who may bill at every club of the account.
+         *     Everybody else sees the part of their own club with `readMatching`.
+         */
+        get: operations["listSharedPayouts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/billing/splits": {
         parameters: {
             query?: never;
@@ -3250,7 +3310,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this. */
+        /** Read a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this. */
         post: operations["scan"];
         delete?: never;
         options?: never;
@@ -11249,6 +11309,14 @@ export interface components {
              */
             says: string[];
         };
+        ChangeFee: {
+            /**
+             * Format: uuid
+             * @description The club that gets such fees from now on. Without one, somebody is asked for each of them again.
+             */
+            club_id?: string | null;
+            note: string;
+        };
         ChangeLine: {
             field: string;
             now: string;
@@ -12989,6 +13057,11 @@ export interface components {
              * @description Changes when the photo does. Empty when there is none.
              */
             photo?: number | null;
+            /**
+             * Format: date
+             * @description The day the photo was saved.
+             */
+            photo_from?: string | null;
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
@@ -13492,7 +13565,7 @@ export interface components {
             entries: components["schemas"]["EntryRow"][];
             /**
              * Format: int64
-             * @description Different people let in today, when a club was asked for.
+             * @description Different people checked in today, when a club was asked for.
              */
             in_today?: number | null;
             /** Format: uuid */
@@ -13921,7 +13994,7 @@ export interface components {
             card_lengths: number[];
             /**
              * Format: int64
-             * @description Different people let in today.
+             * @description Different people checked in today.
              */
             in_today: number;
             /**
@@ -14075,6 +14148,14 @@ export interface components {
             /** @description It is for something else than billed days. When neither is said, Harbor asks before it corrects any. */
             something_else?: boolean;
         };
+        GiveLine: {
+            /** Format: uuid */
+            club_id: string;
+            /** @description For a fee that names no payment: such fees go to this club from now on. It never counts for any other line. */
+            from_now_on?: boolean;
+            /** @description How you know that it belongs there. */
+            note: string;
+        };
         GivenAgreement: {
             /** Format: date-time */
             agreed_at?: string | null;
@@ -14098,6 +14179,13 @@ export interface components {
             /** @description Exactly what they read. Another system's words stay there. */
             words?: string | null;
             words_version?: string | null;
+        };
+        /** @description Which club has it now. */
+        GivenTo: {
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: uuid */
+            id: string;
         };
         GoBack: {
             reason: string;
@@ -15773,6 +15861,8 @@ export interface components {
             late: components["schemas"]["Waiting"][];
             payouts: components["schemas"]["PayoutRow"][];
             problems: components["schemas"]["PayoutLine"][];
+            /** @description Payout reports that are not in the books to their end yet. */
+            reading: components["schemas"]["PayoutReport"][];
             /** @description Whether the provider has reported a payout with a payment in it. Until then nobody can say what is `late`. */
             reports: boolean;
         };
@@ -16847,9 +16937,9 @@ export interface components {
             club_id: string;
             /** Format: uuid */
             guest_pass_id?: string | null;
-            /** @description True lets them in. False turns them away. */
+            /** @description True checks them in. False declines the check-in. */
             let_in: boolean;
-            /** @description Why. Needed to turn someone away, and to let in someone Harbor refuses. */
+            /** @description Why. Needed to decline a check-in, and to check someone in anyway. */
             note?: string | null;
             /**
              * Format: uuid
@@ -18909,6 +18999,21 @@ export interface components {
              * @description What could not be placed.
              */
             unmatched_minor: number;
+        };
+        /** @description A payout report that is not in the books to its end yet. Each payout of it that is in is there whole. */
+        PayoutReport: {
+            /** Format: date-time */
+            arrived_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description It should have been read long ago, so somebody has to look why it was not. */
+            late: boolean;
+            /**
+             * Format: int32
+             * @description How many payouts are in it.
+             */
+            payouts: number;
+            provider: string;
         };
         PayoutRow: {
             /** Format: date */
@@ -22002,6 +22107,75 @@ export interface components {
         SharedBills: {
             mark: string;
             shares: components["schemas"]["SharedBill"][];
+        };
+        /** @description Which club a kind of fee goes to from now on. */
+        SharedFee: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** @description The clubs that share the account. */
+            club_ids: string[];
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            made_at: string;
+            made_by?: string | null;
+            note: string;
+            provider: string;
+            what: string;
+        };
+        SharedLine: {
+            /** @description Whether the choice of a club can count for such fees from now on. */
+            can_repeat: boolean;
+            /** Format: int64 */
+            fee_minor: number;
+            /** Format: int64 */
+            gross_minor: number;
+            /** Format: uuid */
+            id: string;
+            /** @description `payment`, `refund`, `dispute`, `fee` or `other`. */
+            kind: string;
+            provider_ref?: string | null;
+            /** @description The provider's own word for a fee. */
+            what?: string | null;
+        };
+        SharedPart: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int64 */
+            net_minor: number;
+            /** Format: uuid */
+            payout_id: string;
+        };
+        /** @description A payout as it stands at the bank, with what each club got of it. */
+        SharedPayout: {
+            /** Format: date */
+            arrived_on: string;
+            /** @description The clubs that share the account, which are the ones a line can belong to. */
+            club_ids: string[];
+            currency: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The first 50 lines that wait. */
+            lines: components["schemas"]["SharedLine"][];
+            /** Format: int64 */
+            net_minor: number;
+            parts: components["schemas"]["SharedPart"][];
+            provider: string;
+            provider_ref: string;
+            /**
+             * Format: int64
+             * @description How many lines are in no club's books yet, and what they come to.
+             */
+            waiting: number;
+            /** Format: int64 */
+            waiting_minor: number;
+        };
+        SharedPayouts: {
+            fees: components["schemas"]["SharedFee"][];
+            /** @description The latest 60, the ones with something that waits first. */
+            payouts: components["schemas"]["SharedPayout"][];
         };
         SheetLine: {
             /** Format: date */
@@ -27948,6 +28122,186 @@ export interface operations {
             };
             /** @description It does not fit with how things are now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeSharedFee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeFee"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivenTo"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    giveSharedLine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GiveLine"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GivenTo"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSharedPayouts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedPayouts"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -33955,7 +34309,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 person_id?: string;
-                /** @description Only those let in, or only those refused. */
+                /** @description True for check-ins only, false for those who were not checked in. */
                 let_in?: boolean;
                 /** @description Only those with this reason, such as `not_read`. */
                 reason?: string;
