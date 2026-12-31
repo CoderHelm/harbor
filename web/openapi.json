@@ -58072,6 +58072,7 @@
           "club_id",
           "club",
           "owes_minor",
+          "undecided_minor",
           "currency"
         ],
         "properties": {
@@ -58088,7 +58089,7 @@
           "owes_minor": {
             "type": "integer",
             "format": "int64",
-            "description": "Below zero when the club owes the member."
+            "description": "Below zero when the club owes the member. Without what is in `undecided_minor`."
           },
           "pays_with": {
             "type": [
@@ -58104,6 +58105,11 @@
               "null"
             ],
             "format": "date"
+          },
+          "undecided_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open on bills for places that ended, while the club decides what is owed for them. Nothing of it is to be paid until then."
           }
         }
       },

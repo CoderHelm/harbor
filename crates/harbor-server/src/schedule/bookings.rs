@@ -81,6 +81,18 @@ pub struct Refusal {
     pub staff_may: bool,
 }
 
+impl Refusal {
+    /// What a member reads. Why staff blocked somebody stays with staff.
+    pub fn for_member(&self) -> &str {
+        match self.code.as_str() {
+            "blocked" => "This can't be booked online. Please see the front desk.",
+            "others_wait" => "Somebody else has been waiting longer for this place. You can join the waitlist.",
+            "document" => "There is a paper to sign first. You can find it under Papers.",
+            _ => &self.text,
+        }
+    }
+}
+
 /// Their plan covers the class and does not open the club for it.
 const PLAN_CLOSED: &str = "plan_closed";
 

@@ -19,6 +19,7 @@ use super::{accounts, debts, payments};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{self, Answer, audit, begin_change, event};
+use crate::developer::door::Member;
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 use crate::schedule::programs::{self, NewEnrolment, Offering};
@@ -313,16 +314,61 @@ async fn worked_out(db: &mut PgConnection, club: &Club, o: &Offering, person: Uu
     Ok((quote, price))
 }
 
+/// What a member reads before they agree to pay. It is kept with what they agreed to.
+pub const GIVEN_UP: &str = "If you give up the place, the club decides what you get back. Until then, nothing more is charged automatically.";
+const ASK_THE_CLUB: &str = "This can't be paid online. Please see the front desk.";
+
+/// Who sells a place: staff, or a member who takes it for themselves or for a child.
+#[derive(Clone, Copy)]
+pub enum Seller<'a> {
+    Staff(&'a Caller),
+    Member(&'a Member),
+}
+
+impl Seller<'_> {
+    pub fn actor(&self) -> Value {
+        match self {
+            Self::Staff(caller) => caller.actor(),
+            Self::Member(me) => me.actor(),
+        }
+    }
+    pub fn is_member(&self) -> bool {
+        matches!(self, Self::Member(_))
+    }
+}
+
+/// The same for the member who would pay. Who else may pay is not told.
+pub async fn quote_for(db: &mut PgConnection, o: &Offering, person: Uuid, me: &Member) -> Result<PlaceQuote> {
+    let club = settings::club(db, o.club_id).await?;
+    let mut quote = worked_out(db, &club, o, person, Some(me.id)).await?.0;
+    quote.payers.clear();
+    quote.why_not = quote.why_not.map(|_| ASK_THE_CLUB.into());
+    Ok(quote)
+}
+
 /// How somebody gets a place in a program with a price, held in the order everybody holds things in: the payer, then the program.
 pub struct Selling {
     club: Club,
     payer: Option<Payer>,
 }
 
-/// Holds whoever pays, before the program is held. A key never sells a place.
-pub async fn begin_sale(tx: &mut PgConnection, caller: &Caller, o: &Offering, n: &NewEnrolment) -> Result<Selling> {
-    if caller.is_key() {
-        return Err(Error::forbidden(format!("{} has a price, so only a person who signed in can enroll someone. A key cannot.", o.name)));
+/// Holds whoever pays, before the program is held. A key never sells a place, and a member buys only what they pay themselves.
+pub async fn begin_sale(app: &App, tx: &mut PgConnection, by: Seller<'_>, o: &Offering, n: &NewEnrolment) -> Result<Selling> {
+    match by {
+        Seller::Staff(caller) if caller.is_key() => {
+            return Err(Error::forbidden(format!("{} has a price, so only a person who signed in can enroll someone. A key cannot.", o.name)));
+        }
+        Seller::Staff(_) => {}
+        // A program cannot say yet what comes back when a place is given up. Nobody agrees to pay without knowing that, so members
+        // buy in the demo only, where no money is real.
+        Seller::Member(_) if app.place.is_none() => {
+            return Err(Error::conflict("This program can't be bought here yet. Please ask the front desk."));
+        }
+        Seller::Member(me) => {
+            if n.outside || n.reason.is_some() || n.booked_by_id != Some(me.id) || n.payer_id != Some(me.id) {
+                return Err(Error::forbidden("A member takes a place at its price, and pays for it themselves."));
+            }
+        }
     }
     let club = settings::to_bill(tx, o.club_id).await?;
     let payer = match n.payer_id {
@@ -341,20 +387,21 @@ pub async fn begin_sale(tx: &mut PgConnection, caller: &Caller, o: &Offering, n:
 /// Bills a place that was just given, or writes down that it costs nothing here. The payer and the program are held.
 pub async fn sell(
     tx: &mut PgConnection,
-    caller: &Caller,
+    by: Seller<'_>,
     s: &Selling,
     o: &Offering,
     enrolment: Uuid,
     n: &NewEnrolment,
     days: (NaiveDate, NaiveDate),
 ) -> Result<()> {
-    let (club, actor) = (&s.club, caller.actor());
+    let (club, actor) = (&s.club, by.actor());
     let (quote, price) = worked_out(tx, club, o, n.person_id, n.payer_id).await?;
     let id = Uuid::now_v7();
     let reason = n.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
     let category = price.tax_category.clone().unwrap_or_else(|| club.settings.default_tax.clone());
     let code = price.ledger_code.clone().unwrap_or_else(|| INCOME.into());
     let (how, invoice) = if n.outside {
+        let Seller::Staff(caller) = by else { return Err(Error::forbidden("Only staff can say that a place is paid outside Harbor.")) };
         caller
             .need_at("billing.write", club.id)
             .map_err(|_| Error::forbidden("Only someone who may bill members can say that a place is paid outside Harbor."))?;
@@ -374,10 +421,11 @@ pub async fn sell(
             ("free", None)
         } else {
             if let Some(why) = quote.why_not {
-                return Err(Error::conflict(why));
+                return Err(Error::conflict(if by.is_member() { ASK_THE_CLUB } else { why.as_str() }));
             }
-            if quote.agreement.is_some() && !n.agreed {
-                return Err(Error::invalid("agreed", "Ask the payer whether they agree, and tick it."));
+            if (quote.agreement.is_some() || by.is_member()) && !n.agreed {
+                let says = if by.is_member() { "Tick the box to agree first." } else { "Ask the payer whether they agree, and tick it." };
+                return Err(Error::invalid("agreed", says));
             }
             let payer = s.payer.as_ref().ok_or_else(|| Error::invalid("payer_id", "Choose who pays."))?;
             let line = Line {
@@ -402,8 +450,14 @@ pub async fn sell(
         }
     };
     let billed = invoice.is_some();
-    let agreed =
-        quote.agreement.filter(|_| billed).map(|words| json!({ "words": words, "amount_minor": quote.left_minor, "due_on": quote.due_on, "by": actor["id"] }));
+    let given_up = by.is_member().then_some(GIVEN_UP);
+    let agreed = (billed && (quote.agreement.is_some() || given_up.is_some())).then(|| {
+        let mut agreed = json!({ "words": quote.agreement, "amount_minor": quote.left_minor, "due_on": quote.due_on, "by": actor["id"] });
+        if let Some(words) = given_up {
+            agreed["given_up"] = json!(words);
+        }
+        agreed
+    });
     sqlx::query(
         "INSERT INTO billing.place (id, club_id, enrolment_id, person_id, account_id, how, invoice_id, amount_minor, tax_minor, total_minor, currency, tax_included, tax_category, ledger_code, why, reason, first_on, last_on, agreed, actor)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)",
@@ -534,6 +588,21 @@ pub async fn keep(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     look_again(tx, payer.club_id, &[payer.id]).await?;
     let answer = Answer::new(StatusCode::OK, 2, &invoices::one(tx, id).await?)?;
     change.finish(&app, answer).await
+}
+
+/// What is open on bills whose place ended while nobody has decided about the money. A member is not asked for it.
+pub async fn undecided(db: &mut PgConnection, account: Uuid) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(sum(open_minor), 0)::bigint FROM billing.invoice_standing WHERE account_id = $1 AND open_minor > 0 AND billing.place_waits(id)",
+    )
+    .bind(account)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Whether what happens to the money of this bill is still to be decided.
+pub async fn is_undecided(db: &mut PgConnection, invoice: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.place_waits($1)").bind(invoice).fetch_one(db).await?)
 }
 
 /// Whether a charge that nobody pressed for would take money for a place that ended and is not decided.

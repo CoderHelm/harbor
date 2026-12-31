@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::billing::invoices::{self, Payer};
 use crate::billing::payments::{self, Began, Want};
-use crate::billing::{ledger, settings};
+use crate::billing::{ledger, places, settings};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::developer::door::Member;
 use crate::developer::parts::{Money, Receipt};
@@ -99,6 +99,8 @@ pub struct Bill {
     tax_minor: i64,
     /// What is still to be paid.
     open_minor: i64,
+    /// The place it is for has ended, and the club has not said yet what is owed. Nothing is to be paid until then.
+    undecided: bool,
     lines: Vec<Billed>,
     /// Oldest first.
     put: Vec<Put>,
@@ -159,6 +161,7 @@ pub async fn bill(State(app): State<App>, me: Member, Path(id): Path<Uuid>) -> R
         total_minor: h.total_minor,
         tax_minor: h.tax_minor,
         open_minor: h.open_minor,
+        undecided: places::is_undecided(&mut db, id).await?,
         lines,
         put,
     }))
@@ -292,9 +295,11 @@ async fn payer_of(tx: &mut PgConnection, me: &Member, club: Uuid, bill: Uuid) ->
     invoices::hold(tx, account.ok_or_else(|| Error::not_found("bill"))?).await
 }
 
-/// What is open on the bill, or on everything without one.
+const NOT_DECIDED: &str = "The club is still working out what you owe for this. Nothing was taken.";
+
+/// What is open on the bill, or without one on all bills but those the club still decides about.
 async fn open(tx: &mut PgConnection, payer: &Payer, bill: Option<Uuid>) -> Result<i64> {
-    let Some(bill) = bill else { return ledger::owes(tx, payer.id).await };
+    let Some(bill) = bill else { return Ok(ledger::owes(tx, payer.id).await? - places::undecided(tx, payer.id).await?) };
     Ok(sqlx::query_scalar("SELECT open_minor FROM billing.invoice_standing WHERE id = $1").bind(bill).fetch_one(tx).await?)
 }
 
@@ -311,6 +316,11 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
         Some(bill) => payer_of(tx, &me, body.club_id, bill).await?,
         None => own(tx, &me, body.club_id).await?,
     };
+    if let Some(bill) = bill
+        && places::is_undecided(tx, bill).await?
+    {
+        return Err(Error::conflict(NOT_DECIDED));
+    }
     let club = settings::club(tx, payer.club_id).await?;
     let owes = open(tx, &payer, bill).await?;
     if owes <= 0 {

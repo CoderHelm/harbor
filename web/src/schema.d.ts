@@ -10989,7 +10989,7 @@ export interface components {
             currency: string;
             /**
              * Format: int64
-             * @description Below zero when the club owes the member.
+             * @description Below zero when the club owes the member. Without what is in `undecided_minor`.
              */
             owes_minor: number;
             /**
@@ -10999,6 +10999,11 @@ export interface components {
             pays_with?: string | null;
             /** Format: date */
             pays_with_expires_on?: string | null;
+            /**
+             * Format: int64
+             * @description Open on bills for places that ended, while the club decides what is owed for them. Nothing of it is to be paid until then.
+             */
+            undecided_minor: number;
         };
         /**
          * @description What a positive number in a balance column means.
