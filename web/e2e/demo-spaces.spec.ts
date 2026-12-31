@@ -67,7 +67,7 @@ test("staff see who booked it, and cancel it with a reason the member reads", as
   await expect(sheet()).toContainText("Booked by");
   await sheet().getByRole("link").click();
   await page.goto(`${new URL(page.url()).pathname}/bookings`);
-  const list = page.getByRole("region", { name: "Courts and fields" });
+  const list = page.locator("section.section").filter({ has: page.getByRole("heading", { name: "Courts and fields" }) });
   await expect(list).toContainText(room);
   await works("staff-person");
   await list.getByRole("button", { name: /^Cancel / }).click();
