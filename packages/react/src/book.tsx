@@ -1,7 +1,7 @@
-import type { Schemas } from "@harborforclubs/client";
+import { HarborError, type Schemas } from "@harborforclubs/client";
 import { useState } from "react";
 import { type ElementProps, Frame, Panel, carry } from "./frame.tsx";
-import { useBook, useBookings, useCancelBooking, useHousehold, useMember, useSignIn } from "./hooks.ts";
+import { isRequest, useBook, useBookings, useCancelBooking, useHousehold, useMember, useRequest, useSignIn } from "./hooks.ts";
 import { useInside } from "./provider.tsx";
 
 type Class = Schemas["Class"];
@@ -16,7 +16,11 @@ export function useBooking(item: Class, timeZone: string) {
   const book = useBook();
   const cancel = useCancelBooking();
   const [open, show] = useState<"who" | "cancel" | null>(null);
-  const [said, say] = useState("");
+  const [told, say] = useState("");
+  // The club may take a while to answer. Until then nobody is told that they are booked.
+  const [asked, follow] = useState<Schemas["MyRequest"]>();
+  const request = useRequest(asked);
+  const checking = request?.state === "checking";
   const setOpen = (what: typeof open) => {
     if (what) say("");
     show(what);
@@ -29,11 +33,17 @@ export function useBooking(item: Class, timeZone: string) {
   const when = write.dayAndTime(item.starts_at, timeZone);
   const bookable = item.state === "open" || item.state === "waitlist";
 
+  const result = (b: Schemas["MemberBooking"]) => (b.state === "cancelled" ? words.isCancelled : b.state === "waiting" ? words.isWaiting : words.isBooked)(item.name, when);
+  const said = !request ? told : request.booking ? result(request.booking) : request.state === "refused" ? "" : checking ? (request.what === "book" ? words.isChecking : words.isDropping)(item.name) : request.detail;
+  const refused = request?.state === "refused" ? new HarborError({ type: "refused", detail: request.detail }) : undefined;
+
   async function run(person_id?: string) {
+    follow(undefined);
     const made = await book.run({ class_id: item.id, person_id, or_wait: item.state === "waitlist" });
     if (!made) return;
     setOpen(null);
-    say((made.state === "waiting" ? words.isWaiting : words.isBooked)(item.name, when));
+    if (isRequest(made)) follow(made);
+    else say(result(made));
   }
   function press() {
     say("");
@@ -43,9 +53,13 @@ export function useBooking(item: Class, timeZone: string) {
     return run();
   }
   async function drop(id: string) {
-    if (await cancel.run(id)) setOpen(null);
+    follow(undefined);
+    const made = await cancel.run(id);
+    if (!made) return;
+    setOpen(null);
+    if (isRequest(made)) follow(made);
   }
-  return { ready, signedIn, bookable, people, left, mine, name, names, when, open, setOpen, press, run, drop, book, cancel, said };
+  return { ready, signedIn, bookable, people, left, mine, name, names, when, open, setOpen, press, run, drop, book, cancel, said, checking, refused };
 }
 type Booking = ReturnType<typeof useBooking>;
 
@@ -54,6 +68,7 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
   const { p, words, write, parts } = useInside();
   const { mine, left, bookable, signedIn, ready, open, setOpen, press, book } = booking;
   const time = write.time(item.starts_at, timeZone);
+  if (booking.checking) return <span {...p("quiet")}>{words.checking}</span>;
   if (mine.length > 0 && (left.length === 0 || !bookable)) {
     if (!mine.some((b) => b.can_cancel)) return null;
     return (
@@ -63,7 +78,7 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
     );
   }
   if (!bookable) {
-    const why = item.state === "cancelled" ? words.cancelled : item.state === "full" ? words.full : item.state === "not_yet" && item.opens_at ? words.opens(write.shortDay(item.opens_at, timeZone)) : words.started;
+    const why = item.state === "cancelled" ? words.cancelled : item.state === "full" ? words.full : item.state === "not_yet" && item.opens_at ? words.opens(write.shortDay(item.opens_at, timeZone), write.time(item.opens_at, timeZone)) : words.started;
     return <span {...p("quiet")}>{why}</span>;
   }
   const waits = item.state === "waitlist";
@@ -84,7 +99,7 @@ export function BookAction({ item, timeZone, booking }: { item: Class; timeZone:
 export function BookBelow({ item, booking }: { item: Class; booking: Booking }) {
   const { p, words, parts } = useInside();
   const { open, setOpen, left, mine, name, book, cancel, run, drop, said } = booking;
-  const error = book.error ?? cancel.error;
+  const error = book.error ?? cancel.error ?? booking.refused;
   return (
     <>
       {open === "who" && (

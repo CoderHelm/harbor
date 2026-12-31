@@ -26,8 +26,9 @@ use crate::messages::facts::money;
 
 /// Days in which a bank can return a debit for no reason, and some more for the news to arrive.
 const RETURNS_WITHIN: i32 = 70;
-/// How long whoever asked waits before they hear that it is being checked.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How long whoever asked waits before they hear that it is being checked. As long as one call may take, since a person would
+/// rather wait and know.
+const PATIENCE: Duration = Duration::from_secs(8);
 /// After this long without an answer nobody is working on it any more.
 const STOPPED_AFTER: i64 = 60;
 /// What was saved this many seconds ago and never sent is not sent any more. Nobody expects it to happen now.

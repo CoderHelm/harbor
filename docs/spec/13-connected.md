@@ -56,7 +56,7 @@ Each action is a command: one row, saved before anything is sent.
 | Certainly not done | This was not done. Please try again |
 | Not confirmed yet | We are checking whether this went through. Please do not do it again yet |
 
-The person who asked waits up to five seconds. After that they are told that it is being checked, and can ask for the result. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. No failure says that nothing was done, because an earlier try may have been sent. When Harbor is too busy to answer, it asks to wait a moment and to see first whether it was done. `request.done` and `request.refused` are [events](04-api-and-events.md).
+The person who asked waits up to eight seconds. After that they are told that it is being checked, and can ask for the result. The same is said when Harbor itself fails after saving the request: 503 `still_checking`. No failure says that nothing was done, because an earlier try may have been sent. When Harbor is too busy to answer, it asks to wait a moment and to see first whether it was done. `request.done` and `request.refused` are [events](04-api-and-events.md).
 
 **The activity log names the person who asked,** a member of staff or a member, with a line for the request and one for the result: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
 

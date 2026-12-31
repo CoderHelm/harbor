@@ -111,6 +111,31 @@ const BOOKED = ["me:bookings", "schedule:"];
 export const useBook = () => useDoing((h, body: Schemas["NewBookingAsk"]) => ask(h.api.POST("/v1/me/bookings", { body })), BOOKED);
 export const useCancelBooking = () => useDoing((h, id: string) => ask(h.api.DELETE("/v1/me/bookings/{id}", { params: { path: { id } } })), BOOKED);
 
+/** Whether the club still has to answer. A booking or a change then comes back as a request in place of the thing itself. */
+export const isRequest = (made: object): made is Schemas["MyRequest"] => "what" in made && "asked_at" in made;
+
+/** Follows a request until it is `done` or `refused`: every 2 seconds in its first half minute, and every 10 seconds after that. */
+export function useRequest(first: Schemas["MyRequest"] | undefined): Schemas["MyRequest"] | undefined {
+  const { signedIn } = useSignIn();
+  const { store } = useInside();
+  const id = first?.id;
+  const asked = useAsked(signedIn && id ? `me:request:${id}` : null, (h) => ask(h.api.GET("/v1/me/requests/{id}", { params: { path: { id: id as string } }, cache: "no-store" })));
+  const now = asked.data ?? first;
+  const { loading, reload } = asked;
+  const open = now?.state === "checking";
+  useEffect(() => {
+    if (!open || loading) return;
+    const wait = setTimeout(reload, Date.now() - Date.parse(now.asked_at) < 30_000 ? 2_000 : 10_000);
+    return () => clearTimeout(wait);
+  }, [open, loading, reload, now?.asked_at]);
+  useEffect(() => {
+    if (now && !open) void store.again(...(BOOKS.includes(now.what) ? BOOKED : MEMBERSHIP));
+  }, [now?.id, open, store]);
+  return now;
+}
+const BOOKS = ["book", "cancel_booking"];
+const MEMBERSHIP = ["me:memberships", "me:options"];
+
 /** What joining would cost, asked again when the question changes. */
 export function useQuote(body: Schemas["JoinAsk"] | null) {
   return useMine(body ? `quote:${JSON.stringify(body)}` : "quote", "membership", (h) => (body ? ask(h.api.POST("/v1/me/memberships/quote", { body })) : Promise.resolve(undefined)));
@@ -120,7 +145,7 @@ export const useJoin = () => useDoing((h, body: Schemas["NewJoin"]) => ask(h.api
 /** Shows what a freeze or a cancellation would do. */
 export const usePreviewChange = (id: string) => useDoing((h, body: Schemas["ChangeAsk"]) => ask(h.api.POST("/v1/me/memberships/{id}/changes/preview", { params: { path: { id } }, body })));
 export const useChangeMembership = (id: string) =>
-  useDoing((h, body: Schemas["ChangeAsk"]) => ask(h.api.POST("/v1/me/memberships/{id}/changes", { params: { path: { id } }, body })), ["me:memberships", "me:options"]);
+  useDoing((h, body: Schemas["ChangeAsk"]) => ask(h.api.POST("/v1/me/memberships/{id}/changes", { params: { path: { id } }, body })), MEMBERSHIP);
 
 export const useChangeMember = () =>
   useDoing((h, version: number, body: Schemas["MeChange"]) => ask(h.api.PATCH("/v1/me", { params: { header: { "If-Match": `"${version}"` } }, body })), ["me:profile"]);
