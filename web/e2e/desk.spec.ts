@@ -1960,7 +1960,7 @@ test("a new address for replies is saved once someone has said that it is read",
   await expect(dialog).toContainText("Add the address that members reply to first.");
   await address.fill("front.desk@tidewater.example.com");
   await save.click();
-  await expect(dialog.getByRole("alert")).toHaveText("Confirm that someone reads this mailbox.");
+  await expect(dialog.getByRole("alert")).toHaveText("Confirm that someone at the club reads this mailbox.");
   await axe();
   await pictures("replies");
   await dialog.getByLabel("Someone at the club reads this mailbox").check();

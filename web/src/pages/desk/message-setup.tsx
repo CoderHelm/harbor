@@ -14,9 +14,9 @@ export function ClubSending() {
   const { club } = useOneClub();
   const rule = useQuery({ queryKey: ["message-rules", club?.id], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/message-rules", { params: { query: { club_id: club!.id } } })) });
   const [open, setOpen] = useState<"edit" | "begin" | "stop">();
-  // An address that is new here is only saved once somebody has said that it is read.
-  const [replies, setReplies] = useState<string>(), [unread, setUnread] = useState(false);
-  const close = () => { setOpen(undefined); setReplies(undefined); setUnread(false); }, sets = useMay("settings.manage");
+  // For an address that is new here, Harbor asks whether somebody reads it.
+  const [replies, setReplies] = useState<string>();
+  const close = () => { setOpen(undefined); setReplies(undefined); save.clear(); }, sets = useMay("settings.manage");
   const save = useChange((body: Schemas["MessageRule"], key) => ask(api.PUT("/v1/message-rules", { headers: key, body })), { fresh: ["message-rules", "messages"], done: () => { close(); toast("Saved."); } });
   const fresh = (now?: string | null) => Boolean(replies?.trim()) && replies!.trim().toLowerCase() !== now;
   const r = rule.data, short = (t: string) => t.slice(0, 5);
@@ -34,16 +34,20 @@ export function ClubSending() {
       ]} />
       {open === "edit" && (
         <Dialog title={`Messages from ${club.name}`} onClose={close}>
-          <form onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(), at = (n: string) => `${get(n).slice(0, 5)}:00`; if (fresh(r.replies) && !form.has("read")) return setUnread(true); save.go({ ...r, postal: get("postal") || undefined, phone: get("phone") || undefined, replies: get("replies") || undefined, language: get("language") || undefined, quiet_from: at("from"), quiet_until: at("until"), most_a_day: Number(get("most")), price_days: Number(get("price_days")) }); }} noValidate>
+          <form onSubmit={(e) => { e.preventDefault(); const form = new FormData(e.currentTarget), get = (n: string) => String(form.get(n) ?? "").trim(), at = (n: string) => `${get(n).slice(0, 5)}:00`; save.go({ ...r, postal: get("postal") || undefined, phone: get("phone") || undefined, replies: get("replies") || undefined, replies_read: form.has("read") || undefined, language: get("language") || undefined, quiet_from: at("from"), quiet_until: at("until"), most_a_day: Number(get("most")), price_days: Number(get("price_days")) }); }} noValidate>
             <Area label="Address" name="postal" rows={2} hint="Shown at the bottom of every message" defaultValue={r.postal ?? ""} error={save.wrong("postal")} />
             <Field label="Address for replies" name="replies" type="email" value={replies ?? r.replies ?? ""} onChange={(e) => setReplies(e.target.value)} hint="Members’ replies to an email go here" error={save.wrong("replies")} />
-            {fresh(r.replies) && <Tick label="Someone at the club reads this mailbox" name="read" onChange={() => setUnread(false)} />}
-            {unread && <p role="alert"><Problem>Confirm that someone reads this mailbox.</Problem></p>}
+            {fresh(r.replies) && (
+              <div>
+                <Tick label="Someone at the club reads this mailbox" name="read" aria-describedby="unread" onChange={save.clear} />
+                <p className="wrong" id="unread" role="alert">{save.wrong("replies_read")}</p>
+              </div>
+            )}
             <Field label="Phone" name="phone" type="tel" optional defaultValue={r.phone ?? ""} />
-            <Language label="Language" name="language" empty="The language of every club" value={r.language ?? ""} />
+            <Language label="Language" name="language" empty="Same as all clubs" value={r.language ?? ""} />
             <div className="two"><Field label="Quiet from" type="time" name="from" defaultValue={short(r.quiet_from)} /><Field label="Quiet until" type="time" name="until" defaultValue={short(r.quiet_until)} hint="Use the same time twice for no quiet hours" /></div>
             <div className="two"><Field label="Daily limit" type="number" name="most" min={1} max={50} defaultValue={r.most_a_day} error={save.wrong("most_a_day")} /><Field label="Days of notice before a price change" type="number" name="price_days" min={1} max={365} defaultValue={r.price_days} error={save.wrong("price_days")} /></div>
-            {save.error && !["postal", "replies", "most_a_day", "price_days"].some(save.wrong) && <Failed error={save.error} />}
+            {save.error && !["postal", "replies", "replies_read", "most_a_day", "price_days"].some(save.wrong) && <Failed error={save.error} />}
             <footer><Button onClick={close}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>Save</Button></footer>
           </form>
         </Dialog>

@@ -16908,6 +16908,8 @@ export interface components {
             phone?: string | null;
             /** @description Where the club reads what members answer to an email. A club names one before it begins to send. Only a person can change it. */
             replies?: string | null;
+            /** @description Say `true` when `replies` is another address than before: somebody at the club reads that mailbox. */
+            replies_read?: boolean | null;
             /** @description The address as it stands under every message. */
             postal?: string | null;
             /**

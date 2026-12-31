@@ -162,9 +162,15 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     if sends_from.is_some() && postal.is_none() {
         return Err(Error::invalid("postal", "Add the club's address first. It is shown at the bottom of every message."));
     }
+    let mut confirmed = false;
     if before.replies != replies {
         caller.need_at("settings.manage", body.club_id)?;
         caller.person()?;
+        // Members answer with private things, so a mistyped mailbox must not pass unseen.
+        confirmed = replies.is_some();
+        if confirmed && body.replies_read != Some(true) {
+            return Err(Error::invalid("replies_read", "Confirm that someone at the club reads this mailbox."));
+        }
     }
     // A club that sent before there was an address for replies keeps sending without one.
     if sends_from.is_some() && replies.is_none() && (before.sends_from.is_none() || before.replies.is_some()) {
@@ -198,7 +204,11 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
             .await?;
     }
     let (actor, at) = (caller.actor(), ("club", body.club_id));
-    audit(tx, &actor, "message_rules.set", at, None, Some(serde_json::to_value(&before)?), Some(serde_json::to_value(&saved)?)).await?;
+    let mut after = serde_json::to_value(&saved)?;
+    if confirmed {
+        after["replies_read"] = json!(true);
+    }
+    audit(tx, &actor, "message_rules.set", at, None, Some(serde_json::to_value(&before)?), Some(after)).await?;
     event(tx, &actor, "message_rules.changed", at, saved.version, json!({})).await?;
     change.finish(&app, Answer::new(StatusCode::OK, saved.version, &saved)?).await
 }

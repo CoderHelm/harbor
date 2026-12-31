@@ -235,7 +235,7 @@ test("the front desk gets a place, ways to pay, a waiver and messages", async ()
   await expect(ada.getByRole("heading", { name: "Ways to send" })).toBeVisible();
   const [club] = await ask<{ id: string }[]>(ada, "GET", "/v1/clubs");
   const rule = await ask<object>(ada, "GET", `/v1/message-rules?club_id=${club!.id}`);
-  await ask(ada, "PUT", "/v1/message-rules", { ...rule, postal: "1 Harbor Road", replies: "hello@example.com", sends_from: new Date().toISOString() });
+  await ask(ada, "PUT", "/v1/message-rules", { ...rule, postal: "1 Harbor Road", replies: "hello@example.com", replies_read: true, sends_from: new Date().toISOString() });
   await ada.goto("/set-up");
   for (const name of ["Desks and doors", "Payment methods", "Waivers and contracts", "Messages to members"]) await expect(row(name)).toContainText("Done");
 });

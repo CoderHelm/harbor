@@ -224,13 +224,24 @@ async fn where_answers_go_is_for_a_person_of_the_club_to_say(pool: PgPool) {
         assert_eq!(set(who, json!("mine@example.com")).await.status, 403);
         assert_eq!(set(who, json!("hello@example.com")).await.status, 200, "the rest is changed as before");
     }
-    assert_eq!(set(&p.staff, json!("Office@example.com")).await.body["replies"], "office@example.com");
+    // A new address takes a word that somebody reads it. A yes from before does not count for the next one.
+    let said = async |replies: &str, read: Value| {
+        let mut rule = p.staff.get(&format!("/v1/message-rules?club_id={}", p.club)).await.body;
+        assert!(rule.get("replies_read").is_none(), "it is asked for and never kept");
+        (rule["replies"], rule["replies_read"]) = (json!(replies), read);
+        p.staff.send("PUT", "/v1/message-rules", Some(rule)).await
+    };
+    for no in [Value::Null, json!(false)] {
+        let r = said("office@example.com", no).await;
+        assert_eq!((r.status.as_u16(), &r.body["field"]), (422, &json!("replies_read")));
+    }
+    assert_eq!(said("Office@example.com", json!(true)).await.body["replies"], "office@example.com");
     let line: Value = p
         .one(
-            "SELECT jsonb_build_array(before->'replies', after->'replies') FROM platform.audit_log WHERE action = 'message_rules.set' ORDER BY occurred_at DESC LIMIT 1",
+            "SELECT jsonb_build_array(before->'replies', after->'replies', after->'replies_read') FROM platform.audit_log WHERE action = 'message_rules.set' ORDER BY occurred_at DESC LIMIT 1",
         )
         .await;
-    assert_eq!(line, json!(["hello@example.com", "office@example.com"]));
+    assert_eq!(line, json!(["hello@example.com", "office@example.com", true]));
     assert_eq!(set(&p.staff, Value::Null).await.body["field"], "replies");
     // Nothing is written to it.
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE address ILIKE '%office@%'").await, 0);

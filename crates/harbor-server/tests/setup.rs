@@ -603,7 +603,7 @@ async fn published(ada: &Client, text: &Value) {
 }
 
 fn letters(club: Uuid) -> Value {
-    json!({ "club_id": club, "sends_from": Utc::now(), "quiet_from": "21:00:00", "quiet_until": "08:00:00", "most_a_day": 4, "price_days": 30, "postal": "1 Harbor Road", "replies": "hello@example.com", "version": 0 })
+    json!({ "club_id": club, "sends_from": Utc::now(), "quiet_from": "21:00:00", "quiet_until": "08:00:00", "most_a_day": 4, "price_days": 30, "postal": "1 Harbor Road", "replies": "hello@example.com", "replies_read": true, "version": 0 })
 }
 
 async fn desk_is_ready(ada: &Client, club: Uuid) {

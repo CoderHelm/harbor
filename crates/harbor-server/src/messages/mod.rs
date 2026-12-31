@@ -289,6 +289,11 @@ pub struct ClubRule {
     pub phone: Option<String>,
     /// Where the club reads what members answer to an email. A club names one before it begins to send. Only a person can change it.
     pub replies: Option<String>,
+    /// Say `true` when `replies` is another address than before: somebody at the club reads that mailbox.
+    #[sqlx(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(write_only)]
+    pub replies_read: Option<bool>,
     pub version: i32,
 }
 const CLUB_RULE: &str = "club_id, sends_from, quiet_from, quiet_until, most_a_day, price_days, language, postal, phone, replies, version";
@@ -307,6 +312,7 @@ pub async fn club_rule(db: &mut PgConnection, club: Uuid) -> Result<ClubRule> {
         postal: None,
         phone: None,
         replies: None,
+        replies_read: None,
         version: 0,
     }))
 }
@@ -526,6 +532,7 @@ mod tests {
             postal: None,
             phone: None,
             replies: None,
+            replies_read: None,
             version: 1,
         };
         let go = |q: &ClubRule, at: &str| after_quiet(q, &club, at.parse().unwrap()).to_rfc3339();

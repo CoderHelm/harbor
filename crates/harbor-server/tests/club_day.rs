@@ -447,7 +447,7 @@ async fn who_is_told_of_a_course(pool: PgPool, zone: &str) {
     let program = t.made("/v1/programs", program).await;
     let people = t.people(2, "1990-05-06", false).await;
     let staff = common::with_person(&t.app, &["messages.send", "settings.manage"]).await;
-    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "replies": "hello@example.com", "version": 0 });
+    let rule = json!({ "club_id": t.club, "sends_from": "2020-01-01T00:00:00Z", "quiet_from": "00:00:00", "quiet_until": "00:00:00", "most_a_day": 50, "price_days": 30, "postal": "1 Pier Road", "replies": "hello@example.com", "replies_read": true, "version": 0 });
     assert_eq!(staff.send("PUT", "/v1/message-rules", Some(rule)).await.status, 200);
     t.sql("UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await.unwrap();
     for (who, since) in people.iter().zip([format!("{} 20:00", day - Days::new(1)), format!("{day} 09:00")]) {
