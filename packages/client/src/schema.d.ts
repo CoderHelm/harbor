@@ -3394,6 +3394,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/desk/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a screen has to know before the first scan. */
+        get: operations["readScreen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/screen/entries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether someone who was not checked in has been checked in at the desk since, so that the screen can welcome them while they still stand there. */
+        get: operations["readScreenEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/screen/photos/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The photo that belongs to an answer. It can be read for two minutes. */
+        get: operations["readScreenPhoto"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/desk/screen/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a code or a card for a screen that stands apart from the desk. The visit is written down as at the desk, and whoever is
+         *     not checked in is on the list there, with the reason. The barcode of an item is not a card here. Only a person can do this.
+         */
+        post: operations["scanAtScreen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/desk/waiting/leave": {
         parameters: {
             query?: never;
@@ -9166,6 +9237,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/session/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a passkey. It counts at once after a real sign in from the last ten minutes, and otherwise a day later. */
+        post: operations["addPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/passkeys/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask the browser for a passkey: to add one, or to show who you are. */
+        post: operations["askForPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/passkeys/prove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Show who you are with a passkey. The most serious actions are open for ten minutes after it. */
+        post: operations["proveWithPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/session/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove one of your passkeys. */
+        delete: operations["removeOwnPasskey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/session/profile": {
         parameters: {
             query?: never;
@@ -9563,6 +9702,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/staff-passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The passkeys of staff that do not count yet, your own first and then the newest. At most 200. */
+        get: operations["listWaitingPasskeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/staff/marks": {
         parameters: {
             query?: never;
@@ -9613,6 +9769,57 @@ export interface paths {
         head?: never;
         /** Change someone's roles, or take their access away. */
         patch: operations["changeStaff"];
+        trace?: never;
+    };
+    "/v1/staff/{id}/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The passkeys of a member of staff. */
+        get: operations["listStaffPasskeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}/passkeys/{passkey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a passkey of a member of staff. */
+        delete: operations["removeStaffPasskey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/staff/{id}/passkeys/{passkey}/allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a passkey that waits count at once, after making sure whose it is. */
+        post: operations["allowStaffPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/staff/{id}/second-step": {
@@ -10600,6 +10807,11 @@ export interface components {
             state: string;
             why: string;
         };
+        AskPasskey: {
+            /** @description The address Harbor is open at. */
+            address: string;
+            purpose: components["schemas"]["PasskeyFor"];
+        };
         AskToForget: {
             /** @description Such as "Asked by email on 4 May". It stays in the audit log, so nothing about what is deleted. */
             why: string;
@@ -10652,6 +10864,8 @@ export interface components {
             /** @description Why, as in `decision`. */
             reason: string;
         };
+        /** @enum {string} */
+        AtScreen: "yes" | "no" | "again";
         Attachment: {
             added_by?: string | null;
             content_type: string;
@@ -11337,6 +11551,8 @@ export interface components {
             person_id?: string | null;
             /** Format: int32 */
             photo?: number | null;
+            /** @description The front desk asks them for a photo: there is none, and they did not say that they do not want one. */
+            photo_needed: boolean;
             /**
              * Format: int64
              * @description How often they came in today.
@@ -14295,6 +14511,8 @@ export interface components {
             machines: number;
             /** @description What of them does not work now, machines that are quiet first. */
             not_working: components["schemas"]["NotWorking"][];
+            /** @description Guests who scanned at a screen, for two hours or until they are checked in, and cards that were not recognized there, for ten minutes. */
+            sent: components["schemas"]["SentHere"][];
             /** @description The one who waits longest first. */
             waiting: components["schemas"]["InLine"][];
         };
@@ -15672,6 +15890,12 @@ export interface components {
             no_answer?: boolean;
             /** @description What they found there. */
             reason: string;
+        };
+        LetInSince: {
+            /** @description Whom the screen may greet now. */
+            first_name?: string | null;
+            /** @description They have been checked in since, and it was not undone. */
+            let_in: boolean;
         };
         LetMonthGo: {
             /**
@@ -17847,6 +18071,14 @@ export interface components {
             /** @description Such as "Claim about a fall in the pool". */
             why: string;
         };
+        NewPasskey: {
+            /** @description The address Harbor is open at. */
+            address: string;
+            /** @description What the browser gave back for the new passkey, with its bytes in base64url. */
+            answer: {
+                [key: string]: unknown;
+            };
+        };
         NewPattern: {
             /** Format: uuid */
             activity_id: string;
@@ -19027,6 +19259,27 @@ export interface components {
             note?: string | null;
             /** Format: uuid */
             person_id: string;
+        };
+        /** @enum {string} */
+        PasskeyFor: "add" | "prove";
+        /** @description A passkey that does not count yet, for whoever can do something about it. */
+        PasskeyNotice: {
+            /** Format: date-time */
+            added_at: string;
+            /** Format: date-time */
+            counts_from: string;
+            device: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Whether it is your own. */
+            own: boolean;
+            /** Format: uuid */
+            staff_id: string;
+        };
+        PasskeyQuestion: {
+            /** @description What to hand to the browser, as `publicKey`. Its bytes are written in base64url. */
+            options: unknown;
         };
         Pattern: {
             /** Format: uuid */
@@ -22161,6 +22414,40 @@ export interface components {
             /** Format: int32 */
             home: number;
         };
+        ScreenAnswer: {
+            answer: components["schemas"]["AtScreen"];
+            /**
+             * Format: uuid
+             * @description What was written in the entry log.
+             */
+            entry_id?: string | null;
+            /** @description Empty when they are not checked in. */
+            first_name?: string | null;
+            /**
+             * Format: uuid
+             * @description What the photo is read with for two minutes. Empty when it is not shown there, as with anybody who may be under 18.
+             */
+            photo?: string | null;
+            /** @description They are checked in, and the front desk asks them for a photo. Never said of whoever does not want one. */
+            photo_missing: boolean;
+        };
+        ScreenRule: {
+            /** @description How many letters and digits a card of this club has, when the club said so. A scanner that pauses is waited for. */
+            card_lengths: number[];
+        };
+        ScreenScan: {
+            /** @description The same was read here a moment ago and nobody was found, so it is the whole number. */
+            again?: boolean;
+            /** Format: uuid */
+            club_id: string;
+            /**
+             * Format: uuid
+             * @description The desk that helps when someone is not checked in here.
+             */
+            point_id?: string | null;
+            /** @description What the scanner typed, or the camera read. */
+            text: string;
+        };
         Season: {
             /** Format: uuid */
             club_id: string;
@@ -22240,6 +22527,16 @@ export interface components {
             /** @description `good`, `weak`, `missing`, or `unknown` when it could not be read. */
             state: string;
         };
+        /** @description Somebody a screen sent to the desk who is no member that Harbor knows. */
+        SentHere: {
+            /** Format: uuid */
+            entry_id: string;
+            guest?: components["schemas"]["Guest"] | null;
+            /** Format: date-time */
+            happened_at: string;
+            /** @description `guest`, or why the card is nobody's here, as in `EntryDecision`. */
+            reason: string;
+        };
         /** @description A row of a file as it was sent. */
         SentRow: {
             file: string;
@@ -22270,6 +22567,18 @@ export interface components {
             name: string;
             /** @description What happened with the emergency account since this administrator last read it. */
             notices: components["schemas"]["EmergencyNotice"][];
+            /**
+             * Format: date-time
+             * @description When a passkey of theirs that waits begins to count.
+             */
+            passkey_from?: string | null;
+            /** @description Passkeys that do not count yet, your own first: only yours, or everybody's for whoever looks after all staff. At most 25. */
+            passkeys_waiting: components["schemas"]["PasskeyNotice"][];
+            /**
+             * Format: int64
+             * @description How many of them there are.
+             */
+            passkeys_waiting_count: number;
             /** @description Each permission held, with the clubs it is held at. Null is every club. */
             permissions: {
                 [key: string]: string[] | null;
@@ -22279,6 +22588,8 @@ export interface components {
              * @description Until when the most serious actions need no new sign in.
              */
             proved_until?: string | null;
+            /** @description How they can show who they are once more: `sign_in`, `passkey`, both or neither. */
+            proves_by: string[];
             setup?: components["schemas"]["SetupLeft"] | null;
             /** @description The name of the team, on a server that holds many. */
             team?: string | null;
@@ -23241,11 +23552,32 @@ export interface components {
         StaffPage: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["StaffRow"][];
         };
+        StaffPasskey: {
+            /** Format: date-time */
+            added_at: string;
+            /** @description The administrator who let it count sooner. */
+            allowed_by?: string | null;
+            /** @description Whether it counts now. */
+            counts: boolean;
+            /**
+             * Format: date-time
+             * @description When it begins to count.
+             */
+            counts_from: string;
+            /** @description The browser and the kind of machine it was added on. */
+            device: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+        };
         StaffProfile: {
             /** @description Where to add a passkey to a password account, for someone who has one. */
             add_passkey_url?: string | null;
             email: string;
             name: string;
+            /** @description Passkeys of Harbor's own, which show that it is still you. */
+            passkeys: components["schemas"]["StaffPasskey"][];
             roles: components["schemas"]["OwnRole"][];
             sessions: components["schemas"]["OpenSession"][];
             ways: components["schemas"]["OwnWay"][];
@@ -24204,6 +24536,14 @@ export interface components {
             more_than_owed?: boolean;
             /** @description Why it is used although they can still pay the same on a page that Harbor could not close, or the bank has a debit for it already. Only for a person who has just signed in. */
             open_reason?: string | null;
+        };
+        UsedPasskey: {
+            /** @description The address Harbor is open at. */
+            address: string;
+            /** @description What the browser gave back when the passkey was used, with its bytes in base64url. */
+            answer: {
+                [key: string]: unknown;
+            };
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -36581,6 +36921,195 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScreen: {
+        parameters: {
+            query: {
+                club_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenRule"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScreenEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LetInSince"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readScreenPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": number[];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    scanAtScreen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenScan"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScreenAnswer"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -57245,6 +57774,213 @@ export interface operations {
             };
         };
     };
+    addPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPasskey"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffPasskey"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    askForPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskPasskey"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyQuestion"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    proveWithPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UsedPasskey"];
+            };
+        };
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeOwnPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done, with nothing to say */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readProfile: {
         parameters: {
             query?: never;
@@ -58693,6 +59429,44 @@ export interface operations {
             };
         };
     };
+    listWaitingPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyNotice"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     markStaff: {
         parameters: {
             query: {
@@ -58941,6 +59715,164 @@ export interface operations {
             };
             /** @description Somebody changed it since you read it. Read it again */
             412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listStaffPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffPasskey"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeStaffPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                passkey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffPasskey"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    allowStaffPasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                passkey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffPasskey"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It does not fit with how things are now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

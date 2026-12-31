@@ -130,6 +130,7 @@ pub const OPEN: &[&str] = &[
     "sign-in",
     "spaces",
     "staff",
+    "staff-passkeys",
     "stock",
     "switch-exceptions",
     "team-members",

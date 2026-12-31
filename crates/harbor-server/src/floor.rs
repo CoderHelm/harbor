@@ -15,7 +15,7 @@ use crate::access::{Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
-use crate::desk::{Loan, day_start, photo_first, without_photo};
+use crate::desk::{Guest, Loan, day_start, guests_of, photo_first, without_photo};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::machines::{self, NotWorking};
 use crate::people;
@@ -53,6 +53,8 @@ pub struct InLine {
 pub struct CameIn {
     /// The last time they came in.
     pub entry_id: Uuid,
+    /// The front desk asks them for a photo: there is none, and they did not say that they do not want one.
+    pub photo_needed: bool,
     pub happened_at: DateTime<Utc>,
     /// How often they came in today.
     pub times: i64,
@@ -70,10 +72,22 @@ pub struct CameIn {
     pub fresh: bool,
 }
 
+/// Somebody a screen sent to the desk who is no member that Harbor knows.
+#[derive(Serialize, ToSchema)]
+pub struct SentHere {
+    pub entry_id: Uuid,
+    pub happened_at: DateTime<Utc>,
+    /// `guest`, or why the card is nobody's here, as in `EntryDecision`.
+    pub reason: String,
+    pub guest: Option<Guest>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Floor {
     /// The one who waits longest first.
     pub waiting: Vec<InLine>,
+    /// Guests who scanned at a screen, for two hours or until they are checked in, and cards that were not recognized there, for ten minutes.
+    pub sent: Vec<SentHere>,
     /// The last forty people, newest first.
     pub came_in: Vec<CameIn>,
     /// Different people checked in today.
@@ -127,6 +141,31 @@ async fn waiting(db: &mut PgConnection, club: Uuid, holder: Uuid) -> Result<Vec<
     .await?)
 }
 
+/// Guests and unknown cards that a screen sent to the desk.
+async fn sent(db: &mut PgConnection, club: Uuid) -> Result<Vec<SentHere>> {
+    let rows: Vec<(Uuid, DateTime<Utc>, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT * FROM (
+           SELECT DISTINCT ON (coalesce(e.guest_pass_id, e.id)) e.id, e.happened_at, e.reason, e.guest_pass_id FROM access.entry e
+           WHERE e.club_id = $1 AND e.happened_at > now() - make_interval(hours => $2) AND e.person_id IS NULL AND NOT e.let_in AND e.actor ? 'screen'
+             AND e.reason NOT IN ('not_read', 'code_old') AND (e.guest_pass_id IS NOT NULL OR e.happened_at > now() - interval '10 minutes')
+             AND NOT EXISTS (SELECT 1 FROM access.entry o WHERE o.guest_pass_id = e.guest_pass_id AND o.club_id = $1 AND o.happened_at > e.happened_at
+               AND (o.let_in OR o.reason = 'turned_away') AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = o.id))
+           ORDER BY coalesce(e.guest_pass_id, e.id), e.happened_at DESC) x ORDER BY happened_at DESC LIMIT 20",
+    )
+    .bind(club)
+    .bind(WAITS_HOURS)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut guests = guests_of(db, &rows.iter().filter_map(|r| r.3).collect::<Vec<_>>()).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(entry_id, happened_at, reason, pass)| {
+            let guest = guests.iter().position(|g| Some(g.id) == pass).map(|n| guests.swap_remove(n));
+            SentHere { entry_id, happened_at, reason, guest }
+        })
+        .collect())
+}
+
 /// Who waits at the desk of a club, and who came in.
 #[utoipa::path(get, path = "/v1/desk/floor", operation_id = "readFloor", tag = "Front desk", params(AtDesk), responses((status = 200, body = Floor)))]
 pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDesk>) -> Result<Json<Floor>> {
@@ -150,6 +189,7 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
          last AS (SELECT DISTINCT ON (who) *, count(*) OVER (PARTITION BY who) AS times FROM today ORDER BY who, happened_at DESC, id DESC),
          page AS (SELECT * FROM last ORDER BY happened_at DESC, id DESC LIMIT 40)
          SELECT e.id AS entry_id, e.happened_at, e.times, e.person_id, coalesce(p.first_name || ' ' || p.last_name, g.name) AS name, ph.version AS photo, e.how, e.note,
+           e.person_id IS NOT NULL AND ph.person_id IS NULL AND NOT EXISTS (SELECT 1 FROM people.no_photo n WHERE n.person_id = e.person_id) AS photo_needed,
            b.class, b.class_starts_local, e.machine_id IS NULL AND e.happened_at > now() - interval '9 minutes' AS fresh
          FROM page e LEFT JOIN people.person p ON p.id = e.person_id LEFT JOIN access.guest_pass g ON g.id = e.guest_pass_id
          LEFT JOIN people.person_photo ph ON ph.person_id = e.person_id
@@ -173,7 +213,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     .await?;
     let card_lengths = rule(&mut db, club.id).await?.card_lengths;
     let (machines, not_working) = machines::not_working(&mut db, club.id).await?;
-    Ok(Json(Floor { waiting, came_in, in_today, card_lengths, machines, not_working }))
+    let sent = sent(&mut db, club.id).await?;
+    Ok(Json(Floor { waiting, sent, came_in, in_today, card_lengths, machines, not_working }))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

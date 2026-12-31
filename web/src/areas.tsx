@@ -23,6 +23,7 @@ import { Access } from "./pages/desk/access";
 import { Documents } from "./pages/desk/documents";
 import { Entries } from "./pages/desk/entries";
 import { FrontDesk } from "./pages/desk/front";
+import { ScanMode } from "./pages/desk/scan-mode";
 import { Messages } from "./pages/desk/messages";
 import { Sales } from "./pages/desk/sales";
 import { Stock } from "./pages/desk/stock";
@@ -58,6 +59,7 @@ import { Running } from "./pages/running";
 import { Clubs, NewClub } from "./pages/settings/clubs";
 import { Help } from "./pages/settings/help";
 import { Keys, NewKey } from "./pages/settings/keys";
+import { NewPasskeys } from "./pages/settings/passkeys";
 import { Check, Compare, RolePage, Roles } from "./pages/settings/roles";
 import { Invite, User } from "./pages/settings/users";
 import { CoachList } from "./pages/lists/coaches";
@@ -108,7 +110,7 @@ export const places: Place[] = [
   { area: "Overview", name: "Overview", to: "/", page: Overview, needs: ["reports.read", "billing.read"], also: "overview home start today" },
   { area: "Overview", name: "My day", to: "/my-day", page: MyDay, needs: ["schedule.own", "schedule.read"], when: (s) => s?.coach === true, also: "coach teach own classes" },
   { area: "Overview", name: "Running work", to: "/running", page: Running, needs: ["export.read", "content.publish"], also: "jobs exports files download progress", linked: true },
-  { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
+  { area: "Front desk", name: "Front desk", to: "/desk", page: FrontDesk, inner: { scan: ScanMode }, needs: ["desk.use"], alone: true, also: "check in scan sell guest front desk" },
   { area: "Front desk", name: "Check-ins", to: "/entries", page: Entries, needs: ["desk.use"], also: "visits door log entries who came in not let in refused" },
   { area: "Front desk", name: "Sales", to: "/sales", page: Sales, needs: ["desk.use", "billing.read"], also: "receipts returns cash drawer desk" },
   { area: "Front desk", name: "Stock", to: "/stock", page: Stock, needs: ["desk.use"], also: "items barcode prices shop" },
@@ -148,7 +150,7 @@ export const places: Place[] = [
   HOSTED ? { area: "Settings", part: "Organization", name: "Support", to: "/settings/support", page: Help, needs: ["settings.manage"], also: "help let in" }
     : { area: "Settings", part: "Organization", name: "Updates", to: "/updates", page: Updates, needs: ["settings.manage"], also: "version release" },
   ...(DEMO ? [] : [{ area: "Settings" as const, part: "Organization" as const, name: "Set up Harbor", to: "/set-up", page: SetUp, needs: ["settings.manage"], inner: { ":step": SetUp }, also: "install guide steps begin check alarms backups address certificate" }]),
-  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, ":id": User }, also: "staff people invite users" },
+  { area: "Settings", part: "People", name: "Staff", to: "/settings/staff", page: StaffList, needs: ["staff.manage"], inner: { invite: Invite, passkeys: NewPasskeys, ":id": User }, also: "staff people invite users" },
   { area: "Settings", part: "People", name: "Roles", to: "/settings/roles", page: Roles, needs: ["staff.manage"], inner: { new: RolePage, check: Check, compare: Compare, ":id": RolePage }, also: "permissions rights" },
   { area: "Settings", part: "People", name: "Sign in", to: "/settings/sign-in", page: Ways, needs: ["settings.manage"], inner: { "new/:kind": Way, ":id": Way }, also: "microsoft okta google openid two step" },
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
