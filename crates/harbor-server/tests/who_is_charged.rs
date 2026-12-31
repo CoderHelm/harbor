@@ -146,7 +146,7 @@ const RULES: &[(&str, Write, Option<&str>)] = &[
     (CREDIT_NOT_ASKED, Payment("cash", "paid", "staff"), None),
     (CREDIT_NOT_SAID, Bill("invoice", true), Some("HB027")),
     (CREDIT_NOT_SAID, Payment("card", "sent", "run"), Some("HB027")),
-    (CREDIT_NOT_SAID, Payment("cash", "paid", "staff"), None),
+    (CREDIT_NOT_SAID, Payment("cash", "paid", "staff"), Some("HB020")),
     (CREDIT_SOMEWHERE, Bill("invoice", true), None),
     (CREDIT_SOMEWHERE, Payment("card", "sent", "run"), None),
     (CREDIT_SOMEWHERE_NOT_SAID, Bill("invoice", true), Some("HB027")),

@@ -1008,8 +1008,13 @@ async fn an_old_debt_is_refused_until_the_switch_and_then_taken_once(pool: PgPoo
     assert_eq!(m.take_over().await.status, StatusCode::OK);
     assert_eq!(m.done("POST", &at, debt.clone()).await["state"], "paid");
     assert_eq!(owes(&m, 1).await, 0);
-    let again = m.ask("POST", "/v1/payments", with("cash")).await;
-    assert_eq!((again.status, &again.body["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!("amount_minor")), "{}", again.body);
+    // It is not taken twice: first Harbor says that it was just paid, and to whoever insists that nothing is owed.
+    for (insists, field) in [(false, "again"), (true, "amount_minor")] {
+        let mut body = with("cash");
+        body["again"] = json!(insists);
+        let no = m.ask("POST", "/v1/payments", body).await;
+        assert_eq!((no.status, &no.body["field"]), (StatusCode::UNPROCESSABLE_ENTITY, &json!(field)), "{}", no.body);
+    }
     // The first run takes the dues of the month, and the old debt is not in it.
     m.first_run().await;
     assert_eq!(m.fake.taken().iter().map(|t| t.amount).collect::<Vec<_>>(), [PRICE]);
