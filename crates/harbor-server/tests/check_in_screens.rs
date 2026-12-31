@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, member, no_photo, place};
+use common::desk::{Place, entries_at, member, no_photo, place};
 use common::{Client, with_person};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -160,6 +160,6 @@ async fn members_without_a_photo_are_asked_as_the_club_wants(pool: PgPool) {
         let floor = p.staff.get(&format!("/v1/desk/floor?club_id={}", p.club)).await.body;
         assert_eq!(floor["came_in"][0]["photo_needed"], json!(reminded), "{choice}");
         // As if it was yesterday.
-        sqlx::query("UPDATE access.entry SET happened_at = happened_at - interval '2 days'").execute(&p.app.pool).await.unwrap();
+        entries_at(&p.app.pool, "happened_at - interval '2 days'").await;
     }
 }

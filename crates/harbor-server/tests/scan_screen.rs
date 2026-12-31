@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::desk::{Place, account, id, member, no_photo, owe_since, person, place};
+use common::desk::{Place, account, entries_at, id, member, no_photo, owe_since, person, place};
 use common::with_person;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -92,7 +92,7 @@ async fn everybody_who_has_to_see_the_desk_gets_the_same_answer(pool: PgPool) {
     let since = p.staff.get(&format!("/v1/desk/screen/entries/{}", guest["entry_id"].as_str().unwrap())).await.body;
     assert_eq!(since, json!({ "let_in": true, "first_name": "Una" }));
     // A card that was not recognized is forgotten after a while.
-    sqlx::query("UPDATE access.entry SET happened_at = now() - interval '11 minutes'").execute(db).await.unwrap();
+    entries_at(db, "now() - interval '11 minutes'").await;
     assert_eq!(floor().await["sent"], json!([]));
     // A card nobody has that was scanned at the desk itself is seen to there.
     p.post("/v1/desk/scan", json!({ "club_id": p.club, "point_id": p.desk, "text": "ZZ990099", "again": true })).await;
@@ -160,7 +160,7 @@ async fn a_photo_in_a_hall_is_of_a_grown_up_who_just_came_in(pool: PgPool) {
     assert_eq!(p.staff.get(&format!("/v1/desk/screen/photos/{}", p.ada)).await.status, 404);
     let other = with_person(&p.app, &["people.read"]).await;
     assert_eq!(other.get(&of(&yes["photo"])).await.status, 403);
-    sqlx::query("UPDATE access.entry SET happened_at = now() - interval '3 minutes'").execute(&p.app.pool).await.unwrap();
+    entries_at(&p.app.pool, "now() - interval '3 minutes'").await;
     assert_eq!(p.staff.get(&of(&yes["photo"])).await.status, 404);
 
     // Whoever is refused is neither seen nor named.
