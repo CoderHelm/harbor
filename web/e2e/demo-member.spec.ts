@@ -153,11 +153,47 @@ test("a freeze says what it does before it is saved", async () => {
   await works("freeze");
   await save.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByText("To change this freeze, please see the front desk.")).toBeVisible();
-  await page.getByRole("button", { name: /^End membership/ }).click();
-  await expect(dialog.getByRole("button", { name: /^End on/ })).toBeEnabled();
-  await works("end");
+  await page.getByRole("button", { name: /^Call off the freeze/ }).click();
+  await dialog.getByRole("button", { name: "Call off the freeze" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Freeze/ })).toBeVisible();
+});
+
+test("another plan and leaving say what they cost, and can be taken back", async () => {
+  await go("/my/membership", "Membership");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: /^Change plan/ }).click();
+  await dialog.getByRole("radio").first().check();
+  await expect(dialog.getByText(/^You are on .+ from /)).toBeVisible();
+  await works("plan");
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^End membership/ }).click();
+  const end = dialog.getByRole("button", { name: /^End on/ });
+  await expect(end).toBeEnabled();
+  await works("end");
+  await end.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Keep my membership/ })).toBeVisible();
+
+  // Staff see it with the member's name.
+  const me = await page.evaluate(async () => {
+    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
+    return await (await fetch("/v1/demo/me", { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json() as { id: string; first_name: string; last_name: string };
+  });
+  await side("Run the club").click();
+  await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+  await page.goto(`/members/${me.id}/history`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(me.last_name);
+  await expect(page.getByRole("row").filter({ hasText: "Asked for by the member" }).filter({ hasText: `${me.first_name} ${me.last_name}` }).first()).toBeVisible();
+  await side("Member").click();
+  await expect(page).toHaveURL("/my");
+  await go("/my/membership", "Membership");
+
+  await page.getByRole("button", { name: /^Keep my membership/ }).click();
+  await works("keep");
+  await dialog.getByRole("button", { name: "Keep my membership" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^End membership/ })).toBeVisible();
 });
 
 test("a paper is signed inside the member's pages, and nothing of its link is left", async () => {

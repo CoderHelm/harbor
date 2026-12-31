@@ -19,6 +19,8 @@ type Its = { m: Membership; o: Options; today: string; open: (next?: Open) => vo
 const sum = (m: Schemas["Money"]) => money(m.amount_minor, m.currency);
 const cost = (m?: Schemas["Money"] | null) => (m && m.amount_minor > 0 ? sum(m) : "No fee");
 
+const named = (f: Schemas["FreezeOption"]) => (f.kind === "ordinary" ? "Freeze" : /freeze/i.test(f.name) ? f.name : `${f.name} freeze`);
+
 /** Limits and prices are those of the day a change begins, so another day asks again. */
 const useOptions = (id: string, on?: string | null) =>
   useQuery({ queryKey: ["my", "options", id, on ?? ""], queryFn: () => call<Options>(`/memberships/${id}/options${on ? `?on=${on}` : ""}`), placeholderData: keepPreviousData });
@@ -38,7 +40,7 @@ export function Changes({ m }: { m: Membership }) {
             {o.take_back.map((b) => <Row key={b.change_id} title={back[b.kind]} text={planned(b)} onOpen={() => setOpen({ of: "back", back: b })} />)}
             {o.freezes.map((f) => {
               const no = f.no ? local(f.no) : f.needs_document ? `At the front desk. Bring: ${f.needs_document}` : f.ask_desk ? "At the front desk" : undefined;
-              return <Row key={f.kind} title={f.name} text={no ?? `${cost(f.fee)}${f.fee && !f.fee_once ? " a month" : ""}`} onOpen={no ? undefined : () => setOpen({ of: "freeze", kind: f.kind })} />;
+              return <Row key={f.kind} title={named(f)} text={no ?? `${cost(f.fee)}${f.fee && !f.fee_once ? " a month" : ""}`} onOpen={no ? undefined : () => setOpen({ of: "freeze", kind: f.kind })} />;
             })}
             {o.unfreeze && <Row title="End the freeze" text={`You can come back from ${date(o.unfreeze.first_day)}`} onOpen={() => setOpen({ of: "unfreeze" })} />}
             {o.plans.length > 0 && <Row title="Change plan" text={many(o.plans.length, "other plan")} onOpen={() => setOpen({ of: "plan" })} />}
@@ -115,7 +117,7 @@ function Freeze({ kind, ...its }: Its & { kind: string }) {
     if (day && (!until || until < next(day, f.least_days - 1) || until > next(day, f.most_days - 1))) setUntil(next(day, usual - 1));
   };
   return (
-    <Agree {...its} title={f.name} ask={from && until ? { kind: "freeze", from, until, freeze_kind: kind } : null} label={from ? `Freeze from ${date(from)}` : "Freeze"} done={from ? `Frozen from ${date(from)}.` : ""}>
+    <Agree {...its} title={named(f)} ask={from && until ? { kind: "freeze", from, until, freeze_kind: kind } : null} label={from ? `Freeze from ${date(from)}` : "Freeze"} done={from ? `Frozen from ${date(from)}.` : ""}>
       <div className="m-days">
         <DateField label="First day" from={its.today} value={from} min={first.first_day} onChange={move} />
         <DateField label="Last day" from={its.today} value={until} min={from ? next(from, f.least_days - 1) : undefined} max={from ? next(from, f.most_days - 1) : undefined} onChange={setUntil} />
