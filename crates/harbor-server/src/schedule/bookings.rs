@@ -961,7 +961,7 @@ pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: H
     let session = sessions::make(tx, &actor, &site, &make).await?;
     let s = sessions::held(tx, &actor, session).await?;
     let ask = NewBooking { session_id: session, person_id: body.person_id, booked_by_id: body.booked_by_id, spot_id: None, or_wait: false, reason };
-    let id = book(tx, &caller, &actor, &s, &ask).await?;
+    let id = book(tx, Some(&caller), &actor, &s, &ask).await?;
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;
