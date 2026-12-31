@@ -37,8 +37,9 @@ pub(super) const ASKED: &str = "(SELECT h.account_id FROM billing.held_by_questi
 /// What stands beside whoever a run left out for this.
 const WAITS: [&str; 2] = [SAID_PAID, SHARES];
 
-/// The groups of run $1 that don't go on in it: nobody has answered about them, or a later run of the same month took them and bills
-/// them. Only whoever was left out here is asked about, because during a move there can be many questions. `waits` is the place of `WAITS`.
+/// The groups of run $1 that don't go on in it. Nobody has answered about them, a later run of the same month took them and bills them,
+/// or a person has dropped that run since, and then they stay in the list of whoever is not billed. Only whoever was left out here is
+/// asked about, because during a move there can be many questions. `waits` is the place of `WAITS`.
 fn still_asked(waits: &str) -> String {
     format!(
         "(SELECT g.group_no FROM billing.run_item g JOIN billing.run r ON r.id = g.run_id WHERE g.run_id = $1 AND g.state = 'held'
@@ -46,8 +47,10 @@ fn still_asked(waits: &str) -> String {
                WHERE EXISTS (SELECT 1 FROM billing.days_in_question q WHERE q.membership_id = m.id AND q.holds OFFSET 0) GROUP BY p.account_id)
              OR billing.said_paid_to(g.account_id) IS NOT NULL
              OR EXISTS (SELECT 1 FROM billing.run n JOIN billing.run_item x ON x.run_id = n.id AND x.account_id = g.account_id
-               WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.period_start = r.period_start AND n.state <> 'dropped' AND (n.created_at, n.id) > (r.created_at, r.id)
-                 AND (g.note = ANY({waits}) OR x.state NOT IN ('new', 'held', 'gone')))))"
+               WHERE n.club_id = r.club_id AND n.kind = 'bill' AND n.period_start = r.period_start AND (n.created_at, n.id) > (r.created_at, r.id)
+                 AND (n.state <> 'dropped' AND (x.state NOT IN ('new', 'held', 'gone') OR x.state <> 'gone' AND g.note = ANY({waits}))
+                   OR g.note = ANY({waits}) AND EXISTS (SELECT 1 FROM platform.audit_log l WHERE l.subject_id = n.id AND l.action = 'billing_run.dropped' AND l.actor ->> 'kind' <> 'harbor'
+                     AND l.occurred_at > greatest(n.created_at, (SELECT max(coalesce(s.answered_at, s.gone_at)) FROM billing.said_paid s WHERE s.membership_id = ANY(g.memberships))))))))"
     )
 }
 
