@@ -143,7 +143,7 @@ async function install(io, o) {
   const at = await where(io, o);
   io.say(`  Signed in to account ${at.account} as ${at.arn}`);
   const there = await stackOf(io, at.name, at.region).catch((e) => { if (missing(e)) return undefined; throw e; });
-  if (there?.StackStatus === "ROLLBACK_COMPLETE") throw new Error(`An earlier try left an empty stack ${at.name}. Delete it with \`uninstall\`, then install again.`);
+  if (/^ROLLBACK_(COMPLETE|FAILED)$/.test(there?.StackStatus)) throw new Error(`An earlier try left an empty stack ${at.name}. Delete it with \`uninstall\`, then install again.`);
   if (there) throw new Error(`${at.name} is already installed in ${at.region}. Use \`status\` or \`update\`, or choose another name.`);
 
   io.say("\nStep 2 of 3: you and your club");
