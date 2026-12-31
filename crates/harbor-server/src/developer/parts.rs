@@ -297,7 +297,7 @@ pub trait Parts: Send + Sync {
     }
 
     /// What members can book at a club on a day, and what is free.
-    fn free_spaces<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, day: NaiveDate, person: Uuid) -> Later<'a, FreeDay> {
+    fn free_spaces<'a>(&'a self, db: &'a mut PgConnection, club: Uuid, day: Option<NaiveDate>, person: Uuid) -> Later<'a, FreeDay> {
         not_ready("spaces to book")
     }
     /// Which club a space is at. An error when members cannot book it.

@@ -158,12 +158,18 @@ fn free_times(site: &Site, o: &Online, day: NaiveDate, taken: &[Span], now: Date
     out
 }
 
-/// What is free at a club on one day, and whether this person can book then.
-pub async fn free_day(db: &mut PgConnection, club: Uuid, day: NaiveDate, person: Uuid) -> Result<FreeDay> {
+/// What is free at a club on one day, and whether this person can book then. Without a day only the spaces, which is quick.
+pub async fn free_day(db: &mut PgConnection, club: Uuid, on: Option<NaiveDate>, person: Uuid) -> Result<FreeDay> {
     let site = site(db, club).await?;
     let open: Vec<Open> =
         sqlx::query_as(fixed(format!("{OPEN} AND s.club_id = $1 ORDER BY k.name, lower(s.name), s.id"))).bind(club).fetch_all(&mut *db).await?;
     let (today, now) = (time::today(site.zone), Utc::now());
+    let day = on.unwrap_or(today);
+    let last_day = open.iter().map(|s| s.online.days_ahead).max().and_then(|n| today.checked_add_days(Days::new(n as u64)));
+    if on.is_none() || open.is_empty() {
+        let spaces = open.into_iter().map(|s| FreeSpace { id: s.id, name: s.name, kind: s.kind, opens_on: None, times: vec![] }).collect();
+        return Ok(FreeDay { club_id: club, time_zone: site.zone.name().into(), day, last_day, note: None, spaces });
+    }
     let ids: Vec<Uuid> = open.iter().map(|s| s.id).collect();
     let (from, to) = time::span(site.zone, day, day);
     let rows: Vec<(Uuid, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
@@ -179,11 +185,7 @@ pub async fn free_day(db: &mut PgConnection, club: Uuid, day: NaiveDate, person:
     for (space, from, until) in rows {
         taken.entry(space).or_default().push((from, until));
     }
-    let last_day = open.iter().map(|s| s.online.days_ahead).max().and_then(|n| today.checked_add_days(Days::new(n as u64)));
-    let note = match open.first() {
-        Some(_) if day >= today => stopped(db, &site, person, day).await?,
-        _ => None,
-    };
+    let note = if day >= today { stopped(db, &site, person, day).await? } else { None };
     let spaces = open
         .into_iter()
         .map(|s| {

@@ -78,7 +78,7 @@ impl Courts {
     }
     async fn free(&self, days: i64) -> FreeDay {
         let mut db = self.t.app.pool.acquire().await.unwrap();
-        online::free_day(&mut db, self.t.club, today() + Duration::days(days), self.people[0]).await.unwrap()
+        online::free_day(&mut db, self.t.club, Some(today() + Duration::days(days)), self.people[0]).await.unwrap()
     }
     /// How long somebody can stay from then on. Nothing when it is not free.
     async fn stay(&self, name: &str, clock: &str) -> Vec<i32> {
@@ -165,6 +165,10 @@ async fn the_limits_and_the_days_are_the_clubs(pool: PgPool) {
         assert_eq!(book(pool, c.people[1], space, &at(3, "12:00"), 60).await.unwrap_err().0, 404);
     }
     assert_eq!(c.free(3).await.spaces.len(), 2);
+    let mut db = pool.acquire().await.unwrap();
+    let names = online::free_day(&mut db, c.t.club, None, guest).await.unwrap();
+    assert_eq!((names.spaces.len(), names.spaces[0].times.len(), names.note), (2, 0, None), "without a day only what there is");
+    drop(db);
     assert_eq!(c.t.number(Box::leak(format!("SELECT count(*) FROM spaces.booking WHERE person_id = '{ada}' AND ended_at IS NULL").into_boxed_str())).await, 1);
 }
 

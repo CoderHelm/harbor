@@ -21,8 +21,8 @@ use crate::schedule::online::{FreeDay, NewSpaceBooking, SpaceBooking};
 #[into_params(parameter_in = Query)]
 pub struct FreeFind {
     pub club_id: Uuid,
-    /// The day, on the club's calendar.
-    pub day: NaiveDate,
+    /// The day, on the club's calendar. Leave out for the spaces alone, without their times.
+    pub day: Option<NaiveDate>,
     /// Who it is for. Leave out for the member.
     pub person_id: Option<Uuid>,
 }

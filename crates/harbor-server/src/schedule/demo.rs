@@ -4,14 +4,14 @@ use std::collections::HashMap;
 
 use chrono::{Datelike, Days, Duration, NaiveDate, NaiveTime, Utc};
 use serde_json::json;
-use sqlx::PgConnection;
+use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
 
 use super::patterns::{self, NewPattern};
 use super::sessions::{self, Assign, Make};
-use super::{By, Site, programs, site, time};
+use super::{By, Site, online, programs, site, time};
 use crate::app::App;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 const GROUPS: &[&str] = &["Rowing", "Cycling", "Strength", "Yoga", "Swimming", "Pilates", "Boxing", "Courts and camps"];
 
@@ -187,6 +187,7 @@ const SPACES: &[(&str, &str, &str, i32)] = &[
     ("Harbour", "court", "Sports Hall", 80),
     ("Harbour", "court", "Sports Hall North", 40),
     ("Harbour", "court", "Sports Hall South", 40),
+    ("Harbour", "court", "Squash Court 1", 4),
     ("Harbour", "room", "Boxing Room", 18),
     ("North Shore", "studio", "Studio", 26),
     ("North Shore", "studio", "Ride Room", 20),
@@ -304,6 +305,7 @@ pub async fn seed(app: &App) -> Result<()> {
     everyday(&mut tx, &actor, &town).await?;
     fill(&mut tx, &share).await?;
     around(&mut tx, &town).await?;
+    courts(&mut tx, &town).await?;
     tx.commit().await?;
     app.publish().await;
     Ok(())
@@ -401,6 +403,16 @@ async fn lay_out(tx: &mut PgConnection) -> Result<Option<Town>> {
     let halves =
         json!([{ "space_id": space[&("Harbour", "Sports Hall North")], "cells": [1] }, { "space_id": space[&("Harbour", "Sports Hall South")], "cells": [2] }]);
     sqlx::query("SELECT spaces.divide($1, 1, 2, $2)").bind(space[&("Harbour", "Sports Hall")]).bind(halves).execute(&mut *tx).await?;
+    for (name, lengths) in [("Squash Court 1", vec![45, 60]), ("Sports Hall North", vec![60, 90]), ("Sports Hall South", vec![60, 90])] {
+        sqlx::query(
+            "INSERT INTO spaces.online (space_id, members, from_minute, until_minute, every_minutes, lengths, days_ahead, most_ahead, most_a_day, cancel_minutes)
+             VALUES ($1, true, 420, 1320, 30, $2, 7, 3, 1, 120)",
+        )
+        .bind(space[&("Harbour", name)])
+        .bind(lengths)
+        .execute(&mut *tx)
+        .await?;
+    }
     let today = time::today(sites["Harbour"].zone);
     let mut coach = HashMap::new();
     for (name, bio, clubs, holds, pay) in COACHES {
@@ -1002,6 +1014,44 @@ async fn fill(tx: &mut PgConnection, share: &HashMap<Uuid, i32>) -> Result<()> {
     )
     .execute(tx)
     .await?;
+    Ok(())
+}
+
+/// Courts that members have booked by themselves in the next days.
+async fn courts(tx: &mut PgConnection, town: &Town) -> Result<()> {
+    let today = time::today(town.sites["Harbour"].zone);
+    let who: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.first_name || ' ' || p.last_name FROM people.person p JOIN memberships.membership_person mp ON mp.person_id = p.id JOIN memberships.membership m ON m.id = mp.membership_id
+         WHERE m.club_id = $1 AND m.state = 'active' AND m.ends_on IS NULL AND p.status = 'active' AND p.birth_date < '1998-01-01'
+         GROUP BY p.id ORDER BY md5(p.last_name || p.first_name), p.id LIMIT 6",
+    )
+    .bind(town.sites["Harbour"].id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let wanted = [
+        ("Squash Court 1", 1, "18:00", 45),
+        ("Squash Court 1", 1, "19:00", 60),
+        ("Squash Court 1", 2, "07:30", 45),
+        ("Sports Hall South", 2, "18:00", 90),
+        ("Sports Hall North", 3, "17:00", 60),
+        ("Squash Court 1", 4, "12:00", 60),
+    ];
+    for ((person, name), (room, day, clock, minutes)) in who.into_iter().zip(wanted) {
+        let ask = online::NewSpaceBooking {
+            space_id: town.space[&("Harbour", room)],
+            starts_local: format!("{}T{clock}", today + Days::new(day)),
+            minutes,
+            person_id: None,
+        };
+        let by = By::from(json!({ "kind": "member", "id": person, "name": name }));
+        let mut step = tx.begin().await?;
+        match online::book(&mut step, &by, person, person, &ask).await {
+            Ok(_) => step.commit().await?,
+            // The room has a class then, or the membership does not open the club at that hour.
+            Err(Error::Told(_)) => step.rollback().await?,
+            Err(e) => return Err(e),
+        }
+    }
     Ok(())
 }
 
