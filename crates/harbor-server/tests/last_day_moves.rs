@@ -909,8 +909,7 @@ async fn settled(w: &World) {
 }
 
 /// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
-async fn in_any_order(w: &World, price: i64, rounds: u64) {
-    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
+async fn in_any_order(w: &World, price: i64, rounds: u64, seed: u64) {
     println!("SEED={seed}");
     let mut any = Any(seed);
     w.let_days_go_back().await;
@@ -994,21 +993,1015 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
     w.sound().await;
 }
 
-#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn every_day_is_settled_once_in_any_order(pool: PgPool) {
-    let w = world(app(pool), &["good", "good", "good", "good"]).await;
-    in_any_order(&w, PRICE, 200).await;
+async fn seeded(pool: PgPool, seed: u64, uneven: bool) {
+    let w = club(app(pool), "b", &["good", "good", "good", "good"]).await;
+    let price = if uneven { 9_973 } else { PRICE };
+    if uneven {
+        let plan_id: Uuid =
+            sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE club_id = $1 LIMIT 1").bind(w.club).fetch_one(&w.pool).await.unwrap();
+        for n in 0..4 {
+            change(&w, n, ago(4), What::Price { plan_id, amount_minor: price, reason: "list_price".into(), note: None, approved_by: None, until: None }).await;
+        }
+    }
+    in_any_order(&w, price, 200, seed).await;
 }
 
-/// No day of a month has a whole price here.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn every_day_is_settled_once_at_a_price_that_does_not_divide(pool: PgPool) {
-    let w = club(app(pool), "b", &["good", "good", "good", "good"]).await;
-    let price = 9_973;
-    let plan_id: Uuid =
-        sqlx::query_scalar("SELECT plan_id FROM memberships.membership WHERE club_id = $1 LIMIT 1").bind(w.club).fetch_one(&w.pool).await.unwrap();
-    for n in 0..4 {
-        change(&w, n, ago(4), What::Price { plan_id, amount_minor: price, reason: "list_price".into(), note: None, approved_by: None, until: None }).await;
-    }
-    in_any_order(&w, price, 200).await;
+async fn seed_a000(pool: PgPool) {
+    seeded(pool, 10987209294117552405, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a001(pool: PgPool) {
+    seeded(pool, 8554525368598566533, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a002(pool: PgPool) {
+    seeded(pool, 1607244414922292287, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a003(pool: PgPool) {
+    seeded(pool, 6659112193821304031, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a004(pool: PgPool) {
+    seeded(pool, 6306747426158309271, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a005(pool: PgPool) {
+    seeded(pool, 94146627790360023, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a006(pool: PgPool) {
+    seeded(pool, 17863972507817608125, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a007(pool: PgPool) {
+    seeded(pool, 2851885413158271459, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a008(pool: PgPool) {
+    seeded(pool, 3636389920731857159, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a009(pool: PgPool) {
+    seeded(pool, 8089799205228908793, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a010(pool: PgPool) {
+    seeded(pool, 3132921475977530453, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a011(pool: PgPool) {
+    seeded(pool, 2294711456262423809, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a012(pool: PgPool) {
+    seeded(pool, 2872286564373073555, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a013(pool: PgPool) {
+    seeded(pool, 5430882725578404353, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a014(pool: PgPool) {
+    seeded(pool, 10031181241388997039, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a015(pool: PgPool) {
+    seeded(pool, 12321330132225116829, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a016(pool: PgPool) {
+    seeded(pool, 16824553543096888413, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a017(pool: PgPool) {
+    seeded(pool, 12063506563219259637, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a018(pool: PgPool) {
+    seeded(pool, 15500839504030574303, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a019(pool: PgPool) {
+    seeded(pool, 15335274692847057333, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a020(pool: PgPool) {
+    seeded(pool, 12054250270052095445, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a021(pool: PgPool) {
+    seeded(pool, 6182481366903174861, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a022(pool: PgPool) {
+    seeded(pool, 1453631723553278359, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a023(pool: PgPool) {
+    seeded(pool, 17002210857470617609, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a024(pool: PgPool) {
+    seeded(pool, 6695447568432798943, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a025(pool: PgPool) {
+    seeded(pool, 15378720927572518847, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a026(pool: PgPool) {
+    seeded(pool, 12317588121953607391, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a027(pool: PgPool) {
+    seeded(pool, 13775856534045025695, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a028(pool: PgPool) {
+    seeded(pool, 18159070890677857833, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a029(pool: PgPool) {
+    seeded(pool, 13930034317315394449, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a030(pool: PgPool) {
+    seeded(pool, 14773418148692301401, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a031(pool: PgPool) {
+    seeded(pool, 10729027926334946233, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a032(pool: PgPool) {
+    seeded(pool, 12155161376922142323, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a033(pool: PgPool) {
+    seeded(pool, 13662118860333047485, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a034(pool: PgPool) {
+    seeded(pool, 6177520209181257907, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a035(pool: PgPool) {
+    seeded(pool, 10612018750175079799, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a036(pool: PgPool) {
+    seeded(pool, 12702892412877474267, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a037(pool: PgPool) {
+    seeded(pool, 4070906942020105201, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a038(pool: PgPool) {
+    seeded(pool, 3172509837767466833, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_a039(pool: PgPool) {
+    seeded(pool, 6560031429819280303, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b040(pool: PgPool) {
+    seeded(pool, 14500433664563636037, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b041(pool: PgPool) {
+    seeded(pool, 16920119575008495991, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b042(pool: PgPool) {
+    seeded(pool, 15241397549393966935, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b043(pool: PgPool) {
+    seeded(pool, 13014921942514670613, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b044(pool: PgPool) {
+    seeded(pool, 16051263274431904803, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b045(pool: PgPool) {
+    seeded(pool, 11592239657269305757, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b046(pool: PgPool) {
+    seeded(pool, 4575320190044267999, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b047(pool: PgPool) {
+    seeded(pool, 17026015762846306379, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b048(pool: PgPool) {
+    seeded(pool, 10920520041235034239, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b049(pool: PgPool) {
+    seeded(pool, 18161890902156118177, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b050(pool: PgPool) {
+    seeded(pool, 8893139266858976573, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b051(pool: PgPool) {
+    seeded(pool, 18217085498602555385, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b052(pool: PgPool) {
+    seeded(pool, 10934958188205821117, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b053(pool: PgPool) {
+    seeded(pool, 10289835581983304715, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b054(pool: PgPool) {
+    seeded(pool, 3260950301027593101, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b055(pool: PgPool) {
+    seeded(pool, 7607007690410412583, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b056(pool: PgPool) {
+    seeded(pool, 2854241762544334117, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b057(pool: PgPool) {
+    seeded(pool, 11150538467236094521, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b058(pool: PgPool) {
+    seeded(pool, 11361281632677197087, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b059(pool: PgPool) {
+    seeded(pool, 12778772065024783341, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b060(pool: PgPool) {
+    seeded(pool, 3308875224423972973, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b061(pool: PgPool) {
+    seeded(pool, 8599640830552194177, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b062(pool: PgPool) {
+    seeded(pool, 8283858407781153161, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b063(pool: PgPool) {
+    seeded(pool, 17241448200223749877, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b064(pool: PgPool) {
+    seeded(pool, 12360644219793043535, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b065(pool: PgPool) {
+    seeded(pool, 6643452451759068391, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b066(pool: PgPool) {
+    seeded(pool, 18170454633843734921, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b067(pool: PgPool) {
+    seeded(pool, 6781519954855527087, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b068(pool: PgPool) {
+    seeded(pool, 2054455660649152525, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b069(pool: PgPool) {
+    seeded(pool, 15017386145100022301, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b070(pool: PgPool) {
+    seeded(pool, 15905783582016185135, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b071(pool: PgPool) {
+    seeded(pool, 11973087301064446627, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b072(pool: PgPool) {
+    seeded(pool, 7752542171659957757, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b073(pool: PgPool) {
+    seeded(pool, 1342458115703734285, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b074(pool: PgPool) {
+    seeded(pool, 5615622893823606463, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b075(pool: PgPool) {
+    seeded(pool, 17913489592082498809, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b076(pool: PgPool) {
+    seeded(pool, 12843133757458018801, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b077(pool: PgPool) {
+    seeded(pool, 16256523171950919893, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b078(pool: PgPool) {
+    seeded(pool, 4220297533984438669, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_b079(pool: PgPool) {
+    seeded(pool, 17235951439929176443, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c080(pool: PgPool) {
+    seeded(pool, 7950265298570739023, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c081(pool: PgPool) {
+    seeded(pool, 6724643716752940889, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c082(pool: PgPool) {
+    seeded(pool, 4426101675777674801, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c083(pool: PgPool) {
+    seeded(pool, 12854920582219863233, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c084(pool: PgPool) {
+    seeded(pool, 8969552190445070975, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c085(pool: PgPool) {
+    seeded(pool, 1091575490160958299, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c086(pool: PgPool) {
+    seeded(pool, 6970821508554341667, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c087(pool: PgPool) {
+    seeded(pool, 3962904894684183989, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c088(pool: PgPool) {
+    seeded(pool, 1316620599745271147, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c089(pool: PgPool) {
+    seeded(pool, 7522288900968460471, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c090(pool: PgPool) {
+    seeded(pool, 16093573770419382751, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c091(pool: PgPool) {
+    seeded(pool, 13439184648990079547, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c092(pool: PgPool) {
+    seeded(pool, 10190203364651195471, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c093(pool: PgPool) {
+    seeded(pool, 8554028590186748133, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c094(pool: PgPool) {
+    seeded(pool, 15107461672523258887, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c095(pool: PgPool) {
+    seeded(pool, 15480606794478937437, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c096(pool: PgPool) {
+    seeded(pool, 1612569236528515863, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c097(pool: PgPool) {
+    seeded(pool, 12965518417754602705, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c098(pool: PgPool) {
+    seeded(pool, 7717930696661222931, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c099(pool: PgPool) {
+    seeded(pool, 9554036263076815579, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c100(pool: PgPool) {
+    seeded(pool, 17015815955008746087, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c101(pool: PgPool) {
+    seeded(pool, 4253357499682700061, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c102(pool: PgPool) {
+    seeded(pool, 5265043833132822875, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c103(pool: PgPool) {
+    seeded(pool, 14864710255930643773, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c104(pool: PgPool) {
+    seeded(pool, 13222137265199831331, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c105(pool: PgPool) {
+    seeded(pool, 6454372469510754973, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c106(pool: PgPool) {
+    seeded(pool, 14423020850652350495, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c107(pool: PgPool) {
+    seeded(pool, 14241685438254825479, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c108(pool: PgPool) {
+    seeded(pool, 9425625029674519381, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c109(pool: PgPool) {
+    seeded(pool, 16106401516559721969, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c110(pool: PgPool) {
+    seeded(pool, 6546392729704911701, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c111(pool: PgPool) {
+    seeded(pool, 4450573631232093887, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c112(pool: PgPool) {
+    seeded(pool, 5668640911295044651, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c113(pool: PgPool) {
+    seeded(pool, 17889287848526534023, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c114(pool: PgPool) {
+    seeded(pool, 15917881225759814703, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c115(pool: PgPool) {
+    seeded(pool, 11413020743136681809, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c116(pool: PgPool) {
+    seeded(pool, 12031930240986883511, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c117(pool: PgPool) {
+    seeded(pool, 4572661435845318485, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c118(pool: PgPool) {
+    seeded(pool, 14815933576262228271, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_c119(pool: PgPool) {
+    seeded(pool, 6975949471529737635, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d120(pool: PgPool) {
+    seeded(pool, 9765835214655059593, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d121(pool: PgPool) {
+    seeded(pool, 8549068503631416029, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d122(pool: PgPool) {
+    seeded(pool, 7315654224690427823, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d123(pool: PgPool) {
+    seeded(pool, 8682745937606574213, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d124(pool: PgPool) {
+    seeded(pool, 10232935775346413201, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d125(pool: PgPool) {
+    seeded(pool, 3782159097335946229, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d126(pool: PgPool) {
+    seeded(pool, 17866497257094424305, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d127(pool: PgPool) {
+    seeded(pool, 9596335288622889863, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d128(pool: PgPool) {
+    seeded(pool, 14804075310778312655, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d129(pool: PgPool) {
+    seeded(pool, 13929695011667046803, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d130(pool: PgPool) {
+    seeded(pool, 10585071282736207797, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d131(pool: PgPool) {
+    seeded(pool, 3784645850239468299, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d132(pool: PgPool) {
+    seeded(pool, 4806558062938535243, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d133(pool: PgPool) {
+    seeded(pool, 6204955918070546103, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d134(pool: PgPool) {
+    seeded(pool, 12468594197685742983, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d135(pool: PgPool) {
+    seeded(pool, 14115484216999610049, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d136(pool: PgPool) {
+    seeded(pool, 9336637767783726197, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d137(pool: PgPool) {
+    seeded(pool, 10483916995823185789, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d138(pool: PgPool) {
+    seeded(pool, 4954832915974622835, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d139(pool: PgPool) {
+    seeded(pool, 9152822445797735107, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d140(pool: PgPool) {
+    seeded(pool, 16392866484292776721, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d141(pool: PgPool) {
+    seeded(pool, 14743933816428899047, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d142(pool: PgPool) {
+    seeded(pool, 1111248999905868163, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d143(pool: PgPool) {
+    seeded(pool, 1672864159450954067, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d144(pool: PgPool) {
+    seeded(pool, 15417773272622584435, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d145(pool: PgPool) {
+    seeded(pool, 12640235172230157143, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d146(pool: PgPool) {
+    seeded(pool, 4171202949888155433, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d147(pool: PgPool) {
+    seeded(pool, 13420419519504207131, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d148(pool: PgPool) {
+    seeded(pool, 8879853186828625851, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d149(pool: PgPool) {
+    seeded(pool, 3425194103857031187, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d150(pool: PgPool) {
+    seeded(pool, 723467503017488469, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d151(pool: PgPool) {
+    seeded(pool, 7939770656627709043, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d152(pool: PgPool) {
+    seeded(pool, 13154050880275349763, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d153(pool: PgPool) {
+    seeded(pool, 2525877610556226329, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d154(pool: PgPool) {
+    seeded(pool, 3392103994331801669, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d155(pool: PgPool) {
+    seeded(pool, 443565639752967805, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d156(pool: PgPool) {
+    seeded(pool, 15606420938209492031, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d157(pool: PgPool) {
+    seeded(pool, 18033237014899576539, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d158(pool: PgPool) {
+    seeded(pool, 17191917606807024589, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_d159(pool: PgPool) {
+    seeded(pool, 1170554536343028673, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e160(pool: PgPool) {
+    seeded(pool, 11402868045134291159, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e161(pool: PgPool) {
+    seeded(pool, 10684098336001837597, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e162(pool: PgPool) {
+    seeded(pool, 2121207639814244767, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e163(pool: PgPool) {
+    seeded(pool, 5743852992424522059, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e164(pool: PgPool) {
+    seeded(pool, 1778388206140305697, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e165(pool: PgPool) {
+    seeded(pool, 2782935619601155617, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e166(pool: PgPool) {
+    seeded(pool, 2157984596646165349, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e167(pool: PgPool) {
+    seeded(pool, 3886368612716731871, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e168(pool: PgPool) {
+    seeded(pool, 8240766314071402215, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e169(pool: PgPool) {
+    seeded(pool, 10736733059610948611, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e170(pool: PgPool) {
+    seeded(pool, 8005557247209204313, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e171(pool: PgPool) {
+    seeded(pool, 14920103638386817169, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e172(pool: PgPool) {
+    seeded(pool, 8445136395415507095, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e173(pool: PgPool) {
+    seeded(pool, 15487000495504475639, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e174(pool: PgPool) {
+    seeded(pool, 9044328496512983529, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e175(pool: PgPool) {
+    seeded(pool, 3425406199385663759, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e176(pool: PgPool) {
+    seeded(pool, 2198567051477603907, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e177(pool: PgPool) {
+    seeded(pool, 18187152187270819493, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e178(pool: PgPool) {
+    seeded(pool, 12852011070751629725, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e179(pool: PgPool) {
+    seeded(pool, 11896541332642359529, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e180(pool: PgPool) {
+    seeded(pool, 5778601827749934541, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e181(pool: PgPool) {
+    seeded(pool, 6162643967677681141, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e182(pool: PgPool) {
+    seeded(pool, 2872321454282241343, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e183(pool: PgPool) {
+    seeded(pool, 13469334502810534541, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e184(pool: PgPool) {
+    seeded(pool, 1926623103370458211, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e185(pool: PgPool) {
+    seeded(pool, 3213467301159475735, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e186(pool: PgPool) {
+    seeded(pool, 5737739630909695553, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e187(pool: PgPool) {
+    seeded(pool, 2298974871352209343, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e188(pool: PgPool) {
+    seeded(pool, 2751996549006512299, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e189(pool: PgPool) {
+    seeded(pool, 13699278025375510933, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e190(pool: PgPool) {
+    seeded(pool, 14034037748969414843, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e191(pool: PgPool) {
+    seeded(pool, 7950849369708873545, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e192(pool: PgPool) {
+    seeded(pool, 7282494460822949785, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e193(pool: PgPool) {
+    seeded(pool, 15015319654582878293, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e194(pool: PgPool) {
+    seeded(pool, 7186381322107026493, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e195(pool: PgPool) {
+    seeded(pool, 11285010805902274291, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e196(pool: PgPool) {
+    seeded(pool, 445749605413925671, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e197(pool: PgPool) {
+    seeded(pool, 17155424952190630323, true).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e198(pool: PgPool) {
+    seeded(pool, 18412000816127714187, false).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn seed_e199(pool: PgPool) {
+    seeded(pool, 10917293561361515383, true).await;
 }
