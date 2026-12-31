@@ -1,0 +1,59 @@
+name: Side by side
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_MIN_STACK: "8388608"
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc && df -h /
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Build both
+        run: |
+          set -euo pipefail
+          git worktree add -q --detach ../without 23728750a
+          cp crates/harbor-server/tests/side_by_side.rs ../without/crates/harbor-server/tests/
+          build() { (cd "$1" && CARGO_TARGET_DIR="$1/target" cargo test --locked -p harbor-server --test side_by_side --no-run --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "side_by_side") | .executable' | grep . > "/tmp/$2"); cat "/tmp/$2"; }
+          build "$PWD" with
+          build "$(cd ../without && pwd)" without
+      - name: Keep the times of statements
+        run: |
+          set -euo pipefail
+          p=${{ job.services.postgres.id }}
+          docker exec "$p" psql -U harbor -c "ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'"
+          docker restart "$p"
+          for _ in $(seq 60); do docker exec "$p" pg_isready -U harbor && break; sleep 1; done
+          docker exec "$p" psql -v ON_ERROR_STOP=1 -U harbor -c "ALTER SYSTEM SET pg_stat_statements.track = 'all'" -c "SELECT pg_reload_conf()"
+      - name: Measure
+        run: |
+          set -euo pipefail
+          here=$PWD
+          one() { d=$here; [ "$1" = with ] || d=$(cd ../without && pwd); (cd "$d/crates/harbor-server" && CARGO_MANIFEST_DIR="$PWD" WHICH=$1 MANY=$2 "$(cat "/tmp/$1")" --nocapture); }
+          for n in 5000 10000; do for w in without with without with; do ONLY_IMPORT=1 one $w $n; done; done
+          for w in without with without with; do one $w 2500; done
