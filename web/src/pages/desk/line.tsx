@@ -22,10 +22,10 @@ function grouped(waiting: Waiting[]) {
 }
 
 const said = (e: Schemas["CameIn"]) => [
-  e.times > 1 && "Again", e.how === "guest" && "Guest", e.note ? `Let in: ${e.note}` : e.class && `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`,
+  e.times > 1 && "Again", e.how === "guest" && "Guest", e.note ? `Checked in anyway: ${e.note}` : e.class && `${e.class}, ${sayTime(e.class_starts_local!.slice(11))}`,
 ].filter(Boolean).join(", ");
 
-/** Left on the desk: who was refused and waits, and who came in. */
+/** Left on the desk: who waits, and who came in. */
 export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; open?: string; /** Something is open, so on a phone the lists are one line to press. */ folds: boolean; onOpen: (id: string, name: string, came?: Schemas["CameIn"]) => void }) {
   const floor = useFloor(club.id);
   const [shown, setShown] = useState(false);
@@ -35,14 +35,14 @@ export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; ope
     <li key={w.person_id}>
       <button type="button" className="line-row" aria-current={w.person_id === open || undefined} onClick={() => onOpen(w.person_id, w.name)}>
         <Face id={w.person_id} name={w.name} photo={w.photo} />
-        <span><strong>{w.name}</strong>{twins.has(w.name) && w.born_in && <small>Born {w.born_in}</small>}{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small className={["ok", "booked"].includes(w.reason) ? undefined : "problem"}>{shortWhy(w.reason)}</small>}</span>
+        <span><strong>{w.name}</strong>{twins.has(w.name) && w.born_in && <small>Born {w.born_in}</small>}{w.taken_by && !w.mine ? <small>With {w.taken_by.split(" ")[0]}</small> : says && <small>{shortWhy(w.reason)}</small>}</span>
         <time>{clockThere(w.since, club.time_zone)}</time>
       </button>
     </li>
   );
   return (
     <aside className={folds && !shown ? "desk-line folded" : "desk-line"} aria-label="People">
-      {folds && <button type="button" className="line-fold" aria-expanded={shown} onClick={() => setShown(!shown)}><span>At the desk {count(waiting.length)}, came in {count(floor.data?.in_today ?? 0)}</span><Icon name="down" size={16} /></button>}
+      {folds && <button type="button" className="line-fold" aria-expanded={shown} onClick={() => setShown(!shown)}><span>At the desk {count(waiting.length)}, checked in {count(floor.data?.in_today ?? 0)}</span><Icon name="down" size={16} /></button>}
       <section aria-label="At the desk">
         <h2>At the desk<span>{waiting.length > 0 && count(waiting.length)}</span></h2>
         {floor.error && !floor.data && <Failed error={floor.error} again={() => floor.refetch()} />}
@@ -54,8 +54,8 @@ export function Line({ club, open, folds, onOpen }: { club: Schemas["Club"]; ope
             : waiting.length > 0 && <ul>{waiting.map((w) => row(w, true))}</ul>}
         </div>
       </section>
-      <section aria-label="Came in">
-        <h2>Came in<span>{floor.data && floor.data.in_today > 0 && `${count(floor.data.in_today)} today`}</span></h2>
+      <section aria-label="Checked in">
+        <h2>Checked in<span>{floor.data && floor.data.in_today > 0 && `${count(floor.data.in_today)} today`}</span></h2>
         {floor.data && !came.length && <p className="quiet">Nobody yet today.</p>}
         <div className="desk-scroll">
           {came.length > 0 && (

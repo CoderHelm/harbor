@@ -24,7 +24,7 @@ The block stands in red at the top of the person's page. To end it, press **Lift
 
 | You tick | What happens |
 | --- | --- |
-| Coming in | No card and no code opens a door, and the desk cannot let them in anyway. |
+| Coming in | No card and no code opens a door, and the desk can't check them in. It says **Please ask a manager**, and **Why** shows the reason. |
 | Booking | No class and no program, also when staff book for them. Places they already have stay theirs. |
 | Buying | No membership, and nothing at the desk. |
 | Signing in online | No app or website of your club lets them in. Where they are signed in, they are signed out. |

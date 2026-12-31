@@ -11,7 +11,7 @@ async function desk(page: Page, { cameras = [{ deviceId: "back", facing: "enviro
   await world(page, { role: "front-desk", at: "club-0-3" });
   await page.route("**/v1/desk/scan", (route) => {
     scan?.((route.request().postDataJSON() as { text: string }).text);
-    return route.fulfill({ json: { kind: "unknown", again: false, words: "Nothing matches that code.", card: null, guest: null, item: null, entry: null } });
+    return route.fulfill({ json: { kind: "unknown", again: false, words: "Card not recognized.", card: null, guest: null, item: null, entry: null } });
   });
   await page.addInitScript(({ cameras, fails }) => {
     const trial: Trial = { tracks: [], asked: [], cameras, fails };

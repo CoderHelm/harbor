@@ -3310,7 +3310,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read a code, a card, a guest pass or the barcode of an item. A person is let in or refused, and it is written down. Only a person can do this. */
+        /** Read a code, a card, a guest pass or the barcode of an item. A member is checked in, or the answer says why not. Either way it is written down. Only a person can do this. */
         post: operations["scan"];
         delete?: never;
         options?: never;
@@ -13057,6 +13057,11 @@ export interface components {
              * @description Changes when the photo does. Empty when there is none.
              */
             photo?: number | null;
+            /**
+             * Format: date
+             * @description The day the photo was saved.
+             */
+            photo_from?: string | null;
             todos: components["schemas"]["Todo"][];
             /** Format: int64 */
             visits_this_month: number;
@@ -13560,7 +13565,7 @@ export interface components {
             entries: components["schemas"]["EntryRow"][];
             /**
              * Format: int64
-             * @description Different people let in today, when a club was asked for.
+             * @description Different people checked in today, when a club was asked for.
              */
             in_today?: number | null;
             /** Format: uuid */
@@ -13989,7 +13994,7 @@ export interface components {
             card_lengths: number[];
             /**
              * Format: int64
-             * @description Different people let in today.
+             * @description Different people checked in today.
              */
             in_today: number;
             /**
@@ -16932,9 +16937,9 @@ export interface components {
             club_id: string;
             /** Format: uuid */
             guest_pass_id?: string | null;
-            /** @description True lets them in. False turns them away. */
+            /** @description True checks them in. False declines the check-in. */
             let_in: boolean;
-            /** @description Why. Needed to turn someone away, and to let in someone Harbor refuses. */
+            /** @description Why. Needed to decline a check-in, and to check someone in anyway. */
             note?: string | null;
             /**
              * Format: uuid
@@ -34301,7 +34306,7 @@ export interface operations {
             query?: {
                 club_id?: string;
                 person_id?: string;
-                /** @description Only those let in, or only those refused. */
+                /** @description True for check-ins only, false for those who were not checked in. */
                 let_in?: boolean;
                 /** @description Only those with this reason, such as `not_read`. */
                 reason?: string;
