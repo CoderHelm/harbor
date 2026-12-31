@@ -1,0 +1,465 @@
+//! The member's side of the demo: one invented member in each copy, who reaches nothing of the staff, nobody else's
+//! things and no other copy. No install that is not the demo has any of it.
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, header};
+use common::{Client, Reply, app};
+use harbor::address::Address;
+use harbor::app::App;
+use harbor::demo;
+use harbor::hosted::front::{self, Demo};
+use harbor::hosted::keeper::keep;
+use harbor::hosted::{Limits, Places};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+fn limits() -> Limits {
+    Limits { copies: 4, from_one_address: 4, ready: 2, people: 300, ..Limits::default() }
+}
+
+/// A browser with its cookies, and the token its page holds while it shows the member.
+struct Visitor {
+    demo: Arc<Demo>,
+    cookies: Vec<(String, String)>,
+    token: Option<String>,
+}
+
+impl Visitor {
+    async fn new(demo: &Arc<Demo>) -> Self {
+        let mut it = Self { demo: demo.clone(), cookies: vec![], token: None };
+        let reply = it.staff("POST", "/v1/demo", json!({})).await;
+        assert_eq!(reply.body["state"], "ready", "{:?}", reply.body);
+        it
+    }
+    async fn ask(&mut self, method: &str, path: &str, body: Option<Value>, token: Option<&str>) -> Reply {
+        let mut r = Request::builder().method(method).uri(path).header("x-harbor-request", "1").header("content-type", "application/json");
+        if !self.cookies.is_empty() {
+            r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
+        }
+        if let Some(token) = token {
+            r = r.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let mut r = r.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap();
+        r.extensions_mut().insert(Address("192.0.2.1".into()));
+        let (parts, body) = front::router(self.demo.clone()).oneshot(r).await.unwrap().into_parts();
+        for cookie in parts.headers.get_all(header::SET_COOKIE) {
+            let (name, value) = cookie.to_str().unwrap().split(';').next().unwrap().split_once('=').unwrap();
+            self.cookies.retain(|c| c.0 != name);
+            self.cookies.push((name.into(), value.into()));
+        }
+        let bytes = body.collect().await.unwrap().to_bytes().to_vec();
+        Reply { status: parts.status, headers: parts.headers, body: serde_json::from_slice(&bytes).unwrap_or(Value::Null), bytes }
+    }
+    async fn staff(&mut self, method: &str, path: &str, body: Value) -> Reply {
+        let body = (method != "GET").then_some(body);
+        self.ask(method, path, body, None).await
+    }
+    /// Turns to the member's side.
+    async fn member(&mut self) -> Reply {
+        let reply = self.ask("POST", "/v1/demo/member", Some(json!({})), None).await;
+        assert_eq!(reply.status, 200, "{:?}", reply.body);
+        self.token = Some(reply.body["access_token"].as_str().unwrap().into());
+        reply
+    }
+    async fn get(&mut self, path: &str) -> Value {
+        let reply = self.mine("GET", path, Value::Null).await;
+        assert_eq!(reply.status, 200, "{path}: {:?}", reply.body);
+        reply.body
+    }
+    async fn mine(&mut self, method: &str, path: &str, body: Value) -> Reply {
+        let token = self.token.clone();
+        self.ask(method, &format!("/v1/demo/me{path}"), (!body.is_null()).then_some(body), token.as_deref()).await
+    }
+    async fn place(&self, main: &App) -> App {
+        let places = Places::new(main.clone(), 2, 1);
+        let secret = &self.cookies.iter().find(|c| c.0 == "harbor-visit").unwrap().1;
+        places.app(places.find(secret).await.unwrap().unwrap())
+    }
+}
+
+async fn end(main: &App) {
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM platform.place").fetch_all(&main.pool).await.unwrap();
+    for name in names {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))).execute(&main.pool).await.unwrap();
+    }
+}
+
+/// Not a class about to start, whose booking or waitlist closes while the test looks at it.
+fn later(class: &Value) -> bool {
+    let starts: chrono::DateTime<chrono::Utc> = class["starts_at"].as_str().unwrap().parse().unwrap();
+    starts > chrono::Utc::now() + chrono::Duration::hours(26)
+}
+
+fn uuid(v: &Value) -> Uuid {
+    v.as_str().unwrap().parse().unwrap()
+}
+
+/// Every address of the member's side, with a method that it answers.
+fn everything(some: Uuid) -> Vec<(&'static str, String)> {
+    let mut all: Vec<(&str, String)> =
+        ["", "/household", "/clubs", "/bookings", "/entry-code", "/messages", "/documents", "/documents/signed", "/balance", "/receipts", "/memberships"]
+            .iter()
+            .map(|p| ("GET", (*p).to_string()))
+            .collect();
+    all.push(("GET", format!("/classes?club_id={some}")));
+    all.push(("GET", format!("/documents/{some}/file")));
+    all.push(("GET", format!("/memberships/{some}/options")));
+    all.push(("DELETE", format!("/bookings/{some}")));
+    for path in ["/bookings", "/sign-links", "/payments", "/card"] {
+        all.push(("POST", path.into()));
+    }
+    all.push(("POST", format!("/memberships/{some}/changes")));
+    all.push(("POST", format!("/memberships/{some}/changes/preview")));
+    all
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn no_other_install_has_a_members_side(pool: PgPool) {
+    let main = app(pool);
+    demo::fill(&main, 12, false).await.unwrap();
+    let (link, _) = harbor::auth::sign_in_link(&main.pool, "ada@example.com", "Ada Moss").await.unwrap();
+    let visitor = Client::new(&main).with("x-harbor-request", "1").with("cookie", "harbor-visit=x").with("authorization", "Bearer x");
+    assert_eq!(visitor.send("POST", "/v1/session", Some(json!({ "token": link }))).await.status, 204);
+    let staff = common::someone(&main, &["people.read"]).await;
+    for client in [&visitor, &staff] {
+        assert_eq!(client.send("POST", "/v1/demo/member", Some(json!({}))).await.status, 404);
+        assert_eq!(client.get("/v1/demo/pictures/pool").await.status, 404);
+        for (method, path) in everything(Uuid::now_v7()) {
+            let reply = client.send(method, &format!("/v1/demo/me{path}"), (method != "GET").then(|| json!({}))).await;
+            assert_eq!(reply.status, 404, "{method} {path}: {:?}", reply.body);
+        }
+    }
+    // The page itself says so as well. src/web.rs tests the same without the pages being built.
+    for path in ["/my", "/my/", "/my/classes", "/my/sign"] {
+        let page = visitor.get(path).await;
+        assert_eq!(page.status, 404, "{path}");
+        assert!(!String::from_utf8_lossy(&page.bytes).contains("data-demo"), "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo).await, Visitor::new(&demo).await);
+
+    // Who has no copy, and who does not say that the page asks, gets nothing.
+    let mut nobody = Visitor { demo: demo.clone(), cookies: vec![], token: None };
+    assert_eq!(nobody.ask("POST", "/v1/demo/member", Some(json!({})), None).await.status, 401);
+    let mut r = Request::builder().method("POST").uri("/v1/demo/member").header(header::COOKIE, format!("harbor-visit={}", a.cookies[0].1));
+    r = r.header("content-type", "application/json");
+    assert_eq!(front::router(demo.clone()).oneshot(r.body(Body::from("{}")).unwrap()).await.unwrap().status(), 403);
+
+    // Nothing is left in the browser, and the staff stay signed in as they were.
+    let before = a.cookies.clone();
+    let visit = a.member().await;
+    assert!(!visit.headers.contains_key(header::SET_COOKIE));
+    assert_eq!(visit.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(a.cookies, before);
+    assert_eq!(a.staff("GET", "/v1/session", Value::Null).await.body["name"], "Grace Lin");
+    b.member().await;
+    let (of_a, of_b) = (a.token.clone().unwrap(), b.token.clone().unwrap());
+    assert_ne!(of_a, of_b);
+    assert!(!a.cookies.iter().any(|c| c.1 == of_a));
+
+    // The session of a member of staff is not a member's. Neither is another word, or the token of another copy.
+    let some = Uuid::now_v7();
+    let session = a.cookies.iter().find(|c| c.0 != "harbor-visit").unwrap().1.clone();
+    for (method, path) in everything(some) {
+        let body = (method != "GET").then(|| json!({}));
+        let path = format!("/v1/demo/me{path}");
+        for token in [None, Some(session.as_str()), Some("x"), Some(of_b.as_str())] {
+            assert_eq!(a.ask(method, &path, body.clone(), token).await.status, 401, "{method} {path} {token:?}");
+        }
+        assert_eq!(nobody.ask(method, &path, body, Some(&of_a)).await.status, 401, "{method} {path}");
+    }
+
+    // The token opens nothing of the staff, and signing in as a member is as closed as everywhere.
+    let mut bare = Visitor { demo: demo.clone(), cookies: a.cookies.iter().filter(|c| c.0 == "harbor-visit").cloned().collect(), token: None };
+    for path in ["/v1/session", "/v1/people", "/v1/schedule", "/v1/billing", "/v1/me", "/v1/me/bookings", "/v1/public/clubs"] {
+        let reply = bare.ask("GET", path, None, Some(&of_a)).await;
+        assert!([401, 404].contains(&reply.status.as_u16()), "{path}: {}", reply.status);
+        assert_eq!(reply.status == 404, path.starts_with("/v1/me") || path.starts_with("/v1/public"), "{path}");
+    }
+    let place = a.place(&main).await;
+    let kept: i64 =
+        sqlx::query_scalar("SELECT (SELECT count(*) FROM members.attempt) + (SELECT count(*) FROM members.session) + (SELECT count(*) FROM members.token)")
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 0);
+    // Joining a plan is not there, so nothing says it is.
+    for path in ["/memberships", "/memberships/quote", "/payment-pages", "/sessions", "/nothing"] {
+        assert!([404, 405].contains(&a.mine("POST", path, json!({})).await.status.as_u16()), "{path}");
+    }
+
+    // What one visitor does is in no other copy. Copies are made from one another, so some bookings have the same id in both.
+    let ids = |all: &Value| all["bookings"].as_array().unwrap().iter().map(|x| uuid(&x["id"])).collect::<Vec<Uuid>>();
+    let all = a.get("/bookings?limit=100").await;
+    let (his, hers) = (ids(&all), ids(&b.get("/bookings?limit=100").await));
+    let may: Vec<Uuid> = all["bookings"].as_array().unwrap().iter().filter(|x| x["can_cancel"] == json!(true)).map(|x| uuid(&x["id"])).collect();
+    let both = may.iter().find(|id| hers.contains(id)).expect("a booking that came with the copy");
+    assert_eq!(a.mine("DELETE", &format!("/bookings/{both}"), Value::Null).await.status, 200);
+    assert!(!ids(&a.get("/bookings?limit=100").await).contains(both));
+    assert_eq!(ids(&b.get("/bookings?limit=100").await), hers);
+    let own = his.iter().find(|id| !hers.contains(id)).expect("a booking made in this copy");
+    assert_eq!(b.mine("DELETE", &format!("/bookings/{own}"), Value::Null).await.status, 404);
+    assert!(ids(&a.get("/bookings?limit=100").await).contains(own));
+
+    // A record that staff close is nobody's any more, and the visitor becomes somebody else.
+    let me = uuid(&a.get("").await["id"]);
+    sqlx::query("UPDATE people.person SET status = 'closed' WHERE id = $1").bind(me).execute(&place.pool).await.unwrap();
+    assert_eq!(a.mine("GET", "", Value::Null).await.status, 401);
+    a.member().await;
+    assert_ne!(uuid(&a.get("").await["id"]), me);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let place = a.place(&main).await;
+    let me = uuid(&a.get("").await["id"]);
+    let children: Vec<Uuid> = a.get("/household").await.as_array().unwrap().iter().map(|c| uuid(&c["id"])).collect();
+    assert!(!children.is_empty(), "the member of the demo is a parent");
+    let ours: Vec<Uuid> = children.iter().copied().chain([me]).collect();
+
+    // Somebody else's booking, paper, bill and membership.
+    let other = |sql: &'static str| sqlx::query_scalar::<_, Uuid>(sql).bind(&ours).fetch_one(&place.pool);
+    let booking = other("SELECT b.id FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id WHERE b.person_id <> ALL($1) AND s.starts_at > now() AND b.state = 'booked' LIMIT 1").await.unwrap();
+    let membership = other(
+        "SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id <> ALL($1) AND m.state = 'active' LIMIT 1",
+    )
+    .await
+    .unwrap();
+    let person = other("SELECT id FROM people.person WHERE id <> ALL($1) AND status = 'active' LIMIT 1").await.unwrap();
+    let class = a.get("/bookings").await["bookings"][0]["class_id"].clone();
+    for (method, path, body) in [
+        ("DELETE", format!("/bookings/{booking}"), Value::Null),
+        ("GET", format!("/bookings?person_id={person}"), Value::Null),
+        ("POST", "/bookings".into(), json!({ "class_id": class, "person_id": person })),
+        ("GET", format!("/memberships/{membership}/options"), Value::Null),
+        ("POST", format!("/memberships/{membership}/changes/preview"), json!({ "kind": "cancel", "last_day": null })),
+        ("POST", format!("/memberships/{membership}/changes"), json!({ "kind": "cancel", "last_day": null })),
+        ("POST", "/sign-links".into(), json!({ "person_id": person })),
+        ("GET", format!("/documents/{}/file", Uuid::now_v7()), Value::Null),
+    ] {
+        let reply = a.mine(method, &path, body).await;
+        assert_eq!(reply.status, 404, "{method} {path}: {:?}", reply.body);
+    }
+    for b in a.get("/bookings?limit=100").await["bookings"].as_array().unwrap() {
+        assert!(ours.contains(&uuid(&b["person_id"])));
+    }
+    for p in a.get("/documents").await.as_array().unwrap() {
+        assert!(ours.contains(&uuid(&p["person_id"])));
+    }
+    let bills = a.get("/receipts?limit=100").await["receipts"].as_array().unwrap().len() as i64;
+    let real: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id = $1")
+        .bind(me)
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    assert_eq!(bills, real.min(100));
+
+    // What only staff may know is in no answer.
+    sqlx::query("INSERT INTO people.block (id, person_id, scope, reason, starts_on, made_by) VALUES (gen_random_uuid(), $1, '{book}', 'Shouted at Quillon', current_date - 2, '{}')")
+        .bind(me)
+        .execute(&place.pool)
+        .await
+        .unwrap();
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let has: Vec<Value> = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().iter().map(|b| b["class_id"].clone()).collect();
+    let days = a.get(&format!("/classes?club_id={club}")).await;
+    let open = days["classes"].as_array().unwrap().iter().find(|c| c["state"] == "open" && later(c) && !has.contains(&c["id"])).cloned().unwrap();
+    let no = a.mine("POST", "/bookings", json!({ "class_id": open["id"] })).await;
+    assert_eq!(no.status, 409, "{:?}", no.body);
+    assert!(!no.body.to_string().contains("Quillon") && no.body["detail"].as_str().unwrap().contains("front desk"), "{:?}", no.body);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
+    let me = a.get("").await["id"].as_str().unwrap().to_string();
+    let place = a.place(&main).await;
+
+    // What waits for whoever comes in.
+    let begun = a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().clone();
+    assert!(begun.iter().filter(|b| b["state"] == "booked" && b["person_id"] == json!(me)).count() >= 2, "{begun:?}");
+
+    // Booked by the member, seen by the staff.
+    let days = a.get(&format!("/classes?club_id={club}")).await;
+    let mut booked = None;
+    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c)) {
+        let reply = a.mine("POST", "/bookings", json!({ "class_id": c["id"] })).await;
+        if reply.status == 201 {
+            booked = Some(reply.body);
+            break;
+        }
+        assert_eq!(reply.status, 409, "{:?}", reply.body);
+    }
+    let booked = booked.expect("the member can book something this week");
+    let class = booked["class_id"].as_str().unwrap().to_string();
+    let roster = format!("/v1/schedule/sessions/{class}");
+    let has = |page: &Value| page.to_string().contains(&me);
+    let page = a.staff("GET", &roster, Value::Null).await;
+    assert!(page.status == 200 && has(&page.body), "{:?}", page.body);
+    let twice = a.mine("POST", "/bookings", json!({ "class_id": class })).await;
+    assert_eq!((twice.status.as_u16(), twice.body["detail"].as_str()), (409, Some("This class is already booked.")));
+    // The message about it would go, and does not.
+    let told = a.get("/messages").await;
+    assert!(told["messages"].as_array().unwrap().iter().any(|m| m["body"].as_str().unwrap_or_default().contains(booked["name"].as_str().unwrap())), "{told:?}");
+    let leaves: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages.message WHERE state IN ('waiting', 'kept', 'sending')").fetch_one(&place.pool).await.unwrap();
+    assert_eq!(leaves, 0);
+
+    // Cancelled by the member, gone for the staff.
+    let gone = a.mine("DELETE", &format!("/bookings/{}", booked["id"].as_str().unwrap()), Value::Null).await;
+    assert_eq!((gone.status.as_u16(), gone.body["state"].as_str()), (200, Some("cancelled")), "{:?}", gone.body);
+    let state: String = sqlx::query_scalar("SELECT state FROM bookings.booking WHERE id = $1").bind(uuid(&booked["id"])).fetch_one(&place.pool).await.unwrap();
+    assert_eq!(state, "cancelled");
+
+    // Booked by the staff, seen by the member.
+    let by_staff = a.staff("POST", "/v1/bookings", json!({ "session_id": class, "person_id": me })).await;
+    assert_eq!(by_staff.status, 201, "{:?}", by_staff.body);
+    assert!(a.get("/bookings?limit=100").await["bookings"].as_array().unwrap().iter().any(|b| b["class_id"] == json!(class)));
+
+    // The last place goes, so the member waits, and gets the place that comes free.
+    a.mine("DELETE", &format!("/bookings/{}", by_staff.body["id"].as_str().unwrap()), Value::Null).await;
+    let (full,): (i32,) = sqlx::query_as("UPDATE bookings.session SET capacity = greatest(taken, 1), waitlist_size = 5 WHERE id = $1 RETURNING taken")
+        .bind(uuid(&json!(class)))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    if full > 0 {
+        let no = a.mine("POST", "/bookings", json!({ "class_id": class })).await;
+        assert_eq!(no.status, 409, "{:?}", no.body);
+        let waits = a.mine("POST", "/bookings", json!({ "class_id": class, "or_wait": true })).await;
+        assert_eq!((waits.status.as_u16(), waits.body["state"].as_str()), (201, Some("waiting")), "{:?}", waits.body);
+        assert!(waits.body["in_line"].as_i64().unwrap() >= 1);
+    }
+
+    // The code at the door is the member's own.
+    let code = a.mine("GET", "/entry-code", Value::Null).await;
+    assert_eq!(code.headers[header::CACHE_CONTROL], "no-store");
+    assert!(code.body["picture"].as_str().unwrap().contains("<svg") && !code.body["code"].as_str().unwrap().is_empty());
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let mut a = Visitor::new(&demo).await;
+    a.member().await;
+    let place = a.place(&main).await;
+
+    // Another sum than the one that was shown takes nothing, and what is paid is paid once.
+    let owes = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["owes_minor"].as_i64().unwrap() > 0).cloned().expect("a bill waits");
+    let club = owes["club_id"].clone();
+    let sum = owes["owes_minor"].as_i64().unwrap();
+    let pay = |minor: i64, card: Value| json!({ "club_id": club, "amount_minor": minor, "card": card });
+    assert_eq!(a.mine("POST", "/payments", pay(sum - 1, Value::Null)).await.status, 409);
+    let count = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM billing.payment WHERE state <> 'declined'").fetch_one(&place.pool);
+    let before = count().await.unwrap();
+    // Two pages of the same visitor press at the same moment.
+    let mut twin = Visitor { demo: demo.clone(), cookies: a.cookies.clone(), token: a.token.clone() };
+    let (one, two) = tokio::join!(a.mine("POST", "/payments", pay(sum, json!("mastercard"))), twin.mine("POST", "/payments", pay(sum, json!("mastercard"))));
+    let (paid, not) = if one.status == 200 { (one, two) } else { (two, one) };
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    assert_eq!(not.status, 409, "{:?}", not.body);
+    assert_eq!(count().await.unwrap(), before + 1);
+    assert_eq!(a.mine("POST", "/payments", pay(sum, Value::Null)).await.status, 409);
+    let now = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["club_id"] == club).cloned().unwrap();
+    assert_eq!((now["owes_minor"].as_i64(), now["pays_with"].as_str()), (Some(0), Some("Mastercard ending 4444")));
+    assert_eq!(a.mine("POST", "/card", json!({ "club_id": club, "card": "visa" })).await.body["pays_with"], "Visa ending 4242");
+    assert_eq!(a.mine("POST", "/card", json!({ "club_id": club, "card": "mastercard" })).await.status, 200);
+    let usual: i64 = sqlx::query_scalar("SELECT count(*) FROM billing.payment_method w JOIN billing.account a ON a.id = w.account_id WHERE a.person_id = $1 AND a.club_id = $2 AND w.is_default")
+        .bind(uuid(&a.get("").await["id"]))
+        .bind(uuid(&club))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    assert_eq!(usual, 1);
+
+    // A freeze is shown first and saved as it was shown. Longer than the terms allow is refused.
+    let plan = a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["pays"] == json!(true) && m["state"] == "active").cloned().unwrap();
+    let id = plan["id"].as_str().unwrap().to_string();
+    // The member is offered what the club's rules say, as staff read them. Those are asked first, in case it turns midnight.
+    let ways = a.staff("GET", &format!("/v1/memberships/{id}/freezes"), Value::Null).await;
+    let options = a.get(&format!("/memberships/{id}/options")).await;
+    let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+    let rule = ways.body.as_array().unwrap().iter().find(|w| w["code"] == "ordinary").unwrap();
+    let offer = &options["freeze"];
+    assert!(offer["first_day"].as_str() > rule["first_day"].as_str(), "never from today on: {offer:?}");
+    assert_eq!(offer["fee"]["amount_minor"].as_i64().unwrap_or(0), rule["fee_minor"].as_i64().unwrap());
+    assert_eq!((&offer["fee_once"], offer["least_days"].as_i64()), (&rule["fee_once"], Some(rule["min_days"].as_i64().unwrap_or(1))));
+    if let Some(left) = rule["days_left"].as_i64() {
+        assert!(offer["most_days"].as_i64().unwrap() <= left, "{offer:?} {rule:?}");
+    }
+    let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
+    let most = options["freeze"]["most_days"].as_u64().unwrap();
+    assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409);
+    let shown = a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(30)).await;
+    assert_eq!(shown.status, 200, "{:?}", shown.body);
+    // Nobody else pays a part of it, so the price on the page is what this member pays.
+    let shared: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM billing.split WHERE membership_id = $1) + (SELECT count(*) FROM memberships.membership_share WHERE membership_id = $1)",
+    )
+    .bind(uuid(&plan["id"]))
+    .fetch_one(&place.pool)
+    .await
+    .unwrap();
+    assert_eq!(shared, 0);
+    assert_eq!(a.get(&format!("/memberships/{id}/options")).await, options);
+    let saved = a.mine("POST", &format!("/memberships/{id}/changes"), freeze(30)).await;
+    assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));
+    let after = a.get(&format!("/memberships/{id}/options")).await;
+    assert!(after["freeze"].is_null() && !after["note"].is_null(), "{after:?}");
+    assert_eq!(a.staff("GET", &format!("/v1/memberships/{id}"), Value::Null).await.status, 200);
+
+    // Leaving too soon is refused, and the first day the terms allow is not.
+    let last: chrono::NaiveDate = after["cancel"]["first_last_day"].as_str().unwrap().parse().unwrap();
+    let leave = |day: chrono::NaiveDate| json!({ "kind": "cancel", "last_day": day });
+    if after["cancel"]["notice_days"].as_i64().unwrap() > 0 {
+        assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes"), leave(last - chrono::Days::new(1))).await.status, 409);
+    }
+    let left = a.mine("POST", &format!("/memberships/{id}/changes"), leave(last)).await;
+    assert_eq!(left.status, 201, "{:?}", left.body);
+    assert_eq!(a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["id"] == json!(id)).unwrap()["ends_on"], json!(last));
+
+    // A paper is signed inside the member's own pages, and the signed one can be read.
+    let papers = a.get("/documents").await.as_array().unwrap().clone();
+    assert!(!papers.is_empty(), "a paper waits");
+    let person = papers[0]["person_id"].clone();
+    let link = a.mine("POST", "/sign-links", json!({ "person_id": person })).await;
+    let url = link.body["url"].as_str().unwrap();
+    let code = url.strip_prefix("/my/sign#").expect("it leads nowhere else").to_string();
+    assert_eq!(a.staff("GET", "/v1/sign", Value::Null).await.status, 401);
+    let page = Client::new(&place).with("x-harbor-request", "1").with("x-harbor-link", &code).get("/v1/sign").await;
+    assert_eq!(page.status, 200, "{:?}", page.body);
+    assert_eq!(page.body["asks_code"], json!(false));
+    assert_eq!(
+        page.body["papers"].as_array().unwrap().iter().filter(|p| p["person_id"] == person).count(),
+        papers.iter().filter(|p| p["person_id"] == person).count()
+    );
+    end(&main).await;
+}
