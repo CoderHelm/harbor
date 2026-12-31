@@ -817,7 +817,7 @@ async fn a_changed_class_is_told_to_each_member_as_it_is_for_them(pool: PgPool) 
     for m in &all {
         assert!(m.2.contains("at 7:00 PM") && m.2.contains("at 6:00 PM") && m.2.contains("Room before"), "{}", m.2);
     }
-    assert!(all[0].2.contains("You still have your spot"), "{}", all[0].2);
+    assert!(all[0].2.contains("The spot is still booked"), "{}", all[0].2);
     assert!(all[1].2.contains("still on the waitlist") && !all[1].2.contains("have your spot"), "{}", all[1].2);
 
     assert!(told(json!({ "staff": [lead(0), helps(1)] })).await.is_empty(), "an assistant is no news");
