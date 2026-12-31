@@ -203,7 +203,8 @@ test("the bar shows the member's side at once to somebody who never chose it", a
 
 test("an answer about the last role that comes late does not bring that role back", async () => {
   await page.goto("/?as=front-desk");
-  await expect(page).toHaveURL("/desk");
+  // The page has kept who this is, so it opens at once the next time.
+  await expect(bar().getByRole("button", { name: /^Viewing as Front desk/ })).toBeVisible();
   let asked = 0;
   const step = () => { let done = () => {}; const at = new Promise<void>((r) => { done = r; }); return { at, done }; };
   const [read, turned, shown] = [step(), step(), step()];
