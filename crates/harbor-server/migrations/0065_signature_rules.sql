@@ -112,6 +112,8 @@ CREATE VIEW documents.rule AS
 -- What each of these people is asked to sign on a day, and why it is not signed. This is the only place that says so:
 -- the door, the desk, the messages and the numbers all read it. Whose age cannot be told gets the reason age_unknown
 -- and nothing more: they are asked for their birth date, not for a signature. The day of a signature is that at the club `clock`.
+-- A new install runs this before the step that adds the rules of the time zones it reads, so the function is not checked here.
+SET LOCAL check_function_bodies = off;
 CREATE FUNCTION documents.asked_of(who uuid[], on_day date, clock uuid, with_drafts boolean)
 RETURNS TABLE (person_id uuid, rule_id uuid, code int, version_id uuid, why text, last_day date, again_on date) LANGUAGE sql STABLE AS $$
   WITH holds AS MATERIALIZED (
@@ -138,6 +140,7 @@ RETURNS TABLE (person_id uuid, rule_id uuid, code int, version_id uuid, why text
   WHERE (r.live OR with_drafts) AND age.fits IS NOT FALSE
     AND (cardinality(r.plan_ids) = 0 OR r.plan_ids && h.plans)
 $$;
+SET LOCAL check_function_bodies = on;
 
 -- The members, with the rules they are under, those they have not signed for, and those where it takes their birth date
 -- to tell. Worked out from the other tables. No link to the person, because joining two records of one person moves
