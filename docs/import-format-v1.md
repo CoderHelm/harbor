@@ -201,7 +201,7 @@ Once Harbor has billed a membership, no file changes who pays for it, so what so
 | `person_id` |  | The person who pays. Give this or `company_id` | An `id` in `people.csv` |
 | `company_id` |  | The company that pays | An `id` in `companies.csv` |
 | `pays` | Yes | `rest` is what the others leave. One row at most, for the whole time | One of `amount`, `percent`, `rest` |
-| `amount` |  | Of each bill before tax, with `amount` | Amount |
+| `amount` |  | For each month before tax, or each year of a plan paid by the year, with `amount` | Amount |
 | `currency` |  | The membership's currency, with `amount` | Three letters, such as `USD` |
 | `percent` |  | Of each bill, with `percent`, such as `33.3333` | Above 0 and up to 100, with at most 4 decimals |
 | `starts_on` |  | First day. The membership's when left empty | Date, `YYYY-MM-DD` |

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::turn::Turn;
 use crate::billing::invoices::Line;
 use crate::billing::owed::{self, Owed, Since};
-use crate::billing::runs::NewPayers;
+use crate::billing::runs::{Before, NewPayers};
 use crate::billing::settings::Club;
 use crate::billing::{accounts, runs, settings};
 use crate::error::Result;
@@ -56,20 +56,20 @@ pub struct PartOf {
 }
 
 /// Who pays which part of what is owed, by the rules of a billing run. The parts come to the whole.
-pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
+pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed], before: Before<'_>) -> Result<Vec<PartOf>> {
     let club = settings::as_it_is(db, club).await?;
-    parts_by(db, &club, owed, NewPayers::Named).await
+    parts_by(db, &club, owed, NewPayers::Named, before).await
 }
 
 /// The same, and a company that has no account yet gets one.
 pub async fn parts_for_good(tx: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
     let club = settings::club(tx, club).await?;
-    parts_by(tx, &club, owed, NewPayers::Made).await
+    parts_by(tx, &club, owed, NewPayers::Made, Before::Bills(&[])).await
 }
 
-async fn parts_by(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Vec<PartOf>> {
+async fn parts_by(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers, before: Before<'_>) -> Result<Vec<PartOf>> {
     let mut held: BTreeMap<(Uuid, Uuid), Vec<Line>> = BTreeMap::new();
-    for (account, line) in runs::parts(db, club, owed, new).await? {
+    for (account, line) in runs::parts(db, club, owed, new, before).await? {
         if let Some(membership) = line.membership_id {
             held.entry((membership, account)).or_default().push(line);
         }
@@ -150,7 +150,7 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
             f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
     }
     let owed = owed::owed(db, club, month, Since::Never, None).await?;
-    for p in parts(db, club, &owed).await? {
+    for p in parts(db, club, &owed, Before::Nothing).await? {
         let new = || Expected { payer: p.payer, person: p.person, name: p.name.clone(), minor: 0, facts: Facts::default() };
         out.entry(p.payer).or_insert_with(new).minor += p.minor;
     }

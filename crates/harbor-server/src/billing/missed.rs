@@ -19,7 +19,7 @@ use super::ledger::PAYER;
 use super::matching::MatchFind;
 use super::owed::{self, For, Owed, month_of};
 use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_there};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Before, Ways, books, dues, payers};
 use super::settings::{self, Club};
 use super::slips::{self, RaisedPrice};
 use super::stops;
@@ -34,6 +34,10 @@ use crate::memberships::known;
 /// So many are shown. How many there are is told as well.
 const SHOWN: usize = 500;
 
+/// Such days are on a bill from before, and the database keeps each day on one bill.
+const GIVEN_BACK: &str =
+    "Harbor gave these days back before the club returned to its old system, and they are owed again. Bill them there. Then choose not to bill them here.";
+
 /// What a membership owes for one month and nobody was billed for.
 struct Month {
     club_id: Uuid,
@@ -43,6 +47,8 @@ struct Month {
     run_id: Option<Uuid>,
     /// Each with the row it waits in, once later days are billed.
     owed: Vec<(Option<Uuid>, Owed)>,
+    /// Some of the days stand on a bill already and were given back, so no bill can have them again.
+    billed_before: bool,
     /// What the same run left out of the months before. Once this month is settled, that run says nothing about them any more.
     before: Vec<Owed>,
 }
@@ -69,7 +75,7 @@ async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>)
     let mut out: BTreeMap<(NaiveDate, Uuid, Uuid), Month> = BTreeMap::new();
     let mut add = |club_id: Uuid, run_id: Option<Uuid>, row: Option<Uuid>, o: Owed| {
         let (month, membership_id) = (month_of(o.from).0, o.membership_id);
-        let new = || Month { club_id, membership_id, month, run_id, owed: Vec::new(), before: Vec::new() };
+        let new = || Month { club_id, membership_id, month, run_id, owed: Vec::new(), billed_before: false, before: Vec::new() };
         out.entry((month, club_id, membership_id)).or_insert_with(new).owed.push((row, o));
     };
     let kept = owed::kept(db, clubs, only).await?;
@@ -79,9 +85,18 @@ async fn find(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>)
             add(a.0, Some(run), None, o);
         }
     }
+    let mut again = HashSet::new();
     for (row, found) in kept {
         for o in found {
+            if row.billed_before {
+                again.insert((month_of(o.from).0, row.club_id, row.membership_id));
+            }
             add(row.club_id, None, Some(row.id), o);
+        }
+    }
+    for at in again {
+        if let Some(m) = out.get_mut(&at) {
+            m.billed_before = true;
         }
     }
     Ok(out.into_values().collect())
@@ -173,7 +188,12 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<MatchF
             amount_minor,
             currency: club.currency.clone(),
             run_id: m.run_id,
-            cannot_bill: payer.and_then(|p| if !p.ours { Some(NOT_OURS) } else { p.paid_there.then_some(PAID_THERE) }).map(Into::into),
+            cannot_bill: if m.billed_before {
+                Some(GIVEN_BACK)
+            } else {
+                payer.and_then(|p| if !p.ours { Some(NOT_OURS) } else { p.paid_there.then_some(PAID_THERE) })
+            }
+            .map(Into::into),
             raised,
             large,
         });
@@ -224,7 +244,7 @@ async fn held(tx: &mut PgConnection, caller: &Caller, membership: Uuid, month: N
 async fn who(tx: &mut PgConnection, club: &Club, m: &Month) -> Result<Vec<Uuid>> {
     let owed: Vec<Owed> = m.owed.iter().map(|o| o.1.clone()).collect();
     let mut out: Vec<Uuid> =
-        dues(&owed, &payers(tx, club, &owed).await?, &books(tx, club.id).await?, &Ways::default(), club).into_keys().map(|k| k.0).collect();
+        dues(&owed, &payers(tx, club, &owed, Before::Bills(&[])).await?, &books(tx, club.id).await?, &Ways::default(), club).into_keys().map(|k| k.0).collect();
     out.extend(owed.iter().map(|o| o.account_id));
     Ok(out)
 }
@@ -266,8 +286,8 @@ async fn settle(tx: &mut PgConnection, m: &Month, how: &str, why: Option<&str>, 
                 .execute(&mut *tx)
                 .await?;
                 sqlx::query(
-                    "INSERT INTO billing.missed_days (id, membership_id, addon_id, club_id, first_day, last_day, found_at, settled_at, settled_by, how, reason)
-                     SELECT gen_random_uuid(), d.membership_id, d.addon_id, d.club_id, x.first_day, x.last_day, d.found_at, x.settled_at, x.settled_by, x.how, x.reason FROM billing.missed_days d
+                    "INSERT INTO billing.missed_days (id, membership_id, addon_id, change_id, club_id, first_day, last_day, found_at, settled_at, settled_by, how, reason)
+                     SELECT gen_random_uuid(), d.membership_id, d.addon_id, d.change_id, d.club_id, x.first_day, x.last_day, d.found_at, x.settled_at, x.settled_by, x.how, x.reason FROM billing.missed_days d
                        CROSS JOIN LATERAL (SELECT f AS first_day, t AS last_day, d.settled_at, d.settled_by, d.how, d.reason FROM unnest($2::date[], $3::date[]) p(f, t) WHERE f <> d.first_day
                          UNION ALL SELECT lower(r), upper(r) - 1, NULL, NULL, NULL, NULL
                          FROM unnest(datemultirange(daterange($4, $5, '[]')) - (SELECT range_agg(daterange(f, t, '[]')) FROM unnest($2::date[], $3::date[]) p(f, t))) r) x
@@ -401,11 +421,14 @@ pub async fn bill(
     let tx = &mut change.tx;
     let (club, m, held) = Box::pin(self::held(tx, &caller, id, month)).await?;
     same(&club, &m, body.amount_minor)?;
+    if m.billed_before {
+        return Err(Error::conflict(GIVEN_BACK));
+    }
     let actor = caller.actor();
     let owed: Vec<Owed> = m.owed.iter().map(|o| o.1.clone()).collect();
     let rows: HashMap<Uuid, Uuid> = m.owed.iter().filter_map(|(row, o)| Some((o.id, (*row)?))).collect();
     let own = owed.first().map(|o| (o.account_id, o.person_id));
-    let due = dues(&owed, &payers(tx, &club, &owed).await?, &books(tx, club.id).await?, &Ways::default(), &club);
+    let due = dues(&owed, &payers(tx, &club, &owed, Before::Bills(&[])).await?, &books(tx, club.id).await?, &Ways::default(), &club);
     let rates = settings::rates(tx, club.id, m.month).await?;
     settle(tx, &m, "billed", None, &actor).await?;
     let bills: Vec<_> = due.into_iter().map(|((account, _), d)| (account, d.bill(&rates, &club))).filter(|(_, bill)| bill.priced.total() != 0).collect();

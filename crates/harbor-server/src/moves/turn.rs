@@ -19,6 +19,7 @@ use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, cs
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::by_itself::{self, DecideByItself};
+use crate::billing::runs::Before;
 use crate::billing::{debts, invoices, owed, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::not_long;
@@ -992,7 +993,7 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     };
     owed.extend(joins::owed_ahead(db, club, &there).await?);
     let mut parts: HashMap<Uuid, Vec<BillPart>> = HashMap::new();
-    for p in joins::parts(db, club, &owed).await?.into_iter().filter(|p| p.minor != 0) {
+    for p in joins::parts(db, club, &owed, Before::Bills(&[])).await?.into_iter().filter(|p| p.minor != 0) {
         parts.entry(p.membership).or_default().push(BillPart { id: p.payer, person_id: p.person, payer: p.name, amount_minor: p.minor });
     }
     for o in owed {

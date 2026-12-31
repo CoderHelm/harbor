@@ -23,3 +23,5 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+COMMENT ON COLUMN billing.missed_days.change_id IS 'what is owed once: the change that led to it. Days that were given back before the club returned to its old system: the billed days';

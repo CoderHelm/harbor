@@ -102,6 +102,109 @@ async fn days_a_person_let_go_stay_let_go_and_no_others_do(pool: PgPool) {
     w.sound().await;
 }
 
+/// Another payer has a part of what the first member pays.
+async fn shared(w: &World, part: Value) {
+    let split = "INSERT INTO billing.split (id, membership_id, account_id, amount_minor, share_ppm, starts_on)
+         SELECT gen_random_uuid(), $1, $2, (x ->> 'amount_minor')::bigint, (x ->> 'share_ppm')::int, $3 FROM (SELECT $4::jsonb AS x) y";
+    sqlx::query(split).bind(membership(w, 0).await).bind(w.accounts[1]).bind(ago(4)).bind(part).execute(&w.pool).await.unwrap();
+}
+
+/// What the member and the other payer were billed for a month of the first membership, less what they got back.
+async fn paid_by(w: &World, month: NaiveDate) -> (i64, i64) {
+    let sql = "SELECT coalesce(sum(x.minor) FILTER (WHERE x.account_id = $4), 0)::bigint, coalesce(sum(x.minor) FILTER (WHERE x.account_id = $5), 0)::bigint
+         FROM billing.billed_days d CROSS JOIN LATERAL (
+           SELECT i.account_id, l.net_minor + l.tax_minor AS minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id WHERE l.billed_days_id = d.id
+           UNION ALL SELECT account_id, net_minor + tax_minor FROM billing.correction WHERE billed_days_id = d.id) x
+         WHERE d.membership_id = $1 AND d.first_day BETWEEN $2 AND $3";
+    let q = sqlx::query_as(sql).bind(membership(w, 0).await).bind(month).bind(end_of(month));
+    q.bind(w.accounts[0]).bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap()
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fixed_amount_counts_once_a_month_however_many_bills_it_comes_in(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    shared(&w, json!({ "amount_minor": 5_000 })).await;
+    let then = passed_over(&w).await;
+    assert_eq!((paid_by(&w, ago(1)).await, paid_by(&w, ago(0)).await), ((7_900, 5_000), (7_900, 5_000)), "each month has its own");
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    let ten = waits(&w, 0, then).await;
+    decide(&w, 0, then, "bill", ten).await;
+    assert_eq!(paid_by(&w, then).await, (0, ten));
+    ends(&w, 0, None).await;
+    decide(&w, 0, then, "bill", PRICE - ten).await;
+    assert_eq!(paid_by(&w, then).await, (PRICE - 5_000, 5_000), "the second bill takes what is left");
+    w.billed().await;
+    assert_eq!(paid_by(&w, then).await, (PRICE - 5_000, 5_000), "nothing is divided anew");
+
+    // Five days are left of the first bill, and what was given back is free for the next one, once.
+    ends(&w, 0, Some(then + Days::new(4))).await;
+    w.billed().await;
+    let five = PRICE * 5 / i64::from(end_of(then).day());
+    assert_eq!(paid_by(&w, then).await, (0, five));
+    ends(&w, 0, None).await;
+    w.billed().await;
+    assert_eq!(paid_by(&w, then).await, (PRICE - 5_000, 5_000));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_a_credit_gave_back_of_a_fixed_amount_is_taken_once_by_a_later_bill(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    shared(&w, json!({ "amount_minor": 5_000 })).await;
+    let then = passed_over(&w).await;
+    let of = i64::from(end_of(then).day());
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    decide(&w, 0, then, "bill", PRICE * 10 / of).await;
+    ends(&w, 0, Some(then + Days::new(4))).await;
+    w.billed().await;
+    assert_eq!(paid_by(&w, then).await, (0, PRICE * 5 / of));
+    // The bill by hand comes before the run that asks for the days of the first one again.
+    ends(&w, 0, None).await;
+    decide(&w, 0, then, "bill", PRICE - PRICE * 10 / of).await;
+    assert_eq!(paid_by(&w, then).await.1, 5_000);
+    w.billed().await;
+    assert_eq!(paid_by(&w, then).await, (PRICE - 5_000, 5_000));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_run_takes_what_is_left_of_a_fixed_amount_as_its_preview_says(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    shared(&w, json!({ "amount_minor": 5_000 })).await;
+    w.let_days_go_back().await;
+    let then = ago(1);
+    let through = "UPDATE memberships.membership SET billed_through = $2 WHERE id = $1";
+    sqlx::query(through).bind(membership(&w, 0).await).bind(then - Days::new(1)).execute(&w.pool).await.unwrap();
+    left_out(&w, 0, 1).await;
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    let ten = waits(&w, 0, then).await;
+    decide(&w, 0, then, "bill", ten).await;
+    ends(&w, 0, None).await;
+    // The next run bills the rest of that month and this one.
+    let id = membership(&w, 0).await;
+    let ahead = w.get(&format!("/v1/memberships/{id}/shares")).await["bills"][0]["payers"].clone();
+    let shown = |account: Uuid| ahead.as_array().unwrap().iter().find(|p| p["account_id"] == json!(account)).unwrap()["total_minor"].as_i64().unwrap();
+    assert_eq!((shown(w.accounts[0]), shown(w.accounts[1])), (2 * PRICE - ten - (10_000 - ten), 10_000 - ten));
+    w.billed().await;
+    assert_eq!((paid_by(&w, then).await, paid_by(&w, ago(0)).await), ((7_900, 5_000), (7_900, 5_000)));
+    w.sound().await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_share_in_percent_is_taken_of_each_bill(pool: PgPool) {
+    let w = world(app(pool), &["good", "good"]).await;
+    shared(&w, json!({ "share_ppm": 500_000 })).await;
+    let then = passed_over(&w).await;
+    ends(&w, 0, Some(then + Days::new(9))).await;
+    let ten = waits(&w, 0, then).await;
+    decide(&w, 0, then, "bill", ten).await;
+    ends(&w, 0, None).await;
+    decide(&w, 0, then, "bill", PRICE - ten).await;
+    let half = |minor: i64| (minor + 1) / 2;
+    assert_eq!(paid_by(&w, then).await.1, half(ten) + half(PRICE - ten));
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn days_that_were_given_back_are_billed_again_once(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
@@ -302,7 +405,7 @@ async fn every_day_once(w: &World, price: i64) -> usize {
         let here = |day: NaiveDate| last.is_none_or(|l| day <= l);
         let bills: Vec<OnBill> = sqlx::query_as(
             "SELECT d.first_day, d.last_day, (SELECT coalesce(sum(net_minor + tax_minor), 0)::bigint FROM billing.invoice_line WHERE billed_days_id = d.id) AS billed,
-               ARRAY(SELECT net_minor + tax_minor FROM billing.correction WHERE billed_days_id = d.id ORDER BY id) AS corrected
+               ARRAY(SELECT sum(net_minor + tax_minor)::bigint FROM billing.correction WHERE billed_days_id = d.id GROUP BY created_at ORDER BY created_at) AS corrected
              FROM billing.billed_days d WHERE d.membership_id = $1 AND d.billed_by = 'harbor' ORDER BY 1",
         )
         .bind(id)
@@ -412,6 +515,8 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
         .execute(&w.pool)
         .await
         .unwrap();
+    // One of them has another payer for a fixed amount.
+    shared(w, json!({ "amount_minor": 5_000 })).await;
     for n in 0..w.accounts.len() {
         for months in [3, 2, 1] {
             left_out(w, n, months).await;
@@ -470,6 +575,10 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
             }
         }
         open_days_are_listed(w, n, price).await;
+        for month in [3, 2, 1, 0].map(ago) {
+            let (own, other) = paid_by(w, month).await;
+            assert!(own >= 0 && (0..=5_000).contains(&other), "{month}: {own} and {other} of a fixed 5000");
+        }
         if round % 20 == 0 {
             println!("{round}: all is settled");
             settled(w).await;

@@ -243,7 +243,7 @@ pub const FILES: &[File] = &[
             may("person_id", Kind::Ref("people"), "The person who pays. Give this or `company_id`"),
             may("company_id", Kind::Ref("companies"), "The company that pays"),
             must("pays", Kind::OneOf(&["amount", "percent", "rest"]), "`rest` is what the others leave. One row at most, for the whole time"),
-            may("amount", Kind::Money, "Of each bill before tax, with `amount`"),
+            may("amount", Kind::Money, "For each month before tax, or each year of a plan paid by the year, with `amount`"),
             may("currency", Kind::Currency, "The membership's currency, with `amount`"),
             may("percent", Kind::Percent, "Of each bill, with `percent`, such as `33.3333`"),
             may("starts_on", Kind::Date, "First day. The membership's when left empty"),
