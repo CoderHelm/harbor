@@ -231,7 +231,14 @@ test("a booking is given up, and what it costs is said first", async () => {
   await page.getByRole("dialog").getByRole("button", { name: /^(Cancel booking|Leave waitlist)$/ }).click();
   await works("cancel");
   await page.getByRole("dialog").getByRole("button", { name: /^(Cancel booking|Leave waitlist)$/ }).click();
-  await expect(page.getByText(/^(Booking cancelled|You left the waitlist)\.$/).first()).toBeVisible();
+  const told = page.locator(".toast", { hasText: /^(Booking cancelled|You left the waitlist)\.$/ });
+  await expect(told).toBeVisible();
+  // On a phone it stands above the tabs, and covers none of them.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [said, tabs] = [(await told.boundingBox())!, (await page.locator(".m-tabs").boundingBox())!];
+  await page.screenshot({ path: "shots/member-told-390-light.png" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(said.y + said.height).toBeLessThan(tabs.y);
   await expect(lines).toHaveCount(before - 1);
 });
 
