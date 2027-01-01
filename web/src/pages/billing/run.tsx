@@ -3,7 +3,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useDay, useOnly, useZone } from "../../club";
-import { clockIn, count, date, local, many, momentIn, money, month, soonIn } from "../../format";
+import { clockIn, count, date, local, many, momentIn, money, month, sameClock, soonIn, zoneName } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
 import { feeWords, SettleFee, settles } from "./account";
 import { billsItself, NotByItself, PriceQuestion, PriceQuestions, Reasons } from "./by-itself";
@@ -72,7 +72,7 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   return (
     <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, day, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
       {p && zone && r.kind === "bill" && r.state === "ready" && <NotByItself plan={p} club={{ id: r.club_id, time_zone: zone }} />}
-      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}{r.tries_again_at && zone && ` Trying again at ${clockIn(r.tries_again_at, zone)}.`}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}{r.tries_again_at && zone && ` Trying again at ${clockIn(r.tries_again_at, zone)}${sameClock(r.tries_again_at, zone) ? "" : ` ${zoneName(r.tries_again_at, zone)}`}.`}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
       {r.state === "ready" && r.cannot_charge && !r.stopped && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
