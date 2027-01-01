@@ -70947,7 +70947,8 @@
         "required": [
           "name",
           "sensitive",
-          "needs_last_day"
+          "needs_last_day",
+          "seen_with"
         ],
         "properties": {
           "name": {
@@ -70956,6 +70957,13 @@
           "needs_last_day": {
             "type": "boolean",
             "description": "A key with it needs a last day, at most one year ahead."
+          },
+          "seen_with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a key needs as well to see what it changes. Nothing adds it."
           },
           "sensitive": {
             "type": "boolean",
@@ -88425,7 +88433,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "What `seen_with` names for them is added when it is missing."
           }
         }
       },
@@ -88433,7 +88442,8 @@
         "type": "object",
         "required": [
           "roles",
-          "permissions"
+          "permissions",
+          "seen_with"
         ],
         "properties": {
           "permissions": {
@@ -88448,6 +88458,13 @@
             "items": {
               "$ref": "#/components/schemas/Role"
             }
+          },
+          "seen_with": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeenWith"
+            },
+            "description": "What saving a role adds to these permissions, because nobody can use them without seeing what they change."
           }
         }
       },
@@ -90347,6 +90364,24 @@
       "Secret": {
         "type": "string",
         "description": "Given out in the first answer only. A repeat of the request gets `null` here and `shown_once`, because it is not kept."
+      },
+      "SeenWith": {
+        "type": "object",
+        "required": [
+          "permission",
+          "reads"
+        ],
+        "properties": {
+          "permission": {
+            "type": "string"
+          },
+          "reads": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "SendTo": {
         "type": "object",
