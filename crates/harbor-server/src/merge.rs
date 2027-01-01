@@ -271,6 +271,26 @@ pub async fn merge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
     .await?;
     point(tx, &mut moved, "people.company_employee", "person_id", gone, id).await?;
 
+    // One who speaks for a company under both records goes on under one, with what both did.
+    let both_for: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
+        "UPDATE people.company_contact k SET ended_at = now(), version = version + 1, updated_at = now() WHERE person_id = $2 AND ended_at IS NULL
+         AND EXISTS (SELECT 1 FROM people.company_contact WHERE company_id = k.company_id AND person_id = $1 AND ended_at IS NULL) RETURNING company_id, roles",
+    )
+    .bind(id)
+    .bind(gone)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (company, roles) in both_for {
+        sqlx::query(
+            "UPDATE people.company_contact SET roles = ARRAY(SELECT DISTINCT unnest(roles || $3)), version = version + 1, updated_at = now() WHERE company_id = $1 AND person_id = $2 AND ended_at IS NULL",
+        )
+        .bind(company)
+        .bind(id)
+        .bind(roles)
+        .execute(&mut **tx)
+        .await?;
+    }
+
     // Memberships that knew both, now or before, are worked out again under the one id.
     let shared: Vec<(Uuid,)> = sqlx::query_as(
         "SELECT DISTINCT a.membership_id FROM memberships.membership_person a JOIN memberships.membership_person b ON b.membership_id = a.membership_id WHERE a.person_id = $1 AND b.person_id = $2",
