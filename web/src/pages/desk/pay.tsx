@@ -37,11 +37,11 @@ export function useWay(club: string, payers: Payer[], { onAccount = true, back =
 export function WayFields({ its, club, due, onCard = its.card?.left_minor ?? 0, back, wrong }: { its: ReturnType<typeof useWay>; club: Club; due: number; onCard?: number; back?: boolean; wrong: (field: string) => string | undefined }) {
   const { ways, way, setWay, method, whose, payer } = its;
   if (its.error) return <Failed error={its.error} />;
-  if (its.none) return <p className="problem">No way to pay is switched on for this desk.</p>;
+  if (its.none) return <p className="problem">No payment method is turned on for this desk.</p>;
   const left = way.given === null ? null : way.given - due;
   return (
     <>
-      {ways.length === 1 ? <h3 className="one-way">{back ? `Given back as ${ways[0]!.name.toLowerCase()}` : ways[0]!.name}</h3> : <fieldset className="ways"><legend>{back ? "Given back as" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>}
+      {ways.length === 1 ? <h3 className="one-way">{back ? `Refunded as ${ways[0]!.name.toLowerCase()}` : ways[0]!.name}</h3> : <fieldset className="ways"><legend>{back ? "Refunded as" : "Paid with"}</legend>{ways.map((m) => <label key={m.code}><input type="radio" name="method" checked={m === method} onChange={() => setWay({ ...way, method: m.code, reference: "" })} />{m.name}</label>)}</fieldset>}
       {method?.asks && <Field label={method.asks} value={way.reference} error={its.noCard?.message ?? wrong(its.gift ? "code" : "reference")} spellCheck={false} onChange={(e) => setWay({ ...way, reference: e.target.value })} autoComplete="off" />}
       {payer && (whose.length > 1
         ? <Choose label={method?.code === "credit" ? "Whose credit" : "Whose account"} value={payer.person_id} onChange={(e) => setWay({ ...way, payer: e.target.value })}>{whose.map((p) => <option key={p.person_id} value={p.person_id}>{p.name}{method?.code === "credit" && `, ${money(p.credit_minor!, club.currency)}`}</option>)}</Choose>
@@ -80,7 +80,7 @@ export function DeskPayment({ club, atDesk, payer, onClose, onPaid }: { club: Cl
   if (asked) {
     return (
       <Dialog title={ended[asked.state] ?? "No answer yet"} onClose={close}>
-        <p role="alert">{asked.state === "declined" || asked.state === "missed" ? `${asked.decline_text ?? "The bank said no."} Nothing was taken.` : asked.state === "pending" ? `${money(asked.amount_minor, club.currency)} is on its way from the bank. This takes some days.` : "The payment provider has not answered. Take nothing else until it is known how this one ended."}</p>
+        <p role="alert">{asked.state === "declined" || asked.state === "missed" ? `${asked.decline_text ?? "The bank said no."} Nothing was taken.` : asked.state === "pending" ? `${money(asked.amount_minor, club.currency)} is on its way from the bank. This can take a few days.` : "The payment provider has not answered yet. Don't take another payment until you know whether this one went through."}</p>
         <footer><Button data-first kind="main" onClick={close}>Close</Button></footer>
       </Dialog>
     );

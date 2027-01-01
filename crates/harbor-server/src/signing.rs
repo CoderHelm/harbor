@@ -118,7 +118,7 @@ async fn signs_alone(db: &mut PgConnection, person: Uuid) -> Result<Option<bool>
 
 /// The same as a yes or a no, or the reason why it has to be settled first.
 fn settled(alone: Option<bool>) -> Result<bool> {
-    alone.ok_or_else(|| Error::invalid("adult", "Harbor does not know whether they are an adult. Add their birth date, or confirm it here."))
+    alone.ok_or_else(|| Error::invalid("adult", "Harbor doesn't know whether this person is an adult. Add their birth date, or confirm it here."))
 }
 
 /// In what way this signer may sign this paper for this person, if at all.
@@ -324,7 +324,7 @@ pub async fn make_link(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         }
     }
     if left_out || (papers.is_empty() && unproven) {
-        return Err(Error::invalid("proof", "First record how you know that they can sign for this child. This club requires it."));
+        return Err(Error::invalid("proof", "This club requires proof that a guardian can sign. First record how you know they can sign for this child."));
     }
     if papers.is_empty() {
         return Err(Error::conflict("There is nothing for them to sign."));
@@ -594,7 +594,7 @@ pub async fn save_rule(State(app): State<App>, caller: Caller, headers: HeaderMa
     }
     let electronic = body.electronic.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if electronic.is_some_and(|t| !(40..=4_000).contains(&t.chars().count())) {
-        return Err(Error::invalid("electronic", "Say in a few sentences what they agree to, and that they can have paper instead."));
+        return Err(Error::invalid("electronic", "Explain in a few sentences what they agree to, and that they can use paper instead."));
     }
     let saved: Option<SigningRule> = sqlx::query_as(crate::db::fixed(format!(
         "INSERT INTO documents.club_rule (club_id, links_by_hand, asks_code, needs_proof, electronic, lets_in_until)
@@ -905,13 +905,13 @@ pub async fn check_code(State(app): State<App>, link: SignLink, Json(body): Json
     .fetch_optional(&mut *tx)
     .await?;
     if !matches!(right, Some((true,))) {
-        let outside = json!({ "kind": "outside", "name": "Whoever has the link" });
+        let outside = json!({ "kind": "outside", "name": "Anyone with the link" });
         looked(&mut tx, &outside, "sign_code.refused", ("sign_link", row.id), row.signer_person_id, json!({})).await?;
     }
     tx.commit().await?;
     match right {
         Some((true,)) => Ok(Json(SignPass { pass })),
-        Some((false,)) => Err(Error::invalid("code", "That code is not right. Check the newest message.")),
+        Some((false,)) => Err(Error::invalid("code", "That code doesn't match. Use the code in the newest message.")),
         None => Err(Error::invalid("code", "This code no longer works. Ask for a new one.")),
     }
 }
@@ -1049,12 +1049,12 @@ pub async fn sign(State(app): State<App>, link: SignLink, address: Address, head
     if let Some(club) = &club {
         let needs_proof = rule(&mut tx, club.id).await?.needs_proof;
         if proof_missing(&mut tx, needs_proof, &item.signed_as, link.signer_person_id, body.person_id, today).await? {
-            return Err(Error::conflict("The club has to check first that you can sign for them. Ask at the front desk."));
+            return Err(Error::conflict("The club has to confirm first that you can sign for them. Please ask at the front desk."));
         }
     }
     // The right to sign may have ended since the link was made.
     if standing(&mut tx, link.signer_person_id, body.person_id, asked_of(&item.signed_as), today).await? != Some(item.signed_as.as_str()) {
-        return Err(Error::conflict("You can no longer sign this for them. Ask the club."));
+        return Err(Error::conflict("You can no longer sign this for them. Please contact the club."));
     }
     let now_reads = page(&mut tx, &link).await?;
     let paper = now_reads

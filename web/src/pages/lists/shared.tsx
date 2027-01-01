@@ -1,4 +1,5 @@
 import { type ReactNode, useMemo, useState } from "react";
+import { useClock } from "../../club";
 import { count, phone } from "../../format";
 import { find } from "../../lists";
 import { useScope } from "../../scope";
@@ -25,6 +26,8 @@ export const useColumns = <T,>(all: Col<T>[]) => {
   const { all: known, clubs } = useScope(), one = clubs.length === 1, first = useMemo(() => whichFirst(known, clubs), [known, clubs.map((c) => c.id).join()]);
   return useMemo(() => (one ? all.filter((c) => c.key !== "club") : all).map((c) => (first && c.sort && amounts.includes(c.key) ? { ...c, first } : c)), [all, one, first]);
 };
+/** When a row was changed last, by the clock of its club or of the one chosen at the top. */
+export const Changed = ({ at, club }: { at: string; club?: string }) => useClock().dayOrTime(at, club);
 /** An amount is asked for in one currency: that of the clubs that are shown. */
 export const useCurrency = () => useScope().clubs[0]?.currency ?? "USD";
 export const first = { name: "Name", width: 230, sort: "name", cell: (r: Person) => r.name, also: (r: Person) => r.number };

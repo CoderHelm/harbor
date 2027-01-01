@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 import { goTo } from "./sign-in";
 
 /** What somebody does last on a page whose session has ended, and the address they are on or wanted. */
@@ -33,6 +33,23 @@ export const atOneClub = (page: Page) => page.evaluate(async () => {
   const clubs = (await (await fetch("/v1/clubs")).json()) as { id: string; name: string }[];
   localStorage.setItem("harbor-club", clubs.find((c) => c.name === "Tidewater Foundry")!.id);
 });
+
+/**
+ * Follows what a page asks for, from before it is opened. What comes back waits until every question has its answer and none
+ * follows from it, so that what somebody does next is the first to hear that the session ended. `held` is one the test keeps back itself.
+ */
+export function follows(page: Page) {
+  const open = new Set<Request>();
+  let last = Date.now();
+  const done = (r: Request) => { open.delete(r); last = Date.now(); };
+  page.on("request", (r) => { open.add(r); last = Date.now(); });
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  const waits = (held?: string) => [...open].map((r) => new URL(r.url()).pathname).filter((path) => path !== held);
+  return async (held?: string) => {
+    await expect(async () => { expect(waits(held)).toEqual([]); expect(Date.now() - last).toBeGreaterThan(300); }).toPass({ intervals: [50], timeout: 15_000 });
+  };
+}
 
 /** Does it, and sees that the way in stands soon and that the server was not asked who this is over and over. */
 export async function shown(page: Page, act: () => Promise<unknown>, heading: string) {

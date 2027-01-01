@@ -13,7 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::sessions::{self, Assign, Heard, Make, SessionChange};
-use super::{By, Said, Site, begin, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
+use super::{By, Said, Site, begin, bookings, changed_id, event, filled, instructors, lock_instructors, lock_schedule, programs, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, audit};
@@ -438,6 +438,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         set_staff(tx, id, staff).await?;
     }
     let from = body.from.max(time::today(site.zone));
+    let actor = actor.at_once(Uuid::now_v7());
     let part_of = (body.tell_coaches == Some(true)).then(Uuid::now_v7);
     let heard = part_of.map(|set| Heard { part_of: Some(set) });
     let mut out = PatternResult::default();
@@ -469,6 +470,7 @@ pub async fn update(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
+    bookings::tell_together(tx, &actor, true).await?;
     if let Some(part_of) = part_of {
         tell_coaches(tx, &actor, &before, &after, &out, from, part_of).await?;
     }
@@ -556,6 +558,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         .bind(body.last_day)
         .execute(&mut **tx)
         .await?;
+    let actor = actor.at_once(Uuid::now_v7());
     let part_of = (body.tell_coaches == Some(true)).then(Uuid::now_v7);
     let mut out = PatternResult::default();
     for (session, _) in upcoming(tx, id, body.last_day + Days::new(1)).await? {
@@ -568,6 +571,7 @@ pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, m
         return Answer::new(StatusCode::OK, before.version, &out);
     }
     let after = one(tx, id).await?;
+    bookings::tell_together(tx, &actor, true).await?;
     if let Some(part_of) = part_of {
         end_set(tx, &actor, &after, part_of, json!({ "count": out.cancelled })).await?;
     }

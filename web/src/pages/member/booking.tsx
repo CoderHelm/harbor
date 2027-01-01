@@ -2,8 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { local } from "../../format";
 import { useKept } from "../../kept";
-import { Button, Dialog, Failed, toast } from "../../ui";
-import { type Booking, call, dayAt, dayWord, hour, renew, useNames } from "./data";
+import { Button, Dialog, Failed } from "../../ui";
+import { type Booking, call, dayAt, dayWord, hour, renew, say, useNames } from "./data";
 import { Fact } from "./parts";
 
 /** One booking, and giving it up. What that costs is said before, and stands in the button that does it. */
@@ -13,7 +13,7 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
   const late = b.state === "booked" && b.free_until !== null && Date.parse(b.free_until ?? "") <= Date.now() && Boolean(b.late_cost);
   const leave = useKept((_: void, key) => call<Booking>(`/bookings/${b.id}`, undefined, key, "DELETE"), () => {
     void renew(client);
-    toast(b.state === "waiting" ? "You left the waitlist." : "Booking cancelled.");
+    say(b.state === "waiting" ? "You left the waitlist." : "Booking cancelled.");
     onClose();
   }, () => void renew(client));
   const day = dayAt(b.starts_at, b.time_zone);

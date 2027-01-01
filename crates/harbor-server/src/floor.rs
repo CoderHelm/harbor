@@ -282,7 +282,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
             let person = people::now(&mut *tx, person).await?;
             let found = line.iter().find(|w| w.person_id == person);
             if let Some(w) = found.filter(|w| !free(w) && !body.over) {
-                return Err(Error::conflict(format!("{} is with {}.", w.name, w.taken_by.as_deref().unwrap_or("another desk"))));
+                return Err(Error::conflict(format!("{} is already being helped by {}.", w.name, w.taken_by.as_deref().unwrap_or("another desk"))));
             }
             found
         }
@@ -343,7 +343,7 @@ pub async fn lend(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     caller.need_at("desk.use", body.club_id)?;
     let item = body.item.trim();
     if item.is_empty() || item.chars().count() > 80 {
-        return Err(Error::invalid("item", "Say what they take along, in up to 80 letters."));
+        return Err(Error::invalid("item", "Enter what they are borrowing, in up to 80 characters."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/loans");
     let tx = &mut change.tx;
@@ -378,7 +378,7 @@ pub async fn take_loan_back(State(app): State<App>, caller: Caller, Path(id): Pa
     let (club, person, item, back) = loan.ok_or_else(|| Error::not_found("loan"))?;
     caller.need_of("desk.use", club, "loan")?;
     if back {
-        return Err(Error::conflict(format!("{item} was given back already.")));
+        return Err(Error::conflict(format!("{item} was already returned.")));
     }
     let actor = caller.actor();
     sqlx::query("UPDATE desk.loan SET returned_at = now(), returned_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;

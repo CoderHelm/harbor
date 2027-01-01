@@ -8,8 +8,9 @@ mod town;
 use std::fs::{read_dir, read_to_string};
 use std::path::{Path, PathBuf};
 
-use chrono::{Days, Months, NaiveDate, Utc};
+use chrono::{Datelike, Days, Months, NaiveDate, Utc};
 use common::club::*;
+use harbor::demo;
 use harbor::imports::{read_own, run_folder};
 use harbor_core::bring;
 use serde_json::{Value, json};
@@ -47,6 +48,8 @@ on_both_sides! {
     a_payer_is_asked_about_to_the_end_of_their_last_day
     an_instructor_is_qualified_to_the_end_of_the_last_day
     a_membership_ends_soon_until_its_last_day_is_over
+    a_month_counts_who_started_up_to_today
+    the_stories_of_the_demo_are_told_on_the_clubs_day
 }
 
 fn today(zone: &str) -> NaiveDate {
@@ -399,7 +402,56 @@ async fn a_membership_ends_soon_until_its_last_day_is_over(pool: PgPool, zone: &
             let found = c.desk.get(&format!("/v1/people?standing=ending_soon{club}")).await.body.to_string();
             assert_eq!(found.contains(ADA), soon, "{ends} {club} {found}");
         }
+        for at in ["", format!("?scope=club:{NORTH}").as_str()] {
+            let counted = c.desk.get(&format!("/v1/overview{at}")).await.body["totals"]["ending_soon"].as_i64();
+            assert_eq!(counted, Some(soon as i64), "{ends} {at}");
+        }
     }
+}
+
+async fn a_month_counts_who_started_up_to_today(pool: PgPool, zone: &str) {
+    let (c, day) = there(pool, zone).await;
+    let held = c.old(SOLO, ADA, 4900, -400, None).await;
+    for (starts, counted) in [(day, 1), (day + Days::new(1), 0)] {
+        sql(&c, format!("UPDATE memberships.membership SET starts_on = '{starts}' WHERE id = '{held}'")).await;
+        let months = c.desk.get("/v1/overview").await.body["months"].clone();
+        let months = months.as_array().unwrap();
+        assert_eq!((months.len(), &months[11]["month"]), (12, &json!(day.with_day(1).unwrap())));
+        assert_eq!(months.iter().map(|m| m["started"].as_i64().unwrap()).sum::<i64>(), counted, "{starts}");
+    }
+}
+
+async fn the_stories_of_the_demo_are_told_on_the_clubs_day(pool: PgPool, zone: &str) {
+    let (app, day) = (common::app(pool.clone()), today(zone));
+    let mut files = demo::tidewater(400, false, day);
+    let clubs = String::from_utf8(files["clubs.csv"].clone()).unwrap();
+    let moved = ["America/New_York", "America/Chicago", "America/Denver"].iter().fold(clubs, |all, here| all.replace(here, zone));
+    files.insert("clubs.csv".into(), moved.into_bytes());
+    let import = run_folder(&app, &files, "Tidewater demo", false, &json!({ "kind": "command", "name": "Test" })).await.unwrap();
+    assert_eq!(import.state, "done", "{:?}", import.failure);
+    harbor::content::demo::prices(&app).await.unwrap();
+    harbor::demo_memberships::more(&app, false).await.unwrap();
+
+    // Each was asked for on a day at the club, and begins so many days after it.
+    let asked: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT DISTINCT n.reason, n.effective_on - platform.local(n.made_at, c.zone_moments, c.zone_offsets)::date
+         FROM memberships.membership_change n JOIN memberships.membership m ON m.id = n.membership_id JOIN platform.club c ON c.id = m.club_id
+         WHERE n.reason IN ('Asked at the desk', 'Promised when the pool was closed', 'Working abroad for a month') ORDER BY 1, 2",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let asked: Vec<_> = asked.iter().map(|(why, after)| (why.as_str(), *after)).collect();
+    assert_eq!(asked, [("Asked at the desk", 0), ("Promised when the pool was closed", 0), ("Working abroad for a month", 42)]);
+    let others: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT DISTINCT * FROM (SELECT 'agreement', starts_on - $1::date FROM people.company_agreement UNION ALL SELECT 'block', starts_on - $1::date FROM people.block
+           UNION ALL SELECT 'increase', effective_on - $1::date FROM memberships.price_increase) x (what, after) ORDER BY 1",
+    )
+    .bind(day)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(others, [("agreement".to_string(), -400), ("block".to_string(), -3), ("increase".to_string(), 54)]);
 }
 
 #[sqlx::test]
@@ -498,12 +550,8 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/billing/provider/demo.rs", &[]),
     ("src/billing/provider/stripe.rs", &["DateTime::from_timestamp("]),
     ("src/demo_large.sql", &[]),
-    ("src/demo_memberships.rs", &[]),
-    ("src/hosted/front.rs", &["demo::old_system("]),
     ("src/hosted/keeper.rs", &[]),
     ("src/main.rs", &["demo::tidewater(", "moving::example(", "chrono::Local::now()"]),
-    ("src/moves/demo.rs", &[]),
-    ("src/overview.rs", &[]),
     ("src/people.rs", &["Duration::hours(14)"]),
     // Days that are over everywhere with room to spare, and a day for when there is no club at all.
     ("src/reports/mend.rs", &["let today = now.date_naive();"]),
@@ -511,7 +559,6 @@ const UTC_IS_FINE: &[(&str, &[&str])] = &[
     ("src/reports/span.rs", &["let over = today.unwrap_or_else("]),
     ("src/reports/staying.rs", &["c.1).min().unwrap_or_else("]),
     ("src/reports/sums.rs", &["let today = now.date_naive();", "Duration::days(OVER + now.timestamp()", "(now.date_naive() - once_more(now))"]),
-    ("src/schedule/demo.rs", &[]),
     ("src/schedule/instructors.rs", &["SET warned_at = now()"]),
     ("web/src/pages/desk/front.tsx", &["all.slice(0, 10).map("]),
     ("web/src/pages/schedule/calendar/time-grid.tsx", &["now.slice(0, 10)"]),

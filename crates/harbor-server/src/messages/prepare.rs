@@ -13,7 +13,7 @@ use super::facts::{self, Facts, Happened, To, tame};
 use super::kinds::{self, About, KINDS};
 use super::setup::stopped;
 use super::text::{Block, Frame, Mail, MessageText, Values, mail, put};
-use super::{ClubRule, after_quiet, agreed, club_rule, coaches, reader};
+use super::{ClubRule, after_quiet, agreed, club_rule, coaches, reader, together};
 use crate::access::Club;
 use crate::auth;
 use crate::error::{Error, Result};
@@ -300,6 +300,13 @@ pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
     if e.data["tell"] == false {
         return Ok(0);
     }
+    // One of several waits for the event that ends them.
+    if together::HELD.contains(&e.kind.as_str()) && e.data["together"].is_string() {
+        return Ok(0);
+    }
+    if e.kind == together::ENDED {
+        return Box::pin(together::tell(tx, e)).await;
+    }
     let mut made = 0;
     let settled = e.kind == coaches::SETTLED;
     for kind in live(tx).await?.into_iter().filter(|k| k.on && (k.event == e.kind || settled && k.about == About::Cover)) {
@@ -310,15 +317,24 @@ pub async fn prepare(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
             made += Box::pin(coaches::tell(tx, &kind, e)).await?;
             continue;
         }
-        let Some(facts) = Box::pin(facts::gather(tx, kind.about, e)).await? else { continue };
-        let around = around(tx, facts.club).await?;
-        // Nothing goes out for a club that has not begun to send, nor for what happened before it did.
-        if !kind.staff && !around.rule.as_ref().and_then(|r| r.sends_from).is_some_and(|from| from <= e.occurred_at) {
-            continue;
-        }
-        made += Box::pin(send(tx, &kind, &facts, &around, Some(e))).await?;
+        made += Box::pin(one_event(tx, &kind, e)).await?;
     }
     Ok(made)
+}
+
+/// What one kind of message says of one event.
+pub(super) async fn one_event(tx: &mut PgConnection, kind: &Live, e: &Happened) -> Result<usize> {
+    let Some(facts) = facts::gather(tx, kind.about, e).await? else { return Ok(0) };
+    begun(tx, kind, &facts, e).await
+}
+
+/// Nothing goes out for a club that has not begun to send, nor for what happened before it did.
+pub(super) async fn begun(tx: &mut PgConnection, kind: &Live, facts: &Facts, e: &Happened) -> Result<usize> {
+    let around = around(tx, facts.club).await?;
+    if !kind.staff && !around.rule.as_ref().and_then(|r| r.sends_from).is_some_and(|from| from <= e.occurred_at) {
+        return Ok(0);
+    }
+    send(tx, kind, facts, &around, Some(e)).await
 }
 
 /// The way out for a channel. A link that does something for whoever holds it goes only by one an owner approved.
@@ -635,6 +651,13 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
         .fetch_one(db)
         .await?;
         return Ok(so);
+    }
+    if let Some(sessions) = h["classes"].as_array() {
+        let ids: Vec<Uuid> = sessions.iter().filter_map(|s| s.as_str()?.parse().ok()).collect();
+        return Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM bookings.session WHERE id = ANY($1) AND starts_at > now())")
+            .bind(ids)
+            .fetch_one(db)
+            .await?);
     }
     if let Some(enrolment) = id("enrolment")
         && h["reminder"] == true

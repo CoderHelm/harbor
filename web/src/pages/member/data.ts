@@ -1,6 +1,7 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
+import { toast } from "../../ui/toast";
 
 /** These routes are not in the published API, because only the demo has them. Most answer with its types. */
 export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null };
@@ -74,6 +75,8 @@ export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () 
 
 /** After a change, whatever it may have touched is read again. */
 export const renew = (client: QueryClient) => client.invalidateQueries({ queryKey: ["my"], predicate: (q) => q.queryKey[1] !== "visit" });
+/** Says on the member's side that something was done. */
+export const say = (text: string) => toast(text, undefined, "member");
 
 /** The age somebody has on a day, or nothing when the club does not know it. */
 export function ageOn(day: string, born?: string | null) {

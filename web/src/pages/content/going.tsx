@@ -183,7 +183,7 @@ export function Calendar() {
   return (
     <Frame>
       <div className="whole-text">
-        <div className="month-head"><IconButton icon="back" label="The month before" onClick={() => to(-1)} /><IconButton icon="next" label="The month after" onClick={() => to(1)} /><h2 aria-live="polite">{month(first, true)}</h2>{first.slice(0, 7) !== now.slice(0, 7) && <TextButton onClick={() => setParams({}, { replace: true })}>This month</TextButton>}</div>
+        <div className="month-head"><IconButton icon="back" label="Previous month" onClick={() => to(-1)} /><IconButton icon="next" label="Next month" onClick={() => to(1)} /><h2 aria-live="polite">{month(first, true)}</h2>{first.slice(0, 7) !== now.slice(0, 7) && <TextButton onClick={() => setParams({}, { replace: true })}>This month</TextButton>}</div>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={5} /> : (
           <>
             <table className="month" aria-label={month(first, true)}>
