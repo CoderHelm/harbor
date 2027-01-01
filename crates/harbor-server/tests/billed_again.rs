@@ -594,6 +594,67 @@ async fn harbor_charges_nobody_whose_last_day_is_not_said(pool: PgPool) {
     assert_eq!(m.number("SELECT count(*) FROM memberships.membership WHERE billed_through IS NULL").await, 0);
 }
 
+/// Harbor charges the club since a switch. A file that comes later cannot bring anybody of whom it does not say how far they are billed.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_after_the_switch_has_to_say_the_last_billed_day(pool: PgPool) {
+    let m = moved(app(pool), adyen_help::files(2), 2).await;
+    m.proved().await;
+    assert_eq!(m.take_over().await.status, StatusCode::OK);
+    let mut later = adyen_help::files(3);
+    for n in [1, 3] {
+        let (said, empty) = (
+            format!("M{n},L1,C1,P{n},active,{},{},", month().0 - Months::new(7), before()),
+            format!("M{n},L1,C1,P{n},active,{},,", month().0 - Months::new(7)),
+        );
+        assert!(later[2].1.contains(&said));
+        later[2].1 = later[2].1.replace(&said, &empty);
+    }
+    let i = adyen_help::bring(&m.app, &later).await;
+    assert_eq!(i.state, "done", "{:?}", i.failure);
+    let refused = "SELECT DISTINCT source_key FROM platform.import_problem WHERE file = 'memberships' AND severity = 'refused' AND message LIKE 'billed_through is empty%' ORDER BY 1";
+    assert_eq!(m.texts(refused).await, ["M1", "M3"]);
+    assert_eq!(
+        m.texts("SELECT DISTINCT billed_through::text FROM memberships.membership").await,
+        [before().to_string()],
+        "what was known stays, and nobody new came"
+    );
+    m.first_run().await;
+    assert_eq!(m.number("SELECT sum(total_minor)::bigint FROM billing.invoice").await, 2 * MONTH);
+    assert_eq!(m.texts("SELECT DISTINCT first_day::text FROM billing.billed_days WHERE billed_by = 'harbor'").await, [month().0.to_string()]);
+}
+
+/// The club went back and comes again. By now nobody knows how far one of them is billed, and that is asked before anybody is charged.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_second_switch_asks_for_the_last_billed_day_again(pool: PgPool) {
+    let m = moved(app(pool), adyen_help::files(2), 2).await;
+    m.proved().await;
+    let turn = m.turn(json!({ "what": "club" })).await;
+    assert_eq!(m.confirm(&turn).await.status, StatusCode::OK);
+    m.back(&turn).await;
+    let mut tx = m.pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('harbor.follows', 'on', true)").execute(&mut *tx).await.unwrap();
+    let sql = "UPDATE memberships.membership SET billed_through = NULL WHERE id = (SELECT target_id FROM platform.import_record WHERE file = 'memberships' AND source_key = 'M1')";
+    assert_eq!(sqlx::query(sql).execute(&mut *tx).await.unwrap().rows_affected(), 1);
+    tx.commit().await.unwrap();
+
+    let turn = m.turn(json!({ "what": "club" })).await;
+    let due = m.lead.get(&format!("{turn}/unbilled")).await.body;
+    let one = due.as_array().unwrap().iter().find(|d| d["payer"] == "Ada1 Moss").unwrap_or_else(|| panic!("{due}"));
+    let no = send(&m.lead, "POST", &format!("{turn}/confirm"), json!({ "payers": 2 }), None).await;
+    assert_eq!(no.status, StatusCode::CONFLICT);
+    assert!(no.body["detail"].as_str().unwrap().contains("Say it for each"), "{}", no.body);
+    assert_eq!(m.chargeable().await, [""; 0]);
+    let answer = json!({ "memberships": [one["membership_id"]], "through": month().1, "reason": "Their report of the last run" });
+    let said = send(&m.lead, "PUT", &format!("{turn}/unbilled"), answer, None).await;
+    assert_eq!(said.status, StatusCode::OK, "{}", said.body);
+    let confirmed = m.confirm(&turn).await;
+    assert_eq!(confirmed.status, StatusCode::OK, "{}", confirmed.body);
+    m.first_run().await;
+    let billed = "SELECT r.source_key || ' ' || d.first_day FROM billing.billed_days d JOIN platform.import_record r ON r.target_id = d.membership_id AND r.file = 'memberships' WHERE d.billed_by = 'harbor'";
+    assert_eq!(m.texts(billed).await, [format!("M2 {}", month().0)], "this month of the first is billed there");
+    assert_eq!(m.number("SELECT sum(total_minor)::bigint FROM billing.invoice").await, MONTH);
+}
+
 /// Credit of the payer of `Ma0` did not come in, so Harbor charges nothing until somebody has decided about it.
 async fn credit_waits(w: &World, on: bool) {
     let sql = if on {
@@ -1499,6 +1560,27 @@ async fn a_month_that_was_passed_over_is_asked_about_too(pool: PgPool) {
     assert_eq!(left["count"], 0, "{left}");
     load(&w, &there, false).await;
     assert_eq!((in_question(&w).await.len(), took(&w).await), (0, MONTH));
+}
+
+/// Somebody has left, and Harbor has not billed their last month. A file that calls it paid is asked about like any other.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_last_month_of_somebody_who_left_is_asked_about_too(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    w.let_days_go_back().await;
+    let last_month = month().0 - Months::new(1);
+    sqlx::query("UPDATE memberships.membership SET billed_through = $2, ends_on = $3, state = 'ended' WHERE account_id = $1")
+        .bind(w.accounts[0])
+        .bind(last_month - Days::new(1))
+        .bind(before())
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    load(&w, &files(&[row("Ma0", before())], &[]), false).await;
+    let days = in_question(&w).await;
+    assert_eq!((days.len(), &days[0]["paid_to"], &days[0]["not_billed"]), (1, &json!(before()), &json!(true)), "{days:?}");
+    let who = with_person(&w.app, ALL).await;
+    assert_eq!(answer(&w, &who, &days, false).await.status, StatusCode::OK);
+    assert_eq!(in_question(&w).await.len(), 0);
 }
 
 /// Whoever begins to pay a part while a question is open waits as well, and the regular work says so in the kept row of a debt.
