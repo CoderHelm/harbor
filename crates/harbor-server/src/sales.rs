@@ -823,7 +823,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let account = account(tx, person, &club).await?;
     let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
     payments::none_open_at_desk(tx, &payer).await?;
-    put_back::warn(tx, &caller, body.despite_restore).await?;
+    put_back::warn(tx, &caller, payer.id, body.despite_restore).await?;
     payments::as_seen(tx, &payer, &Meant { bill: None, amount, saw_owed: body.owed_minor, again: body.again }).await?;
     payments::not_too_much(tx, &billing, &payer, None, amount, false, &actor).await?;
     let sale = NewSaleRow {

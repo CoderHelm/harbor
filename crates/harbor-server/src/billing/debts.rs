@@ -729,7 +729,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let mut change = begin_change!(app, caller, headers, q, &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
-    put_back::warn(tx, &caller, q.despite_restore).await?;
+    put_back::warn(tx, &caller, payer.id, q.despite_restore).await?;
     none_just_taken(tx, &payer).await?;
     let actor = caller.actor();
     let used = use_credit(tx, &club, &payer, &actor).await?;

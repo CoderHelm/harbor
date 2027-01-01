@@ -6,8 +6,9 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use harbor_core::money;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -180,20 +181,34 @@ pub async fn restored(app: &App) -> Result<bool> {
     Ok(!before)
 }
 
-const MAYBE_PAID: &str = "The database was put back to an earlier state, so an earlier payment may already have been made and is missing here. Ask them first. To take this payment all the same, say so.";
-
 /// Staff can take a payment while the database stands, once they have read that an earlier one may be missing. A key cannot.
-pub(crate) async fn warn(db: &mut PgConnection, caller: &Caller, despite: bool) -> Result<()> {
+pub(crate) async fn warn(db: &mut PgConnection, caller: &Caller, account: Uuid, despite: bool) -> Result<()> {
     if despite && caller.person().is_ok() || !is_put_back(db).await? {
         return Ok(());
     }
     caller
         .person()
         .map_err(|_| Error::conflict("The database was put back to an earlier state. Until somebody has compared the payments, only a person can take one."))?;
-    Err(Error::invalid(DESPITE, MAYBE_PAID))
+    let last: Option<(i64, String, NaiveDate)> = sqlx::query_as(
+        "SELECT p.amount_minor, p.currency::text, (p.created_at AT TIME ZONE c.time_zone)::date FROM billing.payment p JOIN platform.club c ON c.id = p.club_id
+         WHERE p.account_id = $1 AND p.state = 'paid' ORDER BY p.created_at DESC LIMIT 1",
+    )
+    .bind(account)
+    .fetch_optional(db)
+    .await?;
+    let known = match last {
+        Some((minor, currency, on)) => {
+            format!("The last payment Harbor knows of is {} {currency} on {}", money::format(minor, &currency), on.format("%B %-d, %Y"))
+        }
+        None => "Harbor knows of no payment from them".into(),
+    };
+    Err(Error::invalid(
+        "despite_restore",
+        format!(
+            "The database was put back to an earlier state, so they may already have made an earlier payment that is missing here. {known}. Ask them first. Nothing was taken."
+        ),
+    ))
 }
-
-const DESPITE: &str = "despite_restore";
 
 /// Refuses what only a person may decide to begin again.
 pub(super) async fn first_resume(db: &mut PgConnection) -> Result<()> {

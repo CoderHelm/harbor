@@ -729,7 +729,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         "again" if kind == "refused" => {
             over_by(tx, id, &caller.actor(), said).await?;
             looked_at(tx, id).await?;
-            put_back::warn(tx, &caller, body.despite_restore).await?;
+            put_back::warn(tx, &caller, payer.id, body.despite_restore).await?;
             payments::none_just_taken(tx, &payer).await?;
             let club = settings::club(tx, pay.club_id).await?;
             use_credit(tx, &club, &payer, &caller.actor()).await?;

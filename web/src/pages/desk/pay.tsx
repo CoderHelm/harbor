@@ -3,6 +3,7 @@ import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
 import { date, money } from "../../format";
 import { Button, Choose, Dialog, Failed, Field, MoneyField, Problem, TextButton, toast } from "../../ui";
+import { MaybePaid } from "../billing/shared";
 import { type Here, useChange } from "./common";
 
 type Club = Schemas["Club"];
@@ -67,14 +68,14 @@ export function DeskPayment({ club, atDesk, payer, onClose, onPaid }: { club: Cl
   const [stored, setStored] = useState(Boolean(payer.method_id) && !payer.declined_on);
   const its = useWay(club.id, [], { onAccount: false });
   const fresh = ["person", "people", "sales", "list", "drawers", "floor"];
-  const pay = useChange(async ({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again } })), {
+  const pay = useChange(async ({ sum, again, despite }: { sum: number; again?: boolean; despite?: boolean }, key) => ask(api.POST("/v1/desk/payments", { headers: key, body: { club_id: club.id, point_id: await atDesk(), person_id: payer.person_id, payments: its.payment(sum) ?? [], owed_minor: payer.owes_minor, again, despite_restore: despite } })), {
     fresh, done: (sale) => { toast(`${money(sale.total_minor, club.currency)} taken. Receipt ${sale.number}.`); onPaid(); },
   });
-  const charge = useChange(({ sum, again }: { sum: number; again?: boolean }, key) => ask(api.POST("/v1/desk/charges", { headers: key, body: { club_id: club.id, person_id: payer.person_id, method_id: payer.method_id!, amount_minor: sum, owed_minor: payer.owes_minor, again } })), {
+  const charge = useChange(({ sum, again, despite }: { sum: number; again?: boolean; despite?: boolean }, key) => ask(api.POST("/v1/desk/charges", { headers: key, body: { club_id: club.id, person_id: payer.person_id, method_id: payer.method_id!, amount_minor: sum, owed_minor: payer.owes_minor, again, despite_restore: despite } })), {
     fresh, done: (p) => { if (p.state === "paid") { toast(`${money(p.amount_minor, club.currency)} taken from ${payer.method}.`); onPaid(); } else setAsked(p); },
   });
-  const [asked, setAsked] = useState<Schemas["Payment"]>();
-  const now = stored ? charge : pay, twice = now.wrong("again"), sum = !stored && its.card ? Math.min(amount ?? 0, its.card.left_minor) : amount ?? 0, busy = pay.busy || charge.busy;
+  const [asked, setAsked] = useState<Schemas["Payment"]>(), [despite, setDespite] = useState(false);
+  const now = stored ? charge : pay, twice = now.wrong("again"), maybe = now.wrong("despite_restore"), sum = !stored && its.card ? Math.min(amount ?? 0, its.card.left_minor) : amount ?? 0, busy = pay.busy || charge.busy;
   // After a refusal someone else was faster, so the card behind this is read again.
   const close = () => (pay.error || charge.error || asked ? onPaid() : onClose());
   if (asked) {
@@ -85,11 +86,12 @@ export function DeskPayment({ club, atDesk, payer, onClose, onPaid }: { club: Cl
       </Dialog>
     );
   }
+  if (maybe) return <MaybePaid said={maybe} button={`Take ${money(sum, club.currency)} all the same`} busy={now.busy} onGo={() => { setDespite(true); now.go({ sum, despite: true }); }} onClose={close} />;
   if (twice) {
     return (
       <Dialog title="Payment already taken" onClose={close}>
         <p role="alert">{twice}</p>
-        <footer><Button busy={now.busy} onClick={() => now.go({ sum, again: true })}>Take {money(sum, club.currency)} again</Button><Button data-first onClick={close}>Close</Button></footer>
+        <footer><Button busy={now.busy} onClick={() => now.go({ sum, despite, again: true })}>Take {money(sum, club.currency)} again</Button><Button data-first onClick={close}>Close</Button></footer>
       </Dialog>
     );
   }

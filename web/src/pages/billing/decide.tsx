@@ -5,7 +5,7 @@ import { useClock } from "../../club";
 import { clockIn, date, many, money, sameClock, zoneName } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
 import { PaymentPanel } from "./payment";
-import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { maybePaid, MaybePaid, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type PaymentFailure = Schemas["Failure"];
 type PaidThere = Schemas["PaidThere"];
@@ -195,10 +195,12 @@ const presses: Record<Action, string> = { allow: "Allow it", collected: "It was 
 function Decide({ failure: f, action, onClose }: { failure: PaymentFailure; action: Action; onClose: () => void }) {
   const client = useQueryClient(), [reason, setReason] = useState(""), [final, setFinal] = useState(false), allow = action === "allow";
   const early = action === "not_collected" && !due(f), amount = money(f.amount_minor, f.currency);
-  const does = useDo((_: void, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final } })), () => { toast("Saved."); onClose(); }, () => void client.invalidateQueries({ queryKey: ["billing"] }));
+  const does = useDo((despite: boolean, key) => sure(() => api.POST("/v1/billing/failures/{id}", { params: { path: { id: f.payment_id } }, headers: key, body: { action, reason, provider_says_final: final, despite_restore: despite } })), () => { toast("Saved."); onClose(); }, () => void client.invalidateQueries({ queryKey: ["billing"] }));
+  const maybe = maybePaid(does.error);
+  if (maybe) return <MaybePaid said={maybe} button={`Charge ${amount} all the same`} busy={does.isPending} onGo={() => does.mutate(true)} onClose={onClose} />;
   return (
     <Dialog title={titles[action]} onClose={onClose}>
-      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(); }}>
+      <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending) does.mutate(false); }}>
         <p>{action === "again" ? `Harbor charges what is still open of ${amount} now, once.` : action === "ask_for_card" ? "The bill counts as a debt from today, and the steps for debts begin. This card is not used again." : allow ? (f.next === "stop" ? "The payer took back their permission or never gave it. Only go on after they agreed again, and write down how and when." : `Harbor charges ${f.code === "let_go" ? f.payer ?? "this payer" : "this way to pay"} by itself again from now on. Nothing is charged this moment.`) : action === "won" ? `${amount} stays paid, and Harbor charges by itself again. If the provider later says it was lost, Harbor goes by that and tells you.` : action === "lost" ? `${amount} is owed again. Harbor does not charge it before you allow charging again. If the provider later says it was won, Harbor goes by that and tells you.` : action === "collected" ? `${amount} counts as paid, and nothing is owed for it. See the payment at the provider first.` : `${amount} is owed again. ${f.missing_since ? `The money can still arrive, and if it is charged again, ${f.payer ?? "the payer"} can pay twice. ` : ""}Harbor does not charge it before you allow charging again. Should the provider collect it later all the same, it counts once and you are told.`}</p>
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
         {early && <Tick label="The provider says that it will not try again" checked={final} onChange={(e) => setFinal(e.target.checked)} />}

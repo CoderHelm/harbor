@@ -254,6 +254,30 @@ test("the same part of one invoice is taken once more only by whoever says so", 
   expect(await taken()).toBe(before + 2);
 });
 
+test("after a restore staff read which payment Harbor knew last before they take one", async ({ page }) => {
+  const { invoices } = await get<{ invoices: { id: string; account_id: string; person_id: string | null; open_minor: number }[] }>(page, "/v1/invoices?state=open&limit=100");
+  const invoice = await own(invoices, (i) => i.open_minor > 1000), asked: boolean[] = [];
+  // The other tests take payments at the same time, so only this page hears that the database was put back.
+  await page.route("**/v1/payments", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { despite_restore } = route.request().postDataJSON() as { despite_restore: boolean };
+    asked.push(despite_restore);
+    if (despite_restore) return route.continue();
+    await route.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", title: "Check this", status: 422, field: "despite_restore", detail: "The database was put back to an earlier state, so they may already have made an earlier payment that is missing here. The last payment Harbor knows of is 129.00 USD on January 3, 2030. Ask them first. Nothing was taken." } });
+  });
+  await page.goto(`/invoices/${invoice.id}`);
+  await page.getByRole("button", { name: "Take payment" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("How").selectOption("cash");
+  await dialog.getByLabel("Amount").fill("1.47");
+  await dialog.getByRole("button", { name: /^Record / }).click();
+  await expect(page.getByRole("dialog", { name: "They may have paid already" })).toContainText("The last payment Harbor knows of");
+  await page.screenshot({ path: "shots/after-a-restore-take.png" });
+  await dialog.getByRole("button", { name: "Take $1.47 all the same" }).click();
+  await expect(dialog).toBeHidden();
+  expect(asked).toEqual([false, true]);
+});
+
 test("who owes is one number on every page", async ({ page }) => {
   // Again when somebody pays in another test between two answers.
   await expect(async () => {

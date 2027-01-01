@@ -341,3 +341,19 @@ test("with more than one club the billing day is chosen for all of them at once"
   await ada.goto("/set-up/billing");
   await expect(inside()).toContainText("Harbor bills 2 clubs by itself on day 8 of each month.");
 });
+
+test("after a restore the charges wait until somebody resumes them", async () => {
+  // As whoever runs the server says it after putting back the database and the files.
+  expect(execFileSync(harbor, ["restored"], { env }).toString()).toContain("until somebody has compared the payments");
+  expect(execFileSync(harbor, ["restored"], { env }).toString()).toContain("said already");
+  await ada.goto("/billing");
+  await expect(ada.getByRole("heading", { name: "Automatic charges are paused" })).toBeVisible();
+  await works("restored");
+  await ada.getByRole("button", { name: "Resume", exact: true }).click();
+  const sure = ada.getByRole("dialog", { name: "Resume automatic charges?" });
+  await expect(sure).toContainText("until now");
+  await ada.screenshot({ path: "shots/set-up-restored-resume.png" });
+  await sure.getByRole("button", { name: "Resume" }).click();
+  await expect(ada.getByText("Automatic charges resumed.")).toBeVisible();
+  await expect(ada.getByRole("heading", { name: "Automatic charges are paused" })).toHaveCount(0);
+});

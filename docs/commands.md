@@ -23,6 +23,7 @@ Every command prints its own help with `--help`.
 | `harbor import ...` | Moves data in. See below |
 | `harbor export <folder>` | Exports the records of your clubs to a new folder |
 | `harbor openapi` | Prints the API description |
+| `harbor restored` | Pauses automatic charges after you put back the database and the files together, until somebody [resumes them](backups.md#billing-after-a-restore). Run it before `harbor serve` |
 | `harbor tidy` | Does the hourly work once. A running Harbor does it by itself, so this is only needed while none runs |
 
 ### Settings
@@ -33,6 +34,7 @@ Every command prints its own help with `--help`.
 | `--files` | `HARBOR_FILES` | Where uploaded and exported files are kept. `data/files` unless you say otherwise |
 | `--listen` | `HARBOR_LISTEN` | The address `serve` answers on. `127.0.0.1:4600` unless you say otherwise |
 | `--url` | `HARBOR_URL` | The address `sign-in-link` puts in the link |
+| | `HARBOR_INSTALL_ID` | A value of your own that differs on every server, so Harbor notices a database that [came from another one](backups.md#on-your-own-server) |
 | | `HARBOR_LOG` | How much is logged, such as `info` or `debug` |
 
 `harbor serve` is for trying Harbor and for working on it. It speaks plain HTTP, so keep it on your own machine. Stop it with Ctrl and C. While a payment provider still has to answer, it waits up to 50 seconds for that before it ends, so let whatever ends it wait 60.

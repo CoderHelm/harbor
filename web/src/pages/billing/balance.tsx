@@ -6,7 +6,7 @@ import { date, many, money } from "../../format";
 import { useSession } from "../../session";
 import { Area, Bone, Button, DateField, Dialog, Failed, Field, Menu, MoneyField, Problem, toast } from "../../ui";
 import { TakePayment } from "./payment";
-import { followed, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { followed, maybePaid, MaybePaid, useAccounts, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Account = Schemas["BillingAccount"];
 type Debt = Schemas["Debt"];
@@ -46,9 +46,9 @@ const Waiting = () => <div className="owing"><b><Bone width="12ch" /></b><p><Bon
 
 function Balance({ account: a, debt = a.debt ?? undefined, at, full }: { account: Account; debt?: Debt; at?: boolean; full?: boolean }) {
   const [asking, setAsking] = useState<"pay" | "promise" | "off">(), writes = useCan(a.club_id)("billing.write"), d = debt, day = useDay(a.club_id), close = () => setAsking(undefined);
-  const charge = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/charge", { params: { path: { id: d!.id! } }, headers: key })), ({ debt }) => toast(debt?.in_flight ? "A payment is on its way. The result will appear here." : debt?.last_state === "declined" ? happened(debt) : "Charged again."));
+  const charge = useDo((despite: boolean, key) => ask(api.POST("/v1/billing/debts/{id}/charge", { params: { path: { id: d!.id! }, query: { despite_restore: despite } }, headers: key })), ({ debt }) => toast(debt?.in_flight ? "A payment is on its way. The result will appear here." : debt?.last_state === "declined" ? happened(debt) : "Charged again."));
   const drop = useDo((_: void, key) => ask(api.POST("/v1/billing/debts/{id}/promise", { params: { path: { id: d!.id! } }, headers: key, body: { on: null, amount_minor: null, note: null } })), () => toast("Promise removed."));
-  const off = d?.write_off as Off | null | undefined, [then, on] = d ? after(d) : [];
+  const maybe = maybePaid(charge.error), off = d?.write_off as Off | null | undefined, [then, on] = d ? after(d) : [];
   const facts: [string, ReactNode][] = !d || !full ? [] : [
     ["What happened", <>{happened(d)}{d.last_at && <small>{date(day(d.last_at))}</small>}</>], ["Due now", d.due_minor !== d.open_minor && money(d.due_minor, d.currency)], ["Tried", d.id && (d.tries ? many(d.tries, "time") : "Never")], ["Since", d.opened_on && `${date(d.opened_on)}, ${d.days ? many(d.days, "day") : "today"}`],
     ["Pays with", d.by_invoice ? "Invoice" : d.method ?? <Problem>Nothing stored</Problem>], ["Tell them", !d.in_flight && d.to_say], ["Promised", d.promised_on && [date(d.promised_on), d.promised_minor && money(d.promised_minor, d.currency), d.promise_note].filter(Boolean).join(", ")],
@@ -63,7 +63,7 @@ function Balance({ account: a, debt = a.debt ?? undefined, at, full }: { account
           <div className="actions">
             <Button kind="blue" small disabled={d?.in_flight} onClick={() => setAsking("pay")}>Take payment</Button>
             {full && d?.id && <Menu words="More" look="button plain small" label="More about this balance" items={[
-              ...(d.method && !d.in_flight ? [{ name: `Charge ${d.method} again`, do: () => charge.mutate() }] : []),
+              ...(d.method && !d.in_flight ? [{ name: `Charge ${d.method} again`, do: () => charge.mutate(false) }] : []),
               d.promised_on ? { name: "Remove the promise", do: () => drop.mutate() } : { name: "Promise to pay", do: () => setAsking("promise") },
               ...(off ? [] : [{ name: "Write it off", do: () => setAsking("off") }]),
             ]} />}
@@ -71,7 +71,7 @@ function Balance({ account: a, debt = a.debt ?? undefined, at, full }: { account
         )}
       </div>
       {off && d && <Decide debt={d} off={off} />}
-      <Wrong error={charge.error ?? drop.error} />
+      {maybe ? <MaybePaid said={maybe} button={`Charge ${d?.method ?? "them"} all the same`} busy={charge.isPending} onGo={() => charge.mutate(true)} onClose={() => charge.reset()} /> : <Wrong error={charge.error ?? drop.error} />}
       {facts.length > 0 && <dl className="sheet-facts">{facts.filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl>}
       <WhoCan to="take a payment or note a promise" needs={["billing.write"]} club={a.club_id} />
       {asking === "pay" && <TakePayment account={a} amount={d?.due_minor || a.owes_minor} onClose={close} />}

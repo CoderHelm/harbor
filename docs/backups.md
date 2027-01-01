@@ -38,7 +38,35 @@ Aurora always restores into a new database cluster and doesn't touch the running
 
 ## Billing after a restore
 
-If Harbor has billed since the backup was made, its billing runs are paused so nobody is charged twice. Compare the payments with your payment provider, then resume billing under **Billing runs**.
+A restored database doesn't know which payments were made after the backup. Harbor notices a restore when the database came from another install, or when a billing run or a payment is missing that it asked for. It then pauses automatic charges at every club and sends an alarm, so nobody is charged twice.
+
+| While automatic charges are paused | |
+| --- | --- |
+| Billing runs, retries, installments and late fees | Wait |
+| Members paying online | Are told that the club can't take payments at the moment and that nothing was charged |
+| Staff taking a payment | See the last payment Harbor knows of, and can take it after asking the payer |
+| Refunds by staff | Work |
+| API keys | Can't take payments |
+| Answers from the payment provider | Are still recorded |
+
+To resume:
+
+1. Open **Billing**. The notice at the top gives the time of the newest payment in the restored database.
+2. At your payment provider, look up the payments from that time until now.
+3. Record the ones that are missing in Harbor. Harbor does not ask the provider for them, and would charge them again.
+4. Choose **Resume**. An administrator who has just signed in can do this, or somebody whose role may change settings and take payments at every club. Automatic billing and open billing runs continue where they were.
+
+When someone pays on a payment page that was opened before the restore, Harbor records the payment as soon as the provider reports it. After installing under a new address, give the provider that address so its reports arrive. See [Stripe](payments/stripe.md) or [Adyen](payments/adyen.md).
+
+### On your own server
+
+If you run `harbor serve` yourself and restore the database and the files folder together, Harbor can't notice the restore. Before you start it again, tell it:
+
+```sh
+harbor restored
+```
+
+To let Harbor notice a database from another server by itself, set `HARBOR_INSTALL_ID` to a value that differs on every server and never changes on one.
 
 ## Test a restore
 

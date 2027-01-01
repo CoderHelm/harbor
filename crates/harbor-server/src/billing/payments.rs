@@ -4025,7 +4025,7 @@ pub(crate) async fn take_with(app: App, caller: Caller, headers: HeaderMap, body
     if right != "billing.write" {
         no_news(tx, &payer).await?;
     }
-    put_back::warn(tx, &caller, body.despite_restore).await?;
+    put_back::warn(tx, &caller, payer.id, body.despite_restore).await?;
     as_seen(tx, &payer, &Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again }).await?;
     not_too_much(tx, &club, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let (id, ask) = if body.how == "stored" {

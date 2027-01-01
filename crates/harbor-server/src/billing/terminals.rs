@@ -170,7 +170,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let actor = caller.actor();
     let at = settings::club(tx, club).await?;
     let meant = payments::Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again };
-    put_back::warn(tx, &caller, body.despite_restore).await?;
+    put_back::warn(tx, &caller, payer.id, body.despite_restore).await?;
     payments::as_seen(tx, &payer, &meant).await?;
     payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;
