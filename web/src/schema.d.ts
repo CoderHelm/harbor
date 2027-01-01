@@ -17868,6 +17868,7 @@ export interface components {
             reports: boolean;
         };
         Me: {
+            not_yet: boolean;
             address?: components["schemas"]["HomeAddress"] | null;
             /** Format: date */
             birth_date?: string | null;
@@ -18970,6 +18971,9 @@ export interface components {
              * @description Who it is for.
              */
             person_id?: string | null;
+            name?: string | null;
+            starts_at?: string | null;
+            time_zone?: string | null;
             /**
              * Format: uuid
              * @description The booking or the membership it is about. A new booking has this id once it is done.

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { money, phone } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
+import { Asked, useLeaving, useRequests } from "./asked";
 import { BookingSheet } from "./booking";
 import { type Booking, type ClubDay, due, hour, longDay, shortDay, span, starts, type Usual, useBalance, useBookings, useClubDay, useFamily, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
 import { SignButton } from "./papers";
@@ -24,6 +25,7 @@ export function Home() {
     <>
       <h1 className="hidden" tabIndex={-1}>Home</h1>
       {asked.error ? <div className="m-no-next"><Failed error={asked.error} again={() => asked.refetch()} /></div> : <Next all={all} now={now} onOpen={(booking) => setOpen({ booking })} />}
+      <Asked />
       <div className={todo || needs ? "m-two" : undefined}>
         {(todo || needs) && (
           <Part title="Needs you" asked={needs}>
@@ -49,7 +51,7 @@ export function Home() {
 
 /** What is on next, whoever goes, and the code that opens the door to it. */
 function Next({ all, now, onOpen }: { all?: Booking[]; now: number; onOpen: (b: Booking) => void }) {
-  const { people } = useFamily();
+  const { people } = useFamily(), leaving = useLeaving();
   if (!all) return <section className="m-hero m-wait" role="status"><span className="hidden">Loading</span></section>;
   // A place on the waitlist is not a class to go to yet.
   const b = all.find((x) => x.state === "booked" && !x.cancelled_by_club && Date.parse(x.ends_at) > now), who = people.find((p) => p.id === b?.person_id);
@@ -61,7 +63,7 @@ function Next({ all, now, onOpen }: { all?: Booking[]; now: number; onOpen: (b: 
           <>
             <p className="m-soon">{starts(b, b.time_zone, now)}</p>
             <h2>{b.name}</h2>
-            {moved(b) && <p className="m-news">{moved(b)}</p>}
+            {leaving(b) ? <p className="m-news">Checking your cancellation</p> : moved(b) && <p className="m-news">{moved(b)}</p>}
             <p>{[span(b, b.time_zone), b.room].filter(Boolean).join(", ")}{(b.coach || (who && !who.you)) && <><br />{[who && !who.you && `For ${who.name}`, b.coach && `with ${b.coach}`].filter(Boolean).join(", ")}</>}</p>
           </>
         ) : <><h2>Nothing booked</h2><p>Your next class will stand here.</p></>}
@@ -104,14 +106,14 @@ function Club({ club, now }: { club: { id: string; name: string; time_zone: stri
 
 /** What the member keeps coming to, with the next one of each. Without any the part is not there. */
 function Usually() {
-  const all = useUsual().data ?? [], [open, setOpen] = useState<Usual>();
+  const all = useUsual().data ?? [], requests = useRequests().data, [open, setOpen] = useState<Usual>();
   if (!all.length) return null;
   const when = (u: Usual) => `${shortDay(u.class.date, u.time_zone)}, ${hour(u.class.starts_at, u.time_zone)}`;
   return (
     <Part title="Classes you usually take" end={<Link className="m-more" to="/my/classes">All classes</Link>}>
       <ul className="m-again">
         {all.map((u) => (
-          <li key={u.class.id}><Photo name={u.class.name} late /><b>{u.class.name}</b><small>{when(u)}</small><Button small aria-label={`${u.class.state === "open" ? "Book" : "Join the waitlist for"} ${u.class.name}, ${when(u)}`} onClick={() => setOpen(u)}>{u.class.state === "open" ? "Book" : "Waitlist"}</Button></li>
+          <li key={u.class.id}><Photo name={u.class.name} late /><b>{u.class.name}</b><small>{when(u)}</small>{requests?.some((r) => r.class_id === u.class.id) ? <span className="m-tag m-checking">Checking</span> : <Button small aria-label={`${u.class.state === "open" ? "Book" : "Join the waitlist for"} ${u.class.name}, ${when(u)}`} onClick={() => setOpen(u)}>{u.class.state === "open" ? "Book" : "Waitlist"}</Button>}</li>
         ))}
       </ul>
       {open && <ClassSheet c={all.find((u) => u.class.id === open.class.id)?.class ?? open.class} club={{ name: open.club, time_zone: open.time_zone }} onClose={() => setOpen(undefined)} />}

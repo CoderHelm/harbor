@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Failed, LinkButton } from "../../ui";
+import { Asked } from "./asked";
 import { BookingSheet } from "./booking";
 import { type Booking, useBookings } from "./data";
 import { Nothing, Waits } from "./parts";
@@ -12,6 +13,7 @@ export function Bookings() {
   return (
     <>
       <header className="m-head"><h1 tabIndex={-1}>Bookings</h1><LinkButton small to="/my/classes">Book a class</LinkButton></header>
+      <Asked about="classes" />
       {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : (
         <>
           <h2 className="hidden">The next seven days</h2>

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { useLeaving } from "./asked";
 import { type Booking, clock, dayAt, dayWord, hour, inLine, next, type Relative, said, shortDay, useFamily, useVisit, weekday } from "./data";
 import { Aloud } from "./parts";
 
@@ -19,7 +20,7 @@ export function Lanes({ bookings, onOpen }: { bookings?: Booking[]; onOpen: (b: 
 }
 
 function Lane({ who, alone, days, own, onOpen }: { who: Relative; alone: boolean; days: string[]; own: Booking[]; onOpen: (b: Booking) => void }) {
-  const shown = own.filter((b) => days.includes(dayAt(b.starts_at, b.time_zone)));
+  const leaving = useLeaving(), shown = own.filter((b) => days.includes(dayAt(b.starts_at, b.time_zone)));
   return (
     <section className={`m-lane ${who.color}`} aria-label={who.name}>
       <h3 aria-hidden="true">{alone ? "" : who.you ? `${who.name}, you` : who.name}</h3>
@@ -31,7 +32,7 @@ function Lane({ who, alone, days, own, onOpen }: { who: Relative; alone: boolean
             <li key={b.id} style={{ "--day": days.indexOf(day) + 1 } as CSSProperties}>
               <button type="button" className={b.cancelled_by_club ? "m-chip m-off" : b.state === "waiting" ? "m-chip m-in-line" : "m-chip"} onClick={() => onOpen(b)}>
                 <Aloud>{who.name}, {shortDay(day, b.time_zone)}, </Aloud><span>{at.time}{at.half && <small><Aloud> </Aloud>{at.half}</small>}</span><Aloud /><em>{b.name}</em>
-                {(b.cancelled_by_club || b.state === "waiting") && <Aloud>, {b.cancelled_by_club ? "cancelled by the club" : inLine(b)}</Aloud>}
+                {(b.cancelled_by_club || b.state === "waiting") && <Aloud>, {b.cancelled_by_club ? "cancelled by the club" : inLine(b)}</Aloud>}{leaving(b) && <Aloud>, checking your cancellation</Aloud>}
               </button>
             </li>
           );
@@ -52,12 +53,12 @@ export function Agenda({ bookings, named, onOpen }: { bookings: Booking[]; /** W
 }
 
 function One({ b, named, onOpen }: { b: Booking; named?: boolean; onOpen: () => void }) {
-  const { people } = useFamily(), who = people.find((p) => p.id === b.person_id), at = clock(b.starts_at, b.time_zone), line = inLine(b), was = moved(b);
+  const { people } = useFamily(), who = people.find((p) => p.id === b.person_id), at = clock(b.starts_at, b.time_zone), line = inLine(b), leaving = useLeaving()(b), was = moved(b);
   return (
     <li>
       <button type="button" className={`m-booked ${who?.color ?? "m-p0"}${b.cancelled_by_club ? " m-off" : b.state === "waiting" ? " m-in-line" : ""}`} onClick={onOpen}>
         <span className="m-at">{at.time}{at.half && <small><Aloud> </Aloud>{at.half}</small>}</span><Aloud />
-        <span className="m-what"><b>{b.name}</b><Aloud />{b.cancelled_by_club ? <small className="m-news">Cancelled by the club</small> : <>{was && <small className="m-news">{was}<Aloud /></small>}<small>{line ? `${line}, we will tell you` : said(b.room, b.coach)}</small></>}</span>
+        <span className="m-what"><b>{b.name}</b><Aloud />{b.cancelled_by_club ? <small className="m-news">Cancelled by the club</small> : <>{leaving ? <small className="m-news">Checking your cancellation<Aloud /></small> : was && <small className="m-news">{was}<Aloud /></small>}<small>{line ? `${line}, we will tell you` : said(b.room, b.coach)}</small></>}</span>
         {named && people.length > 1 && <span className="m-whose"><Aloud>, for </Aloud>{who?.you ? "You" : who?.name}</span>}
       </button>
     </li>

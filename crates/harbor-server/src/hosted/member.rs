@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::auth;
+use crate::connected::mine as requests;
 use crate::content::photos;
 use crate::developer::door::{Member, Site};
 use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
@@ -41,6 +42,8 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/usual-classes", get(classes::usual))
         .route("/v1/demo/me/bookings", get(me::bookings).post(me::book))
         .route("/v1/demo/me/bookings/{id}", delete(me::cancel_booking))
+        .route("/v1/demo/me/requests", get(requests::all))
+        .route("/v1/demo/me/requests/{id}", get(requests::one))
         .route("/v1/demo/me/entry-code", get(mine::entry_code))
         .route("/v1/demo/me/messages", get(mine::messages))
         .route("/v1/demo/me/documents", get(me::documents))

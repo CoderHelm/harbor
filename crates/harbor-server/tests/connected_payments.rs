@@ -5,8 +5,9 @@ mod common;
 
 use common::front::nobody_knows_yet;
 use common::payer::club;
-use common::{A_NEW_KEY, program, someone, with_key};
+use common::{A_NEW_KEY, actor, folder, program, someone, with_key};
 use harbor::connected::command::due;
+use harbor::imports::{Counts, run_folder};
 use harbor_core::acting::faults::Fault;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -435,4 +436,38 @@ async fn the_front_desk_takes_no_cash_for_a_debt_of_the_other_system(pool: PgPoo
     assert_eq!(open, 0);
     assert_eq!(take("check", 300).await.status, 201);
     assert_eq!(take("check", 1).await.status, 409, "the rest is owed there");
+}
+
+/// A later export with another price for Ada. What it says of her membership, what waits for a person, and what she pays after it.
+async fn exported(c: &common::payer::Club, price: &str) -> (Counts, Vec<i64>) {
+    let memberships = format!(
+        "id,payer_person_id,club_id,plan_id,state,starts_on,amount,currency,billed_through\nM1,P1,C1,monthly,active,2024-01-01,{price},USD,2030-05-31\n"
+    );
+    let files = [
+        ("plans", "id,name,billing_cadence\nmonthly,One Club,monthly\n"),
+        ("memberships", memberships.as_str()),
+        ("membership_people", "id,membership_id,person_id,role\nX1,M1,P1,holder\n"),
+    ];
+    let done = run_folder(&c.f.app, &folder(&files), "export", true, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?}", done.failure);
+    let pays = sqlx::query_scalar("SELECT l.amount_minor FROM memberships.membership_price_line l JOIN memberships.membership m ON m.id = l.membership_id WHERE m.club_id = $1 ORDER BY l.id")
+        .bind(c.f.club)
+        .fetch_all(&c.f.pool)
+        .await
+        .unwrap();
+    (done.counts.into_iter().find(|c| c.file == "memberships").unwrap(), pays)
+}
+
+#[sqlx::test]
+async fn a_price_from_there_is_followed_while_that_system_bills_and_asked_about_once_harbor_does(pool: PgPool) {
+    let c = club(pool, false).await;
+    let connected = async || sqlx::query_scalar::<_, Vec<String>>("SELECT areas FROM platform.connected").fetch_one(&c.f.pool).await.unwrap();
+    let (said, pays) = exported(&c, "95.00").await;
+    assert_eq!((said.waiting.len(), said.refused, pays), (0, 0, vec![9500]), "the other system sets the price, so nobody is asked");
+
+    sqlx::raw_sql("SELECT platform.changing_hands(); UPDATE platform.run_by SET runner = 'here' WHERE area = 'payments'").execute(&c.f.pool).await.unwrap();
+    assert_eq!(connected().await, ["payments"], "the club is still connected");
+    let (said, pays) = exported(&c, "110.00").await;
+    assert_eq!((said.waiting.len(), said.refused, pays), (1, 1, vec![9500]), "Harbor would charge it, so a person says yes first");
+    assert_eq!((said.waiting[0].number.as_str(), said.waiting[0].person.as_str()), ("M1", "Ada Moss"));
 }

@@ -158,6 +158,13 @@ test("a card that ended there is refused, though its holder is a member", async 
   await shown("WEST-0003");
   await expect(page.getByText("This card is no longer valid in Harbour Cloud.")).toBeVisible();
   await picture("5-ended-card");
+  // An exception takes a reason here as everywhere.
+  await page.getByRole("button", { name: /^Check in anyway/ }).click();
+  const sheet = page.getByRole("dialog"), go = sheet.getByRole("button", { name: "Check in anyway" });
+  await expect(go).toBeDisabled();
+  await sheet.getByRole("radio", { name: "Agreed with a manager" }).check();
+  await expect(go).toBeEnabled();
+  await sheet.getByRole("button", { name: "Cancel" }).click();
 });
 
 test("bookings, the line, a freeze and new details are made there", async () => {

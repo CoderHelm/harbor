@@ -4,6 +4,7 @@ import type { Schemas } from "../../api";
 import { date, every, local, many, money } from "../../format";
 import { useKeptEach } from "../../kept";
 import { Button, DateField, Failed } from "../../ui";
+import { Asked, isAsked, useRequests } from "./asked";
 import { call, dayAt, type Membership as Its, next, renew, say, useClubs, useMemberships, useVisit } from "./data";
 import { Back, both, Fact, Nothing, Part, Row, Sheet, Waits } from "./parts";
 import { Pass } from "./you";
@@ -18,6 +19,7 @@ export function Membership() {
     <>
       <Back />
       <h1 tabIndex={-1}>Membership</h1>
+      <Asked about="membership" />
       {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : asked.isPending || !visit.data ? <Waits rows={2} tall /> : !now.length ? <Nothing>You have no membership. To get one, please see the front desk.</Nothing> : now.map((m) => /* A club that has closed is not among the clubs any more. */ <One key={m.id} m={m} zone={clubs.data?.find((c) => c.id === m.club_id)?.time_zone ?? visit.data.club.time_zone} />)}
       {old.length > 0 && <Part title="Ended"><ul className="m-list">{old.map((m) => <Row key={m.id} title={m.plan} text={`${date(m.starts_on)} to ${m.ends_on ? date(m.ends_on) : ""}, ${m.club}`} />)}</ul></Part>}
     </>
@@ -27,7 +29,8 @@ export function Membership() {
 function One({ m, zone }: { m: Its; zone: string }) {
   const options = useQuery({ queryKey: ["my", "options", m.id], enabled: m.pays, queryFn: () => call<Options>(`/memberships/${m.id}/options`) });
   const [open, setOpen] = useState<"freeze" | "cancel">();
-  const o = options.data;
+  // Until the club has answered, nothing else can be asked for.
+  const o = options.data, asked = useRequests().data?.some((r) => r.result_id === m.id);
   return (
     <div className="m-halves m-membership">
       <div>
@@ -42,7 +45,7 @@ function One({ m, zone }: { m: Its; zone: string }) {
           {m.ends_on && <Fact name="Last day">{date(m.ends_on)}</Fact>}
         </dl>
       </div>
-      {m.pays && (
+      {m.pays && !asked && (
         <Part title="Change" asked={options}>
           <ul className="m-list">
             {o?.freeze && <Row title="Freeze" text={o.freeze.fee ? `${sum(o.freeze.fee)}${o.freeze.fee_once ? "" : " a month"}` : "No fee"} onOpen={() => setOpen("freeze")} />}
@@ -76,7 +79,7 @@ function Change({ m, zone, options, kind, onClose }: { m: Its; zone: string; opt
       say(kind === "freeze" ? `Frozen from ${date(from!)}.` : `Your membership ends on ${date(from!)}.`);
       onClose();
     } catch (e) {
-      setError(e);
+      if (isAsked(e)) { say(e.message); onClose(); } else setError(e);
     } finally {
       setBusy(false);
       void renew(client);

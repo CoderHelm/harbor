@@ -37,9 +37,13 @@ const enter = (again = false) => {
   return coming;
 };
 
+/** What the member asked for and has not heard the end of, by its id. Another system may still have to answer. */
+export const requested = new Map<string, Schemas["MyRequest"]>();
+
 const send = <T>(path: string, init: RequestInit) =>
   ask(fetch(path, init).then(async (response) => {
-    const said = (await response.json().catch(() => undefined)) as T;
+    const said = (await response.json().catch(() => undefined)) as T, open = said as Schemas["MyRequest"] | undefined;
+    if (response.status === 202 && open?.result_id && open.state === "checking") requested.set(open.id, open);
     return response.ok ? { data: said, response } : { error: said, response };
   }));
 
