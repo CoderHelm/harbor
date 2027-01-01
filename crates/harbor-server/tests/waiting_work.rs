@@ -601,7 +601,7 @@ async fn a_notice_with_the_name_the_release_before_gave_it_waits_like_a_new_one(
     files.put(&old, bytes).await.unwrap();
     files.remove(&new).await.unwrap();
     tell_announced(files, &HashMap::new(), &old, tokio::time::Instant::now() + Duration::from_secs(60)).await.unwrap();
-    assert_eq!(files.list("payments/asks").await.unwrap(), [new.clone()], "the same notice under the name that says whose it is");
+    assert_eq!(files.list("payments/asks").await.unwrap(), std::slice::from_ref(&new), "the same notice under the name that says whose it is");
     stored(files, &new, TimeDelta::hours(1));
     w.app.run(Job::Follow, None).await.unwrap();
     let said = lines(&w).await;
@@ -651,7 +651,7 @@ async fn an_answer_with_the_name_the_release_before_gave_it_is_named_anew(pool: 
     files.put(&old, files.get(&new).await.unwrap().unwrap()).await.unwrap();
     files.remove(&new).await.unwrap();
     assert!(name_anew(files, &old, of).await.unwrap());
-    assert_eq!(files.list("jobs").await.unwrap(), [new.clone()]);
+    assert_eq!(files.list("jobs").await.unwrap(), std::slice::from_ref(&new));
     stored(files, &new, TimeDelta::hours(2));
     w.app.run(Job::Follow, None).await.unwrap();
     let said = lines(&w).await;
