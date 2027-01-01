@@ -575,6 +575,14 @@ test("whatever charges knows which install it belongs to, and an update leaves t
   }
 });
 
+test("whatever asks for a payment can first write it down beside the database", () => {
+  for (const role of ["ApiRole", "WorkerRole"]) {
+    const reaches = (action, path) => statements(t.Resources[role]).some((s) => [s.Action].flat().includes(action) && [s.Resource].flat().some((r) => { const at = text(r).match(/-files-[^/]*\/([^"]*)/)?.[1]; return at?.endsWith("*") ? path.startsWith(at.slice(0, -1)) : at === path; }));
+    assert.ok(reaches("s3:PutObject", "payments/asks/1.json"), role);
+    for (const action of ["s3:GetObject", "s3:PutObject"]) assert.ok(reaches(action, "moves/asked/1.json"), `${role} ${action}`);
+  }
+});
+
 test("a version that is not a release is refused", () => {
   assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
 });

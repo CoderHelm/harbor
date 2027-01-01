@@ -396,6 +396,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
     inDemo: [allow("s3:PutObject", s3("files", "/hosted/*")), pretends],
     statements: [connect("harbor_app"), canTellMissing],
     forOne: [allow(["s3:GetObject", "s3:PutObject"], ["imports", "exports", "photos", "images", "documents"].map((p) => s3("files", `/${p}/*`))), allow("s3:DeleteObject", [s3("files", "/photos/*"), s3("files", "/imports/images/*"), s3("files", "/documents/photos/*")]),
+      // What is asked for at the desk or by a member is written down beside the database first.
+      allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/asked/*")),
       allow(["s3:GetObject", "s3:PutObject", "s3:PutObjectRetention"], s3("kept", "/documents/signed/*")), allow("s3:GetObject", [s3("files", "/updates/status.json"), s3("files", "/updates/install.json")]), allow("s3:PutObject", ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"].map((p) => s3("files", `/${p}/*`))),
       allow("s3:GetObject", [s3("files", "/directory/public.json"), s3("files", "/reading/public.json")]), allow(["s3:GetObject", "s3:DeleteObject"], [s3("files", "/directory/answers/*"), s3("files", "/reading/answers/*"), s3("files", "/payments/answers/*")]), ...stops],
     forMany: [...asATeam, allow("s3:PutObject", [s3("files", "/hosted/*"), s3("files", "/mail/requests/*")])],
