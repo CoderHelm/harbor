@@ -842,6 +842,58 @@ test("what a role can do is on one screen", async ({ page }) => {
   await expect(page.getByRole("row", { name: /^See members and contact details/ })).toBeVisible();
 });
 
+test("a right to change brings what has to be seen with it, and a role from before says what it lacks", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  let sent: string[] = [];
+  await page.route("**/v1/roles", async (route) => {
+    const said = answer("GET", route.request().url(), null, "administrator").body as { roles: { id: string; permissions: string[] }[] };
+    const roles = said.roles.map((r) => (r.id === "role-care" ? { ...r, permissions: ["memberships.write"] } : r));
+    await route.fulfill({ json: { ...said, roles } });
+  });
+  await page.route("**/v1/roles/role-care", async (route) => { sent = route.request().postDataJSON().permissions; await route.fulfill({ json: { id: "role-care", permissions: sent } }); });
+  const group = (name: string) => page.getByRole("group", { name, exact: true }), tick = (name: string, right: string) => group(name).getByRole("checkbox", { name: new RegExp(`^${right}`) });
+
+  await page.goto("/settings/roles/new");
+  await tick("Members", "Edit").check();
+  await expect(tick("Members", "See")).toBeChecked();
+  await expect(tick("Members", "See")).toBeDisabled();
+  await expect(group("Members")).toContainText("Needed for: Edit members");
+  await tick("Members", "Edit").uncheck();
+  await expect(tick("Members", "See")).toBeChecked();
+  await expect(tick("Members", "See")).toBeEnabled();
+
+  await page.goto("/settings/roles/role-care");
+  await expect(page.getByRole("note")).toContainText("This role can change things it cannot see, so some pages and previews are refused.");
+  await expect(page.getByRole("note").getByRole("listitem")).toContainText("is missing. It is needed for:");
+  await expect(tick("Memberships", "See")).toBeChecked();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await problems(page), `${width}`).toEqual([]);
+    await page.screenshot({ path: `shots/role-from-before-${width}.png`, fullPage: true });
+  }
+  await page.getByRole("button", { name: "Save role" }).click();
+  await expect.poll(() => [...sent].sort()).toEqual(["memberships.read", "memberships.write"]);
+});
+
+test("a key that can only add says what it cannot see, and nothing is added to it", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/settings/keys/new");
+  const members = page.getByRole("group", { name: "Members", exact: true });
+  await members.getByRole("checkbox", { name: "Edit" }).check();
+  const unseen = members.getByText("This key can add people but not see them."), see = members.getByRole("checkbox", { name: /^See/ });
+  await expect(unseen).toBeVisible();
+  await expect(see).not.toBeChecked();
+  await see.check();
+  await expect(unseen).toHaveCount(0);
+  await see.uncheck();
+  await expect(unseen).toBeVisible();
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await problems(page), `${width}`).toEqual([]);
+    await page.screenshot({ path: `shots/key-unseen-${width}.png`, fullPage: true });
+  }
+});
+
 test("a key takes its rights from the same table, and a long list of clubs is searched", async ({ page }) => {
   await world(page, { role: "administrator" });
   await page.setViewportSize({ width: 1440, height: 900 });
