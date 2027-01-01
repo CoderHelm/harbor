@@ -10,7 +10,7 @@ import { Button, Choose, DateField, Empty, Facts, Failed, Field, Finish, List, L
 import { addMonths } from "../../ui/dates";
 import { among } from "../../lists";
 import { currencyOf } from "../content/data";
-import { price, seen, usePlans } from "./data";
+import { price, seen, usePlans, usePlansWait } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
 
 type Row = Schemas["IncreaseRow"];
@@ -33,7 +33,7 @@ const Side = ({ by, children }: { by: boolean; children: ReactNode }) => (by ? <
 export function New({ onClose }: { onClose: () => void }) {
   const go = useGoAfter();
   const { clubs, id } = useClub();
-  const plans = usePlans();
+  const plans = usePlans(), wait = usePlansWait();
   const [planId, setPlan] = useState("");
   const all = everywhere(useSession().data, "memberships.write");
   const [club, setClub] = useState(id || (all ? "" : clubs[0]?.id ?? ""));
@@ -56,7 +56,8 @@ export function New({ onClose }: { onClose: () => void }) {
   return (
     <Ask title="Add a price increase" button="See who it is for" ready={planId !== "" && from !== null && amount !== null} save={save} onClose={onClose} fields={["club_id", "plan_id", "amount", "effective_on", "reason"]}>
       <Side by={plans.length <= 8 && clubs.length <= 8}>
-        {plans.length > 8 ? <PickerField label="Plan" find={among("plans", plans.map((p) => ({ id: p.id, name: p.name, state: costs(p) })))} value={planId ? [planId] : []} onChange={([to]) => setPlan(to ?? "")} error={wrong("plan_id")} />
+        {wait ? <PickerField label="Plan" empty="Loading" find={among("plans", [])} value={[]} onChange={() => {}} disabled />
+          : plans.length > 8 ? <PickerField label="Plan" find={among("plans", plans.map((p) => ({ id: p.id, name: p.name, state: costs(p) })))} value={planId ? [planId] : []} onChange={([to]) => setPlan(to ?? "")} error={wrong("plan_id")} />
           : <Choose label="Plan" value={planId} onChange={(e) => setPlan(e.target.value)} error={wrong("plan_id")}><option value="">Choose</option>{plans.map((p) => <option key={p.id} value={p.id}>{[p.name, costs(p)].filter(Boolean).join(", ")}</option>)}</Choose>}
         {clubs.length > 8 ? <PickerField label="Club" empty={all ? "All clubs" : "Choose"} find={among("clubs", clubs.map((c) => ({ id: c.id, name: c.name })))} value={club ? [club] : []} onChange={([to]) => setClub(to ?? (all ? "" : club))} error={wrong("club_id")} /> : clubs.length > 1 && <Choose label="Club" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       </Side>

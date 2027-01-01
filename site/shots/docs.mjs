@@ -136,7 +136,7 @@ const SHOTS = {
   block: { at: `/members/${single.id}`, go: async (p) => { await more(p, "Block"); await box(p).getByLabel("Reason").fill("Used another member's card"); }, show: box },
   company: { at: `/companies/${firm.id}`, high: 640, phone: 640 },
   coming: { at: "/coming", high: 560, phone: 560 },
-  increase: { at: "/price-increases", go: async (p) => { await button(p, "Add a price increase").click(); await box(p).getByLabel("Plan").selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
+  increase: { at: "/price-increases", go: async (p) => { await button(p, "Add a price increase").click(); await box(p).getByLabel("Plan").and(p.locator("select")).selectOption({ index: 1 }); await box(p).getByLabel("New price").fill("139"); await box(p).getByRole("button", { name: /^Feb|^Mar/ }).first().click(); await box(p).getByLabel("Reason").fill("Yearly change"); }, show: box },
   prices: { at: "/prices", every: true, high: 560, phone: 560 },
   unpaid: { at: "/owed", high: 620, phone: 620 },
   schedule: { at: `/schedule?view=day&day=${day(0)}`, go: evening, high: 700, phone: 760 },

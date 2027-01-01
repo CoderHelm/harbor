@@ -339,8 +339,8 @@ test("a price increase is looked at, one member is left out, and it is planned",
   await page.getByRole("button", { name: "Add a price increase" }).click();
   const box = page.getByRole("dialog");
   const plan = box.getByLabel("Plan", { exact: true });
-  // Until the plans are here it is a short, empty list, also where there are many.
-  await expect(box.locator("button.picker").or(plan.locator("option").nth(1)).first()).toBeAttached();
+  // It is not known yet whether the plans are few or many.
+  await expect(plan).toBeEnabled();
   if (await plan.evaluate((e) => e.tagName === "SELECT")) await plan.selectOption({ index: 1 });
   else { await plan.click(); await page.getByRole("option").first().click(); }
   await box.getByLabel("How").selectOption("percent");

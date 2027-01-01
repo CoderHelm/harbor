@@ -116,6 +116,23 @@ export const currencyOf = (clubs: { id: string; currency: string }[], chosen: un
   return all.size === 1 ? [...all][0] : undefined;
 };
 
+/** What to say at an amount that is in another currency than the clubs it is for. `path` is where it stands in the record. */
+export function otherCurrency(clubs: { id: string; currency: string }[], values: Values, path: string) {
+  const [first, n, inner] = path.split(".") as [string, string?, string?], lines = (values[first] ?? []) as Values[];
+  const row = inner ? lines[Number(n)] : values, field = inner ?? first, sum = row?.[field] as Money | undefined;
+  if (!sum || typeof sum !== "object" || !("amount_minor" in sum)) return undefined;
+  const chosen = ((inner ? row!.clubs : values.clubs) as string[] | undefined) ?? [];
+  if (inner && !chosen.length) return undefined;
+  // A plan may write the same amount again for some of its clubs.
+  const own = inner ? [] : ((values.at_clubs ?? []) as Values[]).filter((l) => l[field]).flatMap((l) => (l.clubs ?? []) as string[]);
+  const others = new Set(clubs.filter((c) => (!chosen.length || chosen.includes(c.id)) && !own.includes(c.id)).map((c) => c.currency));
+  if (![...others].some((c) => c !== sum.currency)) return undefined;
+  if (others.size === 1) return `This amount is in ${sum.currency}, and the clubs chosen use ${[...others][0]}. Write the amount again.`;
+  others.delete(sum.currency);
+  const left = [...others].sort().join(" and ");
+  return field === "joining_fee" && !inner ? `Some clubs use ${left}. Write their amount under Other terms at some clubs.` : `Some of the clubs use ${left}. Make one for each currency.`;
+}
+
 /** Lowest to highest, when a thing does not cost the same at every club. */
 export function range(prices: Schemas["ContentAmountAt"][]) {
   const [first] = prices;

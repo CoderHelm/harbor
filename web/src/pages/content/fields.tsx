@@ -201,15 +201,16 @@ function Clubs({ value, set, field, error }: One) {
 /** Every record a field may point at, by its kind. */
 function useTargets(field: Field) {
   const kinds = useKinds().data;
-  const items = useItems(undefined).data?.items;
+  const all = useItems(undefined), items = all.data?.items;
   const groups = (field.to ?? []).map((k) => ({ name: kinds?.find((x) => x.code === k)?.plural ?? k, of: (items ?? []).filter((i) => i.kind === k) })).filter((g) => g.of.length);
-  return { items, groups, name: (id: string) => items?.find((i) => i.id === id)?.title ?? (items ? "Something that is gone" : "\u00a0") };
+  return { items, wait: all.isPending, groups, name: (id: string) => items?.find((i) => i.id === id)?.title ?? (items ? "Something that is gone" : "\u00a0") };
 }
 
 function OneLink({ field: f, value, set, error }: One) {
-  const { items, groups, name } = useTargets(f);
+  const { items, wait, groups, name } = useTargets(f);
   const now = typeof value === "string" ? value : "";
   const known = groups.some((g) => g.of.some((i) => i.id === now));
+  if (wait) return <PickerField label={f.label} hint={f.help ?? undefined} error={error} optional={!f.required} empty="Loading" find={records(...f.to!)} value={[]} onChange={() => {}} disabled />;
   if (groups.reduce((n, g) => n + g.of.length, 0) > LONG) return <PickerField label={f.label} hint={f.help ?? undefined} error={error} optional={!f.required} find={records(...f.to!)} value={now ? [now] : []} onChange={([id]) => set(id)} />;
   return (
     <Choose label={f.label} hint={f.help} error={error} optional={!f.required} value={now} onChange={(e) => set(e.target.value)}>
