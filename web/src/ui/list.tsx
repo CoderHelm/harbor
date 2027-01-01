@@ -62,7 +62,7 @@ export function Filters({ first, results, children, role }: { first?: ReactNode;
   const [open, setOpen] = useState(false);
   const id = useId();
   const on = Children.toArray(children).filter((c) => isValidElement<{ value?: unknown }>(c) && c.props.value).length;
-  const any = Children.count(children) > 0;
+  const any = Children.toArray(children).length > 0;
   return (
     <div className="search" role={role}>
       {first}

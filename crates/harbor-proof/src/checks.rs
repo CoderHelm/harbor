@@ -26,6 +26,8 @@ pub struct Payer {
     pub hand_out: i64,
     /// What they paid with gift cards.
     pub gifts_used: i64,
+    /// The part of it above what they owed, of which a person said that they want it as credit.
+    pub gifts_as_credit: i64,
     /// What anybody spent from the gift cards they bought.
     pub gifts_spent: i64,
     pub harbor_owes: i64,
@@ -46,6 +48,8 @@ pub struct Payer {
     pub bills: Vec<(DateTime<Utc>, i64)>,
     /// When they handed money in, and below zero when it was handed back.
     pub by_hand: Vec<(DateTime<Utc>, i64)>,
+    /// When a person kept what came twice as credit, and how much of it.
+    pub kept: Vec<(DateTime<Utc>, i64)>,
     /// Why Harbor shows them to somebody, in every list a person works through.
     pub listed: Vec<String>,
 }
@@ -62,13 +66,24 @@ pub struct Paid {
     pub look: bool,
     /// What Harbor tells them about it.
     pub note: String,
-    /// The credit the payer had when it was asked for.
+    /// The credit the payer had when it was asked for, with what waits for a person.
     pub credit_before: i64,
+    /// How much had come twice by then, stood on a list and waited for a person. The story says so when it is asked for.
+    pub beside_undecided: i64,
+    /// When somebody kept that as credit. From then on it has to be used before anything is taken.
+    pub decided: Option<DateTime<Utc>>,
     /// Harbor asked for it without anybody pressing a button.
     pub by_itself: bool,
     /// The bill it was asked for, when it was for one.
     pub for_bill: Option<String>,
     pub asked: DateTime<Utc>,
+}
+
+impl Payer {
+    /// So much more than they owed came from a gift card because a person wanted that, and all of it is there as credit.
+    fn wanted_as_credit(&self, over: i64) -> bool {
+        over <= self.gifts_as_credit && self.harbor_credit >= over
+    }
 }
 
 /// A bill, with all that was ever put against it.
@@ -116,6 +131,19 @@ pub struct Shown {
     pub currency: String,
     /// The stored method, or none when the preview said there was no way to pay.
     pub token: Option<String>,
+    /// Credit that came after the preview and went on the bill before the card was asked for the rest.
+    pub credit: i64,
+    /// What the run itself named as left out, because it changed after the preview, and a later run billed once.
+    pub left_out: i64,
+}
+
+impl Shown {
+    /// The two differences that are right. Credit that nobody had when the preview was made pays before the card does, and days
+    /// that a run left out and named are not charged by it.
+    fn less_what_is_known(&self, c: &Charge) -> bool {
+        let less = self.credit + self.left_out;
+        less > 0 && c.amount == self.amount - less && c.currency == self.currency && self.token.as_ref() == Some(&c.token)
+    }
 }
 
 /// Somebody, or one of their methods, that may not be charged from some moment on.
@@ -197,6 +225,34 @@ impl Books {
         (bill.total - put - unheard.map(|c| c.amount).sum::<i64>()).max(0)
     }
 
+    /// How much of the credit nobody could use when this payment was asked for, because it had come twice and waited for a person.
+    /// The story has to say so, and never excuses more than what the provider and the cash desk took above the bills.
+    fn waits_beside(&self, payer: &Payer, p: &Paid) -> i64 {
+        if p.decided.is_some_and(|at| at <= p.asked) { 0 } else { p.beside_undecided.min(self.came_twice(payer, p.asked)) }
+    }
+
+    /// What had come in above the total of a bill by then, in the provider's book and by hand, and was neither given back nor
+    /// kept. A refund the bank returned is no part of it: that money went out once, and is ordinary credit again.
+    fn came_twice(&self, payer: &Payer, by: DateTime<Utc>) -> i64 {
+        let above = |bill: &Bill| {
+            let is_for = |c: &&Charge| self.payments.iter().any(|x| x.id == c.reference && x.for_bill.as_ref() == Some(&bill.id));
+            let theirs = |c: &&Charge| payer.shoppers.contains(&c.shopper) && c.state == State::Taken && c.at <= by;
+            let charges: Vec<&Charge> = self.provider.charges.iter().filter(theirs).filter(is_for).collect();
+            if charges.is_empty() {
+                return 0;
+            }
+            let of_these = |payment: &str| charges.iter().any(|c| c.psp == payment);
+            let went = self.provider.refunds.iter().filter(|r| of_these(&r.payment) && r.at <= by && r.state != Back::Refused);
+            let disputed = self.provider.disputes.iter().filter(|d| of_these(&d.payment) && d.at <= by);
+            let by_hand = bill.put.iter().filter(|x| x.at <= by && x.payment.as_ref().is_some_and(|id| self.payments.iter().all(|p| p.id != *id)));
+            let by_hand = by_hand.map(|x| x.amount).sum::<i64>().min(payer.hand_in);
+            let gone = went.map(|r| r.amount).sum::<i64>() + disputed.map(|d| d.amount).sum::<i64>();
+            (charges.iter().map(|c| c.amount).sum::<i64>() + by_hand - gone - bill.total).max(0)
+        };
+        let kept = payer.kept.iter().filter(|(at, _)| *at <= by).fold(0_i64, |all, (_, amount)| all.saturating_add(*amount));
+        self.bills.iter().map(above).sum::<i64>().saturating_sub(kept).max(0)
+    }
+
     /// Money of it went back, at any time.
     fn is_back(&self, c: &Charge) -> bool {
         self.provider.refunds.iter().any(|r| r.payment == c.psp && matches!(r.state, Back::Given | Back::Returned))
@@ -229,12 +285,15 @@ impl Books {
     ///
     /// It is no fault when Harbor could not prevent it: the payer ended on a page, or the word of a
     /// payment came, after the money was taken another way. The story has to say so by `paid_late`,
-    /// and Harbor has to show it to a person, or it was given back since.
+    /// and Harbor has to show it to a person, or it was given back since. What nobody had decided about when a later bill was
+    /// charged pays nothing by itself, so it is no fault either that it was there. That excuses nothing on the bill itself.
+    /// What a person had kept as credit by then is excused no more, since it has to be used before anything is taken.
     fn too_much_then(&self, p: &Payer) -> Vec<String> {
         let mut out = Vec::new();
         let theirs = |c: &&Charge| p.shoppers.contains(&c.shopper) && c.asked_by == self.harbor_key && c.state == State::Taken;
         for (place, c) in self.provider.charges.iter().enumerate().filter(|(_, c)| theirs(c)) {
-            let excused = |over: i64| p.paid_late >= over && (!p.double_on.is_empty() || self.returned(p) >= over);
+            let kept = p.kept.iter().filter(|(at, _)| *at <= c.at).fold(0_i64, |all, (_, amount)| all.saturating_add(*amount));
+            let excused = |over: i64| p.paid_late.saturating_sub(kept) >= over && (!p.double_on.is_empty() || self.returned(p) >= over);
             let payment = self.payments.iter().find(|x| x.psp.as_ref() == Some(&c.psp) || x.id == c.reference);
             let bill = payment.and_then(|x| self.bills.iter().find(|b| x.for_bill.as_ref() == Some(&b.id)));
             if let (Some(payment), Some(bill)) = (payment, bill) {
@@ -250,7 +309,8 @@ impl Books {
             let until = |all: &[(DateTime<Utc>, i64)]| all.iter().filter(|(at, _)| *at <= c.at).map(|(_, amount)| amount).sum::<i64>();
             let paid = earlier.iter().map(|o| o.amount).sum::<i64>() + until(&p.by_hand) - refunded - disputed;
             let owed = until(&p.bills);
-            if paid > owed && !excused(paid - owed) {
+            let waited = payment.filter(|x| x.decided.is_none_or(|at| c.at < at)).map_or(0, |x| x.beside_undecided);
+            if paid > owed && paid - owed > waited && !excused(paid - owed) {
                 out.push(format!(
                     "{} had paid {} when {} was taken as {}, and was billed {} by then",
                     p.name,
@@ -283,7 +343,7 @@ impl Books {
                         p.listed
                     ),
                 );
-            } else if paid > p.owed && !theirs && !self.came_back_late(p, paid - p.owed) {
+            } else if paid > p.owed && !theirs && !self.came_back_late(p, paid - p.owed) && !p.wanted_as_credit(paid - p.owed) {
                 say(1, format!("{} paid {} and owed {}", p.name, money(paid), money(p.owed)));
             }
             for what in self.too_much_then(p) {
@@ -303,7 +363,7 @@ impl Books {
         }
         for s in &self.shown {
             let Some(c) = self.provider.charges.iter().find(|c| c.reference == s.payment) else { continue };
-            if (c.amount, &c.currency, Some(&c.token)) != (s.amount, &s.currency, s.token.as_ref()) {
+            if (c.amount, &c.currency, Some(&c.token)) != (s.amount, &s.currency, s.token.as_ref()) && !s.less_what_is_known(c) {
                 say(
                     3,
                     format!(
@@ -320,8 +380,11 @@ impl Books {
             }
         }
         for p in self.payments.iter().filter(|p| p.credit_before > 0) {
-            if self.provider.charges.iter().any(|c| c.reference == p.id) {
-                say(4, format!("payment {} was asked for while the payer had {} of credit", p.id, money(p.credit_before)));
+            let Some(c) = self.provider.charges.iter().find(|c| c.reference == p.id) else { continue };
+            let payer = self.payers.iter().find(|x| x.shoppers.contains(&c.shopper));
+            let free = p.credit_before - payer.map_or(0, |payer| self.waits_beside(payer, p));
+            if free > 0 {
+                say(4, format!("payment {} was asked for while the payer had {} of credit", p.id, money(free)));
             }
         }
         for b in &self.bars {
@@ -470,7 +533,7 @@ mod tests {
                 ..Payer::default()
             }],
             payments: vec![paid(1, 12_900)],
-            shown: vec![Shown { payment: "pay1".into(), amount: 12_900, currency: "USD".into(), token: Some("T1".into()) }],
+            shown: vec![Shown { payment: "pay1".into(), amount: 12_900, currency: "USD".into(), token: Some("T1".into()), credit: 0, left_out: 0 }],
             ..Books::default()
         }
     }
@@ -525,6 +588,110 @@ mod tests {
         assert_eq!(b.broken(), [], "it was billed by then");
         b.payers[0].by_hand = vec![(at, 100)];
         assert_eq!(rules(&b), [1], "cash counts as well");
+    }
+
+    #[test]
+    fn what_was_paid_late_excuses_no_charge_after_somebody_kept_it() {
+        let mut b = good();
+        let day = chrono::TimeDelta::days(1);
+        let at = b.provider.charges[0].at;
+        b.payers[0].by_hand = vec![(at + day, 5_000)];
+        b.payers[0].hand_in = 5_000;
+        b.payers[0].owed = 30_800;
+        b.payers[0].bills.extend([(at + day * 3, 12_900), (at + day * 5, 5_000)]);
+        b.provider.charges.push(Charge { at: at + day * 3, ..charge(2, 12_900) });
+        b.payments.push(paid(2, 12_900));
+        (b.payers[0].taken_wrongly, b.payers[0].paid_late) = (5_000, 5_000);
+        b.payers[0].double_on = vec!["a payment to look at".into()];
+        assert_eq!(b.broken(), [], "it is on the list, and nobody has decided");
+        b.payers[0].kept = vec![(at + day * 4, 5_000)];
+        assert_eq!(b.broken(), [], "it was kept after the charge");
+        b.payers[0].kept = vec![(at + day * 2, 5_000)];
+        assert_eq!(rules(&b), [1], "it was kept by then, whatever else is on the list");
+        b.payers[0].kept = vec![(at + day * 2, 100)];
+        assert_eq!(rules(&b), [1], "a part of it was kept by then");
+        b.payers[0].paid_late = 5_100;
+        assert_eq!(b.broken(), [], "the rest still waits");
+        b.payers[0].kept = vec![(at + day * 2, i64::MAX), (at + day * 2, 100)];
+        assert_eq!(rules(&b), [1], "nobody said how much it was");
+    }
+
+    #[test]
+    fn money_that_waits_for_a_person_excuses_a_charge_for_another_bill_only_until_it_is_kept() {
+        let mut b = good();
+        let day = chrono::TimeDelta::days(1);
+        let at = b.provider.charges[0].at;
+        b.payers[0].by_hand = vec![(at + day / 2, 5_000)];
+        b.payers[0].hand_in = 5_000;
+        b.payers[0].owed = 30_800;
+        b.payers[0].bills.extend([(at + day, 12_900), (at + day * 3, 5_000)]);
+        b.provider.charges.push(Charge { at: at + day * 2, ..charge(2, 12_900) });
+        b.payments.push(paid(2, 12_900));
+        assert_eq!(rules(&b), [1], "nobody said that it waited");
+        b.payments[1].beside_undecided = 4_900;
+        assert_eq!(rules(&b), [1], "more was there than waited");
+        b.payments[1].beside_undecided = 5_000;
+        assert_eq!(b.broken(), []);
+        b.payments[1].decided = Some(at + day * 3);
+        assert_eq!(b.broken(), [], "it was kept after the charge");
+        b.payments[1].decided = Some(at + day);
+        assert_eq!(rules(&b), [1], "it was kept by then, so the bill had to use it first");
+        b.payments[1].decided = None;
+        b.payments[1].for_bill = Some("b2".into());
+        b.payments[1].asked = at + day * 2;
+        b.bills = vec![Bill { id: "b2".into(), total: 12_900, put: vec![Put { at, payment: None, amount: 5_000 }] }];
+        assert_eq!(rules(&b), [1], "it was put on this bill already");
+    }
+
+    #[test]
+    fn only_what_truly_came_twice_and_waits_may_lie_there_while_a_card_is_asked() {
+        let mut b = good();
+        let day = chrono::TimeDelta::days(1);
+        let at = b.provider.charges[0].at;
+        let rule_4 = |b: &Books| rules(b).contains(&4);
+        b.payments[0].for_bill = Some("b1".into());
+        b.bills = vec![Bill { id: "b1".into(), total: 12_900, put: vec![Put { at, payment: Some("cash".into()), amount: 5_000 }] }];
+        b.payers[0].hand_in = 5_000;
+        b.provider.charges.push(Charge { at: at + day, ..charge(2, 12_900) });
+        b.payments.push(Paid { asked: at + day, credit_before: 5_000, ..paid(2, 12_900) });
+        assert!(rule_4(&b), "the story did not say that it waits");
+        b.payments[1].beside_undecided = 5_000;
+        assert!(!rule_4(&b), "all of it came twice and waits");
+        b.payments[1].credit_before = 5_100;
+        assert!(rule_4(&b), "1.00 more was free");
+        b.payments[1].beside_undecided = 5_100;
+        assert!(rule_4(&b), "the story says that more waits than came twice");
+        (b.payments[1].credit_before, b.payments[1].beside_undecided) = (5_000, 5_000);
+        b.payers[0].hand_in = 0;
+        assert!(rule_4(&b), "nobody handed anything in, whatever Harbor says");
+        b.payers[0].hand_in = 5_000;
+        b.payers[0].kept = vec![(at + day / 2, 5_000)];
+        assert!(rule_4(&b), "it was kept by then");
+        b.payers[0].kept = vec![(at + day * 2, 5_000)];
+        assert!(!rule_4(&b), "it was kept afterwards");
+        b.payments[1].decided = Some(at + day / 2);
+        assert!(rule_4(&b), "somebody had decided");
+        b.payments[1].decided = None;
+        b.provider.refunds.push(crate::bank::Refund { at: at + day / 2, amount: 5_000, back_at: Some(at + day / 2), ..refund(Back::Returned) });
+        assert!(rule_4(&b), "a refund that came back is ordinary credit");
+    }
+
+    #[test]
+    fn only_what_a_person_wants_as_credit_may_stay_above_what_is_owed() {
+        let mut b = good();
+        b.payers[0].gifts_used = 2_900;
+        b.payers[0].harbor_credit = 2_900;
+        assert_eq!(rules(&b), [1], "nobody said that it is to be credit");
+        b.payers[0].gifts_as_credit = 2_900;
+        assert_eq!(b.broken(), []);
+        b.payers[0].harbor_credit = 2_800;
+        assert_eq!(rules(&b), [1], "a part of it is missing");
+        b.payers[0].harbor_credit = 2_900;
+        b.payers[0].gifts_used = 3_000;
+        assert_eq!(rules(&b), [1], "more was used than they wanted");
+        b.payers[0].gifts_used = 2_900;
+        b.payers[0].hand_in = 2_900;
+        assert_eq!(rules(&b), [1], "and the same in cash");
     }
 
     #[test]
@@ -704,6 +871,33 @@ mod tests {
             change(&mut b.shown[0]);
             assert_eq!(rules(&b), [3]);
         }
+    }
+
+    #[test]
+    fn a_charge_is_less_than_shown_only_by_the_credit_that_was_used() {
+        for (charged, credit, wrong) in
+            [(7_900, 5_000, false), (7_900, 0, true), (7_800, 5_000, true), (8_000, 5_000, true), (12_900, 5_000, false), (17_900, 5_000, true)]
+        {
+            let mut b = good();
+            b.provider.charges[0].amount = charged;
+            b.shown[0].credit = credit;
+            assert_eq!(b.broken().iter().any(|b| b.rule == 3), wrong, "{charged} with {credit} of credit");
+        }
+    }
+
+    #[test]
+    fn a_charge_is_less_than_shown_only_by_what_the_run_named_as_left_out() {
+        for (charged, left_out, wrong) in [(7_900, 5_000, false), (7_900, 0, true), (7_899, 5_000, true), (7_901, 5_000, true), (17_900, 5_000, true)] {
+            let mut b = good();
+            b.provider.charges[0].amount = charged;
+            b.shown[0].left_out = left_out;
+            assert_eq!(b.broken().iter().any(|b| b.rule == 3), wrong, "{charged} with {left_out} left out");
+        }
+        let mut b = good();
+        b.provider.charges[0].amount = 7_900;
+        b.provider.charges[0].token = "T2".into();
+        b.shown[0].left_out = 5_000;
+        assert!(rules(&b).contains(&3), "another card was charged");
     }
 
     #[test]

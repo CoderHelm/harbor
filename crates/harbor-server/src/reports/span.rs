@@ -18,7 +18,7 @@ impl Span {
         let over = today.unwrap_or_else(|| Utc::now().date_naive()) - Days::new(1);
         let to = to.unwrap_or(over);
         if to > over {
-            return Err(Error::invalid("to", "This day is not over at all of these clubs. Choose an earlier one."));
+            return Err(Error::invalid("to", "At some of these clubs, this day has not ended yet. Choose an earlier day."));
         }
         let days = days.unwrap_or(28);
         if !(1..=LONGEST).contains(&days) {
@@ -30,7 +30,7 @@ impl Span {
         let from = from.unwrap_or(to - Days::new(days as u64 - 1));
         let length = (to - from).num_days() + 1;
         if !(1..=LONGEST).contains(&length) {
-            return Err(Error::invalid("from", "Choose a span of 1 day to 52 weeks."));
+            return Err(Error::invalid("from", "Choose a period of 1 day to 52 weeks."));
         }
         // Whole weeks, so that a Monday is held against a Monday.
         let back = match against {

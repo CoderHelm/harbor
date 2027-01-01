@@ -1,9 +1,11 @@
 //! Stories of two clubs that share one server and do not know each other. What goes wrong with the
 //! bills of one is no reason for the other to wait.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, ensure};
 use harbor_proof::stopped::Saving;
-use harbor_proof::world::{Member, PRICE, World, causes};
+use harbor_proof::world::{Member, PRICE, World, causes, causes_between};
 use serde_json::json;
 
 const NOBODY: [i64; 3] = [0; 3];
@@ -55,7 +57,7 @@ async fn one_team_is_stuck_and_the_other_sends_its_bills() -> Result<()> {
 /// The power goes while both are at it. The server takes up both, and the first is still stuck.
 #[tokio::test]
 async fn one_team_is_stuck_when_the_server_takes_up_the_runs_of_both() -> Result<()> {
-    causes("Somebody is working on this right now", 3)?;
+    causes_between("Somebody is working on this right now", 3, 12)?;
     let (mut stuck, mut other) = two_teams().await?;
     let mut runs = Vec::new();
     let mut held = Vec::new();
@@ -75,6 +77,8 @@ async fn one_team_is_stuck_when_the_server_takes_up_the_runs_of_both() -> Result
     other.finished(&runs[1]).await.context("the other team's run is taken up")?;
     assert_eq!(other.bills_sent().await?, EACH_ONCE, "the other team's bills");
     assert_eq!(stuck.bills_sent().await?, NOBODY, "the first team was not stuck, so this story shows nothing");
+    // Longer than Harbor waits for something that somebody else holds, so it gives each of the three up at least once.
+    tokio::time::sleep(Duration::from_secs(12)).await;
 
     held.pop().context("nobody is held up")?.let_go().await?;
     stuck.is_taken_up_again(&runs[0]).await?;
@@ -113,7 +117,7 @@ async fn links_and_old_payments_are_only_at_the_address_of_their_own_team() -> R
     assert_eq!(address, format!("http://{}/pay", one.host()), "the link leads somewhere else");
     let read = one.payer_sends("read", json!({ "secret": secret })).await?.done()?;
     assert_eq!((&read["what"], &read["state"], read["words"]["version"].is_string()), (&json!("store"), &json!("new"), true), "{read}");
-    // No team can use a provider yet, and the payer has to be told so.
+    // Neither team has connected a provider, and the payer has to be told so.
     let opened = one.payer_sends("open", json!({ "secret": secret, "agreed": read["words"]["version"] })).await?;
     assert_eq!(opened.status, 409, "{}", opened.body);
     let there = other.payer_sends("read", json!({ "secret": secret })).await?;

@@ -26,7 +26,7 @@ pub struct ReportRowsAsked {
     /// Only what one row of a report counts, with the id of that row in `key`. For classes `class`, `coach`, `room`, `hour`, `weekday` or `club`, and for people `plan` or `club`.
     pub by: Option<String>,
     pub key: Option<String>,
-    /// `club:<id>` for one club. Left out is every club you may see.
+    /// `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.
     pub scope: Option<String>,
     /// What `next` said on the page before.
     pub after: Option<String>,
@@ -139,10 +139,11 @@ pub async fn report_rows(State(app): State<App>, caller: Caller, Query(q): Query
     let mut tx = moment(&app).await?;
     let sees = |club: Uuid| reaches(&mine, club) && reaches(&people, club) && reaches(&split, club);
     let only = scope(&mut tx, q.scope.as_deref(), sees).await?;
-    let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club WHERE $1::uuid IS NULL OR id = $1").bind(only).fetch_all(&mut *tx).await?;
+    let clubs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM platform.club WHERE $1::uuid[] IS NULL OR id = ANY($1)").bind(only).fetch_all(&mut *tx).await?;
     let clubs: Vec<Uuid> = clubs.into_iter().filter(|c| sees(*c)).collect();
 
-    let coach = "FROM bookings.session_staff st WHERE st.session_id = x.about AND st.removed_at IS NULL AND st.instructor_id::text = $3";
+    let coach = "FROM bookings.session_staff st JOIN bookings.session t ON t.id = st.session_id
+        WHERE st.session_id = x.about AND st.removed_at IS NULL AND st.instructor_id::text = $3 AND NOT bookings.is_away(st.instructor_id, t.starts_at, t.ends_at)";
     // The key is $3 in both questions, and always asked for, so that it is never left without a use.
     let those = match only_key {
         Some(_) if taught => format!("WHERE EXISTS (SELECT 1 {coach})"),

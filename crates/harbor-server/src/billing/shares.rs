@@ -15,16 +15,17 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::{self, BillingAccount, account_for, seen};
+use super::corrections;
 use super::elsewhere;
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Before, Ways, books, dues, payers};
 use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::db::fixed;
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::memberships::{Known, known};
 
 /// The share of whoever pays everything that the others leave.
@@ -137,7 +138,8 @@ pub struct NewSplit {
     /// Who pays the part: one of these.
     pub person_id: Option<Uuid>,
     pub company_id: Option<Uuid>,
-    /// A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the
+    /// A share in millionths, for a person, or a fixed amount a month, or a year for a
+    /// plan paid by the year. It counts once, however many bills that time comes in. 1000000 is whatever the
     /// others leave. A company that pays a share does so by an agreement.
     pub share_ppm: Option<i32>,
     pub amount_minor: Option<i64>,
@@ -342,7 +344,7 @@ async fn as_it_is(tx: &mut PgConnection, id: Uuid) -> Result<Value> {
 
 async fn insert(tx: &mut PgConnection, membership: Uuid, account: Uuid, s: &SplitChange) -> Result<Uuid> {
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, amount_minor, starts_on, ends_on, note) VALUES ($1, $2, $3, $4, $5, $6, $7, nullif(trim($8), ''))")
+    sqlx::query("INSERT INTO billing.split (id, membership_id, account_id, share_ppm, rest, amount_minor, starts_on, ends_on, note) VALUES ($1, $2, $3, $4, $4 IS NOT DISTINCT FROM 1000000, $5, $6, $7, nullif(trim($8), ''))")
         .bind(id)
         .bind(membership)
         .bind(account)
@@ -431,7 +433,7 @@ async fn replace(tx: &mut PgConnection, caller: &Caller, id: Uuid, version: Opti
     let before = as_it_is(tx, id).await?;
     // Nothing of it is billed or past when it begins on this day or later, so it is the same part with other terms.
     let id = if to.from <= now.starts_on {
-        sqlx::query("UPDATE billing.split SET share_ppm = $2, amount_minor = $3, starts_on = $4, ends_on = $5, note = nullif(trim($6), ''), version = version + 1 WHERE id = $1")
+        sqlx::query("UPDATE billing.split SET share_ppm = $2, rest = $2 IS NOT DISTINCT FROM 1000000, amount_minor = $3, starts_on = $4, ends_on = $5, note = nullif(trim($6), ''), version = version + 1 WHERE id = $1")
             .bind(id)
             .bind(to.share_ppm)
             .bind(to.amount_minor)
@@ -506,7 +508,8 @@ async fn parts(db: &mut PgConnection, membership: Uuid) -> Result<Vec<SharePart>
 async fn bills(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Vec<NextBill>> {
     let months = owed::coming(db, k, club, Since::AnySystem, 25).await?;
     let all: Vec<Owed> = months.iter().flat_map(|m| m.1.iter().cloned()).collect();
-    let (payers, books) = (payers(db, club, &all).await?, books(db, club.id).await?);
+    let fixes = corrections::of(db, club, std::slice::from_ref(k)).await?.fixes;
+    let (payers, books) = (payers(db, club, &all, Before::Bills(&fixes)).await?, books(db, club.id).await?);
     let mut out = Vec::new();
     let mut last: Vec<(Uuid, i64)> = Vec::new();
     for (month, owed) in &months {
@@ -626,9 +629,10 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) 
 /// Let somebody else pay a part of a membership. Its own payer pays what is left. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/splits", operation_id = "splitBill", tag = "Billing", request_body = NewSplit,
     responses((status = 201, body = BillingAccount), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewSplit>) -> Result<Answer> {
+pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewSplit>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/billing/splits");
     let held = add(&mut change.tx, &caller, body).await?;
     let account = accounts::one(&mut change.tx, held.own).await?;
@@ -639,8 +643,9 @@ pub async fn split(State(app): State<App>, caller: Caller, headers: HeaderMap, J
 /// See what a new part, a change or an end would do to the next bills. Nothing is written.
 #[utoipa::path(post, path = "/v1/billing/splits/preview", operation_id = "previewSplit", tag = "Billing", request_body = SplitWish,
     responses((status = 200, body = MembershipShares), (status = 404, body = Problem), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<SplitWish>) -> Result<Json<MembershipShares>> {
+pub async fn preview(State(app): State<App>, caller: Caller, body: Sent<SplitWish>) -> Result<Json<MembershipShares>> {
     caller.need_any(&["billing.write"])?;
+    let Json(body) = body?;
     let mut tx = app.pool.begin().await?;
     let held = match (body.add, body.split_id, body.change, body.end) {
         (Some(new), None, None, None) => add(&mut tx, &caller, new).await?,
@@ -657,9 +662,10 @@ pub async fn preview(State(app): State<App>, caller: Caller, Json(body): Json<Sp
 /// Change what somebody pays, from a day on that is not billed yet. The days before keep what they had. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/splits/{id}", operation_id = "changeSplit", tag = "Billing", params(("id" = Uuid, Path), ("If-Match" = String, Header, description = "The version of the part you read")),
     request_body = SplitChange, responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<SplitChange>) -> Result<Answer> {
+pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<SplitChange>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let expected = expected_version(&headers)?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}"));
     let held = replace(&mut change.tx, &caller, id, Some(expected), body).await?;
@@ -671,9 +677,10 @@ pub async fn change(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
 /// End a shared bill. From the next bill after that day its own payer pays all of it. Only a person can.
 #[utoipa::path(post, path = "/v1/billing/splits/{id}/end", operation_id = "endSplit", tag = "Billing", params(("id" = Uuid, Path)), request_body = EndSplit,
     responses((status = 200, body = BillingAccount), (status = 404, body = Problem), (status = 422, body = Problem)))]
-pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<EndSplit>) -> Result<Answer> {
+pub async fn end(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<EndSplit>) -> Result<Answer> {
     caller.need_any(&["billing.write"])?;
     caller.proved_person()?;
+    let Json(body) = body?;
     let mut change = begin_change!(app, caller, headers, body, &format!("POST /v1/billing/splits/{id}/end"));
     let held = stop(&mut change.tx, &caller, id, body.ends_on).await?;
     let account = accounts::one(&mut change.tx, held.own).await?;

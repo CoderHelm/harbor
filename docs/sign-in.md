@@ -22,6 +22,8 @@ Then connect your directory under **Settings, Sign in**, and try it before you s
 
 Keep one administrator with a password. If your directory is ever down, or its secret runs out, that is how you get back in. Harbor refuses to switch off the last way an administrator has in.
 
+To let staff in with the directory and nothing else, see [Require the company directory](#require-the-company-directory).
+
 ## Connect a directory
 
 The steps are the same for each one:
@@ -32,6 +34,8 @@ The steps are the same for each one:
 4. Press **Try it**. You sign in for real, and Harbor shows what came back.
 5. Switch it on. Until then nobody else sees it.
 
+![The settings for signing in: what is on, the providers to connect, and who can sign in](images/sign-in-wide-light.webp)
+
 The client secret goes to an encrypted place that only one function can read. It is never in the database, in a log or on a screen again.
 
 ### Microsoft Entra
@@ -39,7 +43,7 @@ The client secret goes to an encrypted place that only one function can read. It
 1. In the Entra admin center open **App registrations** and choose **New registration**. Choose accounts in this organizational directory only. Under **Redirect URI** choose **Web** and paste the return address.
 2. Copy the **Application (client) ID** and the **Directory (tenant) ID**. The issuer is `https://login.microsoftonline.com/<tenant ID>/v2.0`.
 3. Under **Certificates & secrets** make a client secret, and copy its **Value**, not its ID. Write down when it runs out.
-4. Under **Token configuration** choose **Add optional claim**, **ID**, and add `email` and `xms_edov`. The second tells Harbor that the domain of the email is verified. Without it nobody is let in. If it is not in the list, add it in the **Manifest** under `optionalClaims`, `idToken`.
+4. Under **Token configuration** choose **Add optional claim**, **ID**, and add `email` and `xms_edov`. The second tells Harbor that the domain of the email is verified. Without it nobody is let in. Add `auth_time` in the same place, which says when somebody last signed in. With it, whoever came in on a sign in that Microsoft remembered is asked once more before a serious action. If one of them is not in the list, add it in the **Manifest** under `optionalClaims`, `idToken`, as `{ "name": "auth_time" }`.
 5. To insist on a second step, add `amr` there as well, and switch on **Require two step** in Harbor.
 6. To give roles by group, choose **Add groups claim**, **Groups assigned to the application**, and assign the groups to the app under **Enterprise applications**. Microsoft sends the **Object ID** of a group and not its name. Someone in too many groups to send is refused with a message that says so.
 
@@ -88,6 +92,43 @@ Who someone is comes from the provider's own id for them, and **never from the e
 
 Someone from an allowed domain whom nobody invited can sign in and sees a page that says they have no role yet. They can do nothing until someone gives them one.
 
+## Require the company directory
+
+You can ask it of everyone, or only of the roles that can do the most.
+
+### For everyone
+
+1. Sign in with the directory yourself. Harbor asks for a sign in from the last ten minutes.
+2. Open **Settings, Sign in** and find **Who can sign in**.
+3. Choose **With the company directory only**.
+4. Choose the **emergency administrator**: an administrator who has signed in with a password before. It can be you.
+5. If the page says that people have only a password, press **See who**. Search for somebody and invite them to the directory, or invite all of them at once. They keep their account and their roles. Harbor sends them no email, so tell them to sign in with the directory.
+6. Press **Save changes**. Everyone who came in another way is signed out.
+
+API keys go on working.
+
+### For one role
+
+Open the role under **Settings, Roles**, tick **Needs the company directory** and press **Save role**. The role then counts only for someone who signed in with the directory, also when it comes from a directory group. Until then **Settings, Staff** shows that it waits, and the person sees what to do. Their other roles stay as they are.
+
+For the role Administrator, choose an emergency administrator first.
+
+### The emergency administrator
+
+When the directory does not answer, the sign-in page says so. The emergency administrator then chooses **Emergency sign in** there, and uses the password and second step. On your own machine they use a link from `harbor sign-in-link`.
+
+For one hour they can:
+
+- paste a new client secret for the directory, or let staff use a password again
+- sign people out, and turn off the access of anyone who is not an administrator
+- read what was done to staff, roles and sign-in under **Activity**
+
+They cannot see members or money, make keys or give roles. After they let staff use a password again, they sign in once more to get their own role back.
+
+Every administrator sees each use on top of every page until they mark it as read. On AWS the [alarm](alarms.md#trouble-that-harbor-found) `emergency_sign_in` goes off as well.
+
+While the rule is on, Harbor refuses to turn off the last directory or the emergency administrator. Choosing another one, or resetting their two step sign-in, needs an administrator who signed in with the directory.
+
 ## Roles
 
 A role is a list of things someone can do. It is given for every club or for the ones you name, to a person by name or to a directory group. Ten are there to begin with, and all but Administrator can be changed. A **Coach** sees only their own day: the classes they teach, who is booked in them, and cover they can take. Link the person to their coach page under **Coaches, Edit details**.
@@ -111,13 +152,13 @@ A role is a list of things someone can do. It is given for every club or for the
 
 Everyone can see where they are signed in under their own name, and end it there.
 
-**One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
+**One limit to know.** When Harbor asks someone to show who they are again, it asks the provider for a real sign in and not a remembered one. Okta and Cognito say when that happened, and Harbor checks it, also when somebody just came in: a sign in that the provider remembered lets them in, and before a serious action they are asked once more. A plain OpenID Connect provider is asked to say it. Microsoft says so only if you add the optional claim `auth_time`. Google cannot be made to ask for a password again, so there it is as strong as the Google session.
 
 ## API keys
 
-Make them under **Settings, API keys**: what it is for, what it can do, for which clubs and until when. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
+Make them under **Settings, API keys**, with a name, a day it expires, its clubs and its permissions. You see the key once. A key can never invite staff, change roles, make keys or change how people sign in, whatever it was given. Reading about health is marked as sensitive, and only an administrator can give it to a key.
 
-Reading balances, bills and payments, taking payments, and giving money back are choices of their own, off by default and marked as sensitive. A key that may read one member at a time can read all of them, one after another. Whatever a key was given, a person who just signed in has to approve, start or go on with a billing run, approve a write off, change the payment provider or who pays or shares a bill, write down what a company agreed to pay, and give back more than the limit of the club. **Activity** shows what a key did under its name, with who made it.
+A key stands for a program, so it cannot sell or change a membership, charge a card or give money back. Only a person who signed in can. A new key can only see the schedule, at one club, until you tick more. One that can change something or see something sensitive expires within a year. It can send a bill only to an account that Harbor does not charge by itself. [What only a person can do](developers/keys-and-rules.md#what-only-a-person-can-do) has the whole list. Reading balances, bills, payments and reports is marked as sensitive. A key that may read one member at a time can read all of them, one after another. **Activity** shows what a key did under its name, with who made it.
 
 ## Troubleshooting
 
@@ -126,6 +167,8 @@ Reading balances, bills and payments, taking payments, and giving money back are
 | The provider does not accept Harbor's client ID and secret | The secret ran out or was pasted wrong. Make a new one and paste it. The provider stays on. |
 | The provider does not say that an address is verified | Microsoft: add `xms_edov`. Others: verify the address with the provider. |
 | Someone with this email already signs in another way | They sign in that way, and add this one under their own name. |
+| Your role counts only when you sign in with the company directory | Sign out, and choose the directory on the sign-in page. |
+| Too many people are signing in from this address at once | From one address 300 people can sign in each minute, and 1,500 in 15 minutes. Wait as long as the page says. Opening a locked screen is not counted there, and the password page has a count of its own. |
 | After a restore from a snapshot, nobody can use the directory | Secrets are not in the snapshot. Sign in with a password and paste the client secret again. |
 
-Every sign in, every refusal with its reason, and every change to staff, roles, providers and keys is under **Activity**.
+Every sign in, every refusal of a person with its reason, and every change to staff, roles, providers and keys is under **Activity**. Refusals where the provider named nobody are there once an hour for each kind and address.

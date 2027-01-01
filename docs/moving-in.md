@@ -35,7 +35,7 @@ Open **Settings**, then **Move data**, and drop the files. They are read, and no
 
 Harbor guesses what each file holds and what each column is, from its heading. Beside every column are the first values found in it, so a wrong guess is easy to see.
 
-![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-light.webp)
+![Matching a file: each column of the export with its first values, and what Harbor thinks it is](images/match-wide-light.webp)
 
 - Put right what is wrong. Choose **Not brought over** for a column you do not need.
 - A file you do not want at all is set to **Do not bring over**.
@@ -55,21 +55,37 @@ A bad row never holds up a good one. Fix refused rows in your current system and
 
 ## 4. Load
 
-Press **Load**. You can close the page while it works. If the load is cut off, it carries on from where it was.
+Press **Load**. You can close the page while it works. If the check or the load is cut off, Harbor begins it again by itself within half an hour, or within two hours on a server that many teams share, and a load carries on from where it was. If it is cut off three times in a row, Harbor says so and you can press the button again.
 
 ## 5. Prove
 
 When it is done, Harbor compares what it holds with your files, row by row, and adds up the money by club and currency on both sides.
 
-![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-light.webp)
+![An import after loading: every row accounted for, and the money of each club in the files and in Harbor](images/proof-wide-light.webp)
 
 If anything is missing, this page says exactly what.
+
+## 6. Set the prices for new members
+
+A plan is sold at a published price and nothing else. So that you can sell on your first morning, the load writes a draft price for each plan at each club that has members and no published price.
+
+Open **Products**, **Prices**, **New members**, or follow the link on the page of the import. For each plan you see
+
+- the price, and where it comes from. It is what at least two of the last five people to join in the last 180 days pay, or else what most members pay
+- how many members pay something else, and by how much.
+
+Change what is wrong, leave out a plan you stopped selling, and publish the rest together. Publishing is your approval, so a price you changed yourself needs somebody else to approve it.
+
+**Members who came along keep the price they pay**, whatever you publish here.
+
+A plan nobody is on has no number to start from. The page names it, and you write its price yourself.
 
 ## Import again
 
 Send a newer export whenever you like. Your answers are remembered, only what changed is loaded, and a file that has not changed does nothing.
 
 - **Work done in Harbor is kept.** If staff changed a record since it was loaded, a new import leaves it alone and says so. Replacing it is a box you tick.
+- **Prices for new members** follow a newer file only while nobody has touched them. One that somebody changed, approved, published or left out stays as it is.
 - **Nothing is deleted.** A row that is gone from a newer file is reported.
 
 ## Import from a script

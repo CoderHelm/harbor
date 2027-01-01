@@ -5,7 +5,7 @@ mod common;
 use chrono::{Days, NaiveDate};
 use common::{Browser, Client, Reply, actor, app, day, folder, shape, with_key};
 use harbor::app::App;
-use harbor::catalog::{self, Policy};
+use harbor::catalog;
 use harbor::imports::run_folder;
 use harbor::{auth, content, demo, export};
 use serde_json::{Value, json};
@@ -36,7 +36,7 @@ fn refused(reply: &Reply, status: u16, words: &str) {
     assert!(reply.body.to_string().contains(words), "{} does not say {words}", reply.body);
 }
 
-/// A form, which nobody has to approve.
+/// A form, which nobody has to approve. `Club::open` lets them be written.
 fn form(name: &str, clubs: Value) -> Value {
     json!({ "name": name, "questions": [{ "question": "Can you swim?", "answer": "yes_no" }], "clubs": clubs })
 }
@@ -50,7 +50,7 @@ fn usd(n: i64) -> Value {
     json!({ "amount_minor": n, "currency": "USD" })
 }
 
-/// One club and one plan from an import, two people who may do everything, and a price and an account.
+/// One club and one plan from an import, two people who may do everything, and a price.
 struct Club {
     app: App,
     ada: Client,
@@ -63,12 +63,13 @@ struct Club {
 impl Club {
     async fn open(pool: PgPool) -> Club {
         let app = app(pool.clone());
+        // Forms are written as papers now. Here they stand for any kind that nobody has to approve.
+        sqlx::query("UPDATE catalog.kind SET ended = false WHERE code = 'form'").execute(&pool).await.unwrap();
         run_folder(&app, &folder(&[("plans", PLANS)]), "one", false, &actor()).await.unwrap();
         let club = sqlx::query_scalar("SELECT id FROM platform.club").fetch_one(&pool).await.unwrap();
         let plan = sqlx::query_scalar("SELECT id FROM catalog.plan").fetch_one(&pool).await.unwrap();
         let (ada, ben) = (staff(&app, "Ada").await, staff(&app, "Ben").await);
         let mut c = Club { app, ada, ben, club, plan, price: String::new() };
-        c.out("account_map", json!({ "name": "Income", "account": "4000", "tax": "Services", "kinds": ["plan", "service"] }), None).await;
         c.price = c.out("price", json!({ "product": plan, "amount": usd(10_000) }), None).await;
         c
     }
@@ -319,8 +320,8 @@ async fn a_draft_is_published_once_however_many_press(pool: PgPool) {
     answers.sort();
     assert_eq!(answers, [vec![200], vec![409; 9]].concat());
     assert_eq!(c.number("SELECT max(number)::bigint FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id WHERE i.kind = 'price'").await, 2);
-    // Two for the first price and its account, one for this one: each said once for the one club.
-    assert_eq!(c.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").await, 3);
+    // One for the first price, one for this one: each said once for the one club.
+    assert_eq!(c.number("SELECT count(*) FROM platform.outbox_event WHERE type = 'content.in_effect'").await, 2);
 
     // The same press sent again, with its key, gets the same answer.
     c.change(&c.price, json!({ "amount": usd(13_000) })).await;
@@ -379,6 +380,42 @@ async fn the_check_names_the_record_and_what_to_do(pool: PgPool) {
     let euro = c.write("price", json!({ "product": id, "amount": { "amount_minor": 1, "currency": "EUR" }, "starts_on": "2040-01-01" })).await;
     c.approve(&euro).await;
     refused(&c.publish(&euro, None).await, 409, "do not all use EUR");
+}
+
+/// These two clubs never share a day. A plan that began today at the first is a day away at the second.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_price_for_a_club_further_west_starts_with_the_plan_it_is_for(pool: PgPool) {
+    let c = Club::open(pool.clone()).await;
+    sqlx::query("UPDATE platform.club SET time_zone = 'Pacific/Kiritimati'").execute(&pool).await.unwrap();
+    let plan = c.write("plan", json!({ "name": "Night Owl", "billing_cadence": "monthly", "people_covered": 1 })).await;
+    let price = json!({ "kind": "price", "values": { "product": plan, "clubs": [c.club], "amount": usd(5_000) }, "goes_with": plan });
+    let price = ok(c.ada.send("POST", "/v1/content", Some(price)).await)["id"].as_str().unwrap().to_string();
+    let release = ok(c.ada.get(&format!("/v1/content/{plan}")).await)["draft"]["release"]["id"].as_str().unwrap().to_string();
+    c.approve(&plan).await;
+    c.approve(&price).await;
+    let path = format!("/v1/content/releases/{release}");
+    let version = ok(c.ada.get(&path).await)["version"].as_i64().unwrap();
+    ok(at(&c.ada, version).send("POST", &format!("{path}/publish"), None).await);
+    let began = c.today().await;
+
+    let west = Uuid::now_v7();
+    sqlx::query("INSERT INTO platform.club (id, name, time_zone, currency, country) VALUES ($1, 'Tidewater West', 'Pacific/Pago_Pago', 'USD', 'US')")
+        .bind(west)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let own = c.write("price", json!({ "product": plan, "clubs": [west], "amount": usd(9_900) })).await;
+    c.approve(&own).await;
+    let there = catalog::today(&mut pool.acquire().await.unwrap(), west).await.unwrap();
+    assert!(there < began);
+    // Somebody who names a day before the plan is told which day to take.
+    refused(&c.publish(&own, Some(there)).await, 409, &format!("counts from {began}"));
+    let looked = ok(c.ada.send("POST", &format!("/v1/content/{own}/check"), Some(json!({}))).await);
+    assert_eq!((&looked["ready"], &looked["starts_on"]), (&json!(true), &json!(began)), "{looked}");
+    ok(c.publish(&own, None).await);
+    let mut db = pool.acquire().await.unwrap();
+    let costs = catalog::price_for(&mut db, plan.parse().unwrap(), west, None, began).await.unwrap();
+    assert_eq!(costs.map(|p| p.amount_minor), Some(9_900));
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -506,8 +543,12 @@ async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     assert_eq!(with_key(&c.app, &["people.read"]).await.get("/v1/published").await.status, 403);
     let all = site.get("/v1/published").await;
     let text = all.body.to_string();
-    assert!(!text.contains("HUSH") && !text.contains("Never say this") && !text.contains("Swim") && !text.contains("4000"), "{text}");
-    assert_eq!(all.body["records"].as_array().unwrap().len(), 1);
+    assert!(!text.contains("HUSH") && !text.contains("Never say this") && !text.contains("Swim") && !text.contains("\"4000\""), "{text}");
+    // The plan, and the rules for freezing and leaving that every club begins with.
+    let rules =
+        all.body["records"].as_array().unwrap().iter().filter(|r| ["freeze_kind", "freeze_policy", "cancel_policy"].contains(&r["kind"].as_str().unwrap()));
+    let rules = rules.count();
+    assert_eq!((rules, all.body["records"].as_array().unwrap().len()), (5, 6), "{text}");
 
     let tag = all.headers["etag"].to_str().unwrap().to_string();
     assert!(all.headers["cache-control"].to_str().unwrap().starts_with("public, max-age="));
@@ -516,7 +557,7 @@ async fn a_website_reads_what_is_published_and_nothing_else(pool: PgPool) {
     assert_eq!((same.status.as_u16(), same.bytes.len()), (304, 0));
     ok(c.publish(&page, None).await);
     let fresh = again.get("/v1/published").await;
-    assert_eq!((fresh.status.as_u16(), fresh.body["records"].as_array().unwrap().len()), (200, 2));
+    assert_eq!((fresh.status.as_u16(), fresh.body["records"].as_array().unwrap().len()), (200, 7));
     let one = ok(site.get("/v1/published?kind=club_details").await);
     assert_eq!(one["records"][0]["html"]["about"], "<p>Dive &amp; &lt;b&gt;swim&lt;/b&gt;</p>");
     // Asked for one club, a plan comes with what it costs there.
@@ -616,19 +657,8 @@ async fn an_image_is_looked_at_and_shown_only_once_published(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn what_others_use_is_not_taken_away_under_them(pool: PgPool) {
+async fn a_plan_can_go_and_whoever_has_it_keeps_it(pool: PgPool) {
     let c = Club::open(pool).await;
-    let paper = c
-        .out("document", json!({ "name": "Waiver", "use": "waiver", "body": [{ "type": "text", "text": [{ "text": "I, {signer_name}, agree." }] }] }), None)
-        .await;
-    c.out("requirement", json!({ "document": paper, "signer": "member", "before": "entry" }), None).await;
-    c.change(&paper, json!({})).await;
-    let v = c.version(&paper).await;
-    ok(at(&c.ada, v).send("PATCH", &format!("/v1/content/{paper}/draft"), Some(json!({ "retires": true }))).await);
-    c.approve(&paper).await;
-    refused(&c.publish(&paper, None).await, 409, "Waiver still uses this");
-
-    // A plan can go. Whoever has it keeps it, and it is no longer sold.
     let plan = c.plan.to_string();
     c.change(&plan, json!({})).await;
     let v = c.version(&plan).await;
@@ -650,7 +680,7 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&pool).await.unwrap(), n);
     let ada = staff(&app, "Ada").await;
     let list = ok(ada.get("/v1/content?limit=500").await);
-    assert_eq!(list["counts"].as_object().unwrap().len(), 18, "{}", list["counts"]);
+    assert_eq!(list["counts"].as_object().unwrap().len(), 13, "{}", list["counts"]);
     // Begin a change to each and check it: only the second person may be missing.
     for i in list["items"].as_array().unwrap().iter().filter(|i| i["draft"].is_null() && i["live"] == json!(true)) {
         let path = format!("/v1/content/{}", i["id"].as_str().unwrap());
@@ -664,10 +694,10 @@ async fn the_demo_could_have_been_published_by_hand(pool: PgPool) {
     for (club, amount) in [("Tidewater Harbour", 12_900), ("Tidewater Foundry", 9_900)] {
         let club: Uuid = sqlx::query_scalar("SELECT id FROM platform.club WHERE name = $1").bind(club).fetch_one(&mut *db).await.unwrap();
         assert_eq!(catalog::price_for(&mut db, one, club, None, day()).await.unwrap().unwrap().amount_minor, amount);
-        let freeze = catalog::policy(&mut db, Policy::Freeze, one, club, day()).await.unwrap().unwrap();
-        assert_eq!(freeze.number("max_days"), Some(90));
+        let rules = catalog::rules(&mut db, club, day()).await.unwrap();
+        // One for each kind of freeze, and one for leaving.
+        assert_eq!(rules.rules(one).len(), 3);
         assert_eq!(catalog::entitlements(&mut db, one, club, day()).await.unwrap().len(), 1);
-        assert_eq!(catalog::requirements(&mut db, one, club, day()).await.unwrap().len(), 2);
     }
     let waiting = ok(ada.get("/v1/content/reviews").await);
     assert_eq!(waiting.as_array().unwrap().len(), 2);
@@ -865,7 +895,7 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
     // Sold at every club is not the same as good at every club.
     assert_eq!((finds(&at_south).await, finds(&at_west).await), ((404, 0), (404, 0)));
 
-    let pass = c.out("entitlement", json!({ "name": "Gym", "products": [c.plan], "allows": "enter", "clubs": [c.club, south] }), None).await;
+    let pass = c.out("entitlement", json!({ "name": "Gym", "products": [c.plan], "clubs": [c.club, south] }), None).await;
     assert_eq!((finds(&at_south).await, finds(&at_west).await), ((200, 1), (404, 0)));
     // Only at the club they joined, and it opens no other one.
     c.change(&pass, json!({ "home_only": true })).await;
@@ -879,6 +909,90 @@ async fn a_member_is_found_where_their_plan_works(pool: PgPool) {
     // A membership that is over opens nothing.
     sqlx::query("UPDATE memberships.membership SET state = 'ended', ends_on = '2024-02-01' WHERE id = $1").bind(membership).execute(&c.app.pool).await.unwrap();
     assert_eq!(finds(&at_west).await, (404, 0));
+}
+
+/// Whether an approver may open a paper, once the step that gives papers one home ran.
+async fn approver_opens_papers(pool: &PgPool, people: &str) -> bool {
+    let one_home = harbor::db::MIGRATIONS.iter().find(|m| m.description == "one home").unwrap().version;
+    for m in harbor::db::MIGRATIONS.iter() {
+        if m.version == one_home {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(people.to_string())).execute(pool).await.unwrap();
+        }
+        sqlx::raw_sql(m.sql.clone()).execute(pool).await.unwrap();
+    }
+    sqlx::query_scalar("SELECT 'documents.read' = ANY(permissions) FROM platform.role WHERE name = 'Content approver'").fetch_one(pool).await.unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+async fn who_approves_papers_can_open_them_in_a_new_organization(pool: PgPool) {
+    assert!(approver_opens_papers(&pool, "").await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_role_people_already_have_gets_nothing_from_an_update(pool: PgPool) {
+    assert!(!approver_opens_papers(&pool, "INSERT INTO platform.staff_user (id, email, name) VALUES (gen_random_uuid(), 'ada@example.com', 'Ada')").await);
+}
+
+/// Papers and messages were once written as content too. What a club wrote then is still there to read.
+#[sqlx::test(migrations = false)]
+async fn what_was_written_about_papers_and_messages_stays_readable(pool: PgPool) {
+    let one_home = harbor::db::MIGRATIONS.iter().find(|m| m.description == "one home").unwrap().version;
+    for m in harbor::db::MIGRATIONS.iter().filter(|m| m.version < one_home) {
+        sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
+    }
+    let (paper, rule, message, club, release) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query("INSERT INTO catalog.release (id, name, created_by) VALUES ($1, 'Spring', '{}')").bind(release).execute(&pool).await.unwrap();
+    let text = json!([{ "type": "text", "text": [{ "text": "I agree." }] }]);
+    let written = [
+        (paper, "document", "Old waiver", json!({ "name": "Old waiver", "use": "waiver", "body": text }), true),
+        (rule, "requirement", "Old waiver", json!({ "document": paper, "signer": "member", "before": "entry" }), true),
+        (message, "message", "Old birthday", json!({ "name": "Old birthday", "when": "birthday", "by": ["email"], "subject": "Hello", "body": text }), false),
+        (club, "club_details", "New pool", json!({ "name": "New pool", "phone": "+1 303 555 0133" }), false),
+    ];
+    for (id, kind, title, body, live) in written {
+        sqlx::query("INSERT INTO catalog.item (id, kind) VALUES ($1, $2)").bind(id).bind(kind).execute(&pool).await.unwrap();
+        let sql = if live {
+            "INSERT INTO catalog.version (id, item_id, number, title, body, origin, written_by, published_by) VALUES ($1, $1, 1, $2, $3, 'import', '[]', '{}')"
+        } else {
+            "INSERT INTO catalog.draft (item_id, title, body, writers, release_id) SELECT $1, $2, $3, '[]', id FROM catalog.release"
+        };
+        sqlx::query(sql).bind(id).bind(title).bind(body).execute(&pool).await.unwrap();
+    }
+    for m in harbor::db::MIGRATIONS.iter().filter(|m| m.version >= one_home) {
+        sqlx::raw_sql(m.sql.clone()).execute(&pool).await.unwrap();
+    }
+
+    let c = Club::open(pool).await;
+    assert_eq!(c.number("SELECT count(*) FROM catalog.version WHERE title = 'Old waiver'").await, 2);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.draft WHERE title = 'Old birthday' AND release_id IS NULL").await, 1);
+    assert_eq!(c.number("SELECT count(*) FROM catalog.draft WHERE title = 'New pool' AND release_id IS NOT NULL").await, 1);
+
+    // Each opens as before, and its list is there for whoever asks for it.
+    for (id, kind, title) in [(paper, "document", "Old waiver"), (rule, "requirement", "Old waiver"), (message, "message", "Old birthday")] {
+        assert_eq!(ok(c.ada.get(&format!("/v1/content/{id}")).await)["kind"], kind);
+        assert_eq!(ok(c.ada.get(&format!("/v1/content?kind={kind}")).await)["items"][0]["title"], title);
+    }
+    assert_eq!(ok(c.ada.get(&format!("/v1/content/{paper}")).await)["live"]["values"]["body"], text);
+    assert_eq!(ok(c.ada.get(&format!("/v1/content/{paper}/history")).await).as_array().unwrap().len(), 1);
+    // It is no part of the website any more.
+    let list = ok(c.ada.get("/v1/content?limit=500").await).to_string();
+    let shown = Client::new(&c.app).get(&format!("/v1/published?club_id={}", c.club)).await.body.to_string();
+    assert!(list.contains("New pool") && !list.contains("Old ") && !shown.contains("Old "), "{shown}");
+    // Nobody adds to it, and the answer says where to write now.
+    refused(&c.ada.send("POST", "/v1/content", Some(json!({ "kind": "message", "values": {} }))).await, 409, "Members, Messages");
+    for (method, id, end, body) in [
+        ("POST", paper, "/draft", None),
+        ("PATCH", message, "/draft", Some(json!({ "values": { "name": "X" } }))),
+        ("DELETE", message, "/draft", None),
+        ("POST", message, "/ask", Some(json!({}))),
+        ("POST", message, "/answer", Some(json!({ "approved": true }))),
+        ("POST", message, "/publish", Some(json!({}))),
+    ] {
+        let words = if id == paper { "Members, Signatures" } else { "Members, Messages" };
+        refused(&at(&c.ben, 1).send(method, &format!("/v1/content/{id}{end}"), body).await, 409, words);
+    }
+    let r = c.ada.send("POST", &format!("/v1/content/{paper}/restore"), Some(json!({ "version_id": paper }))).await;
+    refused(&r, 409, "Members, Signatures");
 }
 
 /// What somebody wrote before pages and news were taken out can still be read in the database, and so in every copy.
@@ -943,7 +1057,11 @@ async fn pages_and_news_from_before_are_kept_to_be_read(pool: PgPool) {
         (&json!("Visit"), &Value::Null, &json!("Ada"))
     );
     // Nothing else went with them, and what is only added to is so again.
-    let left: Vec<(Uuid,)> = sqlx::query_as("SELECT item_id FROM catalog.version").fetch_all(&pool).await.unwrap();
+    // The rules Harbor begins with were not there before.
+    let left: Vec<(Uuid,)> = sqlx::query_as("SELECT v.item_id FROM catalog.version v JOIN catalog.item i ON i.id = v.item_id JOIN catalog.kind k ON k.code = i.kind WHERE k.definition ->> 'section' <> 'rules'")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
     assert_eq!(left, [(form,)]);
     let kinds: i64 = sqlx::query_scalar("SELECT count(*) FROM catalog.kind WHERE code IN ('page', 'news')").fetch_one(&pool).await.unwrap();
     assert_eq!(kinds, 0);
@@ -969,7 +1087,7 @@ async fn pages_and_news_from_before_are_kept_to_be_read(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_price_says_how_often_it_is_paid_to_whoever_approves_it(pool: PgPool) {
     let c = Club::open(pool).await;
-    let fee = c.write("fee", json!({ "name": "Guest fee", "charged": "guest" })).await;
+    let cap = c.write("retail", json!({ "name": "Swim cap" })).await;
     for role in ["Content editor", "Content approver"] {
         let who = Browser::staff(&c.app, &format!("{}@example.com", role.replace(' ', ".").to_lowercase()), &[(role, None)]).await;
         assert_eq!(who.get("/v1/plans").await.status, 403, "{role}");
@@ -977,7 +1095,7 @@ async fn a_price_says_how_often_it_is_paid_to_whoever_approves_it(pool: PgPool) 
         let row = |id: &str| all["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap().clone();
         let plan = row(&c.plan.to_string());
         assert_eq!((&plan["cadence"], &plan["prices"][0]["amount_minor"]), (&json!("monthly"), &json!(10_000)), "{role} {plan}");
-        assert_eq!((&row(&c.price)["cadence"], &row(&fee)["cadence"]), (&json!("monthly"), &Value::Null), "{role}");
+        assert_eq!((&row(&c.price)["cadence"], &row(&cap)["cadence"]), (&json!("monthly"), &Value::Null), "{role}");
     }
     // Until a draft is published it is paid as before.
     c.change(&c.plan.to_string(), json!({ "billing_cadence": "yearly" })).await;

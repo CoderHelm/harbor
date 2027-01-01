@@ -23,8 +23,8 @@ export function Weekly() {
   const shown = rows.find((p) => p.id === open);
   const gaps = rows.reduce((n, p) => n + p.gaps.length, 0);
   return (
-    <Page title="Edit the usual week" about={q.data && rows.length > 0 && <>{many(rows.length, "class comes", "classes come")} back every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} a look.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="Nothing comes back every week yet" action={<Button onClick={() => setAdding(true)}>Add a weekly class</Button>}>Say once when a class takes place, and Harbor adds it to the schedule each week.</Empty> : (
+    <Page title="Edit the usual week" about={q.data && rows.length > 0 && <>{many(rows.length, "class repeats", "classes repeat")} every week at {club?.name}.{gaps > 0 && ` ${many(gaps, "date needs", "dates need")} attention.`}</>} actions={<Button kind="main" onClick={() => setAdding(true)}>Add a weekly class</Button>}>
+      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={8} /> : !rows.length ? <Empty title="No weekly classes yet" action={<Button onClick={() => setAdding(true)}>Add a weekly class</Button>}>Set the time of a class once, and Harbor adds it to the schedule every week.</Empty> : (
         <List label="Weekly classes" first="Class" rows={rows} id={(p) => p.id} name={(p) => p.name} sub={(p) => <>{lists.groups.get(p.group_id)}{(p.starts_on > today || p.ends_on) && <span className="on-phone">{p.starts_on > today ? `From ${date(p.starts_on)}` : `Until ${date(p.ends_on!)}`}</span>}<span className="on-phone">{p.space ?? "No room"}</span></>} open={(p) => setOpen(p.id)} current={open} columns={[
           { name: "When", phone: true, cell: (p) => <><span className="wraps">{weekdays(p.weekdays)}</span><small>{sayTime(p.at_time)} to {until(p.at_time, p.minutes)}</small></> },
           { name: "Coach", cell: (p) => (p.staff.length ? p.staff.map((s) => s.name).join(", ") : p.needs_coach && <Problem>No coach</Problem>) },
@@ -41,15 +41,15 @@ export function Weekly() {
 function PatternPanel({ p, onClose }: { p: Pattern; onClose: () => void }) {
   const [ending, setEnding] = useState(false), today = useToday(p.club_id);
   return (
-    <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End it</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > today ? p.starts_on : today}&view=week`}>See the week</LinkButton></>}>
+    <SidePanel title={p.name} about={`${weekdays(p.weekdays)}, ${sayTime(p.at_time)} to ${until(p.at_time, p.minutes)}`} onClose={onClose} foot={p.makes && <><Button onClick={() => setEnding(true)}>End weekly class</Button><LinkButton kind="main" to={`/schedule?day=${p.starts_on > today ? p.starts_on : today}&view=week`}>Open in the calendar</LinkButton></>}>
       <Facts rows={[
         ["Coach", p.staff.length ? p.staff.map((s) => s.name).join(", ") : p.needs_coach && <Problem>No coach</Problem>], ["Room", p.space ?? "No room"], ["Places", p.capacity],
         ["Runs", `From ${date(p.starts_on)}${p.ends_on ? ` to ${date(p.ends_on)}` : ", no end"}`],
-        ["Made through", p.made_through && date(p.made_through)],
-        ["New weeks", !p.makes ? "Come from the other system" : p.publishes ? "People see them at once" : "Wait until you publish them"],
+        ["Planned until", p.made_through && date(p.made_through)],
+        p.makes ? ["New weeks are published", p.publishes ? "Right away" : "When you publish them"] : ["New weeks", "Come from the other system"],
       ]} />
       <div className="after-facts"><Gaps gaps={p.gaps} /></div>
-      {p.makes && <p className="hint">To change the time, the room or the coach, open one of its classes in the timetable and choose all that follow.</p>}
+      {p.makes && <p className="hint">To change the time, room or coach, open one of its classes in the calendar and choose This one and all that follow.</p>}
       {ending && <EndForm p={p} onClose={() => setEnding(false)} onDone={onClose} />}
     </SidePanel>
   );
@@ -66,9 +66,9 @@ function EndForm({ p, onClose, onDone }: { p: Pattern; onClose: () => void; onDo
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error ?? look.error, "last_day", "reason") && <Failed error={save.error ?? look.error} />}
         <DateField label="Last day" value={last} onChange={setLast} error={wrong(save.error ?? look.error, "last_day")} />
-        <Field label="Reason" hint="People who are booked can read it." value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
+        <Field label="Reason" hint="People with a booking can read this." value={reason} error={wrong(save.error, "reason")} onChange={(e) => setReason(e.target.value)} />
         {look.data && <Effect><p>{look.data.cancelled ? `${many(look.data.cancelled, "class", "classes")} after that day ${look.data.cancelled === 1 ? "is" : "are"} cancelled${look.data.booked ? `, with ${many(look.data.booked, "booking")} in them` : ""}.` : "No class is cancelled."}</p></Effect>}
-        <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!last || !reason.trim()}>End it</Button></footer>
+        <footer><Button onClick={onClose}>Keep it</Button><Button type="submit" kind="main" busy={save.isPending} disabled={!last || !reason.trim()}>End weekly class</Button></footer>
       </form>
     </Dialog>
   );

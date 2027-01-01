@@ -5,7 +5,7 @@ import { MENU, PAGES } from "../lib/pages.mjs";
 
 export const mark = `<svg class="mark" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><path d="M4 23V11a9 9 0 0 1 18 0v12" fill="none" stroke="currentColor" stroke-width="4"/><path d="M11 23v-9h4v9z" fill="currentColor"/></svg>`;
 
-export function shell({ title, about, path, body, kind = "", asset, robots, front = false, markdown }) {
+export function shell({ title, about, path, body, kind = "", asset, robots, front = false, counted = true, markdown }) {
   const inDocs = kind.startsWith("docs-page"), url = SITE + path, full = front ? title : `${title} · Harbor`;
   return `<!doctype html>
 <html lang="en"${inDocs ? "" : ' class="light"'}>
@@ -20,11 +20,10 @@ ${robots ? `<meta name="robots" content="${robots}">` : `<link rel="canonical" h
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.png" sizes="48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="${asset("inter.woff2")}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset("site.css")}">
-<script src="${asset("site.js")}" defer></script>
-<script src="${asset("analytics.js")}" type="module"></script>
+<script src="${asset("site.js")}" defer></script>${counted ? `\n<script src="${asset("analytics.js")}" type="module"></script>` : ""}
 </head>
 <body class="${kind}">
-<a class="skip" href="#main">Skip to the text</a>
+<a class="skip" href="#main">Skip to content</a>
 <header class="bar">
 <a class="home" href="/">${mark}Harbor</a>
 ${inDocs ? `<nav aria-label="Docs">${tabs(path)}</nav>` : `<nav aria-label="Main"><a href="/docs/">Docs</a><a href="${REPO}">GitHub</a></nav>`}
@@ -33,7 +32,7 @@ ${inDocs ? `<div class="frame ${kind.split(" ")[1] ?? "guide"}">${side(path)}<di
 ${inDocs ? "" : `<footer class="foot"><div class="wrap">
 <p class="home">${mark}Harbor</p>
 <nav aria-label="More"><a href="/docs/">Docs</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a><button class="cookies" type="button" hidden>Cookie settings</button></nav>
-<p class="says">Open source under Apache 2.0. Tidewater and everyone in it are invented.</p>
+<p class="says">Open source under Apache 2.0. Tidewater and everyone in it are fictional.</p>
 </div></footer>`}
 </body></html>`;
 }
@@ -57,7 +56,7 @@ const find = `<button class="find" type="button" hidden><span>Search</span><kbd>
 const git = `<a class="git" href="${REPO}">GitHub</a>`;
 const side = (path) => `<nav class="side" aria-label="${esc(current(path).name)}">${menu(current(path), path)}</nav>`;
 /** The end of every page of the docs. */
-const end = `<footer class="end"><nav aria-label="More"><a href="/">Front page</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a><button class="cookies" type="button" hidden>Cookie settings</button></nav><p>Open source under Apache 2.0. Tidewater and everyone in it are invented.</p></footer>`;
+const end = `<footer class="end"><nav aria-label="More"><a href="/">Home page</a><a href="${REPO}">GitHub</a><a href="/docs/reporting/">Report a security problem</a><a href="/privacy/">Privacy</a><button class="cookies" type="button" hidden>Cookie settings</button></nav><p>Open source under Apache 2.0. Tidewater and everyone in it are fictional.</p></footer>`;
 
 /** The bar of a phone with every menu and the search, and the box the search opens at every width. */
 function strip(path) {
@@ -94,11 +93,11 @@ ${toc ? `<nav class="toc" aria-label="On this page"><h2>On this page</h2>${list}
 /** The first page: a search, and links by what one wants to do. Every page is in the menus. */
 const TASKS = [
   ["Get started", "What Harbor is, and a first look at it.", ["start/what-harbor-does", "start/look-around", "start/first-day", "try-it"]],
-  ["Work at the desk", "The things that are done every day.", ["using/find-somebody", "memberships/sell", "memberships/freeze", "schedule/book-somebody", "schedule/check-in"]],
-  ["Run a club", "The timetable, prices, and who may do what.", ["schedule/weekly-plan", "schedule/find-cover", "memberships/raise-a-price", "members/companies", "staff/roles"]],
-  ["Migrate to Harbor", "From the first file to the day of the switch.", ["moving", "moving-in", "import-format", "taking-data-out"]],
+  ["Work at the desk", "Everyday tasks.", ["using/find-somebody", "memberships/sell", "memberships/freeze", "schedule/book-somebody", "schedule/check-in"]],
+  ["Run a club", "The schedule, prices and permissions.", ["schedule/weekly-plan", "schedule/find-cover", "memberships/raise-a-price", "members/companies", "staff/roles"]],
+  ["Migrate to Harbor", "From the first file to the day you switch.", ["moving", "moving-in", "import-format", "taking-data-out"]],
   ["Run it yourself", "In your own AWS account.", ["install", "costs", "updating", "backups", "signing-in"]],
-  ["Build with the API", "Use members, classes and bookings in your own programs.", ["api", "api/authentication", "developers/first-call", "developers/book-a-class", "events"]],
+  ["Build with the API", "Work with members, classes and bookings from your own software.", ["api", "api/authentication", "developers/first-call", "developers/book-a-class", "events"]],
 ];
 export function docsHome() {
   const at = (slug) => { const p = PAGES.find((x) => x.slug === slug); if (!p) throw new Error(`The first page of the docs names ${slug}, and there is no such page`); return p; };

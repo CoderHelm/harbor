@@ -8,8 +8,8 @@ use uuid::Uuid;
 use super::corrections::{self, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
-use super::runs::{Part, Ways, books, dues, payers};
-use super::{invoices, ledger, settings};
+use super::runs::{Before, Part, Ways, books, dues, payers};
+use super::{invoices, settings};
 use crate::error::Result;
 use crate::memberships::Known;
 use crate::memberships::effect::{ExpectedPart, ExpectedPayment};
@@ -35,6 +35,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let own = term.account_id;
     let next = owed::next(db, k, &club).await?;
     let mut fixes = corrections::of(db, &club, std::slice::from_ref(k)).await?.fixes;
+    let paying = payers(db, &club, next.as_ref().map_or(&[], |n| &n.1), Before::Bills(&fixes)).await?;
     fixes.retain(|f| f.account_id == own && f.given.is_none());
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
     let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;
@@ -48,7 +49,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
         None => return Ok(out),
     };
     // Without the ways to pay, everything this payer owes for the membership comes together.
-    let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books(db, club.id).await?, &Ways::default(), &club);
+    let mut all = dues(&owed, &paying, &books(db, club.id).await?, &Ways::default(), &club);
     let mut due = all.remove(&(own, None)).unwrap_or_default();
     let mut parts = parts(&k.life, &owed, own);
     // Shared with another payer, so the lines are not the whole price.
@@ -68,14 +69,15 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     if tax != 0 {
         parts.push(part("Tax".into(), None, tax));
     }
-    let credit = ledger::free_credit(db, own).await? + invoices::paid_ahead(db, own).await?;
+    let credit = invoices::usable(db, &[own]).await?.get(&own).map_or(0, |u| u.all());
     if left < 0 {
         parts.push(part("Kept as account credit".into(), None, -left));
     } else if credit.min(left) > 0 {
         parts.push(part("Account credit".into(), None, -credit.min(left)));
     }
     let on = owed.iter().filter(|o| o.amount() != 0).map(|o| o.from).min().unwrap_or(month).max(club.today);
-    out.next = Some(ExpectedPayment { on, amount_minor: (left - credit).max(0), parts });
+    let whole = club.settings.prices_include_tax && bill.priced.tax > 0 && bill.credit() == 0 && credit <= 0;
+    out.next = Some(ExpectedPayment { on, amount_minor: (left - credit).max(0), parts, tax_included_minor: whole.then_some(bill.priced.tax) });
     Ok(out)
 }
 
@@ -93,6 +95,8 @@ fn parts(life: &Life, owed: &[Owed], own: Uuid) -> Vec<ExpectedPart> {
                 Item::Frozen => if l.amount_minor > 0 { "Freeze fee" } else { "Frozen" }.into(),
                 Item::Free => "Free days".into(),
                 Item::Addon { name, .. } => name.clone(),
+                Item::Once { what, .. } if what == "joining" => "Joining fee".into(),
+                Item::Once { what, .. } if what == "freeze" => "Cost of the freeze".into(),
                 Item::Once { .. } => "To leave before the commitment ends".into(),
             };
             let dated = !matches!(l.item, Item::Once { .. });

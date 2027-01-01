@@ -15,6 +15,21 @@ impl World {
     /// billed yet. It types its card or bank account into the provider's page. Gives its number
     /// among the payers.
     pub async fn company_pays(&mut self, member: usize, amount: i64, method: &str) -> Result<usize> {
+        self.company_pays_from(None, member, amount, method).await
+    }
+
+    /// The same from a day on, and not from the first month that nobody has billed.
+    pub async fn company_pays_from(&mut self, from: Option<NaiveDate>, member: usize, amount: i64, method: &str) -> Result<usize> {
+        let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
+            .bind(self.account(member))
+            .fetch_one(&self.pool)
+            .await
+            .context("looking up what the company pays for")?;
+        self.company_pays_for(&membership, from, member, amount, method).await
+    }
+
+    /// The same for one membership of a member who may have several.
+    pub async fn company_pays_for(&mut self, membership: &str, from: Option<NaiveDate>, member: usize, amount: i64, method: &str) -> Result<usize> {
         let n = self.told.len();
         let name = format!("Company{n}");
         // It is there already when Harbor refused its part before.
@@ -23,14 +38,10 @@ impl World {
             Some((id,)) => id,
             None => string(&self.post_as(FINANCE, "/v1/companies", json!({ "name": name })).await?.done()?, "/id"),
         };
-        let (membership,): (String,) = sqlx::query_as("SELECT id::text FROM memberships.membership WHERE account_id = $1::uuid")
-            .bind(self.account(member))
-            .fetch_one(&self.pool)
-            .await
-            .context("looking up what the company pays for")?;
-        let first = match self.billed {
-            Some(through) => through + Days::new(1),
-            None => self.today()?.format("%Y-%m-01").to_string().parse()?,
+        let first = match (from, self.billed) {
+            (Some(day), _) => day,
+            (None, Some(through)) => through + Days::new(1),
+            (None, None) => self.today()?.format("%Y-%m-01").to_string().parse()?,
         };
         let part = json!({ "membership_id": membership, "company_id": company, "amount_minor": amount, "starts_on": first });
         self.post_as(FINANCE, "/v1/billing/splits", part).await?.done().context("the company's part")?;

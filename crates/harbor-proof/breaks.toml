@@ -15,8 +15,8 @@ instead = '&charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to
 [[break]]
 name = "a charge that is sent again goes under a new key"
 on = "aws"
-stories = ["the_function_that_charges_is_stopped_anywhere", "a_message_is_lost", "every_message_comes_twice"]
-says = "rule 1|the provider took"
+stories = ["a_charge_nobody_saved_is_not_made_twice", "every_message_comes_twice"]
+says = "it was done 2 times|the provider took"
 [[break.change]]
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
 line = '&charge_body(&self.place.merchant_account, c), Some(c.reference.to_string())'
@@ -25,8 +25,8 @@ instead = '&charge_body(&self.place.merchant_account, c), Some(Uuid::now_v7().to
 [[break]]
 name = "a refund that is sent again goes under a new key"
 on = "aws"
-stories = ["a_refund_comes_twice_and_its_function_is_stopped"]
-says = "rule [46]"
+stories = ["a_refund_nobody_saved_is_not_given_twice"]
+says = "it was done 2 times"
 [[break.change]]
 file = "crates/harbor-server/src/billing/provider/adyen.rs"
 line = 'match self.post(url, &body, Some(r.reference.to_string()), None).await {'
@@ -78,8 +78,8 @@ instead = "BEFORE INSERT ON billing.payment FOR EACH ROW WHEN (false) EXECUTE FU
 [[break]]
 name = "two payments of one payer may be on their way together"
 on = "aws"
-stories = ["staff_press_again_while_a_charge_waits_in_a_queue"]
-says = "rule 1"
+stories = ["staff_press_twice_while_the_provider_says_nothing"]
+says = "the provider took 2 payments"
 [[break.change]]
 file = "crates/harbor-server/migrations/0013_moving_payments.sql"
 line = 'CREATE UNIQUE INDEX payment_in_flight ON billing.payment (account_id, method_id) NULLS NOT DISTINCT'
@@ -175,6 +175,11 @@ says = "rule"
 file = "crates/harbor-server/src/billing/payments.rs"
 line = '    let left = (taken - before - kept).max(0);'
 instead = '    let left = taken.max(before + kept);'
+# The database refuses it as well.
+[[break.change]]
+file = "crates/harbor-server/migrations/0006_billing.sql"
+line = "CREATE TRIGGER refund_within_payment BEFORE INSERT OR UPDATE ON billing.refund"
+instead = "-- CREATE TRIGGER refund_within_payment BEFORE INSERT OR UPDATE ON billing.refund"
 
 [[break]]
 name = "Harbor may charge everybody at any time"
@@ -202,7 +207,7 @@ instead = "AND d.billed_by = 'nobody' AND d.created_at >= $3"
 name = "going back does not wait for money that is on its way"
 on = "server"
 stories = ["a_member_goes_back_after_their_charge_has_an_answer"]
-says = "money was on its way"
+says = "while the money of \\w+ was on its way"
 [[break.change]]
 file = "crates/harbor-server/src/moves/joins.rs"
 line = "WHERE y.club_id = $1 AND y.state IN ('sent', 'unknown', 'pending') AND"
@@ -222,9 +227,9 @@ instead = 'joins::billed_there(tx, *membership, due.from, through.min(due.from),
 name = "days nobody billed before the handover are forgotten"
 on = "server"
 stories = ["nobody_billed_the_month_before_the_club_changed_hands"]
-says = "rule 2|run"
+says = "nobody billed April, and Harbor was to charge"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = "WHERE v.club_id = m.club_id AND r.about = 'due' AND r.ended_at IS NULL"
 instead = "WHERE v.club_id = m.club_id AND r.about = 'never' AND r.ended_at IS NULL"
 
@@ -234,7 +239,7 @@ on = "server"
 stories = ["a_handover_goes_on_after_the_power_was_cut_anywhere"]
 says = "the switch did not happen"
 [[break.change]]
-file = "crates/harbor-server/src/main.rs"
+file = "crates/harbor-server/src/moves/again.rs"
 line = 'app.start(Job::Turn(id)).await?;'
 instead = 'let _ = id;'
 
@@ -340,10 +345,10 @@ on = "server"
 stories = ["the_club_goes_back_between_the_question_and_the_charge"]
 says = "Harbor charged somebody after the club went back"
 [[break.change]]
-file = "crates/harbor-server/migrations/0013_moving_payments.sql"
-line = '''  IF NOT platform.may_charge(NEW.club_id, payer) THEN
+file = "crates/harbor-server/migrations/0047_credit_first.sql"
+line = '''  IF NOT platform.may_charge(NEW.club_id, payer.person_id) THEN
     RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';'''
-instead = '''  IF false AND NOT platform.may_charge(NEW.club_id, payer) THEN
+instead = '''  IF false AND NOT platform.may_charge(NEW.club_id, payer.person_id) THEN
     RAISE EXCEPTION 'this payer may still be billed by the current system' USING ERRCODE = 'HB014';'''
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
@@ -379,8 +384,12 @@ stories = ["whoever_a_run_left_out_is_billed_for_the_same_month_once", "whoever_
 says = "the page Billing has to say who is not billed"
 [[break.change]]
 file = "crates/harbor-server/src/billing/tries.rs"
-line = "        if !payers.is_empty() {"
-instead = "        if false && !payers.is_empty() {"
+line = "        if !mine.is_empty() {"
+instead = "        if false && !mine.is_empty() {"
+[[break.change]]
+file = "crates/harbor-server/src/billing/tries.rs"
+line = "    let kept = if passed_over {"
+instead = "    let kept = if false && passed_over {"
 
 [[break]]
 name = "a charge that could not be saved is not made later"
@@ -413,11 +422,11 @@ file = "crates/harbor-server/migrations/0030_steps_once.sql"
 line = "SELECT same.nr, same.id, true FROM same UNION ALL SELECT moved.nr, moved.id, false FROM moved UNION ALL SELECT back.nr, back.id, false FROM back"
 instead = "SELECT same.nr, same.id, true FROM same WHERE false"
 [[break.change]]
-file = "crates/harbor-server/migrations/0030_steps_once.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = "AND (d.created_at >= s.set_at OR"
 instead = "AND (true OR"
 [[break.change]]
-file = "crates/harbor-server/migrations/0030_steps_once.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = "AND (x.step_id = s.id OR (x.action = s.action"
 instead = "AND (x.step_id = s.id OR (false AND x.action = s.action"
 
@@ -437,7 +446,7 @@ on = "server"
 stories = ["a_step_for_a_day_that_has_gone_by_is_never_taken_late"]
 says = "the days on which the card was charged"
 [[break.change]]
-file = "crates/harbor-server/migrations/0030_steps_once.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = "AND (d.created_at >= s.set_at OR"
 instead = "AND (true OR"
 
@@ -448,8 +457,8 @@ stories = ["one_team_is_stuck_when_the_server_takes_up_the_runs_of_both"]
 says = "the other team's run is taken up"
 [[break.change]]
 file = "crates/harbor-server/src/app.rs"
-line = "                if self.team.is_some() {"
-instead = "                if self.team.is_some() && false {"
+line = "let follow = async { if self.team.is_some() {"
+instead = "let follow = async { if self.team.is_some() && false {"
 
 # The database saves no charge that may not be made. Whoever asked has to look whether it did.
 [[break]]
@@ -470,7 +479,8 @@ name = "the program from before sends a charge although nothing was saved"
 on = "server"
 program = "before"
 stories = ["an_update_that_was_taken_back_comes_again"]
-says = "nothing was saved for the stolen card, and it was charged|the run did not finish"
+# A step breaks off first, because the database keeps no step for a charge that was not saved.
+says = "nothing was saved for the stolen card, and it was charged|the run did not finish|the steps of a debt could not be taken"
 [[break.change]]
 file = "crates/harbor-server/src/billing/payments.rs"
 line = 'let Some(asked_at) = asked_at else { return Ok(Began::No("Another payment is still on its way.")) };'
@@ -480,7 +490,7 @@ instead = 'let asked_at = asked_at.unwrap_or_else(Utc::now);'
 name = "a charge that may not be made is an error in the database"
 on = "server"
 stories = ["an_update_that_was_taken_back_comes_again"]
-says = "the run did not finish|did not go on for the others|the run failed"
+says = "the run did not finish|did not go on for the others|the run failed|this way to pay may not be charged now"
 [[break.change]]
 file = "crates/harbor-server/migrations/0070_what_is_stopped.sql"
 line = """
@@ -601,8 +611,7 @@ stories = [
 ]
 says = "it was done 2 times"
 
-# From here on are the stories that were green on the payments from before their last mend as well. That shows nothing by
-# itself, so each has the line that keeps it green.
+# A guard is a story about something that more than one line prevents. Each has the line that keeps it green.
 [[break]]
 name = "guard: a yes that comes after no answer is not written down"
 on = "aws"
@@ -768,8 +777,8 @@ stories = ["every_payout_is_matched_line_by_line"]
 says = "rule 6"
 [[break.change]]
 file = "crates/harbor-server/src/billing/matching.rs"
-line = "        placed.clearing = amount;"
-instead = "        placed.clearing = -amount;"
+line = 'let clearing = if l.kind == "payment" || l.gross_minor > 0 { its.amount } else { -its.amount };'
+instead = 'let clearing = if l.kind == "payment" { its.amount } else { -its.amount };'
 
 [[break]]
 name = "guard: two notices saved in the same moment are not read again"
@@ -812,12 +821,11 @@ line = "if cancelled || never_collected(tx, id, provider_ref).await? {"
 instead = "if cancelled || (false && never_collected(tx, id, provider_ref).await?) {"
 
 # Both marks are still written, and only one of the two sides does not look.
+# Whoever asks also reads again what is owed, which would hide the missing look at the mark, so that goes as well.
 [[break]]
 name = "the mark that stops a payment is written, and whoever asks does not read it"
 on = "aws"
 stories = [
-  "a_request_is_not_repeated_after_the_bill_was_paid_in_cash",
-  "a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe",
   "a_request_is_not_repeated_after_a_move_began",
   "a_request_is_not_repeated_after_a_move_began_with_stripe",
   "a_refund_is_not_repeated_after_the_bank_took_the_payment_back",
@@ -864,8 +872,6 @@ a_card_that_is_gone_stops_an_installment_that_waits = "Installment was charged a
 a_card_that_is_gone_stops_a_staff_charge_that_waits = "Staff was charged although the card is gone before it was asked for"
 a_card_that_is_gone_stops_a_debt_that_staff_charge = "StaffForDebt was charged although the card is gone before it was asked for"
 a_dispute_stops_the_next_debit_of_an_account_saved_on_a_page = "the account was debited although the bank had questioned the one before"
-a_request_is_not_repeated_after_the_bill_was_paid_in_cash = "the locker was taken 1 times and not 0: the bill was paid in cash before the function asked again"
-a_request_is_not_repeated_after_the_bill_was_paid_in_cash_with_stripe = "the locker was taken 1 times and not 0: the bill was paid in cash before the function asked again"
 a_request_is_not_repeated_after_a_move_began = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
 a_request_is_not_repeated_after_a_move_began_with_stripe = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
 a_refund_is_not_repeated_after_the_bank_took_the_payment_back = "the bank had taken the payment back, and 1 refunds went out as well"
@@ -880,8 +886,8 @@ a_question_comes_after_a_move_began = "the locker was taken 1 times and not 0: a
 a_late_question_comes_after_a_move_began_with_stripe = "the locker was taken 1 times and not 0: a move had begun, and the other system charges the club"
 [[break.change]]
 file = "crates/harbor-server/src/billing/provider/mod.rs"
-line = 'Ok(mark) => mark.is_some(),'
-instead = 'Ok(mark) => mark.is_some() && false,'
+line = 'let seen = async { anyhow::Ok(files.get(&stopped(of)).await?.is_some() || self.became_wrong(what).await?) };'
+instead = 'let seen = async { anyhow::Ok((files.get(&stopped(of)).await?.is_some() || self.became_wrong(what).await?) && false) };'
 
 # After 20 hours nothing is sent to Adyen any more, so it is this mark alone that keeps a person from letting go too early.
 [[break]]
@@ -893,7 +899,7 @@ stories = [
   "what_was_taken_and_not_saved_is_seen_the_same_day",
   "an_answer_that_waits_is_recorded_before_anybody_lets_go",
   "nobody_lets_go_while_the_provider_is_asked",
-  "what_was_taken_beside_cash_waits_for_a_person",
+  "no_cash_is_taken_between_two_requests",
 ]
 [break.says]
 a_function_that_ended_between_its_marks_holds_nobody_for_good = "somebody let go of a payment right after the function ended: 200"
@@ -901,11 +907,76 @@ a_function_that_ended_between_its_marks_comes_back_first = "somebody let go of a
 what_was_taken_and_not_saved_is_seen_the_same_day = "somebody let go of a payment whose question can still come back: 200"
 an_answer_that_waits_is_recorded_before_anybody_lets_go = "somebody let go of a payment that the provider said was paid: 200"
 nobody_lets_go_while_the_provider_is_asked = "somebody let go of a payment while the provider is asked: 200"
-what_was_taken_beside_cash_waits_for_a_person = "nobody is told that the charge may still go through"
+no_cash_is_taken_between_two_requests = "cash was answered 201 while the card is asked"
 [[break.change]]
 file = "crates/harbor-server/src/billing/provider/mod.rs"
 line = 'for asking in files.list(&format!("payments/asking/{of}")).await? {'
 instead = 'for asking in files.list(&format!("payments/asking/{of}")).await?.into_iter().take(0) {'
+
+[[break]]
+name = "a bill is settled another way while the card is asked for it"
+on = "server"
+stories = [
+  "no_cash_is_taken_while_the_card_is_asked_and_the_card_pays",
+  "no_cash_is_taken_while_the_card_is_asked_for_the_last_time",
+  "no_check_and_no_wire_is_taken_while_the_card_is_asked",
+  "no_bill_is_taken_off_while_the_card_is_asked_and_the_card_pays",
+  "nothing_is_written_off_while_the_card_is_asked_and_the_card_pays",
+  "no_gift_card_is_used_while_the_card_is_asked",
+  "no_money_in_the_bank_is_put_against_a_bill_while_the_card_is_asked",
+]
+says = "the card is being asked at this moment"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "} else if !asked.now {"
+instead = "} else if !asked.now || true {"
+
+[[break]]
+name = "a charge that was asked for once counts as never sent"
+on = "server"
+stories = ["cash_is_taken_once_nobody_asks_the_card_any_more", "a_debt_is_written_off_once_nobody_asks_the_card_any_more"]
+says = "the provider was asked, and Harbor says that it knows it was not paid"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "Ok(!asked.ever || (ask.provider == provider::PRETEND"
+instead = "Ok(!asked.ever || true || (ask.provider == provider::PRETEND"
+
+[[break]]
+name = "cash is taken without a reason beside a page that stays open"
+on = "server"
+stories = ["cash_beside_a_page_that_stays_open_takes_a_reason"]
+says = "was answered 201"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "if beside.reason.is_none() {"
+instead = "if beside.reason.is_none() && false {"
+
+[[break]]
+name = "cash is taken without a reason beside a debit that the bank has"
+on = "server"
+stories = ["cash_beside_a_debit_that_the_bank_has_takes_a_reason"]
+says = "was answered 201"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "let Some(reason) = &beside.reason else {"
+instead = "let Some(reason) = beside.reason.as_ref().or(Some(payer_said_nothing())) else {"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {"
+instead = "fn payer_said_nothing() -> &'static String { static NOTHING: String = String::new(); &NOTHING } fn being_asked(asked: &provider::Asked, at_reader: bool) -> Option<Error> {"
+
+[[break]]
+name = "cash is taken at once after a page is closed"
+on = "server"
+stories = ["staff_wait_for_a_payment_begun_on_a_page", "no_cash_is_taken_while_they_confirm_with_their_bank", "no_cash_is_taken_while_they_confirm_with_their_bank_at_stripe"]
+[break.says]
+staff_wait_for_a_payment_begun_on_a_page = "cash was taken while a page was open|the card was charged while a page was open"
+no_cash_is_taken_while_they_confirm_with_their_bank = "cash was taken while they were confirming the same with their bank"
+no_cash_is_taken_while_they_confirm_with_their_bank_at_stripe = "cash was taken while they were confirming the same with their bank"
+[[break.change]]
+file = "crates/harbor-server/src/billing/pay_links.rs"
+line = "Some(at) if Utc::now() - at >= ASK_TWICE => over("
+instead = "Some(at) if Utc::now() - at >= TimeDelta::zero() => over("
 
 [[break]]
 name = "a load that goes on carries on where it was saved"
@@ -929,8 +1000,8 @@ line = '    if let Some((name,)) = busy {'
 instead = '    if let Some((name,)) = busy.filter(|_| false) {'
 [[break.change]]
 file = "crates/harbor-server/src/imports.rs"
-line = '    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)").bind(key).fetch_one(&mut lock).await? {'
-instead = '    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1) OR true").bind(key).fetch_one(&mut lock).await? {'
+line = "    let Some(mut lock) = Held::take(&app.pool, key, deadline.map(|_| LOCK_WAIT)).await? else {"
+instead = "    let Some(mut lock) = Held::take(&app.pool, key ^ chrono::Utc::now().timestamp_micros(), deadline.map(|_| LOCK_WAIT)).await? else {"
 
 [[break]]
 name = "a debit the bank took back is only argued about, and nobody owes it"
@@ -950,7 +1021,7 @@ stories = ["a_step_and_a_run_on_one_day_try_a_refused_card_once"]
 also = "places"
 says = "TWICE IN A DAY"
 [[break.change]]
-file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = '''AND p.method_id = method AND p.tried_on = billing.today(club)'''
 instead = '''AND p.method_id = method AND false'''
 
@@ -961,7 +1032,7 @@ stories = ["a_card_refused_at_one_club_is_left_alone_at_the_other_that_day"]
 also = "places"
 says = "REFUSED TODAY"
 [[break.change]]
-file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = '''WHERE a.id <> payer AND p.method_id = ANY (billing.same_card(method)) AND p.state = 'declined''''
 instead = '''WHERE false AND a.id <> payer AND p.method_id = ANY (billing.same_card(method)) AND p.state = 'declined''''
 
@@ -983,9 +1054,9 @@ stories = ["a_dispute_at_one_club_stops_the_card_at_both"]
 also = "places"
 says = "has to be taken 1 times"
 [[break.change]]
-file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
-line = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.lifted_at IS NULL);'''
-instead = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'dispute' AND f.lifted_at IS NULL);'''
+file = "crates/harbor-server/migrations/0089_refused_connection.sql"
+line = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'refused' AND f.lifted_at IS NULL);'''
+instead = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind NOT IN ('refused', 'dispute') AND f.lifted_at IS NULL);'''
 
 [[break]]
 name = "one card: a fraud report stops the card only where it was charged"
@@ -994,9 +1065,9 @@ stories = ["a_fraud_report_at_one_club_stops_the_card_at_both"]
 also = "places"
 says = "has to be taken 1 times"
 [[break.change]]
-file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
-line = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.lifted_at IS NULL);'''
-instead = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'fraud_report' AND f.lifted_at IS NULL);'''
+file = "crates/harbor-server/migrations/0089_refused_connection.sql"
+line = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind <> 'refused' AND f.lifted_at IS NULL);'''
+instead = '''WHERE f.method_id = ANY (billing.same_card(method)) AND f.next = 'person' AND f.code <> 'let_go' AND f.kind NOT IN ('refused', 'fraud_report') AND f.lifted_at IS NULL);'''
 
 [[break]]
 name = "one card: a card that is gone ends only at the club that was told"
@@ -1116,7 +1187,7 @@ stories = ["a_person_may_charge_a_card_that_another_club_was_refused_today"]
 also = "places"
 says = "Harbor did not let them"
 [[break.change]]
-file = "crates/harbor-server/migrations/0087_one_card_at_several_clubs.sql"
+file = "crates/harbor-server/migrations/0091_zone_rules.sql"
 line = '''SELECT NOT billing.by_a_person(asked_for) AND EXISTS ('''
 instead = '''SELECT EXISTS ('''
 
@@ -1132,3 +1203,646 @@ says = "TWO CLUBS WAITED FOR EACH OTHER"
 file = "crates/harbor-server/src/billing/payments.rs"
 line = "(billing.same_card($2))) ORDER BY id FOR UPDATE"
 instead = "(billing.same_card($2))) ORDER BY id <> $1, id FOR UPDATE"
+
+[[break]]
+name = "a failed payment is not put on the list of what is unread"
+on = "server"
+stories = ["a_bill_waits_until_an_earlier_refusal_is_read_and_is_then_charged_once"]
+also = "updated"
+says = "the card was charged before anybody read why it was refused"
+[[break.change]]
+file = "crates/harbor-server/migrations/0088_what_was_never_told.sql"
+line = "WHEN (NEW.state = 'declined' AND NEW.method_id IS NOT NULL AND NEW.cause <> 'history') EXECUTE FUNCTION billing.to_read('id');"
+instead = "WHEN (false) EXECUTE FUNCTION billing.to_read('id');"
+
+[[break]]
+name = "a disputed payment is not put on the list of what is unread"
+on = "server"
+stories = ["a_dispute_that_only_the_older_server_heard_of_holds_the_card"]
+also = "updated"
+says = "the card was charged although a payment with it is disputed"
+[[break.change]]
+file = "crates/harbor-server/migrations/0088_what_was_never_told.sql"
+line = "FOR EACH ROW WHEN (NEW.state <> 'won') EXECUTE FUNCTION billing.to_read('payment_id');"
+instead = "FOR EACH ROW WHEN (false) EXECUTE FUNCTION billing.to_read('payment_id');"
+
+[[break]]
+name = "a fee let go: what nobody paid becomes credit"
+on = "server"
+stories = ["a_no_show_fee_nobody_paid_gives_no_credit", "a_late_cancel_fee_becomes_credit_only_where_it_was_paid"]
+also = "written_off"
+says = "the fee was let go"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = '''let undone = undo_write_off(tx, invoice, settled).await?;'''
+instead = '''let undone = if settled < 0 { undo_write_off(tx, invoice, settled).await? } else { 0 };'''
+
+[[break]]
+name = "a fee let go: what is still open becomes credit"
+on = "server"
+stories = ["a_fee_waits_for_a_dispute_and_is_no_credit_once_it_is_lost", "a_fee_on_a_bill_written_off_in_part_waits_for_a_dispute_that_is_lost"]
+also = "written_off"
+says = "the fee was let go"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = '''let settled = (amount - open_minor).max(0);'''
+instead = '''let settled = (amount - open_minor.min(0)).max(0);'''
+
+# The credit note asks once more, so both have to go.
+[[break]]
+name = "a fee let go: it does not wait for a dispute"
+on = "server"
+stories = ["a_fee_waits_for_a_dispute_and_is_credit_once_it_is_won"]
+also = "written_off"
+says = "what they paid may still go, and it became credit"
+[[break.change]]
+file = "crates/harbor-server/src/billing/fees.rs"
+line = '''remove(&invoice).and_then(|b| b.why_not_yet(amount, &payer.currency));'''
+instead = '''remove(&invoice).and_then(|b| b.why_not_yet(0, &payer.currency));'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = '''remove(&invoice).and_then(|b| b.why_not_yet(amount, &payer.currency)) {'''
+instead = '''remove(&invoice).and_then(|b| b.why_not_yet(0, &payer.currency)) {'''
+
+[[break]]
+name = "a fee let go: one that waits is on no list"
+on = "server"
+stories = ["a_fee_waits_for_a_dispute_and_is_credit_once_it_is_won"]
+also = "written_off"
+says = "and nobody is told"
+[[break.change]]
+file = "crates/harbor-server/src/billing/fees.rs"
+line = '''AND (b.penalty IS DISTINCT FROM 'fee' OR b.fee_minor IS NULL)'''
+instead = '''AND false AND (b.penalty IS DISTINCT FROM 'fee' OR b.fee_minor IS NULL)'''
+
+# The database takes each of these keys once, so both have to go.
+[[break]]
+name = "a fee let go: it can be given back twice"
+on = "server"
+stories = ["a_late_cancel_fee_that_was_paid_becomes_credit_once", "a_late_cancel_fee_becomes_credit_only_where_it_was_paid"]
+also = "written_off"
+says = "the fee is off the bill already"
+[[break.change]]
+file = "crates/harbor-server/src/billing/fees.rs"
+line = '''.bind(format!("booking-back:{id}"))'''
+instead = '''.bind(format!("booking-back-never:{id}"))'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0006_billing.sql"
+line = "  once_key       text UNIQUE,"
+instead = "  once_key       text,"
+
+[[break]]
+name = "a page that asks for more than is owed is not closed"
+on = "server"
+stories = ["a_page_takes_nothing_for_a_month_that_was_settled_another_way", "a_page_takes_no_whole_month_after_half_of_it_came", "a_page_takes_nothing_once_somebody_says_that_credit_pays_it"]
+says = "PAID TWICE"
+[[break.change]]
+file = "crates/harbor-server/src/billing/pay_links.rs"
+line = """self.page_state.as_deref() != Some("done") && self.amount_minor > due"""
+instead = """self.page_state.as_deref() != Some("done") && self.amount_minor > due.max(self.amount_minor)"""
+
+[[break]]
+name = "money that came twice is kept as credit while the card is asked for the same bill"
+on = "server"
+stories = ["nothing_is_kept_as_credit_while_the_card_is_asked"]
+says = "PAID TWICE: the card is being asked"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = """stop_or_refuse(&app, &mut tx, Some(payer.id)).await.map_err(nothing_was_changed)?;"""
+instead = """let _ = nothing_was_changed;"""
+
+[[break]]
+name = "credit that somebody kept pays nothing"
+on = "server"
+stories = ["nothing_is_kept_as_credit_while_the_card_is_asked"]
+says = "what they kept did not pay a part of April"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = "    let (ahead, credit) = if uses_credit { usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total) } else { (0, 0) };"
+instead = "    let (ahead, credit) = if uses_credit { (usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total).0, 0) } else { (0, 0) };"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = "    use_credit_as(tx, club, payer, Uuid::now_v7(), actor).await"
+instead = "    let _ = (tx, club, payer, actor);\n    Ok(0)"
+
+# Harbor looks once more before a charge leaves, so that has to go too before the card is charged.
+[[break]]
+name = "credit that somebody kept pays nothing, and the card is asked all the same"
+on = "server"
+stories = ["nothing_is_kept_as_credit_while_the_card_is_asked"]
+says = "rule 1: Ada0 had paid"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = "    let (ahead, credit) = if uses_credit { usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total) } else { (0, 0) };"
+instead = "    let (ahead, credit) = if uses_credit { (usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total).0, 0) } else { (0, 0) };"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = "    use_credit_as(tx, club, payer, Uuid::now_v7(), actor).await"
+instead = "    let _ = (tx, club, payer, actor);\n    Ok(0)"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "    if still_owed(db, id, account, amount).await? {"
+instead = "    if still_owed(db, id, account, amount).await? || first {"
+
+[[break]]
+name = "a refund that came back pays nothing beside money that came twice"
+on = "server"
+stories = ["only_the_refund_that_came_back_pays_beside_money_that_came_twice"]
+says = "was asked for while the payer had 50.00 of credit"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = "    let (ahead, credit) = if uses_credit { usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total) } else { (0, 0) };"
+instead = "    let (ahead, credit) = if uses_credit { (usable(tx, &[payer.id]).await?.remove(&payer.id).unwrap_or_default().take(total).0, 0) } else { (0, 0) };"
+[[break.change]]
+file = "crates/harbor-server/src/billing/invoices.rs"
+line = "    use_credit_as(tx, club, payer, Uuid::now_v7(), actor).await"
+instead = "    let _ = (tx, club, payer, actor);\n    Ok(0)"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = "    if still_owed(db, id, account, amount).await? {"
+instead = "    if still_owed(db, id, account, amount).await? || first {"
+
+[[break]]
+name = "a gift card takes more than is owed and asks nobody"
+on = "server"
+stories = ["a_gift_card_pays_what_is_owed_and_keeps_the_rest"]
+says = "nobody was asked about 10.00 too much"
+[[break.change]]
+file = "crates/harbor-server/src/billing/accounts.rs"
+line = "    if amount > owes.owed && !body.more_than_owed {"
+instead = "    if false && amount > owes.owed && !body.more_than_owed {"
+
+[[break]]
+name = "money that is kept as credit does not pay what is owed"
+on = "server"
+stories = ["a_page_takes_nothing_once_somebody_says_that_credit_pays_it"]
+says = "right afterwards they stand at"
+[[break.change]]
+file = "crates/harbor-server/src/billing/payments.rs"
+line = """pay_with_kept(&mut tx, &club, &payer, id, &caller.actor()).await?;"""
+instead = """let _ = pay_with_kept;"""
+
+# The database refuses these days as well, so both have to go.
+[[break]]
+name = "a month that somebody let go is billed all the same"
+on = "server"
+stories = ["a_month_left_out_and_let_go_is_never_billed", "a_month_is_let_go_and_then_a_run_comes_at_once"]
+says = "Ada1 paid|BILLED ALTHOUGH IT WAS LET GO"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = """ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL")"""
+instead = """ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL AND false")"""
+[[break.change]]
+file = "crates/harbor-server/migrations/0085_missed_days.sql"
+line = "WHEN (NEW.billed_by = 'harbor') EXECUTE FUNCTION billing.not_settled_by_hand();"
+instead = "WHEN (false) EXECUTE FUNCTION billing.not_settled_by_hand();"
+
+# A file is emptied and then written in its own place. That takes so short a time that the power never goes in between, so it takes
+# two seconds here.
+[[break]]
+name = "a file is written in its place and not whole under another name first"
+on = "server"
+stories = ["a_month_goes_on_after_the_power_was_cut_while_it_was_written_down"]
+says = "the run did not finish|there is no run that started"
+[[break.change]]
+file = "crates/harbor-server/src/files.rs"
+line = "    let written = tokio::task::spawn_blocking(move || write_whole(&root, &to, &half, &bytes, how)).await?;"
+instead = """    if how == How::Instead {
+        std::fs::create_dir_all(path.parent().context("not a file key")?)?;
+        let mut file = std::fs::File::create(&path)?;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        return Ok(true);
+    }
+    let written = tokio::task::spawn_blocking(move || write_whole(&root, &to, &half, &bytes, how)).await?;"""
+
+[[break]]
+name = "a payout report does not look once more for what it did not know"
+on = "server"
+stories = ["a_payment_paid_out_in_the_moment_it_is_taken_finds_its_place"]
+says = "the regular work puts it right, and until then"
+[[break.change]]
+file = "crates/harbor-server/src/billing/matching.rs"
+line = "    look_once_more(tx, account, new).await"
+instead = "    let _ = new;\n    Ok(())"
+
+[[break]]
+name = "a list of the provider ends with its first page"
+on = "server"
+stories = ["a_payout_is_whole_when_the_power_went_at_every_page", "a_payout_of_three_clubs_is_whole_when_the_power_went_at_every_page", "the_last_page_comes_when_all_was_read_anew"]
+says = "A PAYOUT IS IN THE BOOKS AS IT NEVER WAS"
+[[break.change]]
+file = "crates/harbor-server/src/billing/provider/stripe.rs"
+line = """            if items.is_empty() || reply.body.get("has_more").and_then(Value::as_bool) != Some(true) {
+                return Ok(out);
+            }"""
+instead = """            if items.is_empty() || reply.body.get("has_more").is_some() {
+                return Ok(out);
+            }"""
+
+[[break]]
+name = "a payout report does not wait for a payment that is being written down"
+on = "server"
+stories = ["a_payment_paid_out_in_the_moment_it_is_taken_finds_its_place"]
+says = "the regular work puts it right, and until then"
+[[break.change]]
+file = "crates/harbor-server/src/billing/matching.rs"
+line = '"SELECT pg_advisory_xact_lock_shared({MEETS}) FROM (SELECT $2::text) r (ref)"'
+instead = '"SELECT {MEETS} FROM (SELECT $2::text) r (ref)"'
+
+[[break]]
+name = "a person who starts a run bills also whoever waits for an answer"
+on = "server"
+stories = ["a_start_by_a_person_leaves_out_whoever_waits_until_somebody_says_yes", "an_approval_is_no_answer_for_whoever_waits"]
+says = "Ada1 paid"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = """    if done == "billing_run.started" && by_itself::set_aside(tx, id).await? {"""
+instead = """    if done == "billing_run.nothing" && by_itself::set_aside(tx, id).await? {"""
+
+[[break]]
+name = "credit that is gone after the preview does not set anybody aside"
+on = "server"
+stories = ["credit_that_is_gone_after_the_preview_charges_nobody_more_than_it_showed"]
+says = "Ada1 paid"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = "|| self.costs_more(&mut tx, &items, &due, &rates).await?"
+instead = "|| self.costs_more(&mut tx, &items, &due, &rates).await? && false"
+
+[[break]]
+name = "a preview does not say that credit pays a part"
+on = "server"
+stories = ["a_preview_shows_what_is_charged_after_credit"]
+says = "the preview shows"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = "            use_up(&mut tx, &mut items).await?;"
+instead = "            let _ = use_up;"
+
+[[break]]
+name = "an email whose sending may have begun is sent again"
+on = "aws"
+stories = ["an_email_the_store_gave_no_clear_answer_about_is_never_sent_twice"]
+says = "the email left again"
+[[break.change]]
+file = "crates/harbor-server/src/routing.rs"
+line = "    Ok(if ours { Left::No } else { Left::Perhaps })"
+instead = "    let _ = ours;\n    Ok(Left::No)"
+
+[[break]]
+name = "an email that has its name on the disk already counts as never stored"
+on = "server"
+stories = ["an_email_the_store_gave_no_clear_answer_about_is_never_sent_twice"]
+says = "the email left again"
+[[break.change]]
+file = "crates/harbor-server/src/files.rs"
+line = "                Err(e) if may_be_there(&e) => Put::Unclear(e),"
+instead = "                Err(e) if may_be_there(&e) => Put::Refused(e),"
+
+[[break]]
+name = "an email that the disk did not take is not tried again"
+on = "server"
+stories = ["an_email_that_could_not_be_written_on_a_disk_goes_out_later"]
+says = "an email never left"
+[[break.change]]
+file = "crates/harbor-server/src/routing.rs"
+line = "        Put::Refused(e) => {\n"
+instead = "        Put::Refused(e) => {\n            if outbox {\n                finish(app, &parcel.outcome(End::Unsure, None, None, None, started)).await?;\n                return Err(e.into());\n            }\n"
+
+# The list of who is off there is empty as long as nobody has said it, and that refuses as well. So both have to go.
+[[break]]
+name = "Harbor charges a club before anybody said that the old system stopped"
+on = "server"
+stories = ["nobody_confirms_with_files_from_before_the_old_system_stopped"]
+says = "SOMEBODY CONFIRMED TOO EARLY"
+[[break.change]]
+file = "crates/harbor-server/src/moves/turn.rs"
+line = "    let Some(off_at) = turn.off_at else {"
+instead = "    let Some(off_at) = turn.off_at.or(Some(DateTime::<Utc>::MIN_UTC)) else {"
+[[break.change]]
+file = "crates/harbor-server/src/moves/turn.rs"
+line = "    let new: Vec<&str> = listed.iter().filter(|p| !said.contains(&p.id)).map(|p| p.name.as_str()).collect();"
+instead = "    let new: Vec<&str> = listed.iter().filter(|p| !said.is_empty() && !said.contains(&p.id)).map(|p| p.name.as_str()).collect();"
+
+[[break]]
+name = "files made before the old system stopped are good enough when they came after it"
+on = "server"
+stories = ["nobody_confirms_with_files_from_before_the_old_system_stopped"]
+says = "SOMEBODY CONFIRMED TOO EARLY"
+[[break.change]]
+file = "crates/harbor-server/src/moves/payers.rs"
+line = "    if made <= off_at {"
+instead = "    if made <= off_at && made > last.came_at {"
+
+# A file that came before it cannot have been made after it, whatever a person says. Both have to go.
+[[break]]
+name = "files that came before the old system stopped are good enough"
+on = "server"
+stories = ["nobody_confirms_with_files_from_before_the_old_system_stopped"]
+says = "SOMEBODY CONFIRMED TOO EARLY"
+[[break.change]]
+file = "crates/harbor-server/src/moves/payers.rs"
+line = "    if let Some(why) = too_old(db, about, &last, off_at).await? {"
+instead = "    if let Some(why) = too_old(db, about, &last, off_at).await?.filter(|w| w.is_empty()) {"
+[[break.change]]
+file = "crates/harbor-server/src/moves/payers.rs"
+line = "    if made <= off_at {"
+instead = "    if made <= off_at && made > last.came_at {"
+
+[[break]]
+name = "nobody goes on with a price increase or a copy that was cut off"
+on = "server"
+stories = ["everybody_is_raised_once_when_the_power_was_cut_in_the_middle", "a_copy_of_everything_is_finished_when_the_power_was_cut_in_the_middle"]
+says = "nobody went on with it"
+[[break.change]]
+file = "crates/harbor-server/src/jobs.rs"
+line = "    for (kind, id, tries) in left {"
+instead = "    for (kind, id, tries) in left.into_iter().take(0) {"
+
+[[break]]
+name = "two are at the same price increase"
+on = "server"
+stories = ["an_increase_that_takes_long_is_not_begun_a_second_time"]
+says = "and somebody else went on"
+[[break.change]]
+file = "crates/harbor-server/src/jobs.rs"
+line = "        lock_key(&format!(\"{} {id}\", self.name()))"
+instead = "        lock_key(&format!(\"{} {id} {}\", self.name(), Uuid::now_v7()))"
+
+[[break]]
+name = "a price increase that never ends is begun again and again"
+on = "server"
+stories = ["an_increase_waits_for_a_person_when_the_power_was_cut_three_times"]
+says = "nobody is told that it stands still"
+[[break.change]]
+file = "crates/harbor-server/src/jobs.rs"
+line = "const TRIES: i16 = 3;"
+instead = "const TRIES: i16 = 300;"
+
+[[break]]
+name = "a bill by hand does not say which days it is for"
+on = "server"
+stories = ["whoever_leaves_after_a_bill_by_hand_gets_the_other_days_back_once"]
+says = "ten days are owed"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = """owed::record(tx, o, &club, &rates).await?;"""
+instead = """let _ = (owed::record, o, &club, &rates);"""
+
+[[break]]
+name = "a month before the one a person decided about is forgotten"
+on = "server"
+stories = ["an_earlier_month_waits_after_a_later_one_was_billed_by_hand", "an_earlier_month_waits_after_a_later_one_was_let_go"]
+says = "2031-03-01 of Ada1 is open with 12900, and the list says"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = """owed::keep(tx, o, m.club_id).await?;"""
+instead = """let _ = (owed::keep, o);"""
+
+[[break]]
+name = "whoever lets go of ten days lets go of the whole month"
+on = "server"
+stories = ["the_days_after_those_that_were_let_go_are_billed_once_by_a_person", "the_days_after_those_that_were_let_go_are_billed_once_by_the_next_run"]
+says = "2031-03-01 of Ada1 is open with 8739, and the list says"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = """.bind(o.to)
+                .bind(actor)"""
+instead = """.bind(month_of(o.to).1)
+                .bind(actor)"""
+
+[[break]]
+name = "a bill by hand is taken for a yes to a raised price"
+on = "server"
+stories = ["a_raised_price_is_asked_about_again_after_a_bill_by_hand"]
+says = "CHARGED WITHOUT A YES"
+[[break.change]]
+file = "crates/harbor-server/src/billing/slips.rs"
+line = """s.addon_id IS NULL AND s.how = 'billed' AND s.first_day = d.first_day)"""
+instead = """s.addon_id IS NULL AND false)"""
+
+[[break]]
+name = "a later bill takes a fixed amount whole again"
+on = "server"
+stories = [
+  "a_company_pays_its_part_of_the_days_a_person_billed_and_of_the_others",
+  "another_member_pays_their_part_of_the_days_a_person_billed_and_of_the_others",
+  "a_later_bill_takes_only_what_a_run_left_of_the_amount",
+  "the_next_run_takes_only_what_the_one_before_left_of_the_amount",
+  "three_bills_of_one_month_take_the_amount_once",
+]
+says = "MORE THAN THEY AGREED TO|each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = 'None => whole - *used,'
+instead = 'None => whole,'
+
+[[break]]
+name = "a credit note or a debt written off gives the fixed amount back"
+on = "server"
+stories = [
+  "a_credit_note_in_full_leaves_the_amount_taken",
+  "a_credit_note_in_part_leaves_the_amount_taken",
+  "a_debt_written_off_leaves_the_amount_taken",
+]
+says = "each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = "UNION ALL SELECT c.account_id, c.net_minor, c.tax_minor FROM billing.correction c WHERE c.billed_days_id = d.id) x ON true"
+instead = """UNION ALL SELECT c.account_id, c.net_minor, c.tax_minor FROM billing.correction c WHERE c.billed_days_id = d.id
+               UNION ALL SELECT i.account_id, -(i.written_off_minor + coalesce((SELECT sum(n.total_minor) FROM billing.invoice n WHERE n.credits_id = i.id), 0))::bigint, 0::bigint
+                 FROM billing.invoice i WHERE i.id IN (SELECT l.invoice_id FROM billing.invoice_line l WHERE l.billed_days_id = d.id)) x ON true"""
+
+[[break]]
+name = "days that open again before the newest runs that left them out are on no list"
+on = "server"
+stories = ["days_that_open_before_a_newer_run_leaves_them_out_stay_on_the_list"]
+says = "the rest of March, April and May are open"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = "if !some_wait && left_out.iter().any(|h| h.club_id == club && h.month == month) {"
+instead = "if !some_wait && left_out.iter().any(|h| h.club_id == club && reaches(h.month, month)) {"
+
+[[break]]
+name = "days that open again are on no list when an older run left the member out"
+on = "server"
+stories = ["days_open_again_in_the_oldest_of_three_months_that_were_left_out"]
+says = "the rest of March, April and May are open"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = "if !some_wait && left_out.iter().any(|h| h.club_id == club && h.month == month) {"
+instead = "if !some_wait && left_out.iter().any(|h| h.club_id == club) {"
+
+[[break]]
+name = "days that open beside kept ones of the same month are on no list"
+on = "server"
+stories = ["days_that_open_after_a_second_run_of_the_month_left_some_out_are_listed_too"]
+says = "after the last days opened"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = "if !some_wait && left_out.iter().any(|h| h.club_id == club && h.month == month) {"
+instead = "if left_out.iter().any(|h| h.club_id == club && h.month == month) {"
+
+[[break]]
+name = "what changed under a run is on no list when its payer got a bill"
+on = "server"
+stories = ["what_changed_under_a_run_is_listed_when_its_payer_got_a_bill_all_the_same"]
+says = "after the run left it out"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = "owed::keep(&mut tx, o, club.id).await?;"
+instead = "let _ = o;"
+
+[[break]]
+name = "the months after a year take of its fixed amount"
+on = "server"
+stories = ["a_year_that_ends_at_a_monthly_plan_has_an_amount_of_its_own"]
+says = "each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = "period.1 = period.1.min(next - Days::new(1));"
+instead = "period.1 = period.1.max(next - Days::new(1));"
+
+[[break]]
+name = "nobody is told that more than a fixed amount was billed in a year"
+on = "server"
+stories = ["a_fixed_amount_billed_twice_in_a_year_is_named_until_it_is_given_back"]
+says = "NOBODY IS TOLD"
+[[break.change]]
+file = "crates/harbor-server/src/billing/check.rs"
+line = "WHERE x.taken > x.fixed ORDER BY"
+instead = "WHERE false ORDER BY"
+
+[[break]]
+name = "credit for a membership does not end what is above a fixed amount"
+on = "server"
+stories = ["a_fixed_amount_billed_twice_in_a_year_is_named_until_it_is_given_back"]
+says = "it was given back"
+[[break.change]]
+file = "crates/harbor-server/src/billing/check.rs"
+line = "WHERE b.membership_id = s.membership_id AND e.entry_date >= s.begins"
+instead = "WHERE false AND b.membership_id = s.membership_id AND e.entry_date >= s.begins"
+
+[[break]]
+name = "a company with a fixed amount pays a part of the fee on joining"
+on = "server"
+stories = [
+  "a_joining_fee_is_no_part_of_the_amount",
+  "a_joining_fee_takes_nothing_of_the_amount_that_is_left",
+  "a_joining_fee_that_a_person_bills_is_no_part_of_the_amount",
+]
+says = "each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = 'None => whole - *used,'
+instead = 'None => whole,'
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '(kind == Part::Plan || (kind == Part::Extra'
+instead = '(matches!(kind, Part::Plan | Part::Joining) || (kind == Part::Extra'
+
+[[break]]
+name = "a bill by hand has no tax"
+on = "server"
+stories = [
+  "tax_is_added_to_the_days_a_person_billed_and_to_the_others",
+]
+says = "two months with tax come to"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = 'let rates = settings::rates(tx, club.id, m.month).await?;'
+instead = 'let rates = settings::Rates::default();'
+
+[[break]]
+name = "a run does not look at the month before"
+on = "server"
+stories = [
+  "a_few_days_sold_after_the_run_are_billed_by_the_next_one",
+  "days_after_those_that_a_run_billed_are_listed_until_the_next_run",
+  "whoever_leaves_after_a_bill_by_hand_pays_their_last_days_once",
+  "whoever_leaves_after_days_were_let_go_pays_their_last_days_once",
+  "whoever_leaves_after_april_was_billed_ahead_pays_their_last_days_once",
+]
+says = "everything is billed, and the list has"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''fn floor_of(first: NaiveDate) -> NaiveDate {
+    first - Months::new(1)'''
+instead = '''fn floor_of(first: NaiveDate) -> NaiveDate {
+    first'''
+
+[[break]]
+name = "open days leave the list after two months"
+on = "server"
+stories = [
+  "the_last_days_stay_on_the_list_when_the_next_month_has_no_run",
+  "the_days_stay_on_the_list_when_the_next_run_leaves_them_out_again",
+  "a_few_days_sold_after_the_run_are_not_lost_when_the_next_one_leaves_them_out",
+  "a_few_days_sold_after_the_run_are_not_lost_when_no_other_comes",
+  "a_few_days_sold_after_the_run_are_not_lost_when_billing_is_paused",
+]
+says = "two months later|ON NO LIST AND ON NO BILL"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = 'WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2)'
+instead = '''WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2) AND first_day >= date_trunc('month', now()) - interval '1 month''''
+
+[[break]]
+name = "open days leave the list when the club goes back"
+on = "server"
+stories = [
+  "open_days_stay_on_the_list_when_the_club_goes_back",
+]
+says = "after the club went back"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = 'WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2)'
+instead = 'WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2) AND EXISTS (SELECT 1 FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = missed_days.membership_id AND platform.may_charge(a.club_id, a.person_id))'
+
+[[break]]
+name = "days given back are forgotten when the club goes back"
+on = "server"
+stories = [
+  "days_that_were_given_back_are_on_the_list_when_the_club_goes_back",
+  "a_few_of_the_days_given_back_are_on_the_list_once_when_the_club_goes_back",
+]
+says = "ON NO LIST AND ON NO BILL"
+[[break.change]]
+file = "crates/harbor-server/src/moves/turn.rs"
+line = 'owed::given_back(tx, about.club()?, people.as_deref()).await?;'
+instead = 'let _ = (owed::given_back, people);'
+
+[[break]]
+name = "nobody sees what was decided about open days a moment ago"
+on = "server"
+stories = [
+  "a_person_and_then_the_next_run_bill_the_open_days_at_once",
+  "the_next_run_and_then_a_person_bill_the_open_days_at_once",
+  "the_open_days_are_let_go_and_then_the_next_run_comes_at_once",
+]
+says = "BOTH OF THEM"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''FROM billing.billed_days WHERE membership_id = ANY($1)
+           UNION ALL'''
+instead = '''FROM billing.billed_days WHERE membership_id = ANY($1) AND NOT (now() > '2031-04-01' AND created_at > now() - interval '1 minute')
+           UNION ALL'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''AND settled_at IS NOT NULL AND change_id IS NULL")
+            .bind(ids)'''
+instead = '''AND settled_at IS NOT NULL AND change_id IS NULL AND NOT (now() > '2031-04-01' AND settled_at > now() - interval '1 minute')")
+            .bind(ids)'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''FROM billing.billed_days WHERE membership_id = ANY($1)")
+                .bind(some)'''
+instead = '''FROM billing.billed_days WHERE membership_id = ANY($1) AND NOT (now() > '2031-04-01' AND created_at > now() - interval '1 minute')")
+                .bind(some)'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0121_settled_days.sql"
+line = 'COMMENT ON COLUMN billing.missed_days.given_back IS'
+instead = '''DROP TRIGGER not_billed_before ON billing.billed_days; DROP TRIGGER not_settled_by_hand ON billing.billed_days;
+ALTER TABLE billing.billed_days DROP CONSTRAINT billed_once;
+COMMENT ON COLUMN billing.missed_days.given_back IS'''

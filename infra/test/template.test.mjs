@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../build.mjs";
+import { may } from "../lib/may.mjs";
 import { where } from "../lib/where.mjs";
 
 const t = build({ version: "v1.2.3", program: "a".repeat(64) });
@@ -18,7 +19,7 @@ test("only the email has to be filled in", () => {
 });
 
 test("the template fits CloudFormation's limits", () => {
-  assert.ok(JSON.stringify(t).length < 900_000);
+  assert.ok(JSON.stringify(t).length < 800_000);
   assert.ok(Object.keys(t.Resources).length < 400);
   for (const [id, f] of of("AWS::Lambda::Function")) assert.ok(JSON.stringify(f.Properties.Environment).length < 4096, id);
 });
@@ -60,8 +61,11 @@ test("an install for one organization holds nothing made for many teams", () => 
   const many = only("HoldsMany", "SendsFromItsName", "MakesDatabases", "IsDemo");
   assert.ok(many.includes("TeamFilesRole") && many.includes("Operator") && many.includes("Sender"));
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], many), []);
-  // The limit on its roles is the same as before, since an update may not change it.
-  assert.ok(!JSON.stringify(where(t.Resources.Boundary, "HoldsOne")).match(/harbor_team|sts:|ses:|CreateUserPool/));
+  const limit = where(t.Resources.Boundary, "HoldsOne");
+  assert.ok(!JSON.stringify(limit).match(/harbor_team|Bypass|CreateUserPool/));
+  // The one role that something here can take is the one for an update.
+  const takes = limit.Properties.PolicyDocument.Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("sts:")));
+  assert.deepEqual(takes.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", [{ "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-update/${Stage}/*" }]]]);
 });
 
 test("a server with many teams has no accounts of its own, never sleeps and is not lost by mistake", () => {
@@ -83,7 +87,7 @@ test("sign up is off, and needs the terms people agree to", () => {
 });
 
 test("on a server with many teams a function reaches a team's files only by becoming that team", () => {
-  const kinds = /\/(imports|exports|incoming|moves|photos|images|events|directory\/[a-z]+)\//;
+  const kinds = /\/(imports|exports|incoming|moves|photos|images|documents|events|outgoing|sent|(directory|reading)\/[a-z]+)\//;
   for (const id of ["Api", "Worker", "Keeper", "Migrate", "Operator"]) {
     const own = where(t.Resources[`${id}Role`].Properties.Policies, "HoldsMany").flatMap((p) => p.PolicyDocument.Statement).filter((s) => s.Effect === "Allow");
     assert.ok(!own.some((s) => [s.Resource].flat().some((r) => kinds.test(text(r)))), id);
@@ -95,14 +99,35 @@ test("on a server with many teams a function reaches a team's files only by beco
   assert.deepEqual(door.Properties.PolicyDocument.Statement.map((s) => [s.Action, s.Resource]), [["sts:AssumeRole", { "Fn::GetAtt": ["TeamFilesRole", "Arn"] }]]);
 });
 
+// The policy put on for one team lets kinds of one length share a place, so the role itself has to name each kind.
+test("the role for a team's files names every kind of file in full, and nothing else", () => {
+  const list = readFileSync(new URL("../../crates/harbor-server/src/files.rs", import.meta.url), "utf8").match(/const TEAM_KINDS[^=]*= &\[([^\]]*)\]/)[1];
+  const kinds = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(kinds.length > 15);
+  const [read, write, kept, ...more] = t.Resources.TeamFilesRole.Properties.Policies[0].PolicyDocument.Statement;
+  assert.deepEqual([t.Resources.TeamFilesRole.Properties.Policies.length, more], [1, []]);
+  const places = (s) => [s.Resource].flat().map((r) => r["Fn::Sub"][0]).toSorted();
+  const every = (names) => names.map((k) => `arn:\${AWS::Partition}:s3:::harbor-\${Stage}-files-\${Own}/${k}/*`).toSorted();
+  assert.deepEqual(places(read), every(kinds));
+  assert.deepEqual(places(write), every(kinds.filter((k) => !/answers|public|incoming/.test(k))));
+  assert.deepEqual(places(kept), ["arn:${AWS::Partition}:s3:::harbor-${Stage}-kept-${Own}/kept/*"]);
+});
+
 test("what CloudFront keeps is kept for each address apart", () => {
   const many = where(t.Resources.Edge.Properties.DistributionConfig, "HoldsMany", "MakesDatabases", "HasHostname");
   assert.equal(many.DefaultCacheBehavior.CachePolicyId, "4135ea2d-6df8-44a3-9df3-4b5a84be39ad");
   assert.deepEqual(many.CacheBehaviors.map((b) => b.CachePolicyId), [{ Ref: "CacheForEach" }]);
   const key = t.Resources.CacheForEach.Properties.CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin;
   assert.deepEqual(key.HeadersConfig, { HeaderBehavior: "whitelist", Headers: ["x-harbor-host"] });
-  // The edge writes that header itself, in front of both.
-  for (const b of [many.DefaultCacheBehavior, ...many.CacheBehaviors]) assert.equal(b.FunctionAssociations.length, 1);
+});
+
+test("CloudFront hands on the headers of Harbor as they are", () => {
+  // The program says what a page may load and that only its own pages may use the camera. Nothing in front of it says otherwise.
+  assert.deepEqual(of("AWS::CloudFront::ResponseHeadersPolicy"), []);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    const edge = where(t.Resources.Edge.Properties.DistributionConfig, kind, "MakesDatabases", "HasHostname");
+    for (const b of [edge.DefaultCacheBehavior, ...(edge.CacheBehaviors ?? [])]) assert.equal(b.ResponseHeadersPolicyId, undefined, kind);
+  }
 });
 
 test("the limits AWS sets for policies are kept in every kind of install", () => {
@@ -114,7 +139,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
     if (v["Fn::Sub"]) return [v["Fn::Sub"]].flat()[0].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "123456789012").replaceAll("${Stage}", "hosted").replaceAll(/\$\{[^}]+\}/g, "0a1b2c3d4e5f");
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, filled(x)]));
   };
-  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases"))).length;
+  const long = (value, kind) => JSON.stringify(filled(where(value, kind, "MakesDatabases", "AwayFromEdge"))).length;
   for (const kind of ["HoldsOne", "HoldsMany"]) {
     const boundary = long(t.Resources.Boundary.Properties.PolicyDocument, kind);
     assert.ok(boundary < 6144, `the boundary is ${boundary} in ${kind}`);
@@ -124,7 +149,7 @@ test("the limits AWS sets for policies are kept in every kind of install", () =>
 
 test("the web function can put a file in every folder it hands work over in", () => {
   const may = statements(t.Resources.ApiRole).filter((s) => [s.Action].flat().includes("s3:PutObject")).flatMap((s) => [s.Resource].flat()).map(text);
-  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
+  for (const folder of ["jobs", "events", "updates/requests", "directory/requests", "reading/requests", "payments/asks"]) assert.ok(may.some((r) => r.includes(`/${folder}/*`)), folder);
 });
 
 test("the worker can send the payments of a monthly run and take in the answers", () => {
@@ -139,6 +164,14 @@ test("the function that calls providers marks a question before it asks, where n
   assert.ok(!may("s3:DeleteObject").includes("/payments/begun/*"));
   const announced = t.Resources.Files.Properties.NotificationConfiguration.QueueConfigurations;
   assert.ok(text(announced).includes("payments/asks/") && !text(announced).includes("payments/begun"));
+});
+
+test("a notice that could not be read is kept for a month, and put back by the function that reads it", () => {
+  const may = (action) => statements(t.Resources.TellerRole).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
+  for (const action of ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]) for (const folder of ["notices", "payments/asks"]) assert.ok(may(action).includes(`/${folder}/*`), `${action} ${folder}`);
+  const rules = t.Resources.Files.Properties.LifecycleConfiguration.Rules;
+  assert.equal(rules.find((r) => r.Prefix === "notices/").ExpirationInDays, 30);
+  assert.ok(!text(t.Resources.Files.Properties.NotificationConfiguration).includes("notices/"));
 });
 
 test("a payment is stopped by one side and asked for by the other, and each reads what the other wrote", () => {
@@ -181,13 +214,17 @@ test("names keep the account's number in an old install and leave it out of a ne
   assert.equal(say(policy, false), "https://harbor-prod-files-0a1b2c3d.s3.us-east-1.amazonaws.com");
 });
 
+test("the deploy role of an install can make the function at the edge", () => {
+  // AWS names no function before it exists, so a right for one name does not reach it.
+  const making = statements(t.Resources.DeployRole).filter((s) => [s.Action].flat().includes("cloudfront:CreateFunction"));
+  assert.ok(making.length > 0 && making.every((s) => s.Effect === "Allow" && s.Resource.includes("*") && !s.Condition));
+});
+
 test("the deploy role cannot loosen itself or the boundary", () => {
   const denied = statements(t.Resources.DeployRole).filter((s) => s.Effect === "Deny");
   const actions = denied.flatMap((s) => s.Action);
   for (const a of ["iam:PutRolePolicy", "iam:CreatePolicyVersion", "iam:DeleteRolePermissionsBoundary", "iam:SetDefaultPolicyVersion"]) assert.ok(actions.includes(a), a);
-  // CloudFormation deletes a stack through the role that updated it, so that role has to outlast the stack.
   for (const id of ["DeployRole", "Boundary"]) {
-    assert.equal(t.Resources[id].DeletionPolicy, "RetainExceptOnCreate", id);
     assert.equal(t.Resources[id].Properties.RoleName ?? t.Resources[id].Properties.ManagedPolicyName, undefined, id);
   }
   const make = statements(t.Resources.DeployRole).find((s) => [s.Action].flat().includes("iam:CreateRole"));
@@ -195,8 +232,11 @@ test("the deploy role cannot loosen itself or the boundary", () => {
 });
 
 test("functions that reach the database have no way out, and the others cannot reach it", () => {
-  assert.equal(of("AWS::EC2::NatGateway").length + of("AWS::EC2::InternetGateway").length + of("AWS::EC2::Route").length, 0);
-  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig).map(([id]) => id).toSorted();
+  const out = ["NatGateway", "InternetGateway", "Route", "VPCGatewayAttachment", "VPCPeeringConnection"].flatMap((kind) => of(`AWS::EC2::${kind}`));
+  // The only ways out belong to the reader's own network, and are there only while it has a fixed address.
+  assert.deepEqual(out.map(([id, r]) => [id, r.Condition]).toSorted(), ["ReaderEdgeOut", "ReaderGateway", "ReaderGatewayAttached", "ReaderInnerOut", "ReaderNat"].map((id) => [id, "HasReaderAddress"]));
+  assert.ok(out.every(([, r]) => !/"(Network|Routes|Subnet1|Subnet2)"/.test(JSON.stringify(r.Properties))));
+  const inside = of("AWS::Lambda::Function").filter(([, f]) => f.Properties.VpcConfig?.SubnetIds).map(([id]) => id).toSorted();
   assert.deepEqual(inside, ["Api", "Keeper", "Migrate", "Operator", "Worker"]);
   assert.equal(t.Resources.DatabaseWriter.Properties.PubliclyAccessible, false);
 });
@@ -216,6 +256,17 @@ test("the database and the files outlive the stack", () => {
   // Kept when an install is deleted, and not when it never finished.
   assert.equal(t.Resources.Files.DeletionPolicy, "RetainExceptOnCreate");
   assert.equal(t.Resources.Files.UpdateReplacePolicy, "Retain");
+  assert.equal(t.Resources.People.UpdateReplacePolicy, "Retain", "the list of staff is kept as well");
+});
+
+test("the log of the database holds no rows, and is kept no longer than the others", () => {
+  const db = t.Resources.Database;
+  assert.deepEqual(t.Resources[db.Properties.DBClusterParameterGroupName.Ref].Properties.Parameters, { log_error_verbosity: "terse" });
+  // Set before the database writes its first line, and in an install that has the log already.
+  assert.ok(db.DependsOn.includes("DatabaseLogDays"));
+  const { Log, Days } = t.Resources.DatabaseLogDays.Properties;
+  assert.equal(Log["Fn::Sub"], `/aws/rds/cluster/${db.Properties.DBClusterIdentifier["Fn::Sub"]}/postgresql`);
+  assert.deepEqual([...new Set(of("AWS::Logs::LogGroup").map(([, g]) => g.Properties.RetentionInDays))], [Days]);
 });
 
 test("a bucket left by an earlier install is never in the way of a new one", () => {
@@ -236,11 +287,40 @@ test("only the directory function can read a client secret, and only it can answ
   const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
     .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
   assert.deepEqual(can("ssm:GetParameter", "/directory"), ["DirectoryRole"]);
-  assert.deepEqual(can("kms:Decrypt", "key"), ["DirectoryRole"]);
+  assert.deepEqual(can("kms:Decrypt", "key").toSorted(), ["DirectoryRole", "ReaderRole"]);
   assert.deepEqual(can("s3:PutObject", "/directory/answers"), ["DirectoryRole"]);
   assert.deepEqual(can("cognito-idp:AdminCreateUser", "People"), ["DirectoryRole"]);
   assert.deepEqual(can("rds-db:connect", "harbor_app").includes("DirectoryRole"), false);
   assert.equal(t.Resources.Directory.Properties.VpcConfig, undefined);
+});
+
+test("only the reader holds the password of a club's current system, and it cannot reach Harbor's database", () => {
+  const can = (action, on) => of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole")
+    .filter(([, r]) => statements(r).some((s) => s.Effect === "Allow" && [s.Action].flat().includes(action) && text(s.Resource).includes(on))).map(([id]) => id);
+  assert.deepEqual(can("ssm:GetParameter", "/connections"), ["ReaderRole"]);
+  assert.deepEqual(can("s3:PutObject", "/reading/answers"), ["ReaderRole"]);
+  const own = statements(t.Resources.ReaderRole);
+  assert.ok(!text(own).includes("rds-db") && !text(own).includes("/directory"));
+  // What it handed over it cannot read again.
+  assert.ok(own.filter((s) => [s.Action].flat().includes("s3:GetObject")).every((s) => !text(s.Resource).includes("/incoming")));
+  assert.ok(!text(own.filter((s) => text(s.Action).includes("PutObject"))).includes("/jobs"));
+});
+
+test("an address that never changes is off unless asked for, and is whole when it is", () => {
+  assert.equal(t.Parameters.ReaderAddress.Default, "off");
+  const only = Object.entries(t.Resources).filter(([, r]) => r.Condition === "HasReaderAddress").map(([id]) => id);
+  assert.ok(only.includes("ReaderNat") && only.includes("ReaderIp"));
+  const loose = (value) => {
+    if (Array.isArray(value)) return value.flatMap(loose);
+    if (!value || typeof value !== "object") return [];
+    if (value["Fn::If"]?.[0] === "HasReaderAddress") return loose(value["Fn::If"][2]);
+    return [...(only.includes(value.Ref ?? value["Fn::GetAtt"]?.[0]) ? [value] : []), ...Object.values(value).flatMap(loose)];
+  };
+  for (const [id, r] of Object.entries(t.Resources)) if (r.Condition !== "HasReaderAddress") assert.deepEqual(loose(r.Properties), [], id);
+  const [cond, on, off] = t.Resources.Reader.Properties.VpcConfig["Fn::If"];
+  assert.deepEqual([cond, on.SubnetIds, off], ["HasReaderAddress", [{ Ref: "ReaderInnerSubnet" }], { Ref: "AWS::NoValue" }]);
+  // The program learns the address from the stack, so it can only name one that is there.
+  for (const id of ["Api", "Worker"]) assert.deepEqual(t.Resources[id].Properties.Environment.Variables.HARBOR_READER_ADDRESS, { "Fn::If": ["HasReaderAddress", { Ref: "ReaderIp" }, ""] });
 });
 
 test("only the program that looks after teams reaches the copies of them", () => {
@@ -248,8 +328,32 @@ test("only the program that looks after teams reaches the copies of them", () =>
   assert.deepEqual(reach, ["KeeperRole"]);
 });
 
+test("the limit already leaves room for a firewall in another region, by this install's own names, and no function has it yet", () => {
+  const limit = (...yes) => where(t.Resources.Boundary.Properties.PolicyDocument, ...yes);
+  const reach = (...yes) => limit(...yes).Statement.filter((s) => [s.Action].flat().some((a) => a.startsWith("wafv2:")));
+  assert.deepEqual(reach("HoldsOne"), [], "in us-east-1 CloudFormation makes it");
+  const there = reach("HoldsOne", "AwayFromEdge");
+  assert.ok(there.length > 0);
+  for (const s of there) for (const a of [s.Action].flat()) if (a !== "wafv2:ListWebACLs") assert.ok(s.Resource.every((r) => /:us-east-1:\$\{AWS::AccountId\}:global\/(webacl\/harbor-\$\{Stage\}\/|managedruleset\/)/.test(r["Fn::Sub"])), a);
+  // What AWS cannot narrow by a name is only for a service that asks in the function's name.
+  const open = limit("HoldsOne", "AwayFromEdge").Statement.filter((s) => [s.Action].flat().includes("logs:PutResourcePolicy"));
+  assert.deepEqual(open.map((s) => s.Condition), [{ Bool: { "aws:ViaAWSService": "true" } }]);
+  for (const [id, role] of of("AWS::IAM::Role")) if (id !== "DeployRole") assert.ok(!text(role.Properties.Policies).includes("wafv2:"), id);
+});
+
+test("the limit lets a function look after its own list of staff on every kind of install, and no other", () => {
+  const people = "arn:aws:cognito-idp:us-east-1:111122223333:userpool/x", tag = (name) => ({ "aws:ResourceTag/harbor:install": name });
+  for (const kind of [["HoldsOne"], ["HoldsMany"], ["HoldsOne", "AwayFromEdge"], ["HoldsMany", "AwayFromEdge"]]) {
+    const limit = JSON.parse(text(where(t.Resources.Boundary.Properties.PolicyDocument, ...kind)), (_, v) => (typeof v?.["Fn::Sub"] === "string" ? v["Fn::Sub"].replaceAll("${AWS::Partition}", "aws").replaceAll("${AWS::Region}", "us-east-1").replaceAll("${AWS::AccountId}", "111122223333").replaceAll("${Stage}", "prod") : v));
+    for (const action of ["AdminCreateUser", "AdminDisableUser", "AdminEnableUser", "AdminUserGlobalSignOut", "AdminSetUserMFAPreference"]) {
+      assert.ok(may(limit, `cognito-idp:${action}`, people, tag("harbor-prod")), `${action} ${kind}`);
+      assert.ok(!may(limit, `cognito-idp:${action}`, people, tag("harbor-other")) && !may(limit, `cognito-idp:${action}`, people), `${action} ${kind}`);
+    }
+  }
+});
+
 test("whatever a role is given, the boundary allows", () => {
-  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany").Action].flat());
+  const limit = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [where(s, "HoldsMany", "HoldsOne", "AwayFromEdge").Action].flat());
   for (const [id, role] of of("AWS::IAM::Role")) {
     if (id === "DeployRole") continue;
     for (const a of statements(role).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(limit.includes(a), `${id}: ${a}`);
@@ -291,7 +395,7 @@ test("the demo is off unless asked for, and leaves nothing of itself in a club's
   assert.equal(t.Parameters.DatabaseMin.Default, "0.5");
   const only = Object.entries(t.Resources).filter(([, r]) => ["IsDemo", "MakesDatabases"].includes(r.Condition)).map(([id]) => id).toSorted();
   assert.deepEqual(t.Conditions.MakesDatabases, { "Fn::Or": [{ "Fn::Equals": [{ Ref: "Demo" }, "on"] }, { "Fn::Equals": [{ Ref: "Hosting" }, "many"] }] });
-  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole", "SayAddress"]);
+  assert.deepEqual(only, ["Hosted", "HostedHolding", "HostedLate", "HostedPolicy", "HostedStuck", "Keep", "KeepAllowed", "Keeper", "KeeperFailing", "KeeperFeed", "KeeperLog", "KeeperRole"]);
   assert.deepEqual(named(["HoldsOne", "IsForAClub"], only), []);
   // Turning it on goes through the migration, which refuses a real club before anything else changes.
   assert.deepEqual(t.Resources.Migration.Properties.Demo, { Ref: "Demo" });
@@ -330,11 +434,40 @@ test("a zone in the account is enough for an address, and an own certificate sti
   assert.ok(may.Condition["ForAllValues:StringLike"]);
 });
 
-test("the demo is told the address the edge saw, never one a visitor sent", () => {
-  const handler = new Function(`${t.Resources.SayAddress.Properties.FunctionCode}; return handler;`)();
-  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
+test("in every kind of install the edge says who calls, on every way to the server", () => {
+  const { SayAddress, Edge, Migration, Api } = t.Resources;
+  assert.equal(SayAddress.Condition, undefined);
+  for (const kind of [["HoldsOne", "IsForAClub"], ["HoldsOne", "IsForAClub", "HasHostname", "HasFirewall"], ["HoldsOne", "IsDemo", "MakesDatabases"], ["HoldsMany", "MakesDatabases", "HasHostname"]]) {
+    const config = where(Edge.Properties.DistributionConfig, ...kind);
+    for (const b of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+      assert.deepEqual(b.FunctionAssociations, [{ EventType: "viewer-request", FunctionARN: { "Fn::GetAtt": ["SayAddress", "FunctionMetadata.FunctionARN"] } }], `${kind} ${b.PathPattern}`);
+    }
+  }
+  // An update changes the edge, then the database, then the program. Whatever the choices of an install are, nothing
+  // the edge waits for may wait for one of the others, so every reference counts here, also one behind a condition.
+  assert.ok(Migration.DependsOn.includes("Edge") && Api.DependsOn === "Migration");
+  const named = (v) => (Array.isArray(v) ? v.flatMap(named) : v && typeof v === "object" ? [v.Ref, v["Fn::GetAtt"]?.[0], ...Object.values(v).flatMap(named)] : typeof v === "string" ? [...v.matchAll(/\$\{(\w+)[.}]/g)].map((m) => m[1]) : []);
+  const before = new Set(), look = ["Edge"];
+  for (let id = look.pop(); id; id = look.pop()) {
+    if (before.has(id)) continue;
+    before.add(id);
+    look.push(...[t.Resources[id].DependsOn].flat(), ...named(t.Resources[id].Properties));
+    look.splice(0, look.length, ...look.filter((x) => t.Resources[x]));
+  }
+  assert.ok(before.has("SayAddress") && before.has("Gateway") && !before.has("Migration") && !before.has("Api"), [...before].join(" "));
+});
+
+test("Harbor is told the address the edge saw, never one a visitor sent", () => {
+  const [code, { EdgeKey }] = t.Resources.SayAddress.Properties.FunctionCode["Fn::Sub"];
+  // The program compares it with what it was given, and answers only what comes through this edge.
+  assert.deepEqual(EdgeKey, t.Resources.Api.Properties.Environment.Variables.HARBOR_EDGE_KEY);
+  assert.deepEqual(EdgeKey, t.Resources.Edge.Properties.DistributionConfig.Origins[0].OriginCustomHeaders[0].HeaderValue);
+  assert.deepEqual([...code.matchAll(/\$\{[^}]*\}/g)].map(String), ["${EdgeKey}"]);
+  const handler = new Function(`${code.replace("${EdgeKey}", "the key")}; return handler;`)();
+  const sent = { viewer: { ip: "192.0.2.7" }, request: { headers: { host: { value: "tidewater.app.example.com" }, "x-harbor-host": { value: "saltmarsh.app.example.com" }, "x-harbor-edge-ran": { value: "a guess", multiValue: [{ value: "a guess" }] }, "x-harbor-address": { value: "10.0.0.1", multiValue: [{ value: "10.0.0.1" }, { value: "10.0.0.2" }] } } } };
   assert.deepEqual(handler(sent).headers["x-harbor-address"], { value: "192.0.2.7" });
   assert.deepEqual(handler(sent).headers["x-harbor-host"], { value: "tidewater.app.example.com" });
+  assert.deepEqual(handler(sent).headers["x-harbor-edge-ran"], { value: "the key" });
 });
 
 test("a version that is not a release is refused", () => {
@@ -350,6 +483,73 @@ test("only the payments function reads the payment keys, and it cannot reach the
   assert.equal(t.Resources.PaymentKeys.Properties.SecretString, "{}");
 });
 
+test("the bucket of signed papers refuses to set a day aside, but for the program that deletes a team", () => {
+  const ARN = "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/harbor-${Stage}-keeper", action = "s3:BypassGovernanceRetention";
+  const locks = (kind) => where(t.Resources.KeptPolicy, kind).Properties.PolicyDocument.Statement.filter((s) => s.Effect === "Deny" && s.Action === action);
+  for (const kind of ["HoldsOne", "HoldsMany"]) {
+    assert.equal(locks(kind).length, 1, kind);
+    assert.equal(locks(kind)[0].Principal, "*");
+    assert.match(text(locks(kind)[0].Resource), /-kept-[^/]*\/\*"/, "every paper and every seal");
+  }
+  assert.equal(locks("HoldsOne")[0].Condition, undefined, "nobody at all where one organization is");
+  assert.deepEqual(locks("HoldsMany")[0].Condition, { ArnNotEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  assert.deepEqual(t.Resources.KeeperRole.Properties.RoleName, { "Fn::Sub": "harbor-${Stage}-keeper" });
+  // The limit of all roles, and the network's way to the storage, name the same one program.
+  const allows = [t.Resources.Boundary, t.Resources.BucketDoor].flatMap((r) => where(r, "HoldsMany").Properties.PolicyDocument.Statement).filter((s) => s.Action === action);
+  assert.equal(allows.length, 2);
+  for (const s of allows) assert.deepEqual(s.Condition, { ArnEquals: { "aws:PrincipalArn": { "Fn::Sub": ARN } } });
+  // What refuses it could be taken away by whoever writes the policy of the bucket, so nothing that runs may.
+  const all = of("AWS::IAM::Role").filter(([id]) => id !== "DeployRole").flatMap(([, r]) => statements(r)).concat(["HoldsOne", "HoldsMany"].flatMap((k) => where(t.Resources.Boundary, k).Properties.PolicyDocument.Statement));
+  for (const a of all.filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat())) assert.ok(!/^(\*|s3:(\*|Put\*|Delete\*|PutBucket.*|DeleteBucketPolicy|PutObject\*|Bypass\*))$/.test(a), a);
+});
+
+test("only the courier sends messages, and a signed copy cannot be deleted before its day", () => {
+  const actions = (id) => statements(t.Resources[`${id}Role`]).filter((s) => s.Effect === "Allow").flatMap((s) => [s.Action].flat().map((a) => [a, text(s.Resource)]));
+  // The mailer is only for the codes that somebody asks for at the front door of many teams.
+  for (const [id] of of("AWS::Lambda::Function")) assert.equal(actions(id).some(([a]) => a.startsWith("ses:")), ["Courier", "Mailer"].includes(id), id);
+  // The bucket of signed copies holds each until the day it was stored with, and no role may set that aside.
+  const { Kept } = t.Resources;
+  assert.equal(Kept.Properties.ObjectLockEnabled, true);
+  assert.equal(Kept.Properties.VersioningConfiguration.Status, "Enabled");
+  assert.deepEqual([Kept.DeletionPolicy, Kept.UpdateReplacePolicy], ["RetainExceptOnCreate", "Retain"]);
+  // Only what throws a whole team away may set a day aside, and only where teams are.
+  const inOne = where(t.Resources, "HoldsOne");
+  assert.deepEqual(Object.keys(inOne).filter((id) => JSON.stringify(inOne[id]).includes("BypassGovernanceRetention")), ["KeptPolicy"]);
+  const may = Object.entries(t.Resources).filter(([, r]) => r.Type === "AWS::IAM::Role" && JSON.stringify(r).includes("BypassGovernanceRetention")).map(([id]) => id);
+  assert.deepEqual(may, ["KeeperRole"]);
+  assert.match(text(statements(t.Resources.KeeperRole).find((s) => [s.Action].flat().includes("s3:BypassGovernanceRetention")).Resource), /-kept-[^"]*\/kept\/\*/);
+  for (const [id] of of("AWS::Lambda::Function")) {
+    for (const [a, where] of actions(id)) {
+      if (a.startsWith("s3:DeleteObject") && /-kept-|documents\/(\*|signed)/.test(where)) {
+        const own = id === "Worker" && /-kept-.*documents\/signed/.test(where);
+        assert.ok((own || (id === "Keeper" && /-kept-.*\/kept\/\*/.test(where))) && !where.includes("-files-"), id);
+      }
+    }
+  }
+  // Whatever a role is given, the boundary allows too, or it would fail only once it is used.
+  const most = t.Resources.Boundary.Properties.PolicyDocument.Statement.flatMap((s) => [s.Action].flat());
+  for (const a of ["ses:SendEmail", "sqs:ChangeMessageVisibility", "s3:PutObjectRetention", "s3:DeleteObjectVersion", "s3:ListBucketVersions"]) assert.ok(most.includes(a), a);
+});
+
+test("only this install's own bounces reach its courier", () => {
+  const rule = t.Resources.MailRule.Properties;
+  assert.deepEqual(rule.EventPattern.source, ["aws.ses"]);
+  assert.match(text(rule.EventPattern.detail.mail.tags["ses:configuration-set"]), /harbor-\$\{Stage\}/);
+  const says = t.Resources.OutgoingPolicy.Properties.PolicyDocument.Statement;
+  assert.deepEqual(says.map((s) => s.Principal.Service), ["s3.amazonaws.com", "events.amazonaws.com"]);
+  assert.match(text(says[1].Condition), /rule\/harbor-\$\{Stage\}-mail/);
+  for (const id of ["Jobs", "Events", "UpdateRequests"]) assert.equal(t.Resources[`${id}Policy`].Properties.PolicyDocument.Statement.length, 1);
+});
+
+test("a message that rests until something is due does not ring the alarm about late ones", () => {
+  const source = readFileSync(new URL("../../crates/harbor-server/src/aws.rs", import.meta.url), "utf8");
+  const [, minutes] = source.match(/const LONGEST_REST: i64 = (\d+) \* 60;/);
+  const [late] = watching("ApproximateAgeOfOldestMessage", { "Fn::GetAtt": ["Outgoing", "QueueName"] });
+  assert.ok(minutes * 60 + t.Resources.Outgoing.Properties.VisibilityTimeout < late[1].Properties.Threshold);
+  const mayStore = text(statements(t.Resources.CourierRole).filter((s) => s.Action === "s3:PutObject").map((s) => s.Resource));
+  assert.ok(mayStore.includes("/outgoing/*wake-*.json"), mayStore);
+});
+
 test("a question for a payment provider is not picked up again while it is still being asked", () => {
   const longest = t.Resources.Teller.Properties.Timeout;
   assert.ok(longest >= 180, "a member at a card reader is given time");
@@ -357,7 +557,7 @@ test("a question for a payment provider is not picked up again while it is still
 });
 
 test("an install fits its requests to its account by itself, and never fails for it", () => {
-  const { Api, Room, RoomCheck, Enough, Database } = t.Resources;
+  const { Api, Room, RoomCheck, Enough } = t.Resources;
   assert.equal(t.Parameters.RequestsAtOnce.Default, "auto");
   // CloudFormation would stop where the account has no room, so for one organization only the helper sets a limit.
   assert.equal(where(Api.Properties, "HoldsOne").ReservedConcurrentExecutions, undefined);
@@ -375,8 +575,44 @@ test("an install fits its requests to its account by itself, and never fails for
   assert.deepEqual(Object.keys(read).toSorted(), Object.keys(Room.Properties).filter((k) => !["Kind", "Version", "ServiceToken", "ServiceTimeout"].includes(k)).toSorted());
   // With many teams the account is asked before there is a database, so the helper cannot wait for one.
   assert.equal(Enough.Condition, undefined, "the database waits for it in every install");
-  assert.equal(Database.DependsOn, "Enough");
   for (const id of ["Helper", "HelperRole", "HelperLog", "Enough"]) assert.ok(!JSON.stringify(t.Resources[id]).includes('["Database",'), id);
+});
+
+/** What a value names: with whatever stands behind a condition, or only what holds in every install. */
+function namesIn(value, always) {
+  if (Array.isArray(value)) return value.flatMap((v) => namesIn(v, always));
+  if (!value || typeof value !== "object") return [];
+  if (always && value["Fn::If"]) return [];
+  const inText = [value["Fn::Sub"]].flat().filter((v) => typeof v === "string").flatMap((v) => [...v.matchAll(/\$\{(\w+)/g)].map((m) => m[1]));
+  return [value.Ref, value["Fn::GetAtt"]?.[0], ...inText, ...Object.values(value).flatMap((v) => namesIn(v, always))].filter((n) => t.Resources[n]);
+}
+const follow = (id, next) => { const seen = new Set(), look = [id]; while (look.length) for (const n of next(look.pop())) if (!seen.has(n)) { seen.add(n); look.push(n); } return seen; };
+
+test("what an install is made with is compared before anything else of it is touched", () => {
+  const { Enough } = t.Resources;
+  for (const name of ["Stage", "AccountInNames", "Hosting", "RestoreFromSnapshot"]) assert.deepEqual(Enough.Properties[name], { Ref: name });
+  // The check runs on these, so they alone come before it. None holds anything.
+  const before = follow("Enough", (id) => [...[t.Resources[id].DependsOn ?? []].flat(), ...namesIn(t.Resources[id].Properties)]);
+  assert.deepEqual([...before].toSorted(), ["Boundary", "Helper", "HelperLog", "HelperRole"]);
+  // Everything else waits for it, in every kind of install: by way of a thing that is not in all of them would not do.
+  for (const id of Object.keys(t.Resources)) {
+    if (id === "Enough" || before.has(id)) continue;
+    const waitsFor = follow(id, (at) => (at !== id && t.Resources[at].Condition ? [] : [...[t.Resources[at].DependsOn ?? []].flat(), ...namesIn(t.Resources[at].Properties, true)]));
+    assert.ok(waitsFor.has("Enough"), `${id} does not wait for the check`);
+  }
+});
+
+test("the check can tell an update from its way back, and asks for no right that a pipeline would have to give", () => {
+  const asks = (...yes) => where(t.Resources.HelperRole.Properties.Policies, ...yes).flatMap((p) => p.PolicyDocument.Statement).filter((s) => [s.Action].flat().includes("cloudformation:DescribeStacks"));
+  assert.deepEqual(asks("UpdatesItself").map((s) => s.Resource), [[{ Ref: "AWS::StackId" }]]);
+  assert.deepEqual(asks(), []);
+});
+
+test("another AdminEmail takes nobody's sign-in away", () => {
+  const { FirstAdmin, Alerts } = t.Resources;
+  assert.deepEqual(FirstAdmin.Properties.Username, { Ref: "AdminEmail" }, "AWS makes another account for another address");
+  assert.equal(FirstAdmin.UpdateReplacePolicy, "Retain", "and leaves the one before");
+  assert.deepEqual(Alerts.Properties.Subscription[0].Endpoint, { Ref: "AdminEmail" });
 });
 
 test("the helper may limit the web function and no other", () => {

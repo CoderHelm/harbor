@@ -23,6 +23,7 @@ pub const PERMISSIONS: &[&str] = &[
     "people.read",
     "people.write",
     "imports.run",
+    "imports.deliver",
     "export.read",
     "audit.read",
     "reports.read",
@@ -41,6 +42,7 @@ pub const PERMISSIONS: &[&str] = &[
     "billing.write",
     "billing.refund",
     "schedule.own",
+    "schedule.away",
     "schedule.read",
     "schedule.write",
     "bookings.write",
@@ -52,8 +54,31 @@ pub const PERMISSIONS: &[&str] = &[
     "messages.send",
     "webhooks.manage",
 ];
-/// What is decided by a person every time, so no key is ever given it.
-pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.except"];
+/// What no key can be given: it lets somebody do only what a person has to answer for, or is about their own classes.
+pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
+/// What a program should have only when it needs it: it reaches far, reads what is private, or lets somebody in.
+pub const SENSITIVE: &[&str] = &[
+    "people.write",
+    "content.publish",
+    "reports.read",
+    "accounts.read",
+    "billing.read",
+    "billing.books",
+    "billing.write",
+    "access.manage",
+    "imports.run",
+    "imports.deliver",
+    "export.read",
+    "staff.manage",
+    "settings.manage",
+    "health.read",
+    "messages.send",
+    "webhooks.manage",
+];
+/// What a key can keep for good, because it only reads what is not sensitive. Whatever is not here needs a last day.
+pub const WITHOUT_A_LAST_DAY: &[&str] = &["people.read", "content.read", "memberships.read", "schedule.read", "documents.read", "audit.read"];
+/// How long a key that needs a last day works at most: a year, also a leap year.
+pub const KEY_LASTS: Duration = Duration::days(366);
 /// How long after proving who they are someone can do the most serious things.
 pub const PROOF_LASTS: Duration = Duration::minutes(10);
 /// A header another site's page cannot send, asked for on every change made with a session.
@@ -72,6 +97,10 @@ pub struct Access {
     held: BTreeMap<String, Reach>,
     /// Holds a role that can do everything, at every club.
     everything: bool,
+    /// Roles that count only for someone who came in with the company directory, which this person did not.
+    waiting: Vec<Held>,
+    /// Was let in to help, and may only read.
+    helps: bool,
 }
 
 impl Access {
@@ -89,6 +118,10 @@ impl Access {
     }
 
     fn role(&mut self, everything: bool, permissions: &[String], clubs: Option<&[Uuid]>) {
+        // A role at no club gives nothing. Its permissions would otherwise count as held at some club.
+        if clubs.is_some_and(<[Uuid]>::is_empty) {
+            return;
+        }
         self.everything |= everything && clubs.is_none();
         if everything {
             PERMISSIONS.iter().for_each(|p| self.add(p, clubs));
@@ -99,13 +132,25 @@ impl Access {
     fn holds(&self, permission: &str, clubs: Option<&[Uuid]>) -> bool {
         match (self.held.get(permission), clubs) {
             (Some(Reach::Everywhere), _) => true,
-            (Some(Reach::At(at)), Some(clubs)) => clubs.iter().all(|c| at.contains(c)),
+            (Some(Reach::At(at)), Some(clubs)) => !clubs.is_empty() && clubs.iter().all(|c| at.contains(c)),
             _ => false,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         self.held.is_empty()
+    }
+
+    /// What the emergency administrator holds. `sign_in_rule` says how little of it can be used.
+    fn emergency() -> Self {
+        let mut access = Self { everything: true, ..Self::default() };
+        ["settings.manage", "staff.manage", "audit.read"].iter().for_each(|p| access.add(p, None));
+        access
+    }
+
+    /// The names of roles that wait for a sign in with the company directory.
+    pub fn waiting(&self) -> Vec<String> {
+        self.waiting.iter().map(|h| h.role.clone()).collect()
     }
 
     /// Each permission with its clubs. None is every club.
@@ -118,6 +163,17 @@ impl Access {
     }
 }
 
+/// How the person of a session came in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    /// With a company directory that is on.
+    Directory,
+    /// With a password or a link.
+    Otherwise,
+    /// With a password, as the emergency administrator.
+    Emergency,
+}
+
 /// A member of staff with an open session, or a program with a secret key. Nothing else ever becomes
 /// one: members of the club and what they carry have a type of their own.
 #[derive(Debug, Clone)]
@@ -128,6 +184,7 @@ pub enum Caller {
         email: String,
         session: Uuid,
         proved_at: DateTime<Utc>,
+        came: Came,
         access: Arc<Access>,
     },
     /// `made_by` is the person who made the key.
@@ -146,7 +203,28 @@ impl Caller {
         }
     }
 
+    /// How this person came in. Nothing for a key.
+    pub fn came(&self) -> Option<Came> {
+        match self {
+            Caller::Staff { came, .. } => Some(*came),
+            Caller::Key { .. } => None,
+        }
+    }
+
+    pub fn in_an_emergency(&self) -> bool {
+        self.came() == Some(Came::Emergency)
+    }
+
+    /// Whether this caller may do everything, at every club.
+    pub fn is_administrator(&self) -> bool {
+        self.access().everything
+    }
+
     fn refused(&self, permission: &str) -> Error {
+        let waits = self.access().waiting.iter().find(|h| h.everything || h.permissions.iter().any(|p| p == permission));
+        if let (Some(role), false) = (waits, self.access().held.contains_key(permission)) {
+            return Error::because(403, "directory_needed", format!("Your role {} counts only when you sign in with the company directory.", role.role));
+        }
         match self {
             Caller::Key { .. } => Error::forbidden(format!("This key does not have the permission {permission} for this.")),
             Caller::Staff { access, .. } if access.held.contains_key(permission) => {
@@ -227,7 +305,7 @@ impl Caller {
         Err(Error::forbidden("This would give more than you may do yourself. Ask someone who has all of it."))
     }
 
-    /// Staff, for what a key may never do: decide who comes in and what they may do.
+    /// Staff, for what a key may never do: decide who comes in, take money from somebody or change what they owe.
     pub fn person(&self) -> Result<Uuid> {
         match self {
             Caller::Staff { id, .. } => Ok(*id),
@@ -235,16 +313,27 @@ impl Caller {
         }
     }
 
+    /// For taking everything out. `export.read` alone is for the lists of the clubs somebody works at, so a person needs
+    /// `settings.manage` as well. A key has it only to take everything out.
+    pub fn may_take_all(&self) -> Result<()> {
+        self.need("export.read")?;
+        if matches!(self, Caller::Key { .. }) { Ok(()) } else { self.need("settings.manage") }
+    }
+
+    /// Refuses whoever was let in to help. They look, and change nothing, whatever permission a change asks for.
+    pub fn may_change(&self) -> Result<()> {
+        if self.access().helps { Err(Error::forbidden("Whoever is let in to help can look and change nothing.")) } else { Ok(()) }
+    }
+
+    /// Whether a program asks, where it depends on what it asks for.
+    pub fn is_key(&self) -> bool {
+        matches!(self, Caller::Key { .. })
+    }
+
     /// For what a program may never do with money, such as starting a billing run: somebody who proved who they are a moment ago.
     pub fn proved_person(&self) -> Result<()> {
         self.person()?;
         self.just_proved()
-    }
-
-    /// The permission to give money away within the club's limit: a refund, a credit note or credit. Staff who take payments
-    /// may do it, and a key only when it was given that by itself.
-    pub fn gives_back(&self) -> &'static str {
-        if matches!(self, Caller::Key { .. }) { "billing.refund" } else { "billing.write" }
     }
 
     /// What billing a whole club takes, such as a run, a payout or a deposit: a person sees all of it too. A key was given
@@ -387,36 +476,69 @@ pub async fn identify(app: &App, method: &Method, headers: &HeaderMap) -> Result
     same_site(method, headers)?;
     let live = signin::live(app, &token).await?;
     signin::seen(app, live.id, headers).await?;
-    let access = access_of(&mut *app.pool.acquire().await?, live.staff, live.identity).await?;
-    Ok(Caller::Staff { id: live.staff, name: live.name, email: live.email, session: live.id, proved_at: live.proved_at, access: access.into() })
+    let access = access_of(&mut *app.pool.acquire().await?, live.staff, live.identity, live.came).await?;
+    Ok(Caller::Staff {
+        id: live.staff,
+        name: live.name,
+        email: live.email,
+        session: live.id,
+        proved_at: live.proved_at,
+        came: live.came,
+        access: access.into(),
+    })
 }
 
-#[derive(FromRow)]
+#[derive(Debug, Clone, FromRow)]
 struct Held {
+    role: String,
     everything: bool,
     permissions: Vec<String>,
     clubs: Option<Vec<Uuid>>,
+    waits: bool,
+    helps: bool,
 }
 
-/// What someone may do. Groups count only from the directory they signed in with this time.
-pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>) -> Result<Access> {
+/// What someone may do. Groups count only from the directory they signed in with this time, and a role that needs
+/// a directory only for someone who came in with one.
+pub async fn access_of(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>, came: Came) -> Result<Access> {
+    if came == Came::Emergency {
+        return Ok(Access::emergency());
+    }
     let held: Vec<Held> = sqlx::query_as(
-        "SELECT r.everything, r.permissions, g.clubs FROM platform.role_grant g JOIN platform.role r ON r.id = g.role_id WHERE g.staff_user_id = $1
+        "SELECT r.name AS role, r.everything, r.permissions, h.clubs, r.needs_directory AND NOT $3 AS waits, false AS helps
+         FROM platform.staff_role h JOIN platform.role r ON r.id = h.role_id WHERE h.staff_user_id = $1 AND (h.identity_id IS NULL OR h.identity_id = $2)
          UNION ALL
-         SELECT r.everything, r.permissions, g.clubs FROM platform.staff_identity i
-         JOIN platform.sign_in_provider p ON p.id = i.provider_id AND p.on_at IS NOT NULL
-         JOIN platform.group_rule g ON g.provider_id = p.id AND g.group_value = ANY(i.groups) JOIN platform.role r ON r.id = g.role_id
-         WHERE i.id = $2 AND i.staff_user_id = $1
-         UNION ALL
-         SELECT false, permissions, NULL FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
+         SELECT '', false, permissions, NULL, false, true FROM platform.help_grant WHERE staff_user_id = $1 AND ended_at IS NULL AND until > now()",
     )
     .bind(staff)
     .bind(identity)
+    .bind(came == Came::Directory)
     .fetch_all(db)
     .await?;
     let mut access = Access::default();
+    let (waiting, held): (Vec<Held>, Vec<Held>) = held.into_iter().partition(|h| h.waits);
     held.iter().for_each(|h| access.role(h.everything, &h.permissions, h.clubs.as_deref()));
+    access.helps = held.iter().any(|h| h.helps);
+    access.waiting = waiting;
     Ok(access)
+}
+
+/// Somebody as they are now, for work that goes on without them. Nothing when they could no longer come in the way they did.
+/// They proved nothing lately.
+pub async fn away(db: &mut PgConnection, staff: Uuid, identity: Option<Uuid>) -> Result<Option<Caller>> {
+    let known: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT u.name, u.email, p.id IS NOT NULL FROM platform.staff_user u CROSS JOIN platform.sign_in_setting c
+         LEFT JOIN platform.staff_identity i ON i.id = $2 AND i.staff_user_id = u.id LEFT JOIN platform.sign_in_provider p ON p.id = i.provider_id
+         WHERE u.id = $1 AND u.disabled_at IS NULL AND (p.id IS NULL OR p.on_at IS NOT NULL) AND (NOT c.directory_only OR u.support OR p.id IS NOT NULL)",
+    )
+    .bind(staff)
+    .bind(identity)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((name, email, directory)) = known else { return Ok(None) };
+    let came = if directory { Came::Directory } else { Came::Otherwise };
+    let access = access_of(db, staff, identity, came).await?;
+    Ok(Some(Caller::Staff { id: staff, name, email, session: Uuid::nil(), proved_at: DateTime::UNIX_EPOCH, came, access: access.into() }))
 }
 
 /// Anyone who signed in, also without a role. Only for what is about themselves.
@@ -425,7 +547,11 @@ pub struct Someone(pub Caller);
 impl FromRequestParts<App> for Someone {
     type Rejection = Error;
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        identify(app, &parts.method, &parts.headers).await.map(Someone)
+        let caller = identify(app, &parts.method, &parts.headers).await?;
+        if caller.in_an_emergency() {
+            crate::sign_in_rule::within_emergency(parts)?;
+        }
+        Ok(Someone(caller))
     }
 }
 
@@ -435,6 +561,13 @@ impl FromRequestParts<App> for Caller {
         let Someone(caller) = Someone::from_request_parts(parts, app).await?;
         // Nobody without a role gets as far as a handler, whatever that handler checks.
         if caller.access().is_empty() {
+            if let Some(role) = caller.access().waiting.first() {
+                return Err(Error::because(
+                    403,
+                    "directory_needed",
+                    format!("Your role {} counts only when you sign in with the company directory.", role.role),
+                ));
+            }
             return Err(Error::because(403, "no_role", "Nobody has given you a role in Harbor yet. Ask an administrator."));
         }
         Ok(caller)
@@ -458,6 +591,20 @@ pub async fn ensure_staff(db: &mut PgConnection, email: &str, name: &str) -> Res
 /// The lock everything about administrators is changed under. The database takes the same one.
 pub async fn hold_administrators(db: &mut PgConnection) -> Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock(4611001)").execute(db).await?;
+    Ok(())
+}
+
+/// The lock clubs move between regions under, taken after the one above. Whoever gives a role over a region shares it, so that
+/// no club comes in between their right being checked and the role being given.
+pub async fn hold_regions(db: &mut PgConnection, alone: bool) -> Result<()> {
+    sqlx::query(if alone { "SELECT pg_advisory_xact_lock(4611002)" } else { "SELECT pg_advisory_xact_lock_shared(4611002)" }).execute(db).await?;
+    Ok(())
+}
+
+/// Tells the database that this program shows roles over a region, before it changes any roles. An older one does not, and
+/// the database then takes those roles away with the change.
+pub async fn knows_regions(db: &mut PgConnection) -> Result<()> {
+    sqlx::query("SELECT set_config('harbor.regions', 'known', true)").execute(db).await?;
     Ok(())
 }
 
@@ -504,6 +651,27 @@ pub fn known(permissions: &[String]) -> Result<()> {
     }
 }
 
+/// Whether a key can be given these, for this long.
+pub fn fit_for_a_key(permissions: &[String], expires: Option<DateTime<Utc>>) -> Result<()> {
+    known(permissions)?;
+    if let Some(p) = permissions.iter().find(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
+        return Err(Error::invalid("permissions", format!("A key cannot be given {p}. Only a person who signed in can do that.")));
+    }
+    if permissions.iter().any(|p| needs_a_last_day(p)) && expires.is_none_or(|e| e > Utc::now() + KEY_LASTS) {
+        return Err(Error::invalid("expires_at", "A key that can change something or see something sensitive needs a last day, at most one year from now."));
+    }
+    Ok(())
+}
+
+pub fn needs_a_last_day(permission: &str) -> bool {
+    SENSITIVE.contains(&permission) || !WITHOUT_A_LAST_DAY.contains(&permission)
+}
+
+/// Until when a key works that nobody chose a last day for.
+pub fn a_year_if_needed(permissions: &[String]) -> Option<DateTime<Utc>> {
+    permissions.iter().any(|p| needs_a_last_day(p)).then(|| Utc::now() + Duration::days(365))
+}
+
 /// A new key, and its id. Only its fingerprint is kept.
 pub async fn make_key(
     db: &mut PgConnection,
@@ -513,10 +681,7 @@ pub async fn make_key(
     expires: Option<DateTime<Utc>>,
     by: &Value,
 ) -> Result<(Uuid, String)> {
-    known(permissions)?;
-    if permissions.iter().any(|p| NEVER_FOR_A_KEY.contains(&p.as_str())) {
-        return Err(Error::invalid("permissions", "Only a person can make an exception to the rules, so a key cannot be given that."));
-    }
+    fit_for_a_key(permissions, expires)?;
     let (id, key) = (Uuid::now_v7(), format!("hbr_{}", secret()));
     sqlx::query(
         "INSERT INTO platform.api_key (id, name, key_prefix, key_hash, permissions, clubs, expires_at, made_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -534,10 +699,10 @@ pub async fn make_key(
     Ok((id, key))
 }
 
-/// A key for every club that does not expire, from the command line.
+/// A key for every club, from the command line. One that can change something or see something sensitive works for a year.
 pub async fn create_key(pool: &PgPool, name: &str, permissions: &[String]) -> Result<String> {
     let by = json!({ "kind": "command", "name": "Command line" });
-    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, None, &by).await?.1)
+    Ok(make_key(&mut *pool.acquire().await?, name, permissions, None, a_year_if_needed(permissions), &by).await?.1)
 }
 
 #[cfg(test)]
@@ -545,7 +710,15 @@ mod tests {
     use super::*;
 
     fn staff(access: Access) -> Caller {
-        Caller::Staff { id: Uuid::nil(), name: String::new(), email: String::new(), session: Uuid::nil(), proved_at: Utc::now(), access: access.into() }
+        Caller::Staff {
+            id: Uuid::nil(),
+            name: String::new(),
+            email: String::new(),
+            session: Uuid::nil(),
+            proved_at: Utc::now(),
+            came: Came::Otherwise,
+            access: access.into(),
+        }
     }
 
     #[test]
@@ -565,6 +738,30 @@ mod tests {
         assert!(caller.may_give(false, &["people.read".into()], Some(&[north, south])).is_err());
         assert!(caller.may_give(false, &["people.read".into()], None).is_err());
         assert!(caller.may_give(true, &[], Some(&[north])).is_err());
+    }
+
+    #[test]
+    fn a_role_at_no_club_gives_nothing() {
+        let mut access = Access::default();
+        access.role(false, &["people.read".into()], Some(&[]));
+        access.role(true, &[], Some(&[]));
+        assert!(access.is_empty());
+        let caller = staff(access);
+        assert!(caller.need_any(&["people.read", "audit.read"]).is_err());
+        assert!(caller.clubs("people.read").is_err());
+        assert_eq!(caller.any_clubs(), Some(vec![]));
+    }
+
+    #[test]
+    fn holding_something_at_one_club_is_not_holding_it_for_no_club() {
+        let mut access = Access::default();
+        access.role(false, &["people.read".into()], Some(&[Uuid::from_u128(1)]));
+        let caller = staff(access);
+        assert!(caller.may_give(false, &["people.read".into()], Some(&[])).is_err());
+        // Someone who runs every club holds it wherever it is asked for.
+        let mut access = Access::default();
+        access.role(true, &[], None);
+        assert!(staff(access).may_give(false, &["people.read".into()], Some(&[])).is_ok());
     }
 
     #[test]

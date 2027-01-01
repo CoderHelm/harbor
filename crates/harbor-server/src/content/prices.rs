@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use chrono::NaiveDate;
 use serde::Serialize;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::db::fixed;
 use crate::error::{Error, Problem, Result};
-use crate::lists::{Ask, Field, Holds, List, ListMarks, ListPlace};
+use crate::lists::{Ask, Asked, Field, Holds, List, ListMarks, ListPlace};
 
 /// Every club where a product is sold, with the price that counts there today, as [`crate::catalog::Shelf::standing_price`]
 /// finds it. One in another currency than the club's is none.
@@ -41,7 +41,7 @@ macro_rules! charged {
     };
 }
 
-const PRICED: List = List {
+pub(crate) static PRICED: List = List {
     name: "prices",
     from: concat!(
         "(",
@@ -55,7 +55,7 @@ const PRICED: List = List {
               min(amount_minor) FILTER (WHERE {currency}::text IS NULL OR currency = {currency}) AS lowest, max(amount_minor) FILTER (WHERE {currency}::text IS NULL OR currency = {currency}) AS highest
             FROM charged GROUP BY product)
         SELECT v.item_id AS id, v.kind, v.clubs, coalesce(v.body ->> 'name', '') AS name, v.body ->> 'billing_cadence' AS every,
-          CASE cardinality(v.clubs) WHEN 0 THEN 'Every club' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(v.clubs) || ' clubs' END AS place,
+          CASE cardinality(v.clubs) WHEN 0 THEN 'All clubs' WHEN 1 THEN coalesce(c.name, 'No club') ELSE cardinality(v.clubs) || ' clubs' END AS place,
           coalesce(n.prices, 0) AS prices, coalesce(h.clubs, 0) AS priced, coalesce(h.missing, 0) AS missing, coalesce({currency}, h.currency) AS currency, coalesce(h.currencies, 0) AS currencies,
           CASE WHEN h.currencies = 1 OR {currency}::text IS NOT NULL THEN h.lowest END AS lowest, CASE WHEN h.currencies = 1 OR {currency}::text IS NOT NULL THEN h.highest END AS highest, a.day AS next_on
         FROM now v LEFT JOIN platform.club c ON cardinality(v.clubs) = 1 AND c.id = v.clubs[1] LEFT JOIN held h ON h.product = v.item_id LEFT JOIN counted n ON n.product = v.item_id LEFT JOIN ahead a ON a.product = v.item_id
@@ -63,6 +63,7 @@ const PRICED: List = List {
     ),
     mine: "cardinality(r.clubs) = 0 OR r.clubs && {}",
     at: "cardinality(r.clubs) = 0 OR r.clubs && {}",
+    many: None,
     search: "lower(r.name) LIKE {}",
     short: "",
     fields: &[
@@ -70,8 +71,8 @@ const PRICED: List = List {
         Field::new("kind", Holds::OneOf(&["plan", "pack", "service", "fee", "retail"])).is("r.kind = ANY({})").sort(&["r.kind"]),
         Field::new("club_id", Holds::Id).is("cardinality(r.clubs) = 0 OR r.clubs && {}"),
         Field::new("club", Holds::Text).sort(&["CASE WHEN cardinality(r.clubs) = 0 THEN '' ELSE lower(r.place) END"]),
-        Field::new("lowest", Holds::Money).is("r.lowest").sort(&["coalesce(r.lowest, -1)"]),
-        Field::new("highest", Holds::Money).is("r.highest").sort(&["coalesce(r.highest, -1)"]),
+        Field::new("lowest", Holds::Money).is("r.lowest").of("CASE WHEN r.lowest IS NOT NULL THEN r.currency END").sort(&["coalesce(r.lowest, -1)"]),
+        Field::new("highest", Holds::Money).is("r.highest").of("CASE WHEN r.highest IS NOT NULL THEN r.currency END").sort(&["coalesce(r.highest, -1)"]),
         Field::new("prices", Holds::Number).is("r.prices").sort(&["r.prices"]),
         Field::new("clubs", Holds::Number).is("r.priced").sort(&["r.priced"]),
         Field::new("missing", Holds::Number).is("r.missing").sort(&["r.missing"]),
@@ -116,14 +117,19 @@ pub struct PricedPage {
     pub place: ListPlace,
 }
 
+/// These rows of the list of what is sold, in this order.
+pub(crate) async fn priced_rows(db: &mut PgConnection, asked: &Asked, ids: &[Uuid]) -> Result<Vec<PricedRow>> {
+    let columns = "r.id, r.kind, r.name, r.place, r.every, r.lowest AS lowest_minor, r.highest AS highest_minor, r.currency, r.currencies, r.prices, r.priced AS clubs, r.missing, r.next_on";
+    asked.read(db, columns, ids).await
+}
+
 /// A page of what is sold, with what it costs.
 #[utoipa::path(get, path = "/v1/prices/page", operation_id = "pagePrices", tag = "Content", params(Ask),
     responses((status = 200, body = PricedPage), (status = 422, body = Problem)))]
 pub async fn page_prices(State(app): State<App>, caller: Caller, question: Ask) -> Result<Json<PricedPage>> {
     let asked = PRICED.read(&mut *app.pool.acquire().await?, &question, drafts(&caller)?).await?;
     let (ids, place) = asked.page(&app.pool).await?;
-    let columns = "r.id, r.kind, r.name, r.place, r.every, r.lowest AS lowest_minor, r.highest AS highest_minor, r.currency, r.currencies, r.prices, r.priced AS clubs, r.missing, r.next_on";
-    Ok(Json(PricedPage { rows: asked.read(&app.pool, columns, &ids).await?, place }))
+    Ok(Json(PricedPage { rows: priced_rows(&mut *app.pool.acquire().await?, &asked, &ids).await?, place }))
 }
 
 /// Places spread over the list of prices, for moving through it quickly.

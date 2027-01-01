@@ -1,0 +1,41 @@
+name: A file that is being written
+
+on:
+  push:
+    branches: [try-first-settled-mended]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  breaks:
+    name: breaks_mended
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: stories-server
+          save-if: false
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - run: |
+          only=()
+          while IFS= read -r name; do [ -z "$name" ] || only+=(--only "$name"); done <<< "$BREAKS"
+          python3 -u crates/harbor-proof/breaks.py --on server "${only[@]}"
+        env:
+          BREAKS: |
+            days that open again before the newest runs that left them out are on no list
+            days that open again are on no list when an older run left the member out
+            what changed under a run is on no list when its payer got a bill
+            the months after a year take of its fixed amount
+            nobody is told that more than a fixed amount was billed in a year
+            credit for a membership does not end what is above a fixed amount
+            days given back are forgotten when the club goes back
+          PROOF_PRODUCT: 964da4a078a04558fd62f80910fbeb96776e12b8
