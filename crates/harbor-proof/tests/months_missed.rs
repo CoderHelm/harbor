@@ -189,7 +189,36 @@ async fn march_was_passed_over() -> Result<(World, Unbilled)> {
     Ok((w, march))
 }
 
-/// Something went wrong, and the list has forgotten the month. The next night puts it back, once.
+/// April of the second member, between the bill of March and the one of May and June, and no run reaches it any more.
+async fn april_was_passed_over() -> Result<(World, Unbilled)> {
+    let mut w = World::open(vec![Member::card(); 3]).await?;
+    w.bill().await?;
+    until_month(&mut w, 4).await?;
+    w.leaves_out(&[1]).await?;
+    until_month(&mut w, 6).await?;
+    w.bill().await?;
+    let april = w.only_waits(1, APRIL).await?;
+    Ok((w, april))
+}
+
+/// Something went wrong, and the list has forgotten a month between two bills. The next night puts it back, once.
+#[tokio::test]
+async fn a_month_between_two_bills_is_back_on_the_list_after_the_night() -> Result<()> {
+    let (w, april) = april_was_passed_over().await?;
+    ensure!(w.the_list_loses_everything().await? == 1, "one month waited");
+    ensure!(w.not_billed().await?.is_empty(), "the list has forgotten the month, and still says {:?}", w.not_billed().await?);
+    for _ in 0..2 {
+        w.until_three_at_night().await?;
+        ensure!(w.only_this_waits(1, APRIL, PRICE).await? == april, "the month came back as another one");
+    }
+    w.is_billed_and_paid(&april).await?;
+    w.until_three_at_night().await?;
+    ensure!(w.not_billed().await?.is_empty(), "the month is billed, and the night listed it again: {:?}", w.not_billed().await?);
+    w.paid_months([4; 3]).await?;
+    w.proven().await
+}
+
+/// The same with the first month of a member, which is before the first bill they got.
 #[tokio::test]
 async fn a_month_that_fell_off_the_list_is_back_after_the_night() -> Result<()> {
     let (w, march) = march_was_passed_over().await?;
@@ -208,14 +237,14 @@ async fn a_month_that_fell_off_the_list_is_back_after_the_night() -> Result<()> 
 
 #[tokio::test]
 async fn a_month_that_was_let_go_does_not_come_back_at_night() -> Result<()> {
-    let (mut w, march) = march_was_passed_over().await?;
-    w.decides(FINANCE, Decides::ToLetItGo, &march).await?.done()?;
-    w.is_let_go(&march);
+    let (mut w, april) = april_was_passed_over().await?;
+    w.decides(FINANCE, Decides::ToLetItGo, &april).await?.done()?;
+    w.is_let_go(&april);
     for _ in 0..2 {
         w.until_three_at_night().await?;
         ensure!(w.not_billed().await?.is_empty(), "somebody decided, and the night listed it again: {:?}", w.not_billed().await?);
     }
-    w.paid_months([3, 2, 3]).await?;
+    w.paid_months([4, 3, 4]).await?;
     w.proven().await
 }
 

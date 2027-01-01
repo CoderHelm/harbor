@@ -103,7 +103,7 @@ impl World {
     /// How much one person may let go in a day without the permission for more.
     pub async fn limits_what_is_let_go(&self, most: i64) -> Result<()> {
         let now = self.get(&format!("/v1/clubs/{}/billing", self.club)).await?;
-        self.limit_refunds(number(&now, "/version"), most).await
+        self.limit_refunds(number(&now, "/settings/version"), most).await
     }
 
     /// A colleague decides about one month of one member.
