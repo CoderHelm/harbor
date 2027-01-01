@@ -72,6 +72,9 @@ pub struct Arrival {
     /// says nothing about those days. They are asked about on their own, and `listDaysSaidPaid` has them.
     #[serde(default)]
     pub also_paid: Option<ArrivalChange>,
+    /// A person had Harbor bill the days up to here at the price it has now. The change waits until they are billed, whatever somebody answers.
+    #[serde(default)]
+    pub billed_first_to: Option<NaiveDate>,
     /// Harbor's own last billed day, which stays then.
     #[serde(skip)]
     pub(super) billed_here: Option<NaiveDate>,
@@ -656,6 +659,7 @@ impl Listed {
             differs: Vec::new(),
             was: None,
             also_paid: None,
+            billed_first_to: None,
             billed_here: None,
         }
     }

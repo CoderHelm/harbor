@@ -71,8 +71,8 @@ const failures: Schemas["Failure"][] = [
 ];
 
 const saidPaid: Schemas["SaidPaid"] = { count: 2, days: [
-  { id: id(921), membership_id: id(922), club_id: id(1), account_id: id(923), payer: "Priya Nolan", person_id: id(924), person: "Priya Nolan", plan: "One Club", source: "tidewater", paid_to: "2030-02-28", settled_to: "2030-01-31", not_billed: true, billed_too: null, differs: [{ what: "price", before: "129.00 USD", now: "139.00 USD" }], import_id: id(925), told_at: "2030-02-02T09:00:00Z" },
-  { id: id(931), membership_id: id(932), club_id: id(1), account_id: id(933), payer: "Omar Reyes", person_id: id(934), person: "Sam Reyes", plan: "One Club", source: "tidewater", paid_to: "2030-01-31", settled_to: "2030-01-31", not_billed: false, billed_too: "closed", differs: [], import_id: id(925), told_at: "2030-02-02T09:00:00Z" },
+  { id: id(921), membership_id: id(922), club_id: id(1), account_id: id(923), payer: "Priya Nolan", person_id: id(924), person: "Priya Nolan", plan: "One Club", source: "tidewater", paid_to: "2030-02-28", settled_to: "2030-01-31", not_billed: true, billed_too: null, differs: [{ what: "price", before: "129.00 USD", now: "139.00 USD" }], first_day: "2030-02-01", prices_minor: [12900], currency: "USD", import_id: id(925), told_at: "2030-02-02T09:00:00Z" },
+  { id: id(931), membership_id: id(932), club_id: id(1), account_id: id(933), payer: "Omar Reyes", person_id: id(934), person: "Sam Reyes", plan: "One Club", source: "tidewater", paid_to: "2030-01-31", settled_to: "2030-01-31", not_billed: false, billed_too: "closed", differs: [], first_day: null, prices_minor: [], currency: "USD", import_id: id(925), told_at: "2030-02-02T09:00:00Z" },
 ] };
 
 /** What Harbor answers, by the end of the address. No club in the demo has all of this at once. */
@@ -176,12 +176,17 @@ test("days that a file calls paid wait for somebody to say who is right", async 
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await expect(dialog.getByText("$129.00 in Harbor, $139.00 in the files")).toBeVisible();
   await expect(dialog.getByText("Your answer here is only about the days.")).toBeVisible();
-  await dialog.getByLabel("Who is right").selectOption("files");
   await dialog.getByLabel("How you know").fill("Their last bill was for February");
+  await dialog.getByLabel("Who is right").selectOption("harbor");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+  await dialog.getByLabel("Bill February 2030 at $129.00, the price before this change").check();
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+  await page.screenshot({ path: "shots/moving-payments-said-paid-old-price.png" });
+  await dialog.getByLabel("Who is right").selectOption("files");
   await page.screenshot({ path: "shots/moving-payments-said-paid.png" });
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
-  expect(sent).toEqual({ ids: [id(921)], harbor_is_right: false, as_harbor_has_it: false, reason: "Their last bill was for February" });
+  expect(sent).toEqual({ ids: [id(921)], harbor_is_right: false, reason: "Their last bill was for February" });
 });
 
 test("a dispute shows its last day to answer, or that the provider did not say it", async ({ page }) => {

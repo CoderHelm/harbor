@@ -11,6 +11,8 @@ CREATE TABLE billing.said_paid (
   batch_id       uuid REFERENCES platform.import_batch (id),
   -- what else these files change of the membership, while nobody has said yes to it
   differs        jsonb,
+  -- the prices at which a person lets Harbor bill the days while such a change waits, from the first month on
+  at_prices      bigint[],
   told_at        timestamptz NOT NULL DEFAULT now(),
   -- the files say another day by now
   gone_at        timestamptz,
@@ -77,6 +79,23 @@ BEGIN
     UNION SELECT a.id FROM memberships.membership_share s JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account o ON o.id = m.account_id
       JOIN billing.account a ON a.company_id = s.company_id AND a.club_id = m.club_id AND a.currency = o.currency
       WHERE s.membership_id = membership AND (s.ends_on IS NULL OR s.ends_on >= billing.today(m.club_id) - 62);
+END $$;
+
+-- What a membership costs on these days as Harbor has it, each price once, the first one first. A file can name any year, so it looks five years ahead.
+CREATE FUNCTION billing.prices_between(membership uuid, first_day date, last_day date) RETURNS bigint[] LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  RETURN (SELECT coalesce(array_agg(x.amount_minor ORDER BY x.n), '{}') FROM (
+    SELECT p.amount_minor, min(n.n) AS n FROM generate_series(0, 60) n CROSS JOIN LATERAL memberships.price_on(membership, (first_day + make_interval(months => n.n))::date) p
+    WHERE first_day + make_interval(months => n.n) <= last_day AND p.amount_minor IS NOT NULL GROUP BY p.amount_minor) x);
+END $$;
+
+-- The last of the days that Harbor still has to bill at the prices a person allowed. No other price begins before they are billed.
+CREATE FUNCTION billing.at_old_prices_to(membership uuid) RETURNS date LANGUAGE plpgsql STABLE AS $$
+DECLARE last_day date;
+BEGIN
+  SELECT max(least(s.paid_to, m.ends_on)) INTO last_day FROM billing.said_paid s JOIN memberships.membership m ON m.id = s.membership_id
+    WHERE s.membership_id = membership AND s.answer = 'harbor' AND s.at_prices IS NOT NULL;
+  RETURN CASE WHEN last_day IS NOT NULL AND billing.settled_to(membership) < last_day THEN last_day END;
 END $$;
 
 CREATE VIEW billing.held_by_question AS
