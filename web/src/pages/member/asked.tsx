@@ -1,9 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Failure, type Schemas } from "../../api";
-import { Button } from "../../ui";
 import { type Booking, call, dayAt, dayWord, hour, renew, requested, said, say, useBookings, useFamily, useNow } from "./data";
-import { Nothing, Part, Row } from "./parts";
+import { Part } from "./parts";
 
 type Request = Schemas["MyRequest"];
 
@@ -56,7 +55,7 @@ export function Asked({ about }: { about?: "classes" | "membership" }) {
   const open = useRequests().data?.filter(here) ?? [], refused = useRefused().data?.filter(here) ?? [];
   if (!open.length && !refused.length) return null;
   const late = (r: Request) => now - Date.parse(r.asked_at) > LATE;
-  const who = (r: Request) => { const p = people.length > 1 && ofClass(r) && people.find((x) => x.id === r.person_id); return p ? ` for ${p.you ? "you" : p.name}` : ""; };
+  const who = (r: Request) => { const p = people.length > 1 && ofClass(r) && people.find((x) => x.id === r.person_id); return p ? ` for ${p.name}` : ""; };
   const day = (at: string, zone: string) => { const d = dayWord(dayAt(at, zone), zone); return `${["Today", "Tomorrow"].includes(d) ? d.toLowerCase() : d} at ${hour(at, zone)}`; };
   const facts = (r: Request) => said(`${words[r.what]}${who(r)}`, r.starts_at && r.time_zone && day(r.starts_at, r.time_zone));
   const has = (r: Request) => bookings?.find((b) => b.id === r.result_id || (r.what === "book" && b.class_id === r.class_id && b.person_id === r.person_id));
@@ -67,15 +66,15 @@ export function Asked({ about }: { about?: "classes" | "membership" }) {
   const name = (r: Request) => r.name ?? words[r.what];
   return (
     <>
-      {[...new Set(refused.map(title))].map((t) => (
+      {refused.length > 0 && <div role="alert">{[...new Set(refused.map(title))].map((t) => (
         <Part key={t} title={t}>
-          <div role="alert"><ul className="m-needs">{refused.filter((r) => title(r) === t).map((r) => <li key={r.id}><div><b>{name(r)}</b><small className="m-news">{r.detail}{stands(r)}</small><small>{facts(r)}</small></div><Button small aria-label={`OK, hide ${name(r)}`} onClick={() => read(r)}>OK</Button></li>)}</ul></div>
+          <ul>{refused.filter((r) => title(r) === t).map((r) => <li key={r.id} className="m-row"><span className="m-what m-all"><b>{said(name(r), facts(r))}</b><small className="m-red">{r.detail}{stands(r)}</small></span><button type="button" className="m-word" aria-label={`OK, hide ${name(r)}`} onClick={() => read(r)}>OK</button></li>)}</ul>
         </Part>
-      ))}
+      ))}</div>}
       {open.length > 0 && (
         <Part title="Being checked by the club">
-          <ul className="m-list">{open.map((r) => <Row key={r.id} title={name(r)} text={<>{facts(r)}{late(r) && <strong className="m-news m-late">The club has not answered yet. Please see the front desk{r.starts_at && Date.parse(r.starts_at) > now ? " before you come" : ""}.</strong>}</>} end={<span className="m-tag m-checking">Checking</span>} />)}</ul>
-          {!open.some(late) && <Nothing>You do not need to ask again.</Nothing>}
+          <ul>{open.map((r) => <li key={r.id} className="m-row"><span className="m-what m-all"><b>{name(r)}</b><small>{facts(r)}</small>{late(r) && <small className="m-ink">The club has not answered yet. Please see the front desk{r.starts_at && Date.parse(r.starts_at) > now ? " before you come" : ""}.</small>}</span></li>)}</ul>
+          {!open.some(late) && <p className="m-note m-after">You do not need to ask again.</p>}
         </Part>
       )}
     </>

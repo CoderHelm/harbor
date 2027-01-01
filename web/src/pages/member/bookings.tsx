@@ -1,28 +1,20 @@
 import { useState } from "react";
-import { Failed, LinkButton } from "../../ui";
+import { Failed } from "../../ui";
 import { Asked } from "./asked";
-import { BookingSheet } from "./booking";
-import { type Booking, useBookings } from "./data";
-import { Nothing, Waits } from "./parts";
-import { Agenda, Lanes } from "./week";
+import { Coming, Names, together } from "./coming";
+import { useBookings, useFamily } from "./data";
+import { Back, Nothing, Waits } from "./parts";
 
-/** Everything ahead, for the member and the children: the week at a glance, then day by day. */
+/** Everything ahead, for the member and the children, day by day. */
 export function Bookings() {
-  const asked = useBookings(), all = asked.data?.bookings;
-  const [open, setOpen] = useState<Booking>();
+  const asked = useBookings(), { people, ready } = useFamily(), [whose, setWhose] = useState<string>();
+  const all = together(asked.data?.bookings ?? [], people).filter((g) => !whose || g.who.some((w) => w.id === whose));
   return (
-    <>
-      <header className="m-head"><h1 tabIndex={-1}>Bookings</h1><LinkButton small to="/my/classes">Book a class</LinkButton></header>
+    <div className="m-alone">
+      <Back to="/my">Home</Back>
+      <h1 tabIndex={-1}>Bookings</h1>
       <Asked about="classes" />
-      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : (
-        <>
-          <h2 className="hidden">The next seven days</h2>
-          <Lanes bookings={all} onOpen={setOpen} />
-          <h2 className="hidden">Day by day</h2>
-          {!all ? <Waits rows={4} /> : all.length ? <Agenda bookings={all} named onOpen={setOpen} /> : <Nothing>Nothing is booked. Choose a class, and it stands here.</Nothing>}
-        </>
-      )}
-      {open && <BookingSheet booking={all?.find((b) => b.id === open.id) ?? open} onClose={() => setOpen(undefined)} />}
-    </>
+      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : !asked.data || !ready ? <Waits rows={6} /> : <><Names people={people} chosen={whose} onChoose={setWhose} />{all.length ? <Coming all={all} /> : <Nothing>Nothing is booked.</Nothing>}</>}
+    </div>
   );
 }

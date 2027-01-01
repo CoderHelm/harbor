@@ -1,9 +1,14 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { date as asDate, local as asLocal } from "../../format";
 import { ask, Failure, type Key, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
-import { dayAt, dayWord, hour, shortDay } from "./days";
+import { dayAt, dayWord, hour, shortDay, whole } from "./days";
+
+export const date = (day: string) => whole(asDate(day));
+/** What the server says, with its days and sums as they are read here. */
+export const local = (text: string) => asLocal(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, date));
 
 export * from "./days";
 
@@ -22,6 +27,9 @@ export type Usual = { club_id: string; club: string; time_zone: string; class: C
 export type Message = { id: string; channel: string; subject: string; body: string | null; sent_at: string; club: string | null };
 
 /** How the club looks to its members. What is empty is Harbor’s own. */
+/** A paper to sign, and why it matters now: the door stays shut without it, or a class that is booked asks for it. */
+export type Paper = Schemas["Paper"] & { at_door?: boolean; before?: { name: string; starts_at: string; time_zone: string } | null };
+export type Receipt = Schemas["Receipt"] & { due_on: string; paid_on: string | null };
 export type Look = Schemas["MyLook"];
 
 /** The invented member somebody looks as, and what the club shows of itself. */
@@ -106,13 +114,15 @@ export function useLook() {
 export const useMe = () => useQuery({ queryKey: ["my", "me"], queryFn: () => call<Schemas["Me"]>(""), staleTime: 300_000 });
 export const useChildren = () => useQuery({ queryKey: ["my", "children"], queryFn: () => call<Schemas["Child"][]>("/household"), staleTime: 300_000 });
 export const useBookings = () => useQuery({ queryKey: ["my", "bookings"], queryFn: () => call<Schemas["BookingPage"]>("/bookings?limit=100") });
-export const usePapers = () => useQuery({ queryKey: ["my", "papers"], queryFn: () => call<Schemas["Paper"][]>("/documents") });
+export const usePapers = () => useQuery({ queryKey: ["my", "papers"], queryFn: () => call<Paper[]>("/documents") });
 export const useSigned = () => useQuery({ queryKey: ["my", "signed"], queryFn: () => call<Signed[]>("/documents/signed") });
 export const useBalance = () => useQuery({ queryKey: ["my", "balance"], queryFn: () => call<Schemas["Balance"][]>("/balance") });
 export const useMemberships = () => useQuery({ queryKey: ["my", "memberships"], queryFn: () => call<Membership[]>("/memberships") });
 export const useClubDay = (club?: string) => useQuery({ queryKey: ["my", "club-day", club], enabled: Boolean(club), queryFn: () => call<ClubDay>(`/clubs/${club}/today`), staleTime: 300_000 });
 export const useUsual = () => useQuery({ queryKey: ["my", "usual"], queryFn: () => call<Usual[]>("/usual-classes") });
 export const useCover = (id: string, ask: boolean) => useQuery({ queryKey: ["my", "cover", id], enabled: ask, queryFn: () => call<Cover[]>(`/classes/${id}/cover`) });
+/** The classes of a span that somebody can go to by age and by what they have. Whether there is still a place is said by the class. */
+export const useFits = (person: string | undefined, club: string | undefined, from: string, to: string) => useQuery({ queryKey: ["my", "fits", person, club, from], enabled: Boolean(person && club), queryFn: () => call<{ class_ids: string[] }>(`/classes/fits?person_id=${person}&club_id=${club}&from=${from}&to=${to}`) });
 export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
 
 type Due = Schemas["Balance"] & { owes_minor: number };
@@ -168,7 +178,7 @@ export function starts(b: { starts_at: string; ends_at: string }, zone: string, 
 }
 const order = new Intl.PluralRules("en", { type: "ordinal" }), ends = { one: "st", two: "nd", few: "rd", other: "th", zero: "th", many: "th" };
 /** Where somebody stands on the waitlist, or nothing when they have a place. */
-export const inLine = (b: Pick<Booking, "state" | "time_zone"> & Partial<Pick<Booking, "in_line" | "in_line_at">>) => b.state === "waiting" && (b.in_line ? `${b.in_line}${ends[order.select(b.in_line)]} in line${told(b)}` : "On the waitlist");
+export const inLine = (b: Pick<Booking, "state" | "time_zone"> & Partial<Pick<Booking, "in_line" | "in_line_at">>) => b.state === "waiting" && (b.in_line ? `${b.in_line}${ends[order.select(b.in_line)]} on the waitlist${told(b)}` : "On the waitlist");
 /** When another system said so. Its place in line is never shown without it. */
 const told = (b: Pick<Booking, "time_zone"> & Partial<Pick<Booking, "in_line_at">>) => (b.in_line_at ? ` as of ${[dayWord(dayAt(b.in_line_at, b.time_zone), b.time_zone)].map((d) => (d === "Today" ? "" : `${d}, `))[0]}${hour(b.in_line_at, b.time_zone)}` : "");
 /** What the club changed after it was booked. The day is said only when it is another one. */

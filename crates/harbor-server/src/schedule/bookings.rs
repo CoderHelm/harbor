@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::rules::{self, Cover};
+use super::rules::{self, Asks, Cover, Holds};
 use super::sessions::{self, Assign, Make, Session};
 use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::access::blocked;
@@ -95,9 +95,6 @@ pub struct Refusal {
     pub staff_may: bool,
 }
 
-/// Their plan covers the class and does not open the club for it.
-const PLAN_CLOSED: &str = "plan_closed";
-
 struct Asked {
     refusals: Vec<Refusal>,
     cover: Option<Cover>,
@@ -144,21 +141,8 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
             no("too_late", true, "Booking for this session has closed.".into());
         }
     }
-    match (min_age, max_age, born) {
-        (None, None, _) => {}
-        (_, _, None) => no("no_birth_date", true, format!("This session is for certain ages, and no birth date is recorded for {name}.")),
-        (min, max, Some(born)) => {
-            let age = date.years_since(born).unwrap_or(0) as i32;
-            if min.is_some_and(|m| age < m) || max.is_some_and(|m| age > m) {
-                let range = match (min, max) {
-                    (Some(a), Some(b)) => format!("ages {a} to {b}"),
-                    (Some(a), None) => format!("ages {a} and up"),
-                    (_, Some(b)) => format!("ages up to {b}"),
-                    _ => String::new(),
-                };
-                no("age", true, format!("This session is for {range}. {name} will be {age}."));
-            }
-        }
+    if let Some((code, text)) = rules::other_ages(min_age, max_age, born, date, &name) {
+        no(code, true, text);
     }
     for (_, reason) in blocked(db, s.club_id, &[person], "book", date).await? {
         no("blocked", false, format!("{name} may not book: {reason}"));
@@ -182,19 +166,10 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let (cover, mut closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
-    let mut stranger = false;
-    // Whoever has a membership or pack that covers the class was asked already.
-    if terms.who == "members" && cover == Some(Cover::Open) {
-        let (plan, why) = rules::plan_for(db, person, None, s).await?;
-        (stranger, closed) = (plan.is_none(), why);
-    }
-    if let (true, Some(why)) = (stranger || cover.is_none(), closed) {
-        no(PLAN_CLOSED, true, why);
-    } else if cover.is_none() {
-        no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
-    } else if stranger {
-        no("members_only", true, format!("This is for members, and {name} has no active membership on {}.", day(date)));
+    let asks = Asks { who: &terms.who, entitlement: entitlement.as_deref(), on: date, starts_at: s.starts_at };
+    let (cover, why) = Holds::read(db, person, s.club_id).await?.cover(&asks, &name);
+    if let Some((code, text)) = why {
+        no(code, true, text);
     }
     if window && terms.who == "staff" {
         no("staff_only", true, "Only staff can book this.".into());
@@ -406,7 +381,7 @@ async fn may(tx: &mut PgConnection, by: Option<&Caller>, s: &Session, b: &NewBoo
     let asked = ask(tx, s, b.person_id, true).await?;
     let stop: Vec<&Refusal> = asked.refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();
     // Only staff give a reason, so nobody else gets past what stands in the way.
-    if stop.is_empty() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
+    if stop.is_empty() && asked.refusals.iter().any(|r| r.code == rules::PLAN_CLOSED) {
         by.ok_or_else(|| Error::forbidden("Only somebody who is signed in can book past a closed plan."))?.person()?;
     }
     if !stop.is_empty() {
@@ -562,7 +537,7 @@ pub async fn promote_one(State(app): State<App>, caller: Caller, Path(id): Path<
     if let Some(stop) = asked.refusals.iter().find(|r| !r.staff_may) {
         return Err(Error::conflict(stop.text.clone()));
     }
-    if w.reason.is_none() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
+    if w.reason.is_none() && asked.refusals.iter().any(|r| r.code == rules::PLAN_CLOSED) {
         caller.person()?;
     }
     move_up(tx, &actor, &s, &w, asked.cover).await?;

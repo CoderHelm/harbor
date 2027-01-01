@@ -8,19 +8,21 @@ use chrono::{DateTime, NaiveDate, Utc};
 use harbor_core::membership::What;
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::door::Member;
-use super::me::size;
+use super::me::{acts_for, size};
 use super::parts::*;
 use super::{bills, classes, papers, shelf};
 use crate::access::{self, EntryCode};
 use crate::app::App;
+use crate::change::looked;
+use crate::connected::door;
 use crate::error::{Error, Problem, Result};
-use crate::memberships::changes::{self, NewChange, Wanted};
-use crate::memberships::effect::Effect;
+use crate::memberships::changes::{self, Alone, NewChange, Wanted};
 use crate::memberships::freezing::{BY_THEMSELVES, FreezeWay};
 
 pub struct Mine;
@@ -38,7 +40,8 @@ fn wanted(ask: &ChangeAsk) -> NewChange {
 }
 
 /// The effect in the words a member needs: the days, what it costs, and the next payment.
-fn told(ask: &ChangeAsk, effect: &Effect, what: &What) -> ChangeEffect {
+fn told(ask: &ChangeAsk, done: &Alone) -> ChangeEffect {
+    let Alone { effect, what, last_payment } = done;
     let sum = |minor: i64| format!("{} {}", money::format(minor, &effect.currency), effect.currency);
     let mut says = Vec::new();
     let (mut from, mut fee) = (effect.on, None);
@@ -59,9 +62,13 @@ fn told(ask: &ChangeAsk, effect: &Effect, what: &What) -> ChangeEffect {
             }
         }
     }
-    match &effect.after.next_payment {
-        Some(p) => says.push(format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on)),
-        None => says.push("There is nothing more to pay.".into()),
+    match (&effect.after.next_payment, last_payment) {
+        (Some(p), Some((on, amount))) if p.on == *on => says.push(format!("Your last payment is {} on {on}.", sum(*amount))),
+        (Some(p), last) => {
+            says.push(format!("Your next payment is {} on {}.", sum(p.amount_minor), p.on));
+            says.extend(last.map(|(on, amount)| format!("Your last payment is {} on {on}.", sum(amount))));
+        }
+        (None, _) => says.push("There is nothing more to pay.".into()),
     }
     if effect.paid_ahead_minor > 0 {
         says.push(format!("{} that you have paid ahead comes off it.", sum(effect.paid_ahead_minor)));
@@ -76,8 +83,7 @@ async fn changed(tx: &mut PgConnection, actor: &serde_json::Value, id: Uuid, ask
             return Err(Error::invalid("from", "Choose a day after today."));
         }
     }
-    let (effect, what) = changes::alone(tx, actor, id, &wanted(ask), keep).await?;
-    Ok(told(ask, &effect, &what))
+    Ok(told(ask, &changes::alone(tx, actor, id, &wanted(ask), keep).await?))
 }
 
 async fn options(db: &mut PgConnection, id: Uuid) -> Result<ChangeOptions> {
@@ -160,11 +166,47 @@ impl Parts for Mine {
     }
 }
 
-/// The member's own code for a door of Harbor. It is good for a short while, so the page asks again before it ends.
-#[utoipa::path(get, path = "/v1/me/entry-code", operation_id = "readMyEntryCode", tag = "Me", responses((status = 200, body = EntryCode), (status = 401, body = Problem)))]
-pub async fn entry_code(State(app): State<App>, me: Member) -> Result<([(HeaderName, &'static str); 1], Json<EntryCode>)> {
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Whose {
+    /// A child under 18 the member may book for. Leave out for the member's own.
+    person_id: Option<Uuid>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MyEntryCode {
+    /// Who it lets in.
+    person_id: Uuid,
+    #[serde(flatten)]
+    code: EntryCode,
+    /// Everybody whose code this member can show: the member first, then the children.
+    people: Vec<Uuid>,
+}
+
+/// The code for a door of Harbor: the member's own, or that of a child of theirs. It is good for a short while, so the page asks again
+/// before it ends. A child is let in by the same rules as with a code of their own.
+#[utoipa::path(get, path = "/v1/me/entry-code", operation_id = "readMyEntryCode", tag = "Me", params(Whose),
+    responses((status = 200, body = MyEntryCode), (status = 401, body = Problem), (status = 404, body = Problem)))]
+pub async fn entry_code(State(app): State<App>, me: Member, Query(q): Query<Whose>) -> Result<([(HeaderName, &'static str); 1], Json<MyEntryCode>)> {
     me.asks("entry")?;
-    Ok(([(CACHE_CONTROL, "no-store")], Json(access::code_of(&mut *app.pool.acquire().await?, me.id).await?)))
+    let mut tx = app.pool.begin().await?;
+    let mut people = Vec::new();
+    for person in acts_for(&mut tx, &me, "book_for").await? {
+        if person == me.id || door::takes_codes_for(&mut tx, person).await? {
+            people.push(person);
+        }
+    }
+    let person = q.person_id.unwrap_or(me.id);
+    // Somebody who is not there and somebody whose code is not theirs to show read the same.
+    if !people.contains(&person) {
+        return Err(Error::not_found("person"));
+    }
+    if person != me.id {
+        looked(&mut tx, &me.actor(), "entry_code.shown", ("person", person), person, json!({})).await?;
+    }
+    let code = access::code_of(&mut tx, person).await?;
+    tx.commit().await?;
+    Ok(([(CACHE_CONTROL, "no-store")], Json(MyEntryCode { person_id: person, code, people })))
 }
 
 #[derive(Serialize, FromRow, ToSchema)]

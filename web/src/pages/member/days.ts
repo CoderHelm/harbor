@@ -24,7 +24,9 @@ const utc = (day: string) => new Date(`${day}T00:00:00Z`);
 export const next = (day: string, by: number) => new Date(utc(day).getTime() + by * 86_400_000).toISOString().slice(0, 10);
 export const weekday = (day: string) => cut("UTC", { weekday: "short" }).format(utc(day));
 const fullDay = (day: string) => cut("UTC", { weekday: "long" }).format(utc(day));
-export const longDay = (day: string) => cut("UTC", { month: "long", day: "numeric" }).format(utc(day));
+/** A day is never broken over two lines. */
+export const whole = (text: string) => text.replaceAll(" ", "\u00a0");
+export const longDay = (day: string) => whole(cut("UTC", { month: "long", day: "numeric" }).format(utc(day)));
 /** Today, Tomorrow, or Friday, January 18. */
 export function dayWord(day: string, zone: string) {
   const now = dayAt(new Date(), zone);

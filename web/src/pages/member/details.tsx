@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Failure, type Schemas } from "../../api";
-import { date, phone } from "../../format";
+import { phone } from "../../format";
 import { useKept } from "../../kept";
 import { countries } from "../../places";
 import { Button, Choose, Failed, Field, useFirstWrong } from "../../ui";
-import { call, renew, say, useMe } from "./data";
+import { call, date, renew, say, useMe } from "./data";
 import { Back, Fact, Part } from "./parts";
 
 type Me = Schemas["Me"];
@@ -19,18 +19,18 @@ export function Details() {
     <>
       <Back />
       <h1 tabIndex={-1}>Your details</h1>
-      <div className="m-halves">
-        <Part title="At the club" asked={me} rows={3}>
+      <div className="m-two">
+        <Part title="How we reach you" asked={me} rows={4}>{me.data && <Reach me={me.data} again={() => me.refetch()} />}</Part>
+        <Part title="Kept by the club" asked={me} rows={3}>
           {me.data && (
-            <dl className="m-says">
+            <dl className="m-dl">
               <Fact name="Name">{me.data.first_name} {me.data.last_name}</Fact>
               <Fact name="Birth date">{me.data.birth_date ? date(me.data.birth_date) : "Not given"}</Fact>
               <Fact name="Email">{me.data.email ?? "Not given"}</Fact>
             </dl>
           )}
-          <p className="quiet m-note">Ask the front desk to change this.</p>
+          <p className="m-nothing">To change these, please see the front desk.</p>
         </Part>
-        <Part title="What you can change" asked={me} rows={4}>{me.data && <Reach me={me.data} again={() => me.refetch()} />}</Part>
       </div>
     </>
   );

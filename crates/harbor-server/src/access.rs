@@ -296,7 +296,7 @@ pub async fn places(db: &mut PgConnection, club: &Club, people: Option<&[Uuid]>,
 }
 
 /// When a plan opens a club: `own` is the club the membership was sold for. Empty when it does not. A plan that says nothing opens its own at any hour.
-fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) -> Vec<Hours> {
+fn hours_at(opens: &Opens, plan: Uuid, own: bool) -> Vec<Hours> {
     match opens.get(&plan) {
         Some(rows) => rows.iter().filter(|(every, _)| *every || own).map(|(_, h)| h.clone()).collect(),
         None if own => vec![Hours { days: (1..=7).collect(), opens: 0, closes: 1440 }],
@@ -305,17 +305,19 @@ fn hours_at(opens: &HashMap<Uuid, Vec<(bool, Hours)>>, plan: Uuid, own: bool) ->
 }
 
 /// Whether a plan opens a club at this moment of its clock, or the sentence that says why not.
-pub async fn plan_opens(db: &mut PgConnection, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Result<Option<String>> {
-    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(&opens(db).await?, plan, own) };
+pub fn plan_opens(opens: &Opens, name: &str, plan: Uuid, own: bool, at: chrono::NaiveDateTime) -> Option<String> {
+    let hold = Hold { plan: name.into(), from: at.date(), to: None, frozen: false, freezes: vec![], hours: hours_at(opens, plan, own) };
     let said = rules::decide(&Facts { holds: vec![hold], ..Default::default() }, at);
-    Ok((!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day."))))
+    (!said.allowed).then(|| said.words.strip_suffix(" today.").map_or(said.words.clone(), |w| format!("{w} that day.")))
 }
 
 /// Where and when each plan opens the door. True is every club.
-async fn opens(db: &mut PgConnection) -> Result<HashMap<Uuid, Vec<(bool, Hours)>>> {
+pub type Opens = HashMap<Uuid, Vec<(bool, Hours)>>;
+
+pub async fn opens(db: &mut PgConnection) -> Result<Opens> {
     let rows: Vec<(Uuid, bool, Vec<i32>, i32, i32)> =
         sqlx::query_as("SELECT plan_id, every_club, days, opens, closes FROM access.plan_access ORDER BY opens").fetch_all(db).await?;
-    let mut out: HashMap<Uuid, Vec<(bool, Hours)>> = HashMap::new();
+    let mut out = Opens::new();
     for (plan, every, days, opens, closes) in rows {
         out.entry(plan).or_default().push((every, Hours { days: days.into_iter().map(|d| d as u32).collect(), opens: opens as u32, closes: closes as u32 }));
     }

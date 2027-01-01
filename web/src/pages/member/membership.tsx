@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Schemas } from "../../api";
-import { date, every, local, many, money } from "../../format";
+import { many, money } from "../../format";
 import { useKeptEach } from "../../kept";
 import { Button, DateField, Failed } from "../../ui";
 import { Asked, isAsked, useRequests } from "./asked";
-import { call, dayAt, type Membership as Its, next, renew, say, useClubs, useMemberships, useVisit } from "./data";
+import { call, date, dayAt, local, type Membership as Its, next, renew, say, useClubs, useMemberships, useVisit } from "./data";
 import { Back, both, Fact, Nothing, Part, Row, Sheet, Waits } from "./parts";
-import { Pass } from "./you";
+import { Plan } from "./you";
 
 type Ask = Schemas["ChangeAsk"];
 type Options = Schemas["ChangeOptions"];
@@ -20,8 +20,8 @@ export function Membership() {
       <Back />
       <h1 tabIndex={-1}>Membership</h1>
       <Asked about="membership" />
-      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : asked.isPending || !visit.data ? <Waits rows={2} tall /> : !now.length ? <Nothing>You have no membership. To get one, please see the front desk.</Nothing> : now.map((m) => /* A club that has closed is not among the clubs any more. */ <One key={m.id} m={m} zone={clubs.data?.find((c) => c.id === m.club_id)?.time_zone ?? visit.data.club.time_zone} />)}
-      {old.length > 0 && <Part title="Ended"><ul className="m-list">{old.map((m) => <Row key={m.id} title={m.plan} text={`${date(m.starts_on)} to ${m.ends_on ? date(m.ends_on) : ""}, ${m.club}`} />)}</ul></Part>}
+      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : asked.isPending || !visit.data ? <Waits rows={5} /> : !now.length ? <Nothing>You have no membership. To get one, please see the front desk.</Nothing> : now.map((m) => /* A club that has closed is not among the clubs any more. */ <One key={m.id} m={m} zone={clubs.data?.find((c) => c.id === m.club_id)?.time_zone ?? visit.data.club.time_zone} />)}
+      {old.length > 0 && <Part title="Ended"><ul>{old.map((m) => <Row key={m.id} title={m.plan} text={`${date(m.starts_on)} to ${m.ends_on ? date(m.ends_on) : ""}, ${m.club}`} />)}</ul></Part>}
     </>
   );
 }
@@ -32,22 +32,20 @@ function One({ m, zone }: { m: Its; zone: string }) {
   // Until the club has answered, nothing else can be asked for.
   const o = options.data, asked = useRequests().data?.some((r) => r.result_id === m.id);
   return (
-    <div className="m-halves m-membership">
-      <div>
-        <Pass m={m} />
-        <dl className="m-says">
-          {m.price && <Fact name="Price">{sum(m.price)} {every[m.billing_cadence]}</Fact>}
-          <Fact name="Covers">{m.covers.join(", ")}</Fact>
-          <Fact name="Since">{date(m.starts_on)}</Fact>
+    <div className="m-two">
+      <Part title={m.plan}>
+        <Plan m={m} more={<>
+          <Fact name="Club">{m.club}</Fact>
+          <Fact name={m.state === "pending" ? "Starts" : "Since"}>{date(m.starts_on)}</Fact>
           {m.commitment_ends_on && m.commitment_ends_on >= dayAt(new Date(), zone) && <Fact name="Runs at least until">{date(m.commitment_ends_on)}</Fact>}
           {m.freeze && <Fact name="Frozen">{date(m.freeze.starts_on)}{m.freeze.ends_on ? ` to ${date(m.freeze.ends_on)}` : ", with no end yet"}</Fact>}
           {m.next_payment && <Fact name="Next payment">{date(m.next_payment.on)}, {sum(m.next_payment.amount)}</Fact>}
           {m.ends_on && <Fact name="Last day">{date(m.ends_on)}</Fact>}
-        </dl>
-      </div>
+        </>} />
+      </Part>
       {m.pays && !asked && (
         <Part title="Change" asked={options}>
-          <ul className="m-list">
+          <ul>
             {o?.freeze && <Row title="Freeze" text={o.freeze.fee ? `${sum(o.freeze.fee)}${o.freeze.fee_once ? "" : " a month"}` : "No fee"} onOpen={() => setOpen("freeze")} />}
             {o?.cancel && <Row title="End membership" text={`Last day would be ${date(o.cancel.first_last_day)}`} onOpen={() => setOpen("cancel")} />}
           </ul>
@@ -90,21 +88,21 @@ function Change({ m, zone, options, kind, onClose }: { m: Its; zone: string; opt
     <Sheet title={kind === "freeze" ? "Freeze membership" : "End membership"} onClose={onClose}>
       {kind === "freeze" ? (
         <>
-          <div className="m-days">
+          <div className="m-pair">
             <DateField label="First day" from={here} value={from} min={f!.first_day} onChange={(d) => { setFrom(d); if (d && (!until || until < next(d, f!.least_days - 1) || until > next(d, f!.most_days - 1))) setUntil(next(d, usual - 1)); }} />
             <DateField label="Last day" from={here} value={until} min={from ? next(from, f!.least_days - 1) : undefined} max={from ? next(from, f!.most_days - 1) : undefined} onChange={setUntil} />
           </div>
-          <p className="quiet">{f!.least_days === f!.most_days ? many(f!.least_days, "day") : `${f!.least_days} to ${many(f!.most_days, "day")}`}</p>
+          <p className="m-note">{f!.least_days === f!.most_days ? many(f!.least_days, "day") : `${f!.least_days} to ${many(f!.most_days, "day")}`}</p>
         </>
-      ) : <><DateField label="Last day" from={here} value={from} min={c!.first_last_day} onChange={setFrom} /><p className="quiet m-note">{c!.notice_days > 0 ? `This membership needs ${c!.notice_days} days' notice.` : "No notice is needed."}</p></>}
+      ) : <><DateField label="Last day" from={here} value={from} min={c!.first_last_day} onChange={setFrom} /><p className="m-note">{m.commitment_ends_on === c!.first_last_day ? `This membership runs at least until ${date(c!.first_last_day)}.` : c!.notice_days > 0 ? `This membership needs ${c!.notice_days} days' notice.` : "No notice is needed."}</p></>}
       <section className="m-effect" aria-live="polite" aria-busy={effect.isFetching}>
         <h3>What changes</h3>
-        {effect.error ? <p className="problem">{local(effect.error.message)}</p> : !ask ? <p className="quiet">Choose the days first.</p> : !shows ? <Waits rows={4} /> : <ul>{effect.data!.says.map((s) => <li key={s}>{local(s)}</li>)}</ul>}
+        {effect.error ? <p className="problem">{local(effect.error.message)}</p> : !ask ? <p className="m-note">Choose the days first.</p> : !shows ? <Waits rows={4} /> : <ul>{effect.data!.says.map((s) => <li key={s}>{local(s)}</li>)}</ul>}
       </section>
       <div className="m-foot">
         {error !== undefined && <Failed error={error} />}
         <Button kind="main" busy={busy} disabled={!shows || Boolean(effect.error)} onClick={save}>{kind === "freeze" ? `Freeze from ${day ?? ""}` : `End on ${day ?? ""}`}</Button>
-        <Button onClick={onClose}>Keep as it is</Button>
+        <button type="button" className="m-word" onClick={onClose}>Keep as it is</button>
       </div>
     </Sheet>
   );

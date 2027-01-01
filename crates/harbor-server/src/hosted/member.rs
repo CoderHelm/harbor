@@ -40,6 +40,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/coach-photos/{id}", get(coach_card::photo))
         .route("/v1/demo/me/classes", get(classes::list))
         .route("/v1/demo/me/classes/{id}/cover", get(classes::cover))
+        .route("/v1/demo/me/classes/fits", get(classes::fits))
         .route("/v1/demo/me/usual-classes", get(classes::usual))
         .route("/v1/demo/me/bookings", get(me::bookings).post(me::book))
         .route("/v1/demo/me/bookings/{id}", delete(me::cancel_booking))

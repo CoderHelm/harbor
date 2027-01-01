@@ -19,7 +19,7 @@ use crate::developer::{classes, papers};
 use crate::error::{Error, Result};
 use crate::schedule::bookings::standing;
 use crate::schedule::rules::Cover;
-use crate::schedule::sessions;
+use crate::schedule::sessions::{self, Session};
 
 /// The line in the notes about what was imported that says who the member is.
 const FILE: &str = "member";
@@ -153,10 +153,12 @@ async fn paper(tx: &mut PgConnection, one: &One) -> Result<()> {
     Ok(tx.commit().await?)
 }
 
-/// So many classes that two can book are kept free.
+/// At most so many classes that two can book are kept free.
 const KEPT: usize = 3;
+/// There are at least so many where the week has them, so that one is left after the first is booked.
+const MADE: usize = 2;
 
-/// The classes of the next days that have room for the member and a child of theirs, and that both may book. Where there is none, room is made in one.
+/// The classes of the next days that have room for the member and a child of theirs, and that both may book, each at its own time. Where there are too few, room is made.
 async fn together(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
     let mut tx = tx.begin().await?;
     let all: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
@@ -173,36 +175,40 @@ async fn together(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
     .bind(one.id)
     .fetch_all(&mut *tx)
     .await?;
-    let (mut both, mut could): (Vec<Uuid>, Vec<(Uuid, Uuid)>) = (Vec::new(), Vec::new());
+    let (mut both, mut could): (Vec<Session>, Vec<(Session, Uuid)>) = (Vec::new(), Vec::new());
+    let apart = |both: &[Session], s: &Session| both.iter().all(|b| b.ends_at <= s.starts_at || b.starts_at >= s.ends_at);
     for (class, child, free) in all {
         // The free ones come first. A few of the others are enough to make room in one.
-        if both.len() == KEPT || (!free && (!both.is_empty() || could.len() >= 12)) {
+        if both.len() == KEPT || (!free && (both.len() >= MADE || could.len() >= 8)) {
             break;
         }
-        if both.contains(&class) {
+        let s = sessions::one(&mut tx, class).await?;
+        if !apart(&both, &s) {
             continue;
         }
-        let s = sessions::one(&mut tx, class).await?;
         let mut stops = standing(&mut tx, &s, one.id).await?.1;
         if stops.iter().all(|r| r.code == "busy") {
             stops.extend(standing(&mut tx, &s, child).await?.1);
         }
         match (stops.is_empty(), stops.iter().all(|r| r.code == "busy")) {
-            (true, _) if free => both.push(class),
-            (_, true) => could.push((class, child)),
+            (true, _) if free => both.push(s),
+            (_, true) => could.push((s, child)),
             _ => {}
         }
     }
-    if !both.is_empty() {
-        return Ok(both);
-    }
     for (class, child) in could {
+        if both.len() >= MADE {
+            break;
+        }
+        if !apart(&both, &class) {
+            continue;
+        }
         // The places that the history of the demo took: of the family in this class, and of these two at the same time. A lesson of a program stays.
         let theirs: Vec<(Uuid, bool)> = sqlx::query_as(
             "SELECT b.id, b.enrolment_id IS NOT NULL FROM bookings.session s JOIN bookings.session o ON o.starts_at < s.ends_at AND o.ends_at > s.starts_at JOIN bookings.booking b ON b.session_id = o.id
              WHERE s.id = $1 AND b.state <> 'cancelled' AND (b.person_id IN ($2, $3) OR (o.id = s.id AND b.person_id IN (SELECT f.to_person_id FROM people.relationship f WHERE f.from_person_id = $2)))",
         )
-        .bind(class)
+        .bind(class.id)
         .bind(one.id)
         .bind(child)
         .fetch_all(&mut *tx)
@@ -215,11 +221,11 @@ async fn together(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
             .bind(&ids)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE bookings.session SET capacity = greatest(capacity, taken + 2) WHERE id = $1").bind(class).execute(&mut *tx).await?;
-        tx.commit().await?;
-        return Ok(vec![class]);
+        sqlx::query("UPDATE bookings.session SET capacity = greatest(capacity, taken + 2) WHERE id = $1").bind(class.id).execute(&mut *tx).await?;
+        both.push(class);
     }
-    Err(Error::conflict("No class of the next days is for an adult and a child."))
+    tx.commit().await?;
+    if both.is_empty() { Err(Error::conflict("No class of the next days is for an adult and a child.")) } else { Ok(both.into_iter().map(|s| s.id).collect()) }
 }
 
 async fn card_and_bill(tx: &mut PgConnection, one: &One, actor: &Value) -> Result<()> {
