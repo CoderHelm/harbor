@@ -833,7 +833,7 @@ async fn off_payers(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Resu
         sqlx::query_scalar("SELECT DISTINCT membership_id FROM platform.who_pays($1) WHERE payer = ANY($2)").bind(club).bind(&held).fetch_all(&mut *db).await?;
     let owed = joins::owed_now(db, club, &theirs).await?;
     let mut due: HashMap<Uuid, i64> = HashMap::new();
-    for part in joins::parts(db, club, &owed).await? {
+    for part in joins::parts(db, club, &owed, Before::Bills(&[])).await? {
         *due.entry(part.payer).or_default() += part.minor;
     }
     for payer in all.iter_mut().filter(|p| p.held) {
