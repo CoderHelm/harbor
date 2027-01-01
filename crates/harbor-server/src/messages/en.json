@@ -900,7 +900,7 @@
   },
   "taught_cancelled": {
     "subject": "Cancelled: {{what}}",
-    "preview": "You do not need to come for this.",
+    "preview": "You don't need to come for this.",
     "body": [
       "Hello {{first_name}},",
       "What you were going to teach is cancelled. You don't need to do anything.",
