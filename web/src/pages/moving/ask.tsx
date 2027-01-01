@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { today } from "../../format";
+import { useToday } from "../../club";
 import { Button, Dialog, Failed, List, Loading, Menu, Problem, Section, toast } from "../../ui";
 import { Actions } from "./actions";
 import { type Move, useDo } from "./use";
@@ -11,6 +11,7 @@ type Asked = Schemas["AskNow"];
 
 /** What to ask the present providers for, and the letter that asks for what is missing. */
 export function Ask({ move: m }: { move: Move }) {
+  const today = useToday(m.club_id ?? "");
   const q = useQuery({ queryKey: ["move", m.id, "asks"], queryFn: () => ask(api.GET("/v1/moves/{id}/asks", { params: { path: { id: m.id } } })) });
   const [without, setWithout] = useState<Asked>();
   const [reading, setReading] = useState(false);
@@ -18,7 +19,7 @@ export function Ask({ move: m }: { move: Move }) {
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
   if (!q.data) return <Loading rows={10} />;
   const { asks, letter, cannot_move } = q.data;
-  const due = m.dates.find((d) => d.key === "collect")?.to, late = m.state === "preparing" && due !== undefined && due < today();
+  const due = m.dates.find((d) => d.key === "collect")?.to, late = m.state === "preparing" && due !== undefined && due < today;
   const word = (a: Asked) => (a.state === "here" ? "Here" : a.state === "asked" ? "Asked" : a.state === "none" ? "Doing without" : a.needed ? (late ? <Problem>Still needed</Problem> : "Needed") : a.later ? "Keep for later" : "If you have it");
   const copy = async () => { try { await navigator.clipboard.writeText(letter); toast("The letter is copied."); } catch { setReading(true); } };
   return (
