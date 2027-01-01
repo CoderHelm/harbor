@@ -4,10 +4,11 @@
 mod billing_help;
 mod common;
 
-use billing_help::{EVERYTHING, World, send, world};
-use chrono::{Days, NaiveDate};
-use common::{Client, Reply, age_bills, app, charged_elsewhere, program as as_program, with_key, with_person};
+use billing_help::{EVERYTHING, World, club, membership, month, send, world};
+use chrono::{Days, NaiveDate, NaiveTime};
+use common::{Client, Reply, actor, age_bills, app, charged_elsewhere, program as as_program, with_key, with_person};
 use harbor::billing::debts;
+use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -421,6 +422,76 @@ async fn nothing_is_charged_for_an_ended_place_until_somebody_decides(pool: PgPo
     c.days(5).await;
     assert_eq!((c.w.owes(0).await, c.w.provider_took().await, c.w.credit(0).await), (0, 79_000, 0));
     c.w.sound().await;
+}
+
+/// The payer's membership goes to another club, and the bills of both places stay where the program is.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_bills_of_places_stay_when_the_payer_moves_club(pool: PgPool) {
+    let c = Club::new(pool, &["good"]).await;
+    let there = club(c.w.app.clone(), "b", &["good"]).await;
+    c.retries_at_once().await;
+    c.price(40_000).await;
+    let kids = c.kids(2).await;
+    let (open, ended) = (c.sold(kids[0]).await, c.sold(kids[1]).await);
+    c.end(&ended).await;
+
+    let moves = NewChange {
+        on: Some(month().0),
+        reason: "Moved house".into(),
+        reason_id: None,
+        waive: true,
+        change: Wanted::TransferClub { club_id: there.club, price_minor: None, take_price: false, shown: None },
+    };
+    let its = membership(&c.w, 0).await;
+    let noon = month().0.and_time(NaiveTime::from_hms_opt(12, 0, 0).unwrap()).and_utc();
+    let mut tx = c.w.pool.begin().await.unwrap();
+    make_at(&mut tx, &actor(), its, &moves, noon).await.unwrap();
+    tx.commit().await.unwrap();
+    there.billed().await;
+
+    // The new club bills the month of the membership, and nothing of a place.
+    let billed: Vec<(Option<Uuid>, i64)> = sqlx::query_as(
+        "SELECT l.membership_id, l.net_minor + l.tax_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id JOIN billing.account a ON a.id = i.account_id
+         WHERE a.person_id = $1 AND a.club_id = $2",
+    )
+    .bind(c.ada)
+    .bind(there.club)
+    .fetch_all(&c.w.pool)
+    .await
+    .unwrap();
+    assert_eq!(billed, vec![(Some(its), 12_900)]);
+    // Both bills and the card are still with the account they had. The card was given to this club alone.
+    let on: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT i.account_id FROM billing.place p JOIN billing.invoice i ON i.id = p.invoice_id AND i.account_id = p.account_id AND i.club_id = p.club_id",
+    )
+    .fetch_all(&c.w.pool)
+    .await
+    .unwrap();
+    assert_eq!(on, vec![c.w.accounts[0]; 2]);
+    let cards: Vec<Uuid> =
+        sqlx::query_scalar("SELECT m.account_id FROM billing.payment_method m JOIN billing.account a ON a.id = m.account_id WHERE a.person_id = $1")
+            .bind(c.ada)
+            .fetch_all(&c.w.pool)
+            .await
+            .unwrap();
+    assert_eq!(cards, vec![c.w.accounts[0]]);
+    assert_eq!((c.w.owes(0).await, c.w.provider_took().await), (80_000, 0));
+
+    // The club of the program goes on as before: it charges the open bill, and the other one waits until somebody decides.
+    c.days(5).await;
+    c.days(5).await;
+    assert_eq!((c.w.owes(0).await, c.w.provider_took().await), (40_000, 40_000));
+    assert_eq!(c.invoice(&open).await["open_minor"], 0);
+    let waits = c.invoice(&ended).await;
+    assert!(waits["open_minor"] == 40_000 && waits["place"]["waits_since"].is_string(), "{waits}");
+    c.ok("POST", &format!("/v1/invoices/{}/keep", waits["id"].as_str().unwrap()), json!({})).await;
+    c.days(5).await;
+    c.days(5).await;
+    assert_eq!((c.w.owes(0).await, c.w.provider_took().await), (0, 80_000));
+    // The new club took the money of its own member alone.
+    assert_eq!(there.provider_took().await, 12_900);
+    c.w.sound().await;
+    there.sound().await;
 }
 
 /// Staff may let somebody in late, but not into what is over.
