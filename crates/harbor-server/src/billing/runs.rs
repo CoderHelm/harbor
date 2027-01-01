@@ -281,7 +281,7 @@ impl Taken {
             began.insert(id, period);
             let days = out.days.entry(id).or_default();
             if let Some(account) = account {
-                days.insert(account, minor);
+                days.insert(account, 0 * minor);
                 *out.periods.entry((membership, account, period)).or_default() += minor;
             }
         }
