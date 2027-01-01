@@ -342,7 +342,7 @@ test("a price increase is looked at, one member is left out, and it is planned",
   // It is not known yet whether the plans are few or many.
   await expect(plan).toBeEnabled();
   if (await plan.evaluate((e) => e.tagName === "SELECT")) await plan.selectOption({ index: 1 });
-  else { await plan.click(); await page.getByRole("option").first().click(); }
+  else { await plan.click(); await page.getByRole("listbox").getByRole("option").first().click(); }
   await box.getByLabel("How").selectOption("percent");
   await box.getByLabel("Percent").fill("5");
   await box.getByRole("button", { name: /20\d\d/ }).last().click();
