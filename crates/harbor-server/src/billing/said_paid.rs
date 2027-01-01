@@ -1,7 +1,7 @@
 //! Files of another system that call days paid which Harbor has not billed yet, or has billed itself. Whoever pays for them is
 //! not charged before a person has said which of the two is right.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -31,6 +31,8 @@ const BROUGHT: &str = brought_with_a_price!();
 pub const SAID_PAID: &str = "The files of the other system say that this is paid already. Say whether they are right before Harbor charges.";
 /// Where only one sentence can stand for a payment the other system took, and for what its files say.
 pub(super) const EITHER: &str = "The old system took a payment too, or its files say that this is paid. Say what is right before Harbor charges.";
+/// For days somebody would decide about while the question is open.
+pub(super) const SAY_FIRST: &str = "The files of the other system say that this is paid already. Say whether they are right first.";
 /// For whoever shares a membership with one.
 pub(super) const SHARES: &str = "The files of the other system say that somebody who shares a membership with this payer has paid already. Say whether they are right before Harbor charges.";
 /// The payers who wait for such an answer.
@@ -73,6 +75,20 @@ const SHOWN: i64 = 500;
 /// The day up to which files say that a payer has paid, while nobody has answered.
 pub(super) async fn until(db: &mut PgConnection, account: Uuid) -> Result<Option<NaiveDate>> {
     Ok(sqlx::query_scalar("SELECT billing.said_paid_to($1)").bind(account).fetch_one(db).await?)
+}
+
+/// Of these memberships, the ones with an open question about this day or a later one.
+pub(super) async fn asked_about(db: &mut PgConnection, days: &[(Uuid, NaiveDate)]) -> Result<HashSet<Uuid>> {
+    let (ids, from): (Vec<Uuid>, Vec<NaiveDate>) = days.iter().copied().unzip();
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT x.id FROM unnest($1::uuid[], $2::date[]) x(id, day) WHERE EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.membership_id = x.id AND s.answered_at IS NULL AND s.gone_at IS NULL)
+           AND EXISTS (SELECT 1 FROM billing.days_in_question q WHERE q.membership_id = x.id AND q.paid_to >= x.day OFFSET 0)",
+    )
+    .bind(ids)
+    .bind(from)
+    .fetch_all(db)
+    .await?;
+    Ok(found.into_iter().collect())
 }
 
 /// Why another system is in the way of a payer.
