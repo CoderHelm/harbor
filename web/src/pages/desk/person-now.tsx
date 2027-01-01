@@ -21,7 +21,7 @@ import { isForManager, isOver, isSettled, longWhy, shortWhy } from "./why";
 
 /** What is known of the visit that is shown. */
 type Visit = Pick<Schemas["EntryRow"], "id" | "happened_at" | "let_in" | "overruled" | "note">;
-export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean };
+export type Answer = Omit<Schemas["ScanAnswer"], "entry"> & { entry?: Visit | null; /** Which scan of this desk it answers. */ scan?: number; /** It is about the code and not about the person. */ ofCode?: boolean; /** When a screen sent somebody here whose card is nobody's. */ sent?: string };
 type Card = Schemas["DeskCard"];
 type Club = Schemas["Club"];
 /** What opens over the desk for whoever stands there. */
@@ -89,8 +89,8 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
   });
   const takeBack = useChange((e: Visit) => undo(e));
   const assign = useChange((value: string, key) => ask(api.POST("/v1/people/{id}/cards", { params: { path: { id } }, headers: key, body: { value, kind: "card" } })), { fresh: ["cards"], done: () => { toast(`The card is ${card.first_name}'s now.`); onAssigned(); } });
-  const loan = useChange((item: string, key) => ask(api.POST("/v1/desk/loans", { headers: key, body: { club_id: club.id, person_id: id, item } })), { done: (l) => { setAsking(undefined); toast(`${l.item} went with ${card.first_name}.`); reread(); } });
-  const back = useChange((l: Schemas["Loan"], key) => ask(api.POST("/v1/desk/loans/{id}/return", { params: { path: { id: l.id } }, headers: key })), { done: (_, l) => { toast(`${l.item} is back.`); reread(); } });
+  const loan = useChange((item: string, key) => ask(api.POST("/v1/desk/loans", { headers: key, body: { club_id: club.id, person_id: id, item } })), { done: (l) => { setAsking(undefined); toast(`${l.item} is lent to ${card.first_name}.`); reread(); } });
+  const back = useChange((l: Schemas["Loan"], key) => ask(api.POST("/v1/desk/loans/{id}/return", { params: { path: { id: l.id } }, headers: key })), { done: (_, l) => { toast(`${l.item} was returned.`); reread(); } });
   const attend = useChange((c: Schemas["TodayClass"], key) => ask(api.POST("/v1/schedule/sessions/{id}/attendance", { params: { path: { id: c.session_id } }, headers: key, body: { marks: [{ booking_id: c.booking_id, state: "attended" }] } })), { fresh: ["schedule"], done: (_, c) => { toast(`${card.first_name} is checked in to ${c.name}.`); reread(); } });
   const done = useChange((note: string, key) => ask(api.POST("/v1/desk/notes/{id}/done", { params: { path: { id: note } }, headers: key })), { done: reread });
   // The name is said by a screen reader, and the letters press the buttons instead of filling the field.
@@ -127,7 +127,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
           {inside && first && books && <Key k="C" kind="main" busy={attend.busy} onClick={() => attend.go(first)}>Check in to {first.name}</Key>}
         </>}
       </AnswerBand>
-      {elsewhere && <p className="desk-with" role="status">With {elsewhere}.<Button small onClick={onTakeOver}>Take over</Button></p>}
+      {elsewhere && <p className="desk-with" role="status">{elsewhere} is helping them.<Button small onClick={onTakeOver}>Take over</Button></p>}
       {stray && <p className="desk-with" role="status">Card {stray} is not linked to anyone yet.<Button small busy={assign.busy} onClick={() => assign.go(stray)}>Link to {card.first_name}</Button></p>}
       {debt?.hold && <p className="desk-with" role="status">{debt.hold}</p>}
       {settle.told}
@@ -135,7 +135,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
       {settle.dialogs}
       <Facts rows={[
         ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
-        ["Clock", card.todos.find((t) => t.code === "clock")?.text],
+        ["Club time", card.todos.find((t) => t.code === "clock")?.text],
         ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
         ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
         ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],
@@ -176,7 +176,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onRead, onAg
       {asking === "lend" && (
         <Dialog title={`Lend to ${card.first_name}`} onClose={() => { setAsking(undefined); loan.clear(); }}>
           <form noValidate onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); loan.go(String(new FormData(e.currentTarget).get("item") ?? "")); }}>
-            <Field label="What they take along" name="item" placeholder="Lock 14" maxLength={80} autoComplete="off" error={loan.wrong("item")} />
+            <Field label="Item" name="item" placeholder="Lock 14" maxLength={80} autoComplete="off" error={loan.wrong("item")} />
             {loan.error && !loan.wrong("item") && <Failed error={loan.error} />}
             <footer><Button onClick={() => setAsking(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={loan.busy}>Lend</Button></footer>
           </form>
@@ -200,7 +200,7 @@ function useSettle(card: Card, club: Club, atDesk: Here, onPaid: () => void) {
   return {
     pay: setPaying,
     sign: (first: boolean) => writes && (first ? <><Key k="S" kind="main" busy={link.busy} onClick={here}>Sign here</Key><Key k="M" busy={link.busy} onClick={send}>Send by email</Key></> : <TextButton disabled={link.busy} onClick={here}>Sign here</TextButton>),
-    told: link.error && !unknown ? <Failed error={link.error} /> : sent && <p role="status">Sent to {sent}.</p>,
+    told: link.error && !unknown ? <Failed error={link.error} /> : sent && <p role="status">Link sent to {sent}.</p>,
     dialogs: <>
       {unknown && <Say person={{ id: card.person_id, first_name: card.first_name, adult: false }} onClose={link.clear} />}
       {payer && <DeskPayment club={club} atDesk={atDesk} payer={payer} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onPaid(); }} />}
@@ -245,7 +245,7 @@ export function GuestDialog({ club, host: first, onClose, onDone }: { club: Club
         <Field label="Name" name="name" error={make.wrong("name")} autoComplete="off" />
         <PersonField label="Guest of" optional value={host} onChange={setHost} />
         <Field label="Email or phone" optional name="contact" autoComplete="off" />
-        {(extra || !host || make.wrong("extra_reason")) ? <Field label="Reason for an extra guest" name="extra_reason" error={make.wrong("extra_reason")} hint="Required if there is no member, or if the member has no guests left this month." autoComplete="off" /> : <Tick label="This is an extra guest" checked={extra} onChange={(e) => setExtra(e.target.checked)} />}
+        {(extra || !host || make.wrong("extra_reason")) ? <Field label="Reason for an extra guest" name="extra_reason" error={make.wrong("extra_reason")} hint="Required if no member is bringing them, or the member has no guest passes left this month." autoComplete="off" /> : <Tick label="This is an extra guest" checked={extra} onChange={(e) => setExtra(e.target.checked)} />}
         {make.error && !placed && <Failed error={make.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={make.busy}>Add guest</Button></footer>
       </form>
