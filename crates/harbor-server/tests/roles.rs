@@ -369,6 +369,9 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
         }
         assert!(!(auth::SENSITIVE.contains(p) && auth::WITHOUT_A_LAST_DAY.contains(p)), "{p} is sensitive, so it is not for good");
     }
+    for p in auth::SEEN_WITH.iter().flat_map(|(p, reads)| reads.iter().chain([p])) {
+        assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
+    }
     for p in auth::NEVER_FOR_A_KEY.iter().chain(auth::SENSITIVE).chain(auth::WITHOUT_A_LAST_DAY).chain(&HARMLESS) {
         assert!(auth::PERMISSIONS.contains(p), "there is no {p} any more");
     }
@@ -379,7 +382,8 @@ async fn a_form_hears_from_the_server_what_is_sensitive(pool: PgPool) {
     let all: Vec<(&str, bool)> = auth::PERMISSIONS.iter().filter(|p| !auth::NEVER_FOR_A_KEY.contains(p)).map(|p| (*p, !HARMLESS.contains(p))).collect();
     assert_eq!(said, all);
     for p in r.body.as_array().unwrap() {
-        assert_eq!(p["needs_last_day"], auth::needs_a_last_day(p["name"].as_str().unwrap()), "{p}");
+        let name = p["name"].as_str().unwrap();
+        assert_eq!((&p["needs_last_day"], &p["seen_with"]), (&json!(auth::needs_a_last_day(name)), &json!(auth::seen_with(name))), "{p}");
     }
 }
 
@@ -829,6 +833,105 @@ async fn nobody_can_give_more_than_they_have(pool: PgPool) {
     assert_eq!(refused.status, 403);
     assert!(refused.body["detail"].as_str().unwrap().contains("about health"), "{}", refused.body);
     assert_eq!(ada.post("/v1/keys", ask("health.read")).await.status, 201);
+}
+
+/// Whoever may change something but not see it cannot do the work. Saving the role puts that right, and nothing else does.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn saving_a_role_adds_what_its_permissions_cannot_do_without(pool: PgPool) {
+    let c = clubs(pool).await;
+    let app = &c.app;
+    let ada = Browser::new(app);
+    ada.link("ada@example.com").await;
+    for (permission, reads) in auth::SEEN_WITH {
+        let terms = json!({ "name": format!("Only {permission}"), "permissions": [permission] });
+        let made = ada.post("/v1/roles", terms).await;
+        let mut all: Vec<&str> = reads.iter().copied().chain([*permission]).collect();
+        all.sort();
+        assert_eq!((made.status.as_u16(), &made.body["permissions"]), (201, &json!(all)), "{}", made.body);
+        let noted: Value =
+            sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'role.added' ORDER BY id DESC LIMIT 1").fetch_one(&app.pool).await.unwrap();
+        assert_eq!(noted["permissions"], json!(all));
+    }
+    // What is only looked at brings nothing.
+    let looks = ada.post("/v1/roles", json!({ "name": "Looks", "permissions": ["billing.read"] })).await;
+    assert_eq!(looks.body["permissions"], json!(["billing.read"]));
+
+    // A role from before keeps to what it was given until somebody saves it.
+    let held: Uuid = sqlx::query_scalar("SELECT id FROM memberships.membership WHERE club_id = $1").bind(c.north).fetch_one(&app.pool).await.unwrap();
+    let preview = format!("/v1/memberships/{held}/changes/preview");
+    let sells = someone(app, "changes only", &["memberships.write"]).await;
+    assert_eq!(sells.post(&preview, json!({ "kind": "cancel" })).await.status, 403);
+    let id = role(app, "changes only").await;
+    let terms = json!({ "name": "changes only", "permissions": ["memberships.write"] });
+    let saved = ada.send("PUT", &format!("/v1/roles/{id}"), Some(1), Some(terms)).await;
+    assert_eq!((saved.status.as_u16(), &saved.body["permissions"]), (200, &json!(["memberships.read", "memberships.write"])), "{}", saved.body);
+    let seen = sells.post(&preview, json!({ "kind": "cancel" })).await;
+    assert_eq!(seen.status, 200, "{}", seen.body);
+
+    // Nobody adds what they do not have by saving a role.
+    let keeper = someone(app, "keeps roles", &["staff.manage", "people.write"]).await;
+    assert_eq!(keeper.post("/v1/roles", json!({ "name": "Edits", "permissions": ["people.write"] })).await.status, 403);
+
+    // A key that adds people need not see them.
+    let until = chrono::Utc::now() + chrono::Duration::days(30);
+    let made = ada.post("/v1/keys", json!({ "name": "Form", "permissions": ["people.write"], "expires_at": until })).await;
+    assert_eq!((made.status.as_u16(), &made.body["permissions"]), (201, &json!(["people.write"])), "{}", made.body);
+    assert_eq!(Client::new(app).with("x-api-key", made.body["key"].as_str().unwrap()).get("/v1/people").await.status, 403);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_roles_harbor_begins_with_lack_nothing_to_see(pool: PgPool) {
+    let app = app(pool);
+    let ada = Browser::staff(&app, "ada@example.com", &[("Administrator", None)]).await;
+    let roles = async || ada.get("/v1/roles").await.body["roles"].as_array().unwrap().clone();
+    let can = |r: &Value| r["permissions"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect::<BTreeSet<_>>();
+    let before = roles().await;
+    for r in before.iter().filter(|r| r["everything"] == false) {
+        let terms = json!({ "name": r["name"], "about": r["about"], "permissions": r["permissions"] });
+        let saved = ada.send("PUT", &format!("/v1/roles/{}", r["id"].as_str().unwrap()), r["version"].as_i64(), Some(terms)).await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+    }
+    let after = roles().await;
+    assert_eq!(after.iter().filter(|r| r["everything"] == false).count(), BUILT_IN.len());
+    for (was, now) in before.iter().zip(&after) {
+        assert_eq!((&was["name"], can(was)), (&now["name"], can(now)));
+    }
+}
+
+/// Setting up a desk takes seeing the desks and what is sold there, and nobody who came in, bought or works there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn whoever_sets_up_the_desks_sees_them_at_their_clubs(pool: PgPool) {
+    let c = clubs(pool).await;
+    let app = &c.app;
+    sqlx::query("INSERT INTO platform.role (name, permissions) VALUES ('Sets up', '{access.manage}')").execute(&app.pool).await.unwrap();
+    let ada = Browser::new(app);
+    ada.link("ada@example.com").await;
+    for club in [c.north, c.south] {
+        assert_eq!(ada.post("/v1/access/points", json!({ "club_id": club, "name": "Side desk", "kind": "desk" })).await.status, 201);
+        let item = json!({ "club_id": club, "name": "Water", "barcodes": [], "price_minor": 200, "tax_rate": 0, "counted": true, "on_hand": 4 });
+        let made = ada.post("/v1/stock", item).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+    }
+    let ben = Browser::staff(app, "setup@example.com", &[("Sets up", Some(vec![c.north]))]).await;
+    let points = ben.get("/v1/access/points").await;
+    assert_eq!(points.status, 200, "{}", points.body);
+    let points = points.body.as_array().unwrap().clone();
+    assert!(!points.is_empty() && points.iter().all(|p| p["club_id"] == json!(c.north)), "{points:?}");
+    let stock = ben.get("/v1/stock/page").await.body;
+    let rows = stock["rows"].as_array().unwrap();
+    assert!(rows.len() == 1 && rows[0]["item"]["club_id"] == json!(c.north), "{stock}");
+    assert_eq!(rows[0]["item"]["sold_lately"], json!(0), "how much is sold is not for them");
+    assert_eq!(ben.get("/v1/stock/marks").await.status, 200);
+    let item = rows[0]["item"]["id"].as_str().unwrap();
+    for path in [
+        format!("/v1/stock?club_id={}", c.north),
+        format!("/v1/stock/{item}/movements?club_id={}", c.north),
+        "/v1/desk/entries".into(),
+        "/v1/desk/sales".into(),
+        "/v1/people".into(),
+    ] {
+        assert_eq!(ben.get(&path).await.status, 403, "{path}");
+    }
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
