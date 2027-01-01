@@ -7,3 +7,7 @@ ALTER TABLE billing.payment_method
   ADD COLUMN chosen_at timestamptz,
   -- it was stored, but nobody can say whether it is newer than the usual one
   ADD COLUMN passed_over boolean NOT NULL DEFAULT false;
+
+-- The same for a dispute and for a payment that was collected. Empty for one from before, or when nobody said when.
+ALTER TABLE billing.dispute ADD COLUMN said_at timestamptz;
+ALTER TABLE billing.payment ADD COLUMN collected_at timestamptz;

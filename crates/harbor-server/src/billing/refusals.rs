@@ -49,20 +49,23 @@ pub async fn is_open(db: &mut PgConnection, account: Uuid) -> Result<bool> {
 }
 
 /// Writes down that a provider refused a club, for every account that uses the same key. An answer to a question from before
-/// somebody said that it works again is old news.
+/// somebody said that it works again, or from before the provider accepted the key for a later question, is old news.
 pub(super) async fn note(tx: &mut PgConnection, account: Uuid, ask: Uuid, said: &str) -> Result<()> {
     let mut same = same_place(tx, account).await?;
     same.sort();
-    for id in same {
+    for id in same.iter().copied() {
         let club: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO billing.provider_refusal (id, provider_account_id, said) SELECT $1, $2, $3
              WHERE NOT EXISTS (SELECT 1 FROM billing.provider_refusal r JOIN billing.provider_ask k ON k.id = $4 WHERE r.provider_account_id = $2 AND r.ended_at >= k.created_at)
+               AND NOT EXISTS (SELECT 1 FROM billing.provider_ask k JOIN billing.provider_ask l ON l.provider_account_id = ANY($5) AND l.answered_at > k.created_at
+                 WHERE k.id = $4 AND l.created_at > k.created_at AND l.answer NOT IN ('refused', 'unknown'))
              ON CONFLICT DO NOTHING RETURNING (SELECT club_id FROM billing.provider_account WHERE id = $2)",
         )
         .bind(Uuid::now_v7())
         .bind(id)
         .bind(said)
         .bind(ask)
+        .bind(&same)
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(club) = club {

@@ -30,7 +30,9 @@ use super::fees::{self, Which};
 use super::invoices::{self, Line, New, hold, use_credit};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, days, month_of, once_key};
-use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send};
+use super::payments::{
+    self, ANSWER_WAITS, Began, NOT_OURS, NOT_SAVED, NOTICES_WAIT, ON_ITS_WAY, PAID_THERE, PART_NOT_OURS, TRIED_TODAY, Want, begin_charge, may_charge, send,
+};
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club, Rates};
 use super::slips::{self, RaisedPrice};
@@ -1488,9 +1490,8 @@ impl Run<'_> {
             debts::open(&mut tx, self.club, account).await?;
             ("declined", Some("There is no way to pay on file."))
         } else {
-            match begin_charge(&mut tx, &payer, Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor })
-                .await?
-            {
+            let want = Want { amount: open, invoice: Some(invoice), run_item: Some(item), cause: "run", method, actor: &actor };
+            match begin_charge(self.app, &mut tx, &payer, want).await? {
                 Began::Asked(payment, a) => {
                     ask = Some((payment, a));
                     ("charging", None)
@@ -1499,6 +1500,10 @@ impl Run<'_> {
                 Began::No(ON_ITS_WAY) => {
                     held_back = true;
                     ("declined", Some("Another payment was still on its way, so this one waits until that has ended."))
+                }
+                Began::No(why @ (ANSWER_WAITS | NOTICES_WAIT)) => {
+                    held_back = true;
+                    ("declined", Some(why))
                 }
                 Began::No(PAID_THERE) => {
                     held_back = true;

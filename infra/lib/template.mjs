@@ -357,7 +357,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const keeps = [canTellMissing, allow(["s3:GetObject", "s3:PutObject"], s3("files", "/demo/*")), allow("s3:DeleteObject", ["imports", "exports", "jobs", "moves", "photos", "images", "payments/demo"].map((p) => s3("files", `/${p}/*`)).concat(s3("files", "/documents/harbor_demo_*")))];
   const looksAfter = [canTellMissing, allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*")), allow("s3:PutObject", s3("files", "/mail/requests/*"))];
   // One side writes that a payment is stopped and reads whether it is being asked for, and the function that asks does the reverse.
-  const stops = [allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/stopped/*")), allow("s3:GetObject", ["asking", "asks", "answers"].map((p) => s3("files", `/payments/${p}/*`)))];
+  const stops = [allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/stopped/*")), allow("s3:GetObject", ["asking", "asks", "answers"].map((p) => s3("files", `/payments/${p}/*`)).concat(s3("files", "/notices/unread/*")))];
   // The books of the pretend payment provider. In a demo the copies keep them, and there is no other provider.
   const pretends = allow(["s3:GetObject", "s3:PutObject"], s3("files", "/payments/demo/*"));
   fn("Migrate", "migrate", { ...rust("migrate", database("harbor_owner")), Timeout: 890, MemorySize: 512, networked: true, statements: [connect("harbor_owner")], inDemo: keeps, forMany: [...asATeam, ...looksAfter], DependsOn: ["Release", "BucketDoor"] });
@@ -439,6 +439,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
     ...rust("worker", { ...database("harbor_app"), ...readsFrom }), Timeout: 900, MemorySize: 3008, networked: true, DependsOn: "Migration", inDemo: [pretends],
     statements: [connect("harbor_app"), canTellMissing, inQueue("Jobs"), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], s3("files", "/jobs/*"))],
     forOne: [allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], ["imports", "exports", "incoming"].map((p) => s3("files", `/${p}/*`))), allow(["s3:GetObject", "s3:PutObject"], s3("files", "/moves/*")), allow("s3:PutObject", s3("files", "/events/*")), allow(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], [s3("files", "/payments/asks/*"), s3("files", "/payments/answers/*")]),
+      // The mark of an answer has to stay as long as the answer, which is stored again while it waits.
+      allow("s3:PutObject", s3("files", "/payments/asking/*")),
       // It asks for the next read, and has the address taken away when nothing needs it any more.
       allow("s3:PutObject", [s3("files", "/reading/requests/*"), s3("files", "/updates/requests/*")]), allow(["s3:GetObject", "s3:DeleteObject"], s3("files", "/reading/answers/*")), allow("s3:GetObject", s3("files", "/updates/status.json")),
       // It files letters, and takes back one that was filed already.

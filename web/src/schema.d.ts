@@ -24354,8 +24354,8 @@ export interface components {
             /**
              * @description `not_ours` when nobody here is known to have made the payment, `several` when more than
              *     one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
-             *     Harbor does not know what it means, `waiting` for a payment that was never heard of, or `dropped`
-             *     for news that Harbor could not read or save for 30 days.
+             *     Harbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,
+             *     `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.
              *     Money that left is listed at once, anything else after a day.
              */
             why: string;
@@ -24569,7 +24569,7 @@ export interface components {
         /** @description Payment work that is waiting, in one line for each reason. */
         WaitingWork: {
             /**
-             * @description `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `full`: too many do not match it, and no more are kept.
+             * @description `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `full`: too many do not match it, and no more are kept.
              *     `unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers.
              */
             cause: string;

@@ -13,6 +13,8 @@ Sometimes Harbor can't finish its work with a payment provider: the key has chan
 
 **Trying again never charges a member twice.** Harbor counts each notice once, however often it is read. A payment you let go stays let go.
 
+While Harbor can't read a notice, the notice could say that a payment was paid after all. So you can't let go of that payment yet, and after you let go of one, Harbor doesn't charge that member again. Harbor tells you so and why. A notice that is clearly about another payment doesn't hold anything up.
+
 ## The lines in Billing
 
 While work is waiting, you see one line for each reason in **Billing** and in **Settings**, **Billing setup**. The line says how much is waiting, since when, and when Harbor will try again.
@@ -23,6 +25,7 @@ A provider you switched off can still send news about old payments, such as a di
 | --- | --- |
 | The provider no longer accepts the key | Fix the key, then press **Try now**. Harbor tests the key and shows the billing runs that can go on |
 | Some notices don't match the key for notices | Check the key for notices. If it's wrong, fix it, and Harbor reads these notices by itself with the new key. It keeps them for 30 days. If the key is right, someone else sent them and you can ignore them. If no notice has matched the key for a day, you also get an email |
+| Some notices about stored cards don't match the key for them | With Adyen these notices can have a key of their own, `token_secret`. Check that one. The rest is the same as in the line above |
 | Too many notices don't match the key for notices | Check the key for notices. If the key is wrong, fix it. If the key is right, the notices are fake and you can ignore them. Harbor keeps up to 20,000 for one account |
 | Harbor can't get the details of some notices | Nothing at first. If the line is still there after a day, check the key, and with Adyen also the key for reports. Harbor reads these notices soon after either key is fixed, or when you press **Try now** |
 | Harbor couldn't save some answers | Nothing at first. If the line is still there after a day, tell your administrator. The log of `harbor-<name>-worker` says why |

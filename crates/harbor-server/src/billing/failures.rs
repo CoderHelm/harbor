@@ -627,8 +627,8 @@ pub struct UnplacedNotice {
     pub kind: String,
     /// `not_ours` when nobody here is known to have made the payment, `several` when more than
     /// one payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when
-    /// Harbor does not know what it means, `waiting` for a payment that was never heard of, or `dropped`
-    /// for news that Harbor could not read or save for 30 days.
+    /// Harbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,
+    /// `waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.
     /// Money that left is listed at once, anything else after a day.
     pub why: String,
     pub provider_ref: Option<String>,
@@ -656,7 +656,7 @@ pub async fn unplaced(State(app): State<App>, caller: Caller, Query(q): Query<No
              FROM billing.provider_notice n JOIN billing.provider_account p ON p.id = n.provider_account_id
              WHERE NOT (n.outcome = 'several' AND EXISTS (SELECT 1 FROM billing.old_payment o WHERE o.provider = p.provider AND o.payment_ref = n.about #>> '{charge,provider_ref}'
                  AND (o.account_id IS NOT NULL OR billing.beside_harbor(o))))
-               AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown', 'dropped') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
+               AND (n.outcome IN ('not_ours', 'several', 'other_club', 'unknown', 'which_card', 'dropped') OR (n.outcome = 'waiting' AND (n.about -> 'dispute' IS NOT NULL OR n.received_at < now() - interval '1 day')))
                AND ($1::uuid[] IS NULL OR p.club_id = ANY($1)) AND ($2::uuid IS NULL OR p.club_id = $2) ORDER BY n.received_at DESC, n.notice_id LIMIT 500",
         )
         .bind(clubs)
@@ -711,8 +711,16 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             let (provider_ref, amount, code) =
                 open.ok_or_else(|| Error::conflict("No dispute about this payment waits for you to say how it ended. The provider still tells Harbor."))?;
             let by = caller.actor();
-            let end =
-                payments::TakenBack { provider_ref: &provider_ref, amount, state: &body.action, reason: None, code: &code, answer_by: None, by: Some(&by) };
+            let end = payments::TakenBack {
+                provider_ref: &provider_ref,
+                amount,
+                state: &body.action,
+                reason: None,
+                code: &code,
+                answer_by: None,
+                by: Some(&by),
+                at: None,
+            };
             payments::dispute_said(tx, &payer, &pay, end).await?;
             if body.action == "won" {
                 sqlx::query("UPDATE billing.payment_failure SET lifted_by = $2, lifted_why = $3 WHERE payment_id = $1 AND lifted_at IS NOT NULL")
@@ -735,7 +743,7 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             };
             if due > 0 {
                 let want = Want { amount: due, invoice: pay.invoice_id, run_item: None, cause: "staff", method: pay.method_id, actor: &caller.actor() };
-                match payments::begin_charge(tx, &payer, want).await? {
+                match payments::begin_charge(&app, tx, &payer, want).await? {
                     Began::Asked(_, it) => ask = Some(*it),
                     Began::No(why) => return Err(Error::conflict(why)),
                 }
@@ -796,14 +804,23 @@ pub async fn decide(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
                 code: "capture_failed",
                 answer_by: None,
                 by: Some(&by),
+                at: None,
             };
             payments::dispute_said(tx, &payer, &pay, taken).await?;
         }
         "collected" => {
             let (provider_ref, amount, _) = capture(tx, id).await?.ok_or_else(not_said)?;
             let by = caller.actor();
-            let there =
-                payments::TakenBack { provider_ref: &provider_ref, amount, state: "won", reason: None, code: "capture_failed", answer_by: None, by: Some(&by) };
+            let there = payments::TakenBack {
+                provider_ref: &provider_ref,
+                amount,
+                state: "won",
+                reason: None,
+                code: "capture_failed",
+                answer_by: None,
+                by: Some(&by),
+                at: None,
+            };
             payments::dispute_said(tx, &payer, &pay, there).await?;
         }
         _ => return Err(Error::invalid("action", "Choose allow, collected, not_collected, won or lost.")),

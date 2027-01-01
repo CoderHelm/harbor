@@ -204,8 +204,13 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
         return change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "paid" })?).await;
     }
     let want = Want { amount: owes, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor };
-    let (id, ask) = match payments::begin_charge(tx, &payer, want).await? {
+    let (id, ask) = match payments::begin_charge(&app, tx, &payer, want).await? {
         Began::Asked(id, ask) => (id, ask),
+        Began::No(payments::ANSWER_WAITS | payments::NOTICES_WAIT) => {
+            return Err(Error::conflict(
+                "The club doesn't know yet whether your last payment went through. Nothing was taken. Ask the club before you pay again.",
+            ));
+        }
         Began::No(_) => return Err(Error::conflict("This card can't be charged. Nothing was taken. Choose another card.")),
     };
     let before = change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "on_its_way" })?).await?;

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     About, Answer, BY_LOOKING, Charge, Keys, Lists, Missed, Notice, Outcome, PageNow, PayPage, Payout, PayoutLine, Provider, Refund, RefundOutcome, Reply,
-    StorePage, Whom, hmac_sha256, same, send, text,
+    Seen, StorePage, Whom, hmac_sha256, same, send, text,
 };
 use crate::files::Files;
 
@@ -747,8 +747,10 @@ impl Provider for Stripe<'_> {
         }
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Answer::refused("The notice could not be read.") };
         let (Some(id), Some(kind)) = (text(&v, "/id"), text(&v, "/type")) else { return Answer::refused("The notice has no id.") };
+        let at = v.get("created").and_then(Value::as_i64).and_then(|t| DateTime::from_timestamp(t, 0));
         or(self.about(&kind, v.pointer("/data/object").unwrap_or(&Value::Null)).await.map_err(Answer::for_a_notice), |about| {
-            Answer::Notices(vec![Notice { id, kind, about, seen: Default::default() }])
+            let seen = Seen { at: at.filter(|_| matches!(about, About::Dispute { .. })), ..Seen::default() };
+            Answer::Notices(vec![Notice { id, kind, about, seen }])
         })
     }
 }

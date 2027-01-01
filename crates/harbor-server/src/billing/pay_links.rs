@@ -54,6 +54,9 @@ pub async fn create(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if !payments::may_charge(&mut tx, id).await? {
         return Err(Error::conflict(NOT_OURS));
     }
+    if let Some(why) = payments::let_go_unclear(&app, &mut tx, id).await? {
+        return Err(Error::conflict(why));
+    }
     provider_for(&mut tx, payer.club_id, &body.kind).await?;
     let amount_minor = due(&mut tx, &payer).await?;
     if amount_minor <= 0 {
@@ -616,7 +619,7 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     if let Some(number) = pay.found_ref.as_ref().filter(|_| waits(&pay)) {
         return Err(Error::conflict(format!("Somebody found this at the provider as {number}. Say first that it was another payment.")));
     }
-    if !payments::record_what_waits(&app, id).await? {
+    if !payments::record_all_that_waits(&app, &pay).await? {
         return Err(Error::conflict(payments::NOT_WRITTEN_DOWN));
     }
     let at_reader = pay.terminal_id.is_some() && matches!(pay.state.as_str(), "sent" | "unknown") && !pay.took_other();
@@ -627,6 +630,9 @@ pub async fn let_go(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let (payer, pay) = payments::held(&mut tx, id).await?;
     if pay.found_ref.is_some() && waits(&pay) {
         return Err(Error::conflict("Somebody else has found this payment at the provider meanwhile."));
+    }
+    if let Some(why) = payments::unclear(&app, &mut tx, &pay).await? {
+        return Err(Error::because(409, "notices_wait", why));
     }
     let (look, provider): (Option<String>, Option<String>) =
         sqlx::query_as("SELECT look, provider FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;

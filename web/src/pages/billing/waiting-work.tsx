@@ -19,7 +19,7 @@ export function WaitingWork({ club, work }: { club: string; work: Line[] }) {
   return <>{work.map((l) => {
     const since = at(l.since), next = l.next_at && Date.parse(l.next_at) > Date.now() && at(l.next_at);
     return (
-      <Now key={`${l.provider_account_id}${l.cause}`} problem={!l.next_at && l.cause !== "signature"} title={l.text} action={writes && (l.cause === "refused" ? <TryKey club={club} account={l.provider_account_id} /> : l.next_at && <TryNow club={club} />)}>
+      <Now key={`${l.provider_account_id}${l.cause}`} problem={!l.next_at && !["signature", "token_signature"].includes(l.cause)} title={l.text} action={writes && (l.cause === "refused" ? <TryKey club={club} account={l.provider_account_id} /> : l.next_at && <TryNow club={club} />)}>
         <p>{[waits(l), since && `Since ${since}.`, next && `Harbor will try again ${next}.`].filter(Boolean).join(" ")}</p>
       </Now>
     );

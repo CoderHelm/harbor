@@ -96163,7 +96163,7 @@
           },
           "why": {
             "type": "string",
-            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, `waiting` for a payment that was never heard of, or `dropped`\nfor news that Harbor could not read or save for 30 days.\nMoney that left is listed at once, anything else after a day."
+            "description": "`not_ours` when nobody here is known to have made the payment, `several` when more than\none payer fits, `other_club` for a payment of a club with keys of its own, `unknown` when\nHarbor does not know what it means, `which_card` when a payer stored a card and the provider did not say which of theirs it is,\n`waiting` for a payment that was never heard of, or `dropped` for news that Harbor could not read or save for 30 days.\nMoney that left is listed at once, anything else after a day."
           }
         }
       },
@@ -96745,7 +96745,7 @@
         "properties": {
           "cause": {
             "type": "string",
-            "description": "`refused`: the provider does not accept the key. `signature`: its notices do not match the key. `full`: too many do not match it, and no more are kept.\n`unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers."
+            "description": "`refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `full`: too many do not match it, and no more are kept.\n`unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers."
           },
           "next_at": {
             "type": [

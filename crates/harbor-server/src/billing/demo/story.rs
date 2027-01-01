@@ -581,7 +581,7 @@ async fn still_open(app: &App, id: Uuid) -> Result<()> {
         };
         let made = issue(&mut tx, &club, &payer, new).await?;
         let want = Want { amount: made.open, invoice: Some(made.id), run_item: None, cause: "staff", method: None, actor: &actor };
-        if let Began::Asked(_, ask) = begin_charge(&mut tx, &payer, want).await? {
+        if let Began::Asked(_, ask) = begin_charge(app, &mut tx, &payer, want).await? {
             asks.push(*ask);
         }
     }

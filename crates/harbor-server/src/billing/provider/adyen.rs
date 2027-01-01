@@ -671,10 +671,11 @@ impl Adyen {
         let payer = extra(item, "shopperReference").or_else(|| extra(item, "recurring.shopperReference"));
         let (true, Some(reference), Some(payer)) = (yes, text(item, "/merchantReference").and_then(|t| t.parse().ok()), payer) else { return Ok(About::Other) };
         let list = self.held(&self.place.merchant_account, &payer).await?;
-        let [one] = list.as_slice() else {
-            return Err(Answer::Unknown {
-                why: "Adyen holds several ways to pay for this person and did not say which is new. Add the recurring details to the notices in Adyen.".into(),
-            });
+        // Asking later gives the same list. With none there it may only be too early.
+        let one = match list.as_slice() {
+            [one] => one,
+            [] => return Err(Answer::Unknown { why: "Adyen has no stored way to pay for this person yet.".into() }),
+            _ => return Ok(About::WhichCard { reference }),
         };
         Ok(About::Stored {
             reference,

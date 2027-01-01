@@ -128,9 +128,18 @@ fn until(deadline: Option<Instant>) -> Instant {
 async fn send_back(app: &App, piece: &Piece) -> anyhow::Result<()> {
     if let Some(with) = &piece.with {
         app.files.store_again(with).await?;
+        mark_again(app, with).await?;
     }
     app.files.store_again(&piece.key).await?;
     Ok(())
+}
+
+/// As long as an answer waits, nobody may decide about its payment without it.
+async fn mark_again(app: &App, file: &str) -> anyhow::Result<()> {
+    let (Some(bytes), Some(answer)) = (app.files.get(file).await?, provider::answer_of(file)) else { return Ok(()) };
+    // One that cannot be read goes back all the same.
+    let Ok(h) = serde_json::from_slice::<Heard>(&bytes) else { return Ok(()) };
+    provider::mark_again(&app.files, &h.ask.what, &h.said, answer).await
 }
 
 /// Nobody could read it for a month, so nobody ever will. What it was about goes on the list of news that fits nobody, where a person sees it.
@@ -187,13 +196,14 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
     }
     // `notices/unread/<account>/<name of the keys>/<file>`
     let kept = app.files.list_up_to(provider::UNREAD, 10 * provider::KEEPS).await?;
-    let mut unread: BTreeMap<Uuid, Vec<DateTime<Utc>>> = BTreeMap::new();
-    for (account, made) in kept.iter().filter_map(|key| Some((key.rsplit('/').nth(2)?.parse().ok()?, made(key)?))) {
-        unread.entry(account).or_default().push(made);
+    let mut unread: BTreeMap<Uuid, Vec<(DateTime<Utc>, bool)>> = BTreeMap::new();
+    for (account, made, token) in kept.iter().filter_map(|key| Some((key.rsplit('/').nth(2)?.parse().ok()?, made(key)?, key.contains(provider::BY_TOKEN_KEY))))
+    {
+        unread.entry(account).or_default().push((made, token));
     }
     let mut tx = app.pool.begin().await?;
     let accounts: HashMap<Uuid, Option<DateTime<Utc>>> = sqlx::query_as::<_, (Uuid, Option<DateTime<Utc>>)>(
-        "SELECT p.id, (SELECT max(n.received_at) FROM billing.provider_notice n WHERE n.provider_account_id = p.id AND NOT n.found) FROM billing.provider_account p",
+        "SELECT p.id, (SELECT max(n.received_at) FROM billing.provider_notice n WHERE n.provider_account_id = p.id AND NOT n.found AND NOT (p.provider = 'adyen' AND n.kind LIKE '%.%')) FROM billing.provider_account p",
     )
     .fetch_all(&mut *tx)
     .await?
@@ -202,9 +212,21 @@ pub(crate) async fn look(app: &App, deadline: Option<Instant>) -> Result<()> {
     for (account, all) in &unread {
         let Some(last) = accounts.get(account) else { continue };
         let full = all.len() >= provider::KEEPS;
+        // Those about stored cards have a key of their own, and only their own news says whether it fits.
+        let last_token: Option<DateTime<Utc>> = if all.iter().any(|(_, token)| *token) {
+            sqlx::query_scalar("SELECT max(received_at) FROM billing.provider_notice WHERE provider_account_id = $1 AND NOT found AND kind LIKE '%.%'")
+                .bind(account)
+                .fetch_one(&mut *tx)
+                .await?
+        } else {
+            None
+        };
         // Anyone can send a fake notice. Only when none fits any more is it likely to be the key.
-        for made in all.iter().filter(|made| full || last.is_none_or(|last| **made > last)) {
-            add(*account, if full { "full" } else { "signature" }, *made, None);
+        for (made, token) in all {
+            let (last, cause) = if *token { (&last_token, "token_signature") } else { (last, "signature") };
+            if full || last.is_none_or(|last| *made > last) {
+                add(*account, if full { "full" } else { cause }, *made, None);
+            }
         }
     }
     let was: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.waiting_work)").fetch_one(&mut *tx).await?;
@@ -252,7 +274,7 @@ pub(crate) async fn try_now(app: &App, club: Uuid, pressed: DateTime<Utc>, deadl
 #[derive(Clone, Serialize, ToSchema)]
 pub struct WaitingWork {
     pub provider_account_id: Uuid,
-    /// `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `full`: too many do not match it, and no more are kept.
+    /// `refused`: the provider does not accept the key. `signature`: its notices do not match the key. `token_signature`: its notices about stored cards do not match their own key. `full`: too many do not match it, and no more are kept.
     /// `unread`: the provider gives no details of its notices. `unwritten`: Harbor could not save its answers.
     pub cause: String,
     pub text: String,
@@ -281,6 +303,9 @@ fn text(cause: &str, provider: &str, used: bool) -> String {
         "refused" => format!("{name} no longer accepts the key. Harbor can't charge anyone through {name} until the key is fixed."),
         "signature" => format!(
             "Some notices from {name} don't match the key for notices. Check the key for notices. If it's right, someone else sent these and you can ignore them."
+        ),
+        "token_signature" => format!(
+            "Some notices from {name} about stored cards don't match the key for them, which is another one than the key for payment notices. Check the key for stored cards. If it's right, someone else sent these and you can ignore them."
         ),
         "full" => format!(
             "Too many notices for {name} don't match the key for notices, and Harbor has stopped keeping new ones. Check the key. If the key is right, the notices are fake and you can ignore them."

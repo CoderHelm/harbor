@@ -117,6 +117,48 @@ pub enum What {
 }
 
 impl Ask {
+    /// What a notice says, before anybody knows whether it is real. Null when it is no notice of a provider.
+    fn body(&self) -> Value {
+        use base64::Engine;
+        let What::Notice { body, .. } = &self.what else { return Value::Null };
+        base64::prelude::BASE64_STANDARD.decode(body).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// Whether a notice that nobody could read yet may say that a payment was taken. No when it can be seen that it is about
+    /// something else. Harbor gives every payment its own reference, and the provider repeats it.
+    pub(super) fn may_be_about(&self, payment: Uuid, provider_ref: Option<&str>) -> bool {
+        let (body, payment) = (self.body(), payment.to_string());
+        let word = |v: &Value, path: &str| v.pointer(path).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned);
+        let its = |t: &str| t == payment || Some(t) == provider_ref;
+        if let Some(items) = body.get("notificationItems").and_then(Value::as_array) {
+            return items.iter().any(|i| {
+                let named: Vec<String> = ["merchantReference", "originalReference", "pspReference"]
+                    .iter()
+                    .filter_map(|n| word(i, &format!("/NotificationRequestItem/{n}")))
+                    .collect();
+                named.iter().any(|n| its(n)) || word(i, "/NotificationRequestItem/merchantReference").is_none()
+            });
+        }
+        let (Some(kind), Some(object)) = (word(&body, "/type"), body.pointer("/data/object")) else { return false };
+        if let Some(reference) = word(object, "/metadata/harbor_payment") {
+            return its(&reference);
+        }
+        // Those of a payment always name it, and the others are about no payment.
+        if ["payment_intent.", "checkout.", "payment_method.", "setup_intent.", "customer.", "payout."].iter().any(|k| kind.starts_with(k)) {
+            return false;
+        }
+        match (word(object, "/payment_intent"), provider_ref) {
+            (Some(its), Some(known)) => its == known,
+            _ => true,
+        }
+    }
+
+    /// Whether a notice is signed with the key for notices about stored cards, which only some providers have.
+    fn has_token_key(&self, keys: Option<&Keys>) -> bool {
+        let body = self.body();
+        self.provider == "adyen" && keys.is_some_and(|k| !k.token_secret.is_empty()) && body.is_object() && body.get("notificationItems").is_none()
+    }
+
     /// What it was about, for whoever looks it up at the provider: a word and a reference, and nothing about a person.
     pub fn in_short(&self) -> Vec<(String, Option<String>)> {
         let one = |word: &str, reference: Option<String>| vec![(word.to_owned(), reference)];
@@ -128,9 +170,8 @@ impl Ask {
             What::Payouts { .. } => one("payout", None),
             What::StorePage(p) => one("stored card", Some(p.reference.to_string())),
             What::Look(_) | What::Works | What::Missed(_) => one("answer", None),
-            What::Notice { body, .. } => {
-                use base64::Engine;
-                let body: Value = base64::prelude::BASE64_STANDARD.decode(body).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            What::Notice { .. } => {
+                let body = self.body();
                 // It may be made up, so only what looks like a word of a provider is taken.
                 let word = |v: &Value, paths: &[&str]| {
                     let found = paths.iter().find_map(|p| v.pointer(p).and_then(Value::as_str).filter(|t| !t.is_empty()))?;
@@ -499,6 +540,10 @@ pub enum About {
         token: String,
         payer: Option<String>,
     },
+    /// A payer stored a way to pay, and the provider has several for them and does not say which is the new one.
+    WhichCard {
+        reference: Uuid,
+    },
     /// The network or the bank replaced a stored card, which keeps its reference.
     Renewed {
         token: String,
@@ -837,6 +882,11 @@ pub(super) fn answer_file(answer: Uuid) -> String {
     format!("payments/answers/{answer}.json")
 }
 
+/// Which answer a file holds.
+pub(super) fn answer_of(file: &str) -> Option<Uuid> {
+    file.strip_prefix("payments/answers/")?.strip_suffix(".json")?.parse().ok()
+}
+
 /// The payments and refunds an answer says something certain about.
 pub(super) fn settled(what: &What, said: &Answer) -> Vec<Uuid> {
     match said {
@@ -945,6 +995,15 @@ impl<'a> Gate<'a> {
     }
 }
 
+/// Writes the marks for an answer once more, since the bucket throws them away after 15 days and the answer stays as long as
+/// it waits.
+pub(super) async fn mark_again(files: &Files, what: &What, said: &Answer, answer: Uuid) -> anyhow::Result<()> {
+    for of in settled(what, said) {
+        files.put(&format!("payments/asking/{of}/{answer}"), answer_file(answer).into_bytes()).await?;
+    }
+    Ok(())
+}
+
 /// What the marks of a payment or refund say at a moment.
 pub(super) struct Asked {
     /// The provider's answers that are there and not recorded yet.
@@ -968,8 +1027,9 @@ pub(super) async fn asked_for(files: &Files, of: Uuid, now: DateTime<Utc>) -> an
         let (names, over) = names.strip_prefix(OVER).map_or((names.as_str(), false), |names| (names, true));
         let is_there = !names.is_empty() && files.stored_at(names).await?.is_some();
         if let Some(answer) = names.strip_prefix("payments/answers/").and_then(|a| a.strip_suffix(".json")) {
-            if is_there {
-                found.answers.push(answer.parse()?);
+            let answer = answer.parse()?;
+            if is_there && !found.answers.contains(&answer) {
+                found.answers.push(answer);
             }
             continue;
         }
@@ -1133,7 +1193,9 @@ fn print_of_all(keys: Option<&Keys>) -> String {
 }
 
 /// Where notices wait that could not be read with the keys there were: `<account>/<name of the keys>/<print of the keys>-<question>.json`.
+/// Before the question stands `token-` for one that is signed with the key for stored cards.
 pub(super) const UNREAD: &str = "notices/unread";
+pub(super) const BY_TOKEN_KEY: &str = "-token-";
 
 /// How many of them are kept for one account. Whoever knows the address of an account can send any number that is made up.
 /// Each program that runs counts for itself, so there can be a few more.
@@ -1171,8 +1233,9 @@ pub(super) async fn keep_unread(files: &Files, keys: &HashMap<String, Keys>, ask
     };
     let room = there < KEEPS;
     if room {
-        let with = print_of(keys_of(keys, ask).as_ref());
-        files.put(&format!("{UNREAD}/{account}/{}/{with}-{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await?;
+        let its = keys_of(keys, ask);
+        let (with, between) = (print_of(its.as_ref()), if ask.has_token_key(its.as_ref()) { BY_TOKEN_KEY } else { "-" });
+        files.put(&format!("{UNREAD}/{account}/{}/{with}{between}{}.json", ask.key_name, ask.id), serde_json::to_vec(ask)?).await?;
     }
     if let Ok(mut counted) = COUNTED.lock() {
         // Others may have stored some at the same moment.
@@ -1192,13 +1255,18 @@ fn names_of(keys: &HashMap<String, Keys>, ask: &Ask) -> String {
     format!("{} {} {} ", ask.key_name, print_of(its.as_ref()), print_of_all(its.as_ref()))
 }
 
-/// Writes down that a notice waits although these keys were tried, so that it goes back once there are others.
+/// Stands for keys that are none of those before, so that everything that waits is tried once more.
+const SEVERAL: &str = "several ";
+
+/// Writes down that a notice waits although these keys were tried, so that it goes back once there are others. The rest that waits
+/// may have been tried with others, and then no keys count as tried.
 pub(super) async fn tried_with(files: &Files, keys: &HashMap<String, Keys>, ask: &Ask) -> anyhow::Result<()> {
     let (seen, with) = (seen_by(ask), names_of(keys, ask));
-    if files.get(&seen).await?.is_some_and(|before| before.starts_with(with.as_bytes())) {
-        return Ok(());
+    match files.get(&seen).await? {
+        Some(before) if before.starts_with(with.as_bytes()) || before == SEVERAL.as_bytes() => Ok(()),
+        Some(_) => files.put(&seen, SEVERAL.into()).await,
+        None => files.put(&seen, with.into_bytes()).await,
     }
-    files.put(&seen, with.into_bytes()).await
 }
 
 /// Puts the notices of an account back that were refused with other keys than there are now, or whose details were. Whatever is left
@@ -1360,7 +1428,34 @@ fn text(v: &Value, path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn a_notice_nobody_could_read_holds_only_the_payment_it_may_be_about() {
+        use base64::Engine;
+        let (payment, other) = (Uuid::from_u128(1), Uuid::from_u128(2).to_string());
+        let may = |body: &str, provider_ref: Option<&str>| {
+            let what = What::Notice { headers: HashMap::new(), body: base64::prelude::BASE64_STANDARD.encode(body) };
+            let ask = Ask { id: Uuid::nil(), provider_account: Uuid::nil(), provider: String::new(), key_name: String::new(), settings: Value::Null, what };
+            ask.may_be_about(payment, provider_ref)
+        };
+        let item = |reference: &str| {
+            json!({ "notificationItems": [{ "NotificationRequestItem": { "merchantReference": reference, "pspReference": "P1" } }] }).to_string()
+        };
+        assert!(may(&item(&payment.to_string()), None) && may(&item(""), None) && may(&item(&other), Some("P1")));
+        assert!(!may(&item(&other), None) && !may(&item("old-system-9"), Some("P2")));
+        let event = |kind: &str, object: Value| json!({ "type": kind, "data": { "object": object } }).to_string();
+        let paid = |reference: &str| event("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": { "harbor_payment": reference } }));
+        assert!(may(&paid(&payment.to_string()), None) && !may(&paid(&other), None));
+        assert!(!may(&event("payment_intent.succeeded", json!({ "id": "pi_1", "metadata": {} })), None), "Harbor names every payment of its own");
+        let dispute = event("charge.dispute.created", json!({ "id": "du_1", "payment_intent": "pi_1" }));
+        assert!(may(&dispute, None) && may(&dispute, Some("pi_1")) && !may(&dispute, Some("pi_2")));
+        for made_up in ["", "{}", "[1]", "not a notice", r#"{"type":"recurring.token.updated","data":{"storedPaymentMethodId":"T1"}}"#] {
+            assert!(!may(made_up, None), "{made_up}");
+        }
+    }
 
     #[test]
     fn a_charge_that_waited_too_long_is_only_looked_up() {

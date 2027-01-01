@@ -3,8 +3,8 @@
 
 CREATE TABLE billing.waiting_work (
   provider_account_id uuid NOT NULL REFERENCES billing.provider_account (id),
-  -- signature: notices that do not fit the key. full: so many of them that no more are kept. unread: notices the provider would not say more about. unwritten: answers that could not be saved
-  cause               text NOT NULL CHECK (cause IN ('signature', 'full', 'unread', 'unwritten')),
+  -- signature: notices that do not fit the key. token_signature: the same for those about stored cards, which can have a key of their own. full: so many of them that no more are kept. unread: notices the provider would not say more about. unwritten: answers that could not be saved
+  cause               text NOT NULL CHECK (cause IN ('signature', 'token_signature', 'full', 'unread', 'unwritten')),
   pieces              bigint NOT NULL CHECK (pieces > 0),
   -- when the oldest of them came
   since               timestamptz NOT NULL,

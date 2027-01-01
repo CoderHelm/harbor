@@ -30,7 +30,7 @@ const silent = (f: PaymentFailure) => {
   return `${begins} the provider has not said how it ended.`;
 };
 const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.collects_until!) <= new Date();
-const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment", dropped: "Harbor could not read or save this for 30 days, and stopped trying" };
+const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", which_card: "A member stored a card, and the provider did not say which of theirs it is. Ask them to store it again", waiting: "Harbor never heard of this payment", dropped: "Harbor could not read or save this for 30 days, and stopped trying" };
 
 /** Payments where Harbor does nothing more by itself, the soonest deadline first. */
 export function ToDecide({ club }: { club?: string }) {

@@ -197,7 +197,10 @@ test("a payment is stopped by one side and asked for by the other, and each read
   const may = (role, action) => statements(t.Resources[role]).filter((s) => [s.Action].flat().includes(action)).flatMap((s) => [s.Resource].flat()).map(text).join(" ");
   for (const role of ["ApiRole", "WorkerRole"]) {
     for (const [action, folder] of [["s3:PutObject", "stopped"], ["s3:GetObject", "stopped"], ["s3:GetObject", "asking"], ["s3:GetObject", "asks"], ["s3:GetObject", "answers"]]) assert.ok(may(role, action).includes(`/payments/${folder}/*`), `${role} ${action} ${folder}`);
-    assert.ok(!may(role, "s3:PutObject").includes("/payments/asking/*") && !may(role, "s3:DeleteObject").includes("/payments/stopped/*"), role);
+    // Only the worker, which stores an answer again and its mark with it.
+    assert.equal(may(role, "s3:PutObject").includes("/payments/asking/*"), role === "WorkerRole", role);
+    assert.ok(!may(role, "s3:DeleteObject").includes("/payments/asking/*") && !may(role, "s3:DeleteObject").includes("/payments/stopped/*"), role);
+    assert.ok(may(role, "s3:GetObject").includes("/notices/unread/*") && !may(role, "s3:PutObject").includes("/notices/"), `${role} only reads what waits`);
     assert.ok(may(role, "s3:DeleteObject").includes("/payments/answers/*"), `${role} records what waits`);
   }
   for (const [action, folder] of [["s3:PutObject", "asking"], ["s3:DeleteObject", "asking"], ["s3:GetObject", "stopped"]]) assert.ok(may("TellerRole", action).includes(`/payments/${folder}/*`), `${action} ${folder}`);

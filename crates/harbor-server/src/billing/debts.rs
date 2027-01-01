@@ -16,7 +16,9 @@ use uuid::Uuid;
 use super::failures;
 use super::invoices::{Payer, hold, put, reason, use_credit};
 use super::ledger::{self, OWING, PAYER, Post, post};
-use super::payments::{self, Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
+use super::payments::{
+    self, ANSWER_WAITS, Began, NOT_SAVED, NOTICES_WAIT, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved,
+};
 use super::refusals::REFUSED;
 use super::settings::{self, Club};
 use super::{harbor, stops};
@@ -260,13 +262,13 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                 let amount = overdue(&mut tx, account, club.today + Days::new(1)).await?;
                 if amount > 0 {
                     let want = Want { amount, invoice: None, run_item: None, cause: "retry", method: None, actor: &actor };
-                    match begin_charge(&mut tx, &payer, want).await? {
+                    match begin_charge(app, &mut tx, &payer, want).await? {
                         Began::Asked(id, asked) => {
                             payment = Some(id);
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | REFUSED) => break,
+                        Began::No(ON_ITS_WAY | ANSWER_WAITS | NOTICES_WAIT | TRIED_TODAY | PAID_THERE | NOT_SAVED | REFUSED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }
@@ -335,7 +337,7 @@ pub async fn installments(app: &App, club: Uuid) -> Result<()> {
         }
         let amount: i64 = sqlx::query_scalar("SELECT billing.late($1, $2)").bind(invoice).bind(tomorrow).fetch_one(&mut *tx).await?;
         let want = Want { amount, invoice: Some(invoice), run_item: None, cause: "installment", method: None, actor: &actor };
-        let began = if amount > 0 && payer.collect == "charge" { begin_charge(&mut tx, &payer, want).await? } else { Began::No("") };
+        let began = if amount > 0 && payer.collect == "charge" { begin_charge(app, &mut tx, &payer, want).await? } else { Began::No("") };
         tx.commit().await?;
         if let Began::Asked(_, ask) = began {
             send(app, *ask).await?;
@@ -723,7 +725,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         let answer = answer(tx, payer.id).await?;
         return change.finish(&app, answer).await;
     }
-    let ask = match begin_charge(tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
+    let ask = match begin_charge(&app, tx, &payer, Want { amount, invoice: None, run_item: None, cause: "staff", method: None, actor: &actor }).await? {
         Began::Asked(_, ask) => ask,
         Began::No(why) => return Err(Error::conflict(why)),
     };

@@ -60,6 +60,12 @@ Harbor charges the card marked **Used first** on the member's **Payments**. A ca
 
 When you press **Use first** on a card, it stays first until the member stores another one. If the provider didn't say when a card was stored, Harbor keeps the one it had and says so beside the other. Ask the member which one to use.
 
+Sometimes Adyen has several cards for a member and doesn't say which one is new. Harbor then saves none of them. You find it in **Billing**, **Unpaid**, **To decide**, under **News from the provider that fits nobody**. Ask the member to store the card again.
+
+## News that comes late
+
+News about a dispute can arrive late and in the wrong order. Harbor goes by the time the provider gives: older news changes nothing. If Harbor can't tell which news is newer, the payment says so. Check at the provider how it ended.
+
 ## A bank debit comes back late
 
 A debit can come back after months, and in some cases after two years, also when the member has left or the bill was settled long ago. Harbor puts the amount back on the same account, once, and does not charge it by itself. If the member had already got the money back, the payment says that they may have it twice.
@@ -107,7 +113,7 @@ If the provider never says what became of a payment, Harbor does not guess. The 
 
 1. Sign in at the provider and open its list of payments. The note on the payment says which reference to look for.
 2. **It is there.** Press **What became of it** and enter the provider's number for it. Harbor waits for the provider's notice.
-3. **It is not there.** Press **What became of it** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again. The provider's notice can still come after that. Then the payment counts, and it is listed once more.
+3. **It is not there.** Press **What became of it** and let go of it. Look twice before you do: if it was paid after all, the member can be charged again. The provider's notice can still come after that. Then the payment counts, and it is listed once more. If notices are waiting that Harbor can't read, you can't let go yet: one of them could say that it was paid. **Billing** says what to do.
 
 **A refund without an answer** is listed once in the same way. Harbor never sends it a second time and does not let staff give the same money back again. If it is not at the provider, give the money back there.
 
