@@ -1,20 +1,21 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import api, { type Schemas } from "../../api";
 import { useOnly, useToday } from "../../club";
 import { date, many } from "../../format";
 import { among, find } from "../../lists";
 import { useMay } from "../../session";
-import { Button, DateField, Empty, Failed, Field, Group, Line, LinkButton, List, Loading, Page, PersonField, PickerField, Problem, Section, Segments, type Someone, TextButton, Tick } from "../../ui";
+import { Button, Choose, DateField, Empty, Failed, Field, Group, Line, LinkButton, List, Loading, Page, PersonField, PickerField, Problem, Section, Segments, type Someone, TextButton, Tick } from "../../ui";
 import { Days } from "./class-form";
 import { ask, dayName, inWords, loose, useChange, useFirstClub, useLists, weekdays, wrong } from "./data";
+import { useContacts } from "../memberships/contacts";
 import { useRequests } from "./requests";
 import { dayOf, minutesOf, plainClock, sayTime, shift, timeOf, weekday } from "./plan";
 import "../schedule.css";
 
 const MOST = 200;
-const own = ["person_id", "company_id", "title", "people", "held_until"];
+const own = ["person_id", "company_id", "booked_by_id", "title", "people", "held_until"];
 
 /** Every day on one of these weekdays, the first and the last one included. */
 function daysOf(from: string, to: string, on: number[]) {
@@ -55,6 +56,9 @@ function Fill({ club, lists, its }: { club: string; lists: ReturnType<typeof use
   const [kind, setKind] = useState<"person" | "company">("person");
   const [who, setWho] = useState<Someone | null>(its ? { id: its.person_id, name: its.person } : null);
   const [company, setCompany] = useState("");
+  const contacts = useContacts(company), [chosen, setChosen] = useState<string>();
+  // With one who books there is nothing to choose.
+  const books = (contacts.data ?? []).filter((c) => c.roles.includes("books")), contact = chosen ?? (books.length === 1 ? books[0]!.person_id : "");
   const [title, setTitle] = useState(its?.purpose ?? "");
   const [people, setPeople] = useState(its?.people ? String(its.people) : "");
   const [space, setSpace] = useState(its?.space_id ?? "");
@@ -83,7 +87,7 @@ function Fill({ club, lists, its }: { club: string; lists: ReturnType<typeof use
   // What was found belongs to the dates as they were asked. A change shows nothing in the way until it is answered.
   const taken = new Map(look.isPlaceholderData ? [] : look.data?.dates.filter((d) => d.taken).map((d) => [dayOf(d.starts_local), d.taken!]));
   const save = useChange((_: void, key) => ask(api.POST("/v1/rental-agreements", { headers: key, body: {
-    club_id: club, person_id: kind === "person" ? who!.id : null, company_id: kind === "company" ? company : null, title: title.trim(), people: Number(people) || null, dates,
+    club_id: club, person_id: kind === "person" ? who!.id : null, company_id: kind === "company" ? company : null, booked_by_id: kind === "company" ? contact || null : null, title: title.trim(), people: Number(people) || null, dates,
     held_until: holds ? ends : null, adult, request_id: its?.id ?? null,
   } })), (made) => { void go(`/rentals/${made.id}`, { replace: true }); return made.state === "held" ? `${many(made.dates.length, "date is", "dates are")} held.` : `${many(made.dates.length, "date is", "dates are")} confirmed.`; });
   const found = kind === "person" && who !== null && !look.isPlaceholderData ? look.data : undefined;
@@ -95,9 +99,11 @@ function Fill({ club, lists, its }: { club: string; lists: ReturnType<typeof use
     <Page title="New rental" about="Reserve a room for one date or for many. Harbor sends no bill for it.">
       <form className="form with-dates" noValidate onSubmit={(e) => { e.preventDefault(); if (ready && !save.isPending) save.mutate(); }}>
         <Group title="Who">
-          {companies && !its && <Segments label="Rented by" value={kind} options={[{ value: "person", name: "A person" }, { value: "company", name: "A company" }]} onChange={setKind} />}
+          {companies && !its && <Segments label="Rented by" value={kind} options={[{ value: "person", name: "A person" }, { value: "company", name: "An organization" }]} onChange={setKind} />}
           {kind === "person" ? <PersonField label="Name" value={who} onChange={(p) => { setWho(p); setAdult(false); }} error={wrong(save.error, "person_id") ?? (child ? "A child cannot rent. Choose the parent who rents." : undefined)} />
-            : <PickerField label="Company" empty="Choose a company" find={find("companies")} value={company ? [company] : []} error={wrong(save.error, "company_id")} onChange={([id = ""]) => setCompany(id)} />}
+            : <PickerField label="Company or school" empty="Choose one" find={find("companies")} value={company ? [company] : []} error={wrong(save.error, "company_id")} onChange={([id = ""]) => { setCompany(id); setChosen(undefined); }} />}
+          {kind === "company" && company && contacts.data && (books.length ? <Choose label="Contact" value={contact} onChange={(e) => setChosen(e.target.value)} error={wrong(save.error, "booked_by_id")} hint={contact ? "Gets the messages about this rental." : "Without a contact nobody gets a message about this rental."}><option value="">Nobody</option>{books.map((c) => <option key={c.id} value={c.person_id}>{c.name}</option>)}</Choose>
+            : <Line label="Contact"><p className="quiet">Nobody books for this company, so nobody gets a message about this rental. <Link className="link" to={`/companies/${company}`}>Add a contact</Link></p></Line>)}
           {unknown && <Line label="Age"><Tick label={`${who!.name} is an adult`} checked={adult} onChange={(e) => setAdult(e.target.checked)} /><p className="hint">Harbor has no birth date. Only an adult can rent.</p></Line>}
           <Field label="Purpose" value={title} placeholder="Winter training" error={wrong(save.error, "title")} onChange={(e) => setTitle(e.target.value)} />
           <Field label="People" optional inputMode="numeric" className="short" value={people} error={wrong(save.error, "people")} onChange={(e) => setPeople(e.target.value.replace(/\D/g, ""))} />

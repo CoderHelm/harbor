@@ -83,6 +83,7 @@ pub fn routes() -> Vec<Route> {
         ("addRentalAgreement", person(May("bookings.write", Named)), json!({ "club_id": NOBODY, "title": "x", "dates": [] })),
         ("confirmRentalAgreement", person(May("bookings.write", Its)), none()),
         ("holdRentalAgreement", person(May("bookings.write", Its)), json!({ "held_until": "2030-01-07" })),
+        ("changeRentalContact", person(May("bookings.write", Its)), json!({ "booked_by_id": NOBODY })),
         ("cancelRentalAgreement", person(May("bookings.write", Its)), json!({ "reason": "x" })),
         ("moveRentalDate", person(May("bookings.write", Its)), json!({ "space_id": NOBODY, "starts_local": "x", "minutes": 30 })),
         ("cancelRentalDate", person(May("bookings.write", Its)), json!({ "reason": "x" })),
