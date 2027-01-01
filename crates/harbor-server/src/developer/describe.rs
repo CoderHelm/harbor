@@ -1,12 +1,15 @@
 //! What the description of the API says beyond each route: who may call what, the answers every
 //! route can give, and the reference page made from it.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
 
 use axum::body::Bytes;
+use axum::extract::Query;
 use axum::http::header;
 use axum::response::IntoResponse;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use utoipa::openapi::path::{Operation, PathItem};
@@ -137,8 +140,9 @@ fn own_way(o: &Operation) -> Option<&'static str> {
 
 fn scope(path: &str) -> Vec<&'static str> {
     match path.trim_start_matches("/v1/me").split('/').nth(1).unwrap_or_default() {
-        "" | "household" | "entry-code" | "messages" => vec!["profile"],
-        "bookings" | "classes" | "clubs" => vec!["bookings"],
+        "" | "household" | "messages" => vec!["profile"],
+        "bookings" | "classes" | "clubs" | "usual-classes" => vec!["bookings"],
+        "entry-code" | "entry-cards" | "visits" => vec!["entry"],
         "memberships" => vec!["membership"],
         "documents" | "sign-links" => vec!["documents"],
         "balance" | "receipts" | "payment-pages" => vec!["billing"],
@@ -168,10 +172,11 @@ fn words(code: &str) -> &'static str {
 
 // ------------------------------------------------------------ the reference
 
-/// The description as it is sent, and the page made from it.
+/// The description as it is sent, and the pages made from it.
 struct Finished {
     file: Bytes,
-    page: Bytes,
+    /// By the name of the part. The first page has no name.
+    pages: HashMap<String, Bytes>,
 }
 
 /// Made when somebody first asks, away from the threads that answer: it is far too much work for one of those, and every
@@ -181,7 +186,8 @@ async fn finished(spec: Arc<OpenApi>) -> Result<&'static Finished> {
     let make = || async {
         let made = tokio::task::spawn_blocking(move || -> serde_json::Result<Finished> {
             let spec = super::open::shown(Arc::unwrap_or_clone(spec))?;
-            Ok(Finished { file: serde_json::to_vec(&spec)?.into(), page: render(&serde_json::to_value(&spec)?).into() })
+            let pages = render(&serde_json::to_value(&spec)?).into_iter().map(|(name, page)| (name, page.into())).collect();
+            Ok(Finished { file: serde_json::to_vec(&spec)?.into(), pages })
         });
         made.await.map_err(|e| Error::Broken(e.into()))?.map_err(|e| Error::Broken(e.into()))
     };
@@ -193,9 +199,16 @@ pub async fn file(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
     Ok(([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"), (header::CONTENT_TYPE, "application/json")], finished(spec).await?.file.clone()))
 }
 
-/// The reference as a page: no script, nothing from anywhere else.
-pub async fn reference(spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
-    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], finished(spec).await?.page.clone()))
+#[derive(Deserialize)]
+pub struct Part {
+    #[serde(default)]
+    part: String,
+}
+
+/// The reference as pages: no script, nothing from anywhere else.
+pub async fn reference(Query(asked): Query<Part>, spec: Arc<OpenApi>) -> Result<impl IntoResponse> {
+    let page = finished(spec).await?.pages.get(&asked.part).ok_or_else(|| Error::not_found("page"))?;
+    Ok(([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=300")], page.clone()))
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -234,10 +247,13 @@ fn slug(s: &str) -> String {
 
 /// The method, the address and the description of a route.
 type Route<'a> = (&'a str, &'a str, &'a Value);
+/// A part of the API by name.
+type Group<'a> = (String, Vec<Route<'a>>);
 
-fn render(spec: &Value) -> String {
+/// What other people's apps use is one page, and each part of the back office is one, or a browser would have all of it to lay out.
+fn render(spec: &Value) -> HashMap<String, String> {
     // The parts for other people's apps first, then the back office in order of name.
-    let mut groups: Vec<(String, Vec<Route>)> = TAGS.iter().map(|t| (t.0.to_string(), vec![])).collect();
+    let mut groups: Vec<Group> = TAGS.iter().map(|t| (t.0.to_string(), vec![])).collect();
     let empty = serde_json::Map::new();
     for (path, item) in spec["paths"].as_object().unwrap_or(&empty) {
         for method in ["get", "post", "put", "patch", "delete"] {
@@ -250,23 +266,46 @@ fn render(spec: &Value) -> String {
         }
     }
     groups[TAGS.len()..].sort_by(|a, b| a.0.cmp(&b.0));
-    let mut nav = String::new();
-    let mut body = String::new();
-    for (tag, routes) in groups.iter().filter(|g| !g.1.is_empty()) {
-        let _ = write!(nav, "<a href=\"#{}\">{}</a>", slug(tag), safe(tag));
-        let about = TAGS.iter().find(|t| t.0 == tag).map(|t| format!("<p>{}</p>", prose(t.1))).unwrap_or_default();
-        let _ = write!(body, "<section id=\"{}\"><h2>{}</h2>{about}", slug(tag), safe(tag));
-        for (method, path, o) in routes {
-            route(&mut body, spec, method, path, o);
-        }
-        body.push_str("</section>");
+    let office = groups.split_off(TAGS.len());
+    groups.retain(|g| !g.1.is_empty());
+    let mut first = format!("<section id=\"start\"><h2>Start here</h2><p>{}</p></section>", prose(text(&spec["info"], "description")));
+    for group in &groups {
+        section(&mut first, spec, group);
     }
+    let mut pages = HashMap::from([(String::new(), page(spec, &groups, &office, "", &first))]);
+    for group in &office {
+        let mut body = String::new();
+        section(&mut body, spec, group);
+        pages.insert(slug(&group.0), page(spec, &groups, &office, &group.0, &body));
+    }
+    pages
+}
+
+fn section(body: &mut String, spec: &Value, (tag, routes): &Group) {
+    let about = TAGS.iter().find(|t| t.0 == tag).map(|t| format!("<p>{}</p>", prose(t.1))).unwrap_or_default();
+    let _ = write!(body, "<section id=\"{}\"><h2>{}</h2>{about}", slug(tag), safe(tag));
+    for (method, path, o) in routes {
+        route(body, spec, method, path, o);
+    }
+    body.push_str("</section>");
+}
+
+fn page(spec: &Value, groups: &[Group], office: &[Group], shown: &str, body: &str) -> String {
+    let mut nav = String::from("<a href=\"/v1/reference#start\">Start here</a>");
+    for (tag, _) in groups {
+        let _ = write!(nav, "<a href=\"/v1/reference#{}\">{}</a>", slug(tag), safe(tag));
+    }
+    nav.push_str("<b>Back office</b>");
+    for (tag, _) in office {
+        let here = if tag == shown { " aria-current=\"page\"" } else { "" };
+        let _ = write!(nav, "<a href=\"/v1/reference?part={}\"{here}>{}</a>", slug(tag), safe(tag));
+    }
+    let title = if shown.is_empty() { "Harbor API".to_string() } else { format!("{}, Harbor API", safe(shown)) };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Harbor API</title>\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>\
          <link rel=\"stylesheet\" href=\"/v1/pages/page.css\"></head><body class=\"ref\"><header><h1>Harbor API</h1><p class=\"lead\">Version {}. <a href=\"/v1/openapi.json\">OpenAPI file</a></p></header>\
-         <div class=\"cols\"><nav aria-label=\"Parts of the API\"><a href=\"#start\">Start here</a>{nav}</nav><main><section id=\"start\"><h2>Start here</h2><p>{}</p></section>{body}</main></div></body></html>",
-        safe(text(&spec["info"], "version")),
-        prose(text(&spec["info"], "description"))
+         <div class=\"cols\"><nav aria-label=\"Parts of the API\">{nav}</nav><main>{body}</main></div></body></html>",
+        safe(text(&spec["info"], "version"))
     )
 }
 

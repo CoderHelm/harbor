@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::Asks::{ItsOwnKey, May, Nothing};
+use super::Asks::{Both, ItsOwnKey, May, Nothing};
 use super::Where::{Every, Its};
 use super::{Route, none, person};
 
@@ -10,6 +10,24 @@ pub fn routes() -> Vec<Route> {
         ("addApp", person(May("settings.manage", Every)), json!({ "name": "X" })),
         ("changeApp", person(May("settings.manage", Every)), json!({ "name": "X" })),
         ("endApp", person(May("settings.manage", Every)), none()),
+        ("readMemberSignIn", May("settings.manage", Every), none()),
+        ("changeMemberSignIn", person(May("settings.manage", Every)), json!({ "address": "https://harbor.example.com" })),
+        ("readAppProof", May("settings.manage", Every), none()),
+        ("changeAppProof", person(May("settings.manage", Every)), json!({ "needs_key": false })),
+        ("makeAppSecret", person(May("settings.manage", Every)), json!({})),
+        ("readOwnSignIn", May("settings.manage", Every), none()),
+        ("saveOwnSignIn", person(May("settings.manage", Every)), json!({ "issuer": "https://login.example.com", "keys": { "keys": [] } })),
+        ("removeOwnSignIn", person(May("settings.manage", Every)), none()),
+        ("listMemberProviders", May("settings.manage", Every), none()),
+        (
+            "addMemberProvider",
+            person(May("settings.manage", Every)),
+            json!({ "name": "X", "issuer": "https://login.example.com", "client_id": "x", "client_secret": "x" }),
+        ),
+        ("removeMemberProvider", person(May("settings.manage", Every)), none()),
+        ("listEmailChanges", Both("audit.read", "people.write"), none()),
+        ("settleEmailChange", person(Both("audit.read", "people.write")), json!({ "how": "x" })),
+        ("aboutMemberSignIn", Nothing, none()),
         ("listMemberSignIns", May("people.read", Its), none()),
         ("endMemberSignIns", May("people.write", Its), none()),
         ("sayAdult", person(May("people.write", Its)), json!({ "adult": true, "how": "x" })),
@@ -21,12 +39,17 @@ pub fn routes() -> Vec<Route> {
         ("readPublicSchedule", ItsOwnKey, none()),
         ("readMe", ItsOwnKey, none()),
         ("changeMe", ItsOwnKey, none()),
+        ("linkMyAccount", ItsOwnKey, json!({ "token": "x" })),
         ("readMyHousehold", ItsOwnKey, none()),
         ("listMySessions", ItsOwnKey, none()),
         ("endMySession", ItsOwnKey, none()),
         ("listMyBookings", ItsOwnKey, none()),
         ("bookClass", ItsOwnKey, none()),
         ("cancelMyBooking", ItsOwnKey, none()),
+        ("listMyRequests", ItsOwnKey, none()),
+        ("readMyRequest", ItsOwnKey, none()),
+        ("readMyEntryCards", ItsOwnKey, none()),
+        ("listMyVisits", ItsOwnKey, none()),
         ("listMyDocuments", ItsOwnKey, none()),
         ("makeMySignLink", ItsOwnKey, none()),
         ("readMyBalance", ItsOwnKey, none()),

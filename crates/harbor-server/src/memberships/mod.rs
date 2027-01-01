@@ -20,7 +20,7 @@ pub mod on_offer;
 pub mod reading;
 mod rules;
 pub mod settle;
-mod store;
+pub(crate) mod store;
 pub mod terms;
 pub(crate) mod words;
 

@@ -7,7 +7,6 @@ use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Days, NaiveDate, Utc};
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -17,7 +16,6 @@ use super::me::acts_for;
 use super::parts::{Asker, Class, MemberBooking, When};
 use super::public::club_today;
 use crate::app::App;
-use crate::change::audit;
 use crate::content::find::{self, ClubDay};
 use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result};
@@ -41,7 +39,9 @@ const SEEN: &str = "s.offering_id IS NULL AND EXISTS (SELECT 1 FROM bookings.act
 const SHOWN: &str = "s.starts_at, s.ends_at, s.state AS session_state, sp.name AS room,
      (SELECT i.name FROM bookings.session_staff st JOIN bookings.instructor i ON i.id = st.instructor_id
        WHERE st.session_id = s.id AND st.removed_at IS NULL AND st.role <> 'assistant' ORDER BY st.created_at, st.id LIMIT 1) AS coach,
-     r.who, r.opens_days, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor";
+     r.who, r.opens_days, r.opens_hours, r.closes_minutes, r.cancel_minutes, r.waitlist_cutoff_minutes, r.late_cancel, r.no_show, r.fee_minor,
+     (SELECT k.opens_by_rules FROM platform.connected k WHERE k.club_id = s.club_id AND 'classes' = ANY(k.areas)
+       AND platform.runner(s.club_id, 'classes', NULL, s.activity_id) = 'there') AS asks_there";
 const FROM: &str = "bookings.session s JOIN bookings.activity a ON a.id = s.activity_id
      JOIN bookings.activity_at t ON t.id = s.activity_id AND t.club_id = s.club_id JOIN bookings.booking_rule r ON r.id = t.rule_id
      LEFT JOIN bookings.space sp ON sp.id = s.space_id";
@@ -55,6 +55,8 @@ struct Shown {
     coach: Option<String>,
     /// The class is changed in another system, and Harbor only follows.
     kept_elsewhere: bool,
+    /// Harbor asks that system for a place and gives it back there. True when the booking rules here say when booking opens.
+    asks_there: Option<bool>,
     #[sqlx(flatten)]
     terms: Terms,
 }
@@ -91,6 +93,7 @@ struct BookingRow {
     currency: String,
     state: String,
     in_line: Option<i32>,
+    in_line_at: Option<DateTime<Utc>>,
     from_pack: bool,
     in_program: bool,
     moved_from: Option<DateTime<Utc>>,
@@ -123,13 +126,20 @@ pub struct MemberClass {
 }
 
 impl ClassRow {
-    fn seen(self, now: DateTime<Utc>) -> MemberClass {
+    fn seen(self, now: DateTime<Utc>) -> Result<MemberClass> {
         let currency = self.currency.as_str();
         let (s, starts) = (&self.shown, self.shown.starts_at);
+        let opens = s.terms.opens(starts)?;
         let state = match () {
             () if s.session_state == "cancelled" => "cancelled",
-            () if s.kept_elsewhere || s.terms.who == "staff" || now >= starts || now > s.terms.closes(starts) => "closed",
-            () if now < s.terms.opens(starts) => "not_yet",
+            () if now >= starts => "closed",
+            // The other rules are kept there, and it says no itself when it comes to it.
+            () if s.asks_there == Some(true) && now < opens => "not_yet",
+            () if s.asks_there.is_some() && self.taken < self.capacity => "open",
+            () if s.asks_there.is_some() && self.waiting < self.waitlist_size => "waitlist",
+            () if s.asks_there.is_some() => "full",
+            () if s.kept_elsewhere || s.terms.who == "staff" || now > s.terms.closes(starts) => "closed",
+            () if now < opens => "not_yet",
             () if self.taken < self.capacity => "open",
             () if self.waiting < self.waitlist_size && now <= s.terms.waitlist_until(starts) => "waitlist",
             () => "full",
@@ -156,11 +166,11 @@ impl ClassRow {
             places: self.capacity,
             places_left: (self.capacity - self.taken).max(0),
             state: state.into(),
-            opens_at: (state == "not_yet").then(|| s.terms.opens(starts)),
+            opens_at: (state == "not_yet").then_some(opens),
             name: self.name,
             room: self.shown.room,
         };
-        MemberClass { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost }
+        Ok(MemberClass { class, min_age: self.min_age, max_age: self.max_age, free_until, late_cost, missed_cost })
     }
 }
 
@@ -170,7 +180,7 @@ impl BookingRow {
         match () {
             () if self.state == "cancelled" => Some("This booking was already cancelled."),
             () if self.in_program => Some("This class is part of a program. To change it, please see the front desk."),
-            () if self.shown.kept_elsewhere => Some(ASK_TO_CANCEL),
+            () if self.shown.kept_elsewhere && self.shown.asks_there.is_none() => Some(ASK_TO_CANCEL),
             () if now >= self.shown.starts_at || !["booked", "waiting"].contains(&self.state.as_str()) => Some("This class has already started."),
             () => None,
         }
@@ -199,6 +209,7 @@ impl BookingRow {
             coach: self.shown.coach.as_deref().and_then(coach),
             state: if self.state == "no_show" { "missed".into() } else { self.state },
             in_line: self.in_line,
+            in_line_at: self.in_line_at,
             free_until: late_cost.is_some().then(|| terms.free_until(self.shown.starts_at)),
             late_cost,
             can_cancel,
@@ -264,7 +275,7 @@ async fn between(db: &mut PgConnection, club: Uuid, from: NaiveDate, to: NaiveDa
     let rest = "s.club_id = $1 AND s.on_date BETWEEN $2 AND $3";
     let rows: Vec<ClassRow> = sqlx::query_as(fixed(class_rows(rest))).bind(club).bind(from).bind(to).fetch_all(db).await?;
     let now = Utc::now();
-    Ok(rows.into_iter().map(|r| r.seen(now)).collect())
+    rows.into_iter().map(|r| r.seen(now)).collect()
 }
 
 /// The classes that match and that anybody may see, earliest first.
@@ -364,8 +375,15 @@ pub async fn usual(State(app): State<App>, me: Member) -> Result<Json<Vec<UsualC
     let mut rows: Vec<ClassRow> = sqlx::query_as(fixed(class_rows("s.id = ANY($1)"))).bind(&next).fetch_all(&mut *db).await?;
     rows.sort_by_key(|r| next.iter().position(|id| *id == r.id));
     let now = Utc::now();
-    let usual = rows.into_iter().map(|r| UsualClass { club_id: r.club_id, club: r.club.clone(), time_zone: r.time_zone.clone(), class: r.seen(now) });
-    Ok(Json(usual.filter(|u| ["open", "waitlist"].contains(&u.class.class.state.as_str())).take(USUAL).collect()))
+    let mut usual = Vec::new();
+    for r in rows {
+        let (club_id, club, time_zone) = (r.club_id, r.club.clone(), r.time_zone.clone());
+        let class = r.seen(now)?;
+        if usual.len() < USUAL && ["open", "waitlist"].contains(&class.class.state.as_str()) {
+            usual.push(UsualClass { club_id, club, time_zone, class });
+        }
+    }
+    Ok(Json(usual))
 }
 
 /// The same for somebody nothing is known about.
@@ -378,10 +396,10 @@ fn booking_rows(rest: &str) -> String {
     let kept = sessions::kept_there();
     format!(
         "SELECT b.id, b.person_id, b.session_id, coalesce(s.title, o.name, a.name) AS name, s.club_id, c.time_zone, c.currency::text AS currency, b.state,
-           CASE WHEN b.state = 'waiting' THEN (SELECT count(*)::int FROM bookings.booking w WHERE w.session_id = b.session_id AND w.state = 'waiting'
-             AND (w.waiting_since, w.id) <= (b.waiting_since, b.id)) END AS in_line,
+           l.waitlist_position::int AS in_line, l.waitlist_told_at AS in_line_at,
            b.pack_used AS from_pack, b.enrolment_id IS NOT NULL AS in_program, b.moved_from, b.called_off, {kept} AS kept_elsewhere, {SHOWN}
          FROM bookings.booking b JOIN ({FROM}) ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id LEFT JOIN bookings.offering o ON o.id = s.offering_id
+           LEFT JOIN LATERAL bookings.place_in_line(b.id) l ON true
          WHERE s.state <> 'planned' AND {rest}"
     )
 }
@@ -427,7 +445,7 @@ fn refused(stop: &[Refusal], own: bool) -> Error {
             "planned" | "program" => return Error::not_found("class"),
             "cancelled" => return Error::conflict("This class was cancelled."),
             "over" | "too_late" => return Error::conflict("Booking for this class has closed."),
-            "not_open" => return Error::conflict("Booking for this class has not opened yet."),
+            "not_open" | "booking_not_open" => return Error::conflict("Booking for this class has not opened yet."),
             "age" => "This class is for other ages.",
             "busy" if own => "You already have a booking at that time.",
             "busy" => "They already have a booking at that time.",
@@ -459,10 +477,12 @@ pub async fn book(tx: &mut PgConnection, by: Asker<'_>, person: Uuid, class: Uui
     // Never a reason: that is how staff let somebody in against the rules.
     let ask = NewBooking { session_id: class, person_id: person, booked_by_id: Some(by.person), spot_id: None, or_wait, reason: None };
     let id = bookings::book_alone(tx, &actor, &s, &ask).await?.map_err(|stop| refused(&stop, by.person == person))?;
-    let made = booking(tx, id).await?;
-    let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state });
-    audit(tx, &actor, "booking.made", ("booking", id), Some(person), None, Some(about)).await?;
-    Ok(made.seen(Utc::now()))
+    Ok(booking(tx, id).await?.seen(Utc::now()))
+}
+
+/// One booking, as its member sees it.
+pub async fn one(db: &mut PgConnection, id: Uuid) -> Result<MemberBooking> {
+    Ok(booking(db, id).await?.seen(Utc::now()))
 }
 
 pub async fn person_of(db: &mut PgConnection, booking: Uuid) -> Result<Option<Uuid>> {

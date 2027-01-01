@@ -12,7 +12,7 @@ import { Chosen, type Person, usePeople } from "./who";
 
 const names = (all: string[]) => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 /** What came of it for each, since a place is asked for one person at a time. */
-type Came = { who: Person; booking?: Booking; why?: string };
+type Came = { who: Person; booking?: Booking; why?: string; /** The club was asked and has not answered yet. */ asked?: boolean };
 
 /** A class, and who is going. Only children the member may book for are offered. What it costs and until when it can be given up is said before the button. */
 export function ClassSheet({ c, club, onClose }: { c: Class; club: Pick<Club, "name" | "time_zone">; onClose: () => void }) {
@@ -46,7 +46,7 @@ export function ClassSheet({ c, club, onClose }: { c: Class; club: Pick<Club, "n
         all.push({ who, booking: await each(who.id, (key) => call<Booking>("/bookings", { class_id: c.id, person_id: who.id, or_wait: wait }, key)) });
       } catch (e) {
         last = e;
-        all.push({ who, why: e instanceof Failure ? e.message : "Something went wrong. Try again." });
+        all.push({ who, why: e instanceof Failure ? e.message : "Something went wrong. Try again.", asked: e instanceof Failure && e.status === 202 && e.kind === "still_checking" });
       }
     }
     setBusy(false);
@@ -55,7 +55,7 @@ export function ClassSheet({ c, club, onClose }: { c: Class; club: Pick<Club, "n
   };
 
   if (change) return <BookingSheet booking={own.find((b) => b.id === change.id) ?? change} onClose={onClose} />;
-  if (came) return <Done c={c} zone={zone} came={came} place={said(c.room, club.name)} onAgain={() => { setPicked(came.filter((x) => !x.booking).map((x) => x.who.id)); setCame(undefined); }} onClose={onClose} />;
+  if (came) return <Done c={c} zone={zone} came={came} place={said(c.room, club.name)} onAgain={() => { setPicked(came.filter((x) => !x.booking && !x.asked).map((x) => x.who.id)); setCame(undefined); }} onClose={onClose} />;
   const text = wait ? "Join the waitlist" : "Book", only = people.length === 1;
   return (
     <Sheet title={c.name} photo={c.name} onClose={onClose}>
@@ -96,8 +96,8 @@ const closed = (c: Class, zone: string) => ({
 })[c.state] ?? "This class can't be booked online. Please see the front desk.";
 
 function Done({ c, zone, came, place, onAgain, onClose }: { c: Class; zone: string; came: Came[]; place: string; onAgain: () => void; onClose: () => void }) {
-  const into = came.filter((x) => x.booking?.state === "booked"), line = came.filter((x) => x.booking?.state === "waiting"), not = came.filter((x) => !x.booking);
-  const say = (all: Came[], one: string, many: string) => (all.length === 1 ? (all[0]!.who.you ? `You’re ${one}` : `${all[0]!.who.name} is ${one}`) : all.length === 2 && all.some((x) => x.who.you) && !not.length ? `You’re both ${many}` : `${names(all.map((x) => (x.who.you ? "You" : x.who.name)))} are ${many}`);
+  const into = came.filter((x) => x.booking?.state === "booked"), line = came.filter((x) => x.booking?.state === "waiting"), open = came.filter((x) => x.asked), not = came.filter((x) => !x.booking && !x.asked);
+  const say = (all: Came[], one: string, many: string) => (all.length === 1 ? (all[0]!.who.you ? `You’re ${one}` : `${all[0]!.who.name} is ${one}`) : all.length === 2 && all.some((x) => x.who.you) && !not.length && !open.length ? `You’re both ${many}` : `${names(all.map((x) => (x.who.you ? "You" : x.who.name)))} are ${many}`);
   const day = shortDay(c.date, zone), when = `${["Today", "Tomorrow"].includes(day) ? day.toLowerCase() : day} at ${hour(c.starts_at, zone)}`;
   return (
     <Sheet title={into.length ? say(into, "in", "in") : say(line, "in line", "in line")} onClose={onClose}>
@@ -106,6 +106,7 @@ function Done({ c, zone, came, place, onAgain, onClose }: { c: Class; zone: stri
         <p className="m-when">{c.name}, {when}</p>
         <p className="quiet">{into.length ? said(c.room, c.coach && `with ${c.coach}`) : "We will message you when a place comes free."}</p>
         {into.length > 0 && line.map((x) => <p key={x.who.id}><b>{x.who.name}</b> is {inLine(x.booking!) || "in line"}. We will message you when a place comes free.</p>)}
+        {open.map((x) => <p key={x.who.id}><b>{x.who.you ? "You" : x.who.name}</b>: {x.why}</p>)}
         {not.map((x) => <p key={x.who.id} className="m-news">{x.who.you ? "You" : x.who.name} did not get in. {x.why}</p>)}
       </div>
       <div className="m-foot">

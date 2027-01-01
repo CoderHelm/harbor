@@ -128,6 +128,9 @@ impl Parts for Mine {
     fn book<'a>(&'a self, tx: &'a mut PgConnection, by: Asker<'a>, person: Uuid, class: Uuid, or_wait: bool) -> Later<'a, MemberBooking> {
         Box::pin(classes::book(tx, by, person, class, or_wait))
     }
+    fn booking<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, MemberBooking> {
+        Box::pin(classes::one(db, booking))
+    }
     fn booking_of<'a>(&'a self, db: &'a mut PgConnection, booking: Uuid) -> Later<'a, Option<Uuid>> {
         Box::pin(classes::person_of(db, booking))
     }
@@ -157,10 +160,10 @@ impl Parts for Mine {
     }
 }
 
-/// The member's own code for the door. It is good for a short while, so the page asks again before it ends.
+/// The member's own code for a door of Harbor. It is good for a short while, so the page asks again before it ends.
 #[utoipa::path(get, path = "/v1/me/entry-code", operation_id = "readMyEntryCode", tag = "Me", responses((status = 200, body = EntryCode), (status = 401, body = Problem)))]
 pub async fn entry_code(State(app): State<App>, me: Member) -> Result<([(HeaderName, &'static str); 1], Json<EntryCode>)> {
-    me.asks("profile")?;
+    me.asks("entry")?;
     Ok(([(CACHE_CONTROL, "no-store")], Json(access::code_of(&mut *app.pool.acquire().await?, me.id).await?)))
 }
 

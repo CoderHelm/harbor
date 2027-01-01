@@ -14,6 +14,7 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Router};
+use chrono::Utc;
 use serde::Serialize;
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -26,7 +27,7 @@ use crate::developer::{bills as receipts, classes, me, memberships, mine, papers
 use crate::error::{Error, Result};
 
 /// What a member may do here. Joining a plan is not among it.
-const SCOPES: [&str; 5] = ["profile", "bookings", "documents", "billing", "membership"];
+const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membership", "entry"];
 
 pub fn routes() -> Router<App> {
     let shared: parts::Shared = Arc::new(mine::Mine);
@@ -112,8 +113,11 @@ pub async fn known(app: &App, secret: &str, headers: &HeaderMap) -> Result<Membe
         scopes: scopes.clone(),
         clubs: None,
         may_join: false,
+        run_by: None,
+        needs_key: false,
+        has_secret: false,
     };
-    Ok(Member { id, name, session: Uuid::nil(), scopes, site })
+    Ok(Member { id, name, session: Uuid::nil(), scopes, site, proved_at: Utc::now() })
 }
 
 /// Photographs of rooms and of sport, and of no member.

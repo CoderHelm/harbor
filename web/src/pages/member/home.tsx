@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { money, phone } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
-import { type Booking, type ClubDay, hour, longDay, shortDay, span, starts, type Usual, useBalance, useBookings, useClubDay, useFamily, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
+import { type Booking, type ClubDay, due, hour, longDay, shortDay, span, starts, type Usual, useBalance, useBookings, useClubDay, useFamily, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
 import { SignButton } from "./papers";
 import { Drawn, Part, Photo } from "./parts";
 import { everything, PayButton } from "./pay";
@@ -15,7 +15,7 @@ export function Home() {
   const visit = useVisit().data, asked = useBookings(), { people } = useFamily(), papers = usePapers(), balance = useBalance(), now = useNow();
   const [open, setOpen] = useState<{ booking: Booking; cancel?: boolean }>();
   const all = asked.data?.bookings;
-  const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [], needs = [papers, balance].find((a) => a.error);
+  const owes = due(balance.data), needs = [papers, balance].find((a) => a.error);
   // What it is for, when it is one bill. Several are a sum, and the list of bills says what of.
   const bills = useReceipts().data?.pages[0]?.receipts.filter((r) => r.state === "open") ?? [];
   const its = (b: { club_id: string; currency: string; owes_minor: number }) => { const open = bills.filter((r) => r.club_id === b.club_id && r.total.currency === b.currency); return open.length === 1 && open[0]!.total.amount_minor === b.owes_minor && `${open[0]!.what}, ${longDay(open[0]!.date)}`; };

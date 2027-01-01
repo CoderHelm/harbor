@@ -14,6 +14,7 @@ const reads = {
   "src/pages/moving/connect.tsx": "a connection can bring in several clubs",
   "src/pages/moving/database.tsx": "a connection can bring in several clubs",
   "src/pages/moving/files.tsx": "a delivery can hold several clubs",
+  "src/pages/moving/use.ts": "a connection can bring in several clubs",
   "src/pages/reports/attendance.tsx": "when the page was brought up to date",
   "src/pages/reports/coaches.tsx": "when the page was brought up to date",
   "src/pages/reports/members.tsx": "when the page was brought up to date",

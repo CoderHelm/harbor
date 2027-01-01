@@ -83,6 +83,12 @@ export const useUsual = () => useQuery({ queryKey: ["my", "usual"], queryFn: () 
 export const useCover = (id: string, ask: boolean) => useQuery({ queryKey: ["my", "cover", id], enabled: ask, queryFn: () => call<Cover[]>(`/classes/${id}/cover`) });
 export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
 
+type Due = Schemas["Balance"] & { owes_minor: number };
+/** The balances with a sum. One that another system keeps has none. */
+export const known = (all?: Schemas["Balance"][]) => (all ?? []).filter((b): b is Due => typeof b.owes_minor === "number");
+/** What is to pay here. */
+export const due = (all?: Schemas["Balance"][]) => known(all).filter((b) => b.owes_minor > 0);
+
 /** After a change, whatever it may have touched is read again. */
 export const renew = (client: QueryClient) => client.invalidateQueries({ queryKey: ["my"], predicate: (q) => q.queryKey[1] !== "visit" });
 /** Says on the member's side that something was done. */
@@ -167,7 +173,9 @@ export function starts(b: { starts_at: string; ends_at: string }, zone: string, 
 }
 const order = new Intl.PluralRules("en", { type: "ordinal" }), ends = { one: "st", two: "nd", few: "rd", other: "th", zero: "th", many: "th" };
 /** Where somebody stands on the waitlist, or nothing when they have a place. */
-export const inLine = (b: { state: string; in_line?: number | null }) => b.state === "waiting" && (b.in_line ? `${b.in_line}${ends[order.select(b.in_line)]} in line` : "On the waitlist");
+export const inLine = (b: Pick<Booking, "state" | "time_zone"> & Partial<Pick<Booking, "in_line" | "in_line_at">>) => b.state === "waiting" && (b.in_line ? `${b.in_line}${ends[order.select(b.in_line)]} in line${told(b)}` : "On the waitlist");
+/** When another system said so. Its place in line is never shown without it. */
+const told = (b: Pick<Booking, "time_zone"> & Partial<Pick<Booking, "in_line_at">>) => (b.in_line_at ? ` as of ${[dayWord(dayAt(b.in_line_at, b.time_zone), b.time_zone)].map((d) => (d === "Today" ? "" : `${d}, `))[0]}${hour(b.in_line_at, b.time_zone)}` : "");
 /** What the club changed after it was booked. The day is said only when it is another one. */
 export function changed(b: Booking, /** The new time stands beside it already. */ beside?: boolean) {
   if (b.cancelled_by_club) return "Cancelled by the club";
