@@ -713,6 +713,7 @@ async fn preview_of(db: &mut PgConnection, key: &str, ask: &PreviewAsk) -> Resul
     let because = match k.about {
         _ if k.staff => "you work at",
         About::Guest => "you are a guest at",
+        About::Rental => "you rent from",
         _ => "you are a member of",
     };
     values.insert("why_you", format!("You are getting this because {because} {}.", facts::tame(&around.house)));
