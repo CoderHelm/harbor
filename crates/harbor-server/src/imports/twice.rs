@@ -48,6 +48,9 @@ pub struct Arrival {
     pub other_starts_on: Option<NaiveDate>,
     /// The other one, when it is in Harbor already.
     pub membership_id: Option<Uuid>,
+    /// One of those it covers, to open their page. Missing for a key, and for a new one.
+    #[serde(default)]
+    pub member_id: Option<Uuid>,
     /// Who pays. Empty for a key, which has the number in `numbers`.
     #[serde(default)]
     pub payer: String,
@@ -76,7 +79,10 @@ pub struct Arrival {
     /// What each payer pays of the usual price before tax, for the first day that is not billed. Empty when nobody shares it.
     #[serde(default)]
     pub pays: Vec<ArrivalPayer>,
-    /// The last day that Harbor billed, when those days are worked out again with the change. The next bill has the difference.
+    /// The first day of the new price, when Harbor billed days before it. Those keep the price they were billed at.
+    #[serde(default)]
+    pub price_from: Option<NaiveDate>,
+    /// The last day that Harbor billed, when a freeze loses some of those days. The next bill has them.
     #[serde(default)]
     pub corrects_to: Option<NaiveDate>,
     /// Why nobody can say yes to it, and what to do first.
@@ -104,7 +110,7 @@ pub struct ArrivalPrice {
     pub cadence: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, ToSchema)]
 pub struct LaterPrice {
     pub starts_on: NaiveDate,
     pub ends_on: Option<NaiveDate>,
@@ -182,6 +188,7 @@ impl Arrival {
     /// For a key: numbers, and nobody's name.
     pub(super) fn without_names(&mut self) {
         self.person.clear();
+        self.member_id = None;
         self.payer.clear();
         for c in self.changed.iter_mut().filter(|c| c.what == "payer") {
             for who in [&mut c.before, &mut c.now] {
@@ -225,6 +232,8 @@ impl Arrival {
             ("starts_on", was.starts_on != self.starts_on, was.starts_on.to_string(), self.starts_on.to_string()),
             ("ends_on", was.ends_on != self.ends_on, day(was.ends_on), day(self.ends_on)),
             ("billed_through", was.billed_through != self.billed_through, day(was.billed_through), day(self.billed_through)),
+            // Once the price is written there is no day to say any more.
+            ("price_from", self.price_from.is_some() && was.price_from != self.price_from, day(was.price_from), day(self.price_from)),
         ];
         all.into_iter().filter(|c| c.1).map(|(what, _, before, now)| ArrivalChange { what: what.into(), before, now }).collect()
     }
@@ -243,6 +252,7 @@ pub(super) fn in_words(changed: &[ArrivalChange]) -> String {
         "ends_on" => "the last day",
         "billed_through" => "the last billed day",
         "price" => "the price",
+        "price_from" => "the first day of the new price",
         "plan" => "the plan",
         _ => "the club",
     };

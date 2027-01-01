@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::What;
+use harbor_core::membership::{Price, What};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
@@ -311,13 +311,12 @@ fn by_itself(r: &Record, planned: &[MembershipEntry]) -> Result<Vec<MembershipEn
             out.push(entry("active_again", back, "Active again", "The freeze is over.".into()));
         }
     }
-    for p in life.prices.iter().chain(&life.extras).filter(|p| p.reason == "set_before" && open(p.from)) {
-        out.push(entry(
-            "price",
-            p.from,
-            "Another price",
-            format!("{}, as was set before it was moved in.", super::words::amount(life.price_on(p.from), &r.row.currency)),
-        ));
+    // A price from a file holds from the first day that was not billed.
+    let from_a_file = |p: &Price| p.reason == "imported" && p.from > life.starts_on;
+    for p in life.prices.iter().chain(&life.extras).filter(|p| (p.reason == "set_before" || from_a_file(p)) && open(p.from)) {
+        let price = super::words::amount(life.price_on(p.from), &r.row.currency);
+        let why = if from_a_file(p) { "as the last import brought it" } else { "as was set before it was moved in" };
+        out.push(entry("price", p.from, "Another price", format!("{price}, {why}.")));
     }
     for p in &life.extras {
         if let Some(back) = p.to.and_then(|t| t.succ_opt()).filter(|d| open(*d) && life.extra_on(*d).is_none()) {
@@ -361,7 +360,7 @@ async fn held(db: &mut PgConnection, records: &[Record]) -> Result<Vec<HeldMembe
         let leaving = rules.leaving();
         let cool_off = bought + chrono::Duration::days(leaving.cooling_days);
         let next = ahead::of(db, &r.known_as(&built.life)).await?.next;
-        let price = |p: &harbor_core::membership::Price, for_a_while: bool| HeldPrice {
+        let price = |p: &Price, for_a_while: bool| HeldPrice {
             from: p.from,
             to: p.to,
             price_minor: if for_a_while { life.price_on(p.from) } else { p.amount_minor },

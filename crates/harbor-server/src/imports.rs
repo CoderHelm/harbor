@@ -41,6 +41,7 @@ use crate::schedule::outside::Ref;
 
 mod changed;
 mod currency;
+pub(crate) mod prices;
 pub(crate) mod program;
 pub mod twice;
 mod whose;
@@ -959,6 +960,7 @@ impl Writing<'_> {
             return Ok(());
         }
         let data = Value::Array(rows.iter().map(|r| r.values.clone()).collect());
+        prices::before(db, self.spec.name, &data).await?;
         let all = statements(self.spec.name);
         let (last, before) = all.split_last().ok_or(sqlx::Error::RowNotFound)?;
         for sql in before {
@@ -1176,7 +1178,7 @@ async fn load_chunk(
     if OF_A_MEMBERSHIP.contains(&w.spec.name) {
         ready.retain(|(_, r)| {
             let Some(d) = r.row.text("membership_id").and_then(|m| waits.get(m)) else { return true };
-            let (column, message, kind) = (Some("membership_id"), changed::why(d), Some(changed::CHANGE));
+            let (column, message, kind) = (Some("membership_id"), changed::why(d), Some(changed::kind(d)));
             refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column, message, kind });
             false
         });
@@ -1293,6 +1295,16 @@ async fn load_chunk(
             }
             same
         });
+        let ids: Vec<Uuid> = ready.iter().filter_map(|r| of(&r.1)).collect();
+        let billed = prices::billed_to(db, &ids).await?;
+        for (_, r) in &mut ready {
+            let Some(last) = of(r).and_then(|m| billed.get(&m)).copied() else { continue };
+            let day = |name: &str| r.row.text(name).and_then(|d| d.parse::<NaiveDate>().ok());
+            let (Some(from), Some(to)) = (day("starts_on"), day("ends_on")) else { continue };
+            if from <= last && to > last {
+                r.values["starts_on"] = json!(last.succ_opt());
+            }
+        }
     }
     let (fates, mut ready): (Vec<Fate>, Vec<Ready>) = ready.into_iter().unzip();
     if classes::kind(w.spec.name).is_some() {

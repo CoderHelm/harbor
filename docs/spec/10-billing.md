@@ -104,6 +104,8 @@ A person decides, and Harbor corrects nothing, when:
 
 Harbor corrects only days it has billed itself. When a club goes back to its old system, all that Harbor billed until then keeps the payer, the price and the parts it was billed with, also when the club switches again. The view `billing.days_to_settle` leaves those days out. Changes to days that another system billed are listed as `old_days`, and somebody settles them there.
 
+A file of an import corrects no price. A new price in it holds from the first day that Harbor has not billed, and the days before keep the price they were billed at. That old price stays with the membership, so a freeze or another change somebody makes later for those days is worked out from it. [Moving your data](05-moving-your-data.md) says what the import asks.
+
 ## The billing run
 
 Each club chooses whether Harbor bills it by itself. Where it does, nobody starts a run in an ordinary month.
