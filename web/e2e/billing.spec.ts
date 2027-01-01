@@ -515,47 +515,50 @@ test("a run says what it waits for when Harbor does not start it by itself", asy
   await expect(button("Start billing")).toBeVisible();
 });
 
-test("a run in which something went wrong says when it is tried again, and can be tried at once", async ({ page }) => {
-  await chooseClub(page);
-  const run = (await runs(page)).find((r) => r.state === "ready" && r.club === "Tidewater Harbour")!;
-  const { payers } = await get<{ payers: number }>(page, `/v1/billing/runs/${run.id}`);
-  const by_state = [{ key: "paid", count: payers - 3, amount_minor: run.total_minor - 21_000 }, { key: "new", count: 3, amount_minor: 21_000 }];
-  let now: Record<string, unknown> = { state: "running", failure: "3 payers are not done yet. The connection to the database was lost.", tries_again_at: "2030-01-02T17:20:00Z", by_state };
-  const asked: unknown[] = [];
-  await page.route(`**/v1/billing/runs/${run.id}`, async (route) => {
-    const post = route.request().method() === "POST";
-    if (post) {
-      asked.push(route.request().postDataJSON());
-      now = { state: "running", failure: null, tries_again_at: null, by_state };
-      return route.fulfill({ json: { ...(await get<object>(page, `/v1/billing/runs/${run.id}`)), ...now } });
+test.describe("looked at from another clock", () => {
+  test.use({ timezoneId: "Europe/London" });
+  test("a run in which something went wrong says when it is tried again, and can be tried at once", async ({ page }) => {
+    await chooseClub(page);
+    const run = (await runs(page)).find((r) => r.state === "ready" && r.club === "Tidewater Harbour")!;
+    const { payers } = await get<{ payers: number }>(page, `/v1/billing/runs/${run.id}`);
+    const by_state = [{ key: "paid", count: payers - 3, amount_minor: run.total_minor - 21_000 }, { key: "new", count: 3, amount_minor: 21_000 }];
+    let now: Record<string, unknown> = { state: "running", failure: "3 payers are not done yet. The connection to the database was lost.", tries_again_at: "2030-01-02T17:20:00Z", by_state };
+    const asked: unknown[] = [];
+    await page.route(`**/v1/billing/runs/${run.id}`, async (route) => {
+      const post = route.request().method() === "POST";
+      if (post) {
+        asked.push(route.request().postDataJSON());
+        now = { state: "running", failure: null, tries_again_at: null, by_state };
+        return route.fulfill({ json: { ...(await get<object>(page, `/v1/billing/runs/${run.id}`)), ...now } });
+      }
+      const answer = await route.fetch();
+      await route.fulfill({ response: answer, json: { ...(await answer.json()), ...now } });
+    });
+    await page.goto(`/billing/${run.id}`);
+    await expect(page.getByRole("heading", { name: "Not everybody is done yet" })).toBeVisible();
+    // By the clock of the club, which is named to whoever has another one.
+    await expect(page.getByText(/^3 payers are not done yet\. The connection to the database was lost\. Trying again at 12:20.PM EST\.$/)).toBeVisible();
+    await expect(page.getByText(`${(payers - 3).toLocaleString("en-US")} of ${payers.toLocaleString("en-US")} payers done.`)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+    await sound(page, "a run that is tried again");
+    for (const width of [1728, 2560]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.screenshot({ path: `shots/a-run-that-is-tried-again-${width}.png`, fullPage: true });
     }
-    const answer = await route.fetch();
-    await route.fulfill({ response: answer, json: { ...(await answer.json()), ...now } });
-  });
-  await page.goto(`/billing/${run.id}`);
-  await expect(page.getByRole("heading", { name: "Not everybody is done yet" })).toBeVisible();
-  // By the clock of the club, wherever it is looked at.
-  await expect(page.getByText(/^3 payers are not done yet\. The connection to the database was lost\. Trying again at 12:20.PM\.$/)).toBeVisible();
-  await expect(page.getByText(`${(payers - 3).toLocaleString("en-US")} of ${payers.toLocaleString("en-US")} payers done.`)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-  await sound(page, "a run that is tried again");
-  for (const width of [1728, 2560]) {
-    await page.setViewportSize({ width, height: 1000 });
-    await page.screenshot({ path: `shots/a-run-that-is-tried-again-${width}.png`, fullPage: true });
-  }
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "Try now", exact: true }).click();
-  await expect(page.getByText("Trying again now.")).toBeVisible();
-  expect(asked).toEqual([{ action: "resume", first_accounts: [] }]);
-  await expect(page.getByRole("button", { name: "Try now", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Not everybody is done yet" })).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: "Try now", exact: true }).click();
+    await expect(page.getByText("Trying again now.")).toBeVisible();
+    expect(asked).toEqual([{ action: "resume", first_accounts: [] }]);
+    await expect(page.getByRole("button", { name: "Try now", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Not everybody is done yet" })).toHaveCount(0);
 
-  now = { state: "paused", failure: "Harbor tried 5 times, and 3 payers are not done yet. The connection to the database was lost. See who is waiting, and then go on.", tries_again_at: null, by_state };
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Harbor paused this run" })).toBeVisible();
-  await expect(page.getByText(/Trying again at/)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Go on billing" })).toBeVisible();
-  await page.screenshot({ path: "shots/a-run-that-harbor-paused-1440.png", fullPage: true });
+    now = { state: "paused", failure: "Harbor tried 5 times, and 3 payers are not done yet. The connection to the database was lost. See who is waiting, and then go on.", tries_again_at: null, by_state };
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Harbor paused this run" })).toBeVisible();
+    await expect(page.getByText(/Trying again at/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Go on billing" })).toBeVisible();
+    await page.screenshot({ path: "shots/a-run-that-harbor-paused-1440.png", fullPage: true });
+  });
 });
 
 test("whoever may only look sees who can do the rest", async ({ page }) => {
