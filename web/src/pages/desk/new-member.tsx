@@ -43,8 +43,8 @@ export function NewMember({ club, onRead, onGuest, onClose }: { club: Club; onRe
           </div>
           {add.error && !placed && <Failed error={add.error} />}
           {here.length > 0 && (
-            <section className="already" aria-label="Already here?">
-              <h3>{same.length ? `${same[0]!.name} has this ${same[0]!.matched === "email" ? "email" : "phone number"} already` : "Already here?"}</h3>
+            <section className="already" aria-label="Already in Harbor?">
+              <h3>{same.length ? `${same[0]!.name} has this ${same[0]!.matched === "email" ? "email" : "phone number"} already` : "Already in Harbor?"}</h3>
               <ul>{here.map((p) => <li key={p.person_id}><Face id={p.person_id} name={p.name} photo={p.photo} /><span><strong>{p.name}</strong><small>{[p.same ? (p.matched === "email" ? "Same email" : "Same phone number") : p.birth_date && `Born ${date(p.birth_date)}`, p.plan ?? "No membership", p.home_club].filter(Boolean).join(", ")}</small></span><Button small={!p.same} kind={p.same && p === same[0] ? "main" : undefined} onClick={() => onRead(p.person_id)}>Open{p.same && ` ${p.name.split(" ")[0]}`}</Button></li>)}</ul>
             </section>
           )}
@@ -106,10 +106,10 @@ function Buys({ club, person, onDone }: { club: Club; person: { id: string; name
           <h3>First bill{first && first.on > q.starts_on && ` on ${date(first.on)}`}</h3>
           <dl>
             {first?.parts.map((x, n) => <div key={n}><dt>{local(x.text)}{x.days ? `, ${count(x.days)} of ${count(x.of_days!)} days` : ""}{x.company_minor > 0 && <small>{q.company ?? "The company"} pays {money(x.company_minor, q.currency)}</small>}</dt><dd>{money(x.amount_minor, q.currency)}</dd></div>)}
-            {first && first.parts.length > 1 && <div className="total"><dt>Together</dt><dd>{money(first.amount_minor, q.currency)}</dd></div>}
+            {first && first.parts.length > 1 && <div className="total"><dt>Total</dt><dd>{money(first.amount_minor, q.currency)}</dd></div>}
           </dl>
           {first?.tax_included_minor != null && <p className="quiet">Includes {money(first.tax_included_minor, q.currency)} tax</p>}
-          <p className="quiet">{[first ? "It goes out with the next billing run. Nothing is charged now." : "There is nothing to pay.", q.cadence !== "once" && `After that ${[...atFirst(q.plan_price, q.cadence), price(q.price_minor, q.currency, q.cadence)].join(", then ")}.`, q.commitment_ends_on && `It runs at least until ${date(q.commitment_ends_on)}.`].filter(Boolean).join(" ")}</p>
+          <p className="quiet">{[first ? "It will be billed in the next billing run. Nothing is charged now." : "There is nothing to pay.", q.cadence !== "once" && `After that ${[...atFirst(q.plan_price, q.cadence), price(q.price_minor, q.currency, q.cadence)].join(", then ")}.`, q.commitment_ends_on && `The commitment ends on ${date(q.commitment_ends_on)}.`].filter(Boolean).join(" ")}</p>
         </section>
       )}
       {q?.warnings.map((w) => <p key={w}><Problem>{local(w)}</Problem></p>)}

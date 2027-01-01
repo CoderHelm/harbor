@@ -445,7 +445,7 @@ pub async fn heard(app: &App, channel: &str, word: &MessageWord) -> Result<Optio
     }
     tx.commit().await?;
     app.publish().await;
-    Ok((why == "asked").then(|| "You will not get any more texts from us. Text START to get them again.".into()))
+    Ok((why == "asked").then(|| "You won't get any more texts from us. Text START to get them again.".into()))
 }
 
 /// Answers HELP in the name of the club that wrote last.

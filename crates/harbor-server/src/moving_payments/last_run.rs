@@ -275,7 +275,8 @@ pub async fn read(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         let sql = format!("SELECT a.id, a.person_id, {} FROM billing.account a WHERE a.club_id = $1", crate::billing::ledger::PAYER);
         let rows: Vec<(Uuid, Option<Uuid>, Option<String>)> = sqlx::query_as(crate::db::fixed(sql)).bind(id).fetch_all(&mut *db).await?;
         let to_come = accounts::to_come(&mut db, id).await?.into_iter().map(|(id, c)| (id, (None, Some(c.name))));
-        rows.into_iter().map(|(id, person, name)| (id, (person, name))).chain(to_come).collect()
+        let people = accounts::people_to_come(&mut db, id).await?.into_iter().map(|(id, (person, name))| (id, (Some(person), Some(name))));
+        rows.into_iter().map(|(id, person, name)| (id, (person, name))).chain(to_come).chain(people).collect()
     };
     let plans: HashMap<Uuid, String> =
         sqlx::query_as("SELECT m.id, p.name FROM memberships.membership m JOIN catalog.plan p ON p.id = m.plan_id WHERE m.club_id = $1")

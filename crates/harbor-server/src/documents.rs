@@ -250,7 +250,7 @@ pub async fn add_template(State(app): State<App>, caller: Caller, headers: Heade
     caller.need("documents.write")?;
     let Json(body) = body?;
     if body.name.trim().is_empty() {
-        return Err(Error::invalid("name", "Give it a name staff will know."));
+        return Err(Error::invalid("name", "Enter a name your staff will recognize."));
     }
     check(&body.kind, &body.text)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/document-templates");
@@ -632,6 +632,8 @@ pub struct DocumentRow {
     pub id: Uuid,
     pub kind: String,
     pub title: String,
+    /// Empty when it is for every club.
+    pub club_id: Option<Uuid>,
     pub club: Option<String>,
     /// The name as it was typed or drawn.
     pub signed_name: Option<String>,
@@ -664,7 +666,7 @@ pub struct DocumentRow {
     pub has_health_answers: bool,
     pub created_at: DateTime<Utc>,
 }
-pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, d.recorded_by->>'kind' AS recorded_through, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
+pub(crate) const DOCUMENT: &str = "SELECT d.id, d.kind, d.title, d.club_id, c.name AS club, d.signed_name, s.first_name || ' ' || s.last_name AS signer, d.signed_as, d.signed_through, d.proven_by, d.signed_in, d.recorded_by->>'name' AS recorded_by, d.recorded_by->>'kind' AS recorded_through, w.created_at AS taken_back_at, w.why AS taken_back_why, l.made_by->>'name' AS link_by, l.sent_to, d.witnessed_by->>'name' AS witnessed_by, d.good_until, d.file_sha256,
     EXISTS (SELECT 1 FROM documents.answer a WHERE a.document_id = d.id AND a.health) AS has_health_answers, d.created_at
   FROM documents.document d LEFT JOIN platform.club c ON c.id = d.club_id LEFT JOIN documents.sign_link l ON l.id = d.sign_link_id
   LEFT JOIN documents.withdrawal w ON w.document_id = d.id LEFT JOIN people.person s ON s.id = d.signer_person_id";
@@ -806,7 +808,7 @@ async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
     let bytes = stored(app, id, key).await?.ok_or_else(|| Error::not_found("file"))?;
     if hex::encode(Sha256::digest(&bytes)) != print {
         tracing::error!(file = %id, "a file does not match its fingerprint");
-        return Err(Error::conflict("This file is not the one that was filed. Tell the person who manages Harbor before anyone relies on it."));
+        return Err(Error::conflict("This file is not the original one. Tell the person who manages Harbor before anyone relies on it."));
     }
     Ok(bytes)
 }

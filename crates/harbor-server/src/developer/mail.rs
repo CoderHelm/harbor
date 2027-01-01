@@ -25,7 +25,7 @@ impl Code {
     }
     pub fn text(&self) -> String {
         format!(
-            "Your code for {} is {} {}.\n\nIt works for 10 minutes. Nobody from the club will ever ask you for it.\nIf you did not ask for it, you do not need to do anything.\n",
+            "Your code for {} is {} {}.\n\nIt works for 10 minutes. Nobody from the club will ever ask you for it.\nIf you didn't ask for it, you don't need to do anything.\n",
             self.app,
             &self.code[..4],
             &self.code[4..]

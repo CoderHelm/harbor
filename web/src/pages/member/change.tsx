@@ -4,7 +4,7 @@ import { Failure, type Schemas } from "../../api";
 import { date, every, local, many, money, phone } from "../../format";
 import { useKeptEach } from "../../kept";
 import { Button, Choose, DateField, Dialog, Failed, TextButton, toast } from "../../ui";
-import { call, dayAt, type Membership, next, renew, useClubs } from "./data";
+import { call, dayAt, type Membership, next, renew } from "./data";
 import { SignButton } from "./papers";
 import { Fact, Nothing, Part, Row, Waits } from "./parts";
 import "./change.css";
@@ -26,9 +26,8 @@ const useOptions = (id: string, on?: string | null) =>
   useQuery({ queryKey: ["my", "options", id, on ?? ""], queryFn: () => call<Options>(`/memberships/${id}/options${on ? `?on=${on}` : ""}`), placeholderData: keepPreviousData });
 
 /** What the member can change by themselves, and where to ask for the rest. */
-export function Changes({ m }: { m: Membership }) {
+export function Changes({ m, zone }: { m: Membership; zone: string }) {
   const options = useOptions(m.id), o = options.data, [open, setOpen] = useState<Open>();
-  const zone = useClubs().data?.find((c) => c.id === m.club_id)?.time_zone ?? "UTC";
   const its = o && { m, o, today: dayAt(new Date(), zone), open: setOpen };
   const back: Record<string, string> = { cancel: "Keep my membership", freeze: "Call off the freeze", unfreeze: "Stay frozen as planned", change_plan: `Stay on ${m.plan}` };
   const planned = (b: Back) => ({ cancel: `Your last day is ${date(b.on)}`, freeze: `It begins on ${date(b.on)}`, unfreeze: `You come back on ${date(b.on)}`, change_plan: `You change to ${b.plan} on ${date(b.on)}` })[b.kind];

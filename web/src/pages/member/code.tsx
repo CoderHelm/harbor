@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import type { Schemas } from "../../api";
+import { phone } from "../../beside";
 import { Failed } from "../../ui";
 import { call, said, useMe, useMemberships } from "./data";
 import { Waits } from "./parts";
@@ -15,6 +16,8 @@ export function Code() {
     refetchInterval: (q) => (q.state.data ? Math.max(1_000, Date.parse(q.state.data.good_until) - Date.now() - 5_000) : false),
   });
   useAwake();
+  const shown = code.data?.code;
+  useEffect(() => { phone.code = shown; return () => { phone.code = undefined; }; }, [shown]);
   const old = code.data && Date.parse(code.data.good_until) < Date.now();
   return (
     <div className="m-code">

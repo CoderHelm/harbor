@@ -67,9 +67,9 @@ impl<'a> Mine<'a> {
         assert!(!p.detail.contains("They ") && !p.detail.contains("Sell "), "words for staff: {}", p.detail);
         p
     }
-    /// What was written, without the words around it.
+    /// What was written, without the words around it and whose account it is.
     async fn written(&self) -> Vec<(String, String, Value)> {
-        sqlx::query_as("SELECT kind, effective_on::text, details - 'note' FROM memberships.membership_change WHERE membership_id = $1 AND state <> 'undone' ORDER BY number")
+        sqlx::query_as("SELECT kind, effective_on::text, (details - 'note') #- '{term,account_id}' FROM memberships.membership_change WHERE membership_id = $1 AND state <> 'undone' ORDER BY number")
             .bind(self.id)
             .fetch_all(self.pool)
             .await
@@ -312,7 +312,7 @@ async fn a_paper_comes_first_and_a_message_after(pool: PgPool) {
     let id = member(&pool, p.ada, &[p.ada, p.leo], p.club, p.plan, "active").await;
     let me = Mine { pool: &pool, who: p.ada, id };
     let paper = p.template("waiver", "Pool rules", "I agree.", json!([])).await;
-    p.asks_for(json!({ "document_id": paper, "signer": "member", "when": "joining", "expires_months": null, "plan_ids": [swim], "club_ids": [] })).await;
+    p.asks_for(json!({ "template_id": paper, "plan_id": swim })).await;
 
     let ask = json!({ "kind": "change_plan", "plan_id": swim, "on": day(9) });
     let shown = me.looks(&ask).await.unwrap();

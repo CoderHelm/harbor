@@ -13,7 +13,7 @@ export function DrawerDialog({ club, point, onClose }: { club: Club; point?: { i
   const drawers = useDrawers(club.id);
   const open = drawers.data?.find((d) => d.point_id === point?.id && !d.closed_at), [counted, setCounted] = useState<Schemas["Drawer"]>();
   const points = usePoints(club.id);
-  if (!point) return <Dialog title="Cash drawer" onClose={onClose}>{points.error ? <Failed error={points.error} again={() => points.refetch()} /> : !points.data ? <Loading rows={2} /> : <p>Add a desk under Settings, Access first.</p>}</Dialog>;
+  if (!point) return <Dialog title="Cash drawer" onClose={onClose}>{points.error ? <Failed error={points.error} again={() => points.refetch()} /> : !points.data ? <Loading rows={2} /> : <p>First add a desk under Settings, Access and doors.</p>}</Dialog>;
   if (counted) return <Dialog key="counted" title="The drawer is closed" onClose={onClose}><Counted drawer={counted} onClose={onClose} /></Dialog>;
   return (
     <Dialog key={open?.id ?? "none"} title={open ? "Count the drawer" : "Open the drawer"} onClose={onClose}>
@@ -44,7 +44,7 @@ function Count({ drawer: d, zone, onClose, onCounted }: { drawer: Schemas["Drawe
     <form onSubmit={(e) => { e.preventDefault(); if (counted !== null) count.go(counted); }} noValidate>
       <p className="quiet">Opened {when(d.opened_at, zone)}{d.opened_by && ` by ${d.opened_by}`}.</p>
       <MoneyField label="Total cash in the drawer" currency={d.currency} value={counted} onChange={setCounted} />
-      {differs && <Area label="What happened" rows={2} value={note} onChange={(e) => setNote(e.target.value)} error={count.wrong("note")} hint="Saved in the accounts with the difference." />}
+      {differs && <Area label="What happened" rows={2} value={note} onChange={(e) => setNote(e.target.value)} error={count.wrong("note")} hint="Saved in the accounts along with the difference." />}
       {count.error && !count.wrong("note") && <Failed error={count.error} />}
       <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" disabled={counted === null} busy={count.busy}>Close drawer</Button></footer>
     </form>
