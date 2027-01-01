@@ -79345,7 +79345,8 @@
           "first_name",
           "last_name",
           "version",
-          "scopes"
+          "scopes",
+          "not_yet"
         ],
         "properties": {
           "address": {
@@ -79381,6 +79382,10 @@
           },
           "last_name": {
             "type": "string"
+          },
+          "not_yet": {
+            "type": "boolean",
+            "description": "No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what\nthey use today."
           },
           "phone": {
             "type": [
@@ -82494,6 +82499,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The class or the plan, as the member knows it.",
+            "example": "Morning Flow"
+          },
           "person_id": {
             "type": [
               "string",
@@ -82507,9 +82520,24 @@
             "format": "uuid",
             "description": "The booking or the membership it is about. A new booking has this id once it is done."
           },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that class starts, and the clock of its club."
+          },
           "state": {
             "type": "string",
             "description": "`checking`, then `done` or `refused`."
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "America/New_York"
           },
           "url": {
             "type": "string",
