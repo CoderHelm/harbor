@@ -13636,6 +13636,11 @@ export interface components {
         };
         DocumentRow: {
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             /** @description Checks that the file is the one that was signed. Empty when there is no file. */
@@ -19560,7 +19565,7 @@ export interface components {
             account_id: string;
             /** Format: int64 */
             amount_minor: number;
-            /** @description `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
+            /** @description `run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
             cause: string;
             /** Format: uuid */
             club_id: string;

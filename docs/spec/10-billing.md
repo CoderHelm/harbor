@@ -349,7 +349,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 0 | Message `payment_failed` |
 | 3, 7 | Try again |
 | 8 | Message `still_owed` |
-| 14 | Check first at the door |
+| 14 | Ask at check-in |
 | 21 | Hand it to a person |
 
 - Each step is taken once. That stays so when the steps are changed: a step that is moved, or taken out and put back, is still the same step, and whoever had it does not get it again.

@@ -22,7 +22,8 @@ import { conditions, metadata, parameters, rules } from "./parameters.mjs";
 import { alarms, GATEWAY } from "./alarms.mjs";
 import { dashboard } from "./dashboard.mjs";
 import { waitFor } from "./order.mjs";
-import { access, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
+import { where } from "./where.mjs";
+import { access, awayWall, ifMany, isKeeper, makesPools, PEOPLE, updateRole } from "./access.mjs";
 
 const POSTGRES = "16.8";
 const DAY = 86400;
@@ -332,6 +333,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
       allow(["ssm:GetParametersByPath", "ssm:DeleteParameters"], [secrets, `${secrets}/*`, passwords, `${passwords}/*`]),
       allow(["logs:CreateLogGroup", "logs:PutRetentionPolicy", "logs:DeleteLogGroup"], arn("logs", `log-group:/aws/rds/cluster/${NAME}/postgresql*`)),
       when("IsForAClub", allow("rds:ModifyDBCluster", arn("rds", `cluster:${NAME}`))),
+      // Also while the firewall is off, since taking it away comes after that.
+      ...awayWall().map((s) => when("AwayFromEdge", s)),
     ],
     forMany: [allow("lambda:InvokeFunction", arn("lambda", `function:${NAME}-helper`))],
     toUpdate: [allow("cloudformation:DescribeStacks", ref("AWS::StackId"))],
@@ -602,8 +605,9 @@ export function template({ version, files, source, helper, updater, mailer }) {
   const path = (PositionalConstraint, SearchString) => ({ ByteMatchStatement: { FieldToMatch: { UriPath: {} }, PositionalConstraint, SearchString, TextTransformations: asWritten } });
   const pathLike = (RegexString) => ({ RegexMatchStatement: { FieldToMatch: { UriPath: {} }, RegexString, TextTransformations: asWritten } });
   const postTo = (SearchString) => ({ AndStatement: { Statements: [["Method", "POST"], ["UriPath", SearchString]].map(([field, text]) => ({ ByteMatchStatement: { FieldToMatch: { [field]: {} }, PositionalConstraint: "EXACTLY", SearchString: text, TextTransformations: asWritten } })) } });
-  add("Wall", "AWS::WAFv2::WebACL", {
-    Name: sub(NAME), Scope: "CLOUDFRONT", DefaultAction: { Allow: {} }, VisibilityConfig: seen("all"), Tags: tags,
+  // The one place that says what the firewall does, in every region.
+  const wall = {
+    DefaultAction: { Allow: {} }, VisibilityConfig: seen("all"),
     CustomResponseBodies: { slower: { ContentType: "APPLICATION_JSON", Content: JSON.stringify({ type: "too_many", status: 429, detail: "Too many requests came from your network. Try again in a few minutes." }) } },
     // For the log and everything else AWS shows of a request: no cookie, key, link or question.
     DataProtectionConfig: { DataProtections: [
@@ -629,7 +633,12 @@ export function template({ version, files, source, helper, updater, mailer }) {
       // What staff type into a search can look like SQL, and Harbor hands it to the database apart from the statement.
       rule("sql", 7, "AWSManagedRulesSQLiRuleSet", ["SQLi_QUERYARGUMENTS", "SQLiExtendedPatterns_QUERYARGUMENTS", "SQLi_BODY", "SQLiExtendedPatterns_BODY", "SQLi_COOKIE", "SQLiExtendedPatterns_HEADER"]),
     ],
-  }, { Condition: "HasFirewall" });
+  };
+  add("Wall", "AWS::WAFv2::WebACL", { Name: sub(NAME), Scope: "CLOUDFRONT", ...wall, Tags: tags }, { Condition: "HasFirewall" });
+  // AWS keeps this kind only in us-east-1, so for a stack in another region the helper makes it. It keeps no log and no samples there,
+  // since both would lie in the United States. As text, because CloudFormation makes a word of every number on its way to a function.
+  const away = (...kind) => JSON.stringify(where(wall, ...kind));
+  custom("AwayWall", { Kind: "wall", Wall: when("HoldsMany", away("HoldsMany"), when("IsDemo", away("IsDemo"), away())), Tags: tags }, { DependsOn: "HelperRole", Condition: "HasFirewallAway" });
   // AWS takes only a name that starts like this.
   add("WallLog", "AWS::Logs::LogGroup", { LogGroupName: sub(`aws-waf-logs-${NAME}`), RetentionInDays: 90, Tags: tags }, { DeletionPolicy: "Delete", UpdateReplacePolicy: "Delete", Condition: "HasFirewall" });
   // Only what was turned away or would have been.
@@ -664,7 +673,7 @@ export function template({ version, files, source, helper, updater, mailer }) {
       Enabled: true, Comment: sub(NAME), HttpVersion: "http2and3", IPV6Enabled: true, PriceClass: "PriceClass_All",
       Aliases: when("HasHostname", [ref("Hostname"), ifMany(sub("*.${Hostname}"))]),
       ViewerCertificate: when("HasHostname", { AcmCertificateArn: when("MakesCertificate", ref("Certificate"), ref("DomainCertificateArn")), SslSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" }),
-      WebACLId: when("HasFirewall", att("Wall")),
+      WebACLId: when("HasFirewall", att("Wall"), when("HasFirewallAway", att("AwayWall"))),
       Origins: [{
         Id: "harbor", DomainName: sub("${Gateway}.execute-api.${AWS::Region}.${AWS::URLSuffix}"),
         CustomOriginConfig: { OriginProtocolPolicy: "https-only", OriginSSLProtocols: ["TLSv1.2"], OriginReadTimeout: 30 },
