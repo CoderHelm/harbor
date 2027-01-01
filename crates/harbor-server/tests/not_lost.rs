@@ -35,7 +35,7 @@ impl Mail {
         let p = place(pool).await;
         p.sends().await;
         let waiver = p.template("waiver", "Waiver", "At your own risk.", json!([])).await;
-        p.made("/v1/document-requirements", json!({ "template_id": waiver })).await;
+        p.asks_for(json!({ "template_id": waiver })).await;
         p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com/", "send": true })).await;
         let id = p.one("SELECT id FROM messages.message").await;
         Self { p, id }

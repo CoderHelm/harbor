@@ -875,7 +875,7 @@ async fn a_link_is_reminded_of_once_whatever_day_it_was_kept_under(pool: PgPool)
     let p = place(pool).await;
     p.sends().await;
     let waiver = p.template("waiver", "Waiver", "At your own risk, {{full_name}}.", json!([])).await;
-    p.made("/v1/document-requirements", json!({ "template_id": waiver, "age_to": 17 })).await;
+    p.asks_for(json!({ "template_id": waiver, "age_to": 17 })).await;
     p.made(&format!("/v1/people/{}/sign-links", p.leo), json!({ "address": "https://harbor.example.com", "send": true })).await;
     sql(&p, "UPDATE messages.club_rule SET sends_from = now() - interval '9 days'").await;
     // Eight in the evening, five days ago at the club. In UTC it was the next day.
