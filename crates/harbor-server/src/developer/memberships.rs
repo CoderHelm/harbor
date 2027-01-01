@@ -47,7 +47,7 @@ pub struct MyMembership {
     /// Only for the member who pays.
     pub commitment_ends_on: Option<NaiveDate>,
     pub notice_days: Option<i32>,
-    /// The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come.
+    /// The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come, and where another system bills it.
     pub next_payment: Option<NextPayment>,
 }
 
@@ -76,6 +76,7 @@ struct Row {
     starts_on: NaiveDate,
     ends_on: Option<NaiveDate>,
     pays: bool,
+    billed_here: bool,
     amount_minor: i64,
     currency: String,
     billing_cadence: String,
@@ -89,7 +90,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
     let mut db = app.pool.acquire().await?;
     let people = acts_for(&mut db, &me, "view").await?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, a.currency::text AS currency, pl.billing_cadence,
+        "SELECT m.id, pl.name AS plan, m.club_id, c.name AS club, m.state, m.starts_on, m.ends_on, a.person_id = $1 AS pays, platform.billed_by_harbor(m.club_id, a.person_id) AS billed_here, a.currency::text AS currency, pl.billing_cadence,
            coalesce((SELECT x.amount_minor FROM memberships.price_on(m.id, platform.today(m.club_id)) x), 0) AS amount_minor, m.commitment_ends_on
          FROM memberships.membership m JOIN catalog.plan pl ON pl.id = m.plan_id JOIN platform.club c ON c.id = m.club_id JOIN billing.account a ON a.id = m.account_id
          WHERE a.person_id = $1 OR EXISTS (SELECT 1 FROM memberships.membership_person mp WHERE mp.membership_id = m.id AND mp.person_id = ANY($2) AND (mp.ends_on IS NULL OR mp.ends_on >= platform.today(m.club_id)))
@@ -120,7 +121,7 @@ pub async fn list(State(app): State<App>, me: Member) -> Result<Json<Vec<MyMembe
         .bind(today)
         .fetch_all(&mut *db)
         .await?;
-        let next_payment = match known.get(&r.id).filter(|_| r.state != "ended") {
+        let next_payment = match known.get(&r.id).filter(|_| r.state != "ended" && r.billed_here) {
             Some(k) => ahead::of(&mut db, k).await?.next.filter(|p| p.amount_minor > 0),
             None => None,
         }

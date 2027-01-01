@@ -86,6 +86,8 @@ impl Parts for OnlyReads {
                 free_until: None,
                 late_cost: None,
                 can_cancel: true,
+                moved_from: None,
+                cancelled_by_club: false,
             })
         })
     }
@@ -425,6 +427,27 @@ async fn an_app_shows_no_balance_and_opens_no_payment_where_another_system_bills
     let pay = json!({ "club_id": p.f.club, "purpose": "pay", "return_url": common::members::BACK });
     let no = p.ada("POST", "/v1/me/payment-pages", Some(pay)).await;
     assert_eq!((no.status, no.body["detail"].as_str().unwrap()), (409, "This cannot be done online. Please ask the club."), "{}", no.text);
+}
+
+/// The rules are kept there. What Harbor would say by its own copy is not shown as if it were certain.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_there_has_no_cover_and_no_cost_by_harbors_rules(pool: PgPool) {
+    let p = phone(pool).await;
+    let covers = p.ada("GET", &format!("/v1/me/classes/{}/cover", p.class), None).await;
+    let ada: Uuid = sqlx::query_scalar("SELECT id FROM people.person WHERE first_name = 'Ada'").fetch_one(&p.f.pool).await.unwrap();
+    let hers = covers.body.as_array().unwrap().iter().find(|c| c["person_id"] == json!(ada)).cloned();
+    assert_eq!(hers, Some(json!({ "person_id": ada, "covered": true, "by": null, "why": null })), "{}", covers.text);
+
+    sqlx::query("UPDATE bookings.booking_rule SET late_cancel = 'fee', no_show = 'fee', fee_minor = 1000").execute(&p.f.pool).await.unwrap();
+    let (today, last) = (common::day(), common::day() + Days::new(7));
+    let listed = p.ada("GET", &format!("/v1/me/classes?club_id={}&from={today}&to={last}", p.f.club), None).await;
+    let class = &listed.body["classes"][0];
+    assert_eq!((&class["state"], &class["late_cost"], &class["missed_cost"]), (&json!("open"), &Value::Null, &Value::Null), "{}", listed.text);
+
+    let sql = "SELECT platform.billed_by_harbor($1, $2)";
+    assert!(!sqlx::query_scalar::<_, bool>(sql).bind(p.f.club).bind(ada).fetch_one(&p.f.pool).await.unwrap());
+    let held = p.ada("GET", "/v1/me/memberships", None).await;
+    assert_eq!((&held.body[0]["pays"], &held.body[0]["next_payment"]), (&json!(true), &Value::Null), "{}", held.text);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
