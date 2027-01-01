@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{self, Answer, Begin, audit, event};
-use crate::error::{Error, Problem, Result};
+use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
 
 pub const RIGHTS: &[(&str, &str)] =
@@ -268,8 +268,9 @@ pub struct NewHome {
 
 /// Start a household.
 #[utoipa::path(post, path = "/v1/households", operation_id = "startHousehold", tag = "People", request_body = NewHome, responses((status = 201, body = Home), (status = 422, body = Problem)))]
-pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewHome>) -> Result<Answer> {
+pub async fn start(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewHome>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let name = called(&body.name)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, "POST /v1/households").await? {
         Begin::New(change) => change,
@@ -331,8 +332,9 @@ async fn locked(db: &mut PgConnection, id: Uuid, expected: i32) -> Result<()> {
 /// Rename a household.
 #[utoipa::path(patch, path = "/v1/households/{id}", operation_id = "renameHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = HomeChange,
     responses((status = 200, body = Home), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<HomeChange>) -> Result<Answer> {
+pub async fn rename(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<HomeChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let name = called(&body.name)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/households/{id} {expected}")).await? {
@@ -367,8 +369,9 @@ pub struct NewHomePerson {
 /// Add someone to a household, or move them into it.
 #[utoipa::path(post, path = "/v1/households/{id}/people", operation_id = "addToHousehold", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = NewHomePerson,
     responses((status = 201, body = Home), (status = 409, body = Problem), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<NewHomePerson>) -> Result<Answer> {
+pub async fn add(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<NewHomePerson>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let role = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("POST /v1/households/{id}/people {expected}")).await? {
@@ -436,8 +439,9 @@ async fn place(db: &mut PgConnection, id: Uuid, expected: i32, clubs: &Option<Ve
 /// Change someone's role in a household. Making someone the main contact replaces the one before.
 #[utoipa::path(patch, path = "/v1/household-people/{id}", operation_id = "changeHouseholdRole", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = RoleChange,
     responses((status = 200, body = Home), (status = 409, body = Problem), (status = 412, body = Problem)))]
-pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<RoleChange>) -> Result<Answer> {
+pub async fn change_role(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<RoleChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let new = role(&body.role)?;
     let expected = change::expected_version(&headers)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/household-people/{id} {expected}")).await? {
@@ -543,7 +547,14 @@ async fn tie(db: &mut PgConnection, id: Uuid) -> Result<TieMade> {
         .ok_or_else(|| Error::not_found("tie"))
 }
 
-/// Either of the two is enough: the tie is on both of their pages.
+/// Whether a change adds a right or makes them last longer. That takes knowing both people, as giving them for the first
+/// time does.
+fn gives_more(before: &TieMade, rights: &[String], ends_on: Option<NaiveDate>) -> bool {
+    let later = before.ends_on.is_some_and(|was| ends_on.is_none_or(|now| now > was));
+    later || rights.iter().any(|r| !before.rights.contains(r))
+}
+
+/// Either of the two is enough to see the tie, to take rights away and to end it: it is on both of their pages.
 async fn our_tie(db: &mut PgConnection, t: &TieMade, clubs: &Option<Vec<Uuid>>) -> Result<()> {
     let (is,): (bool,) = sqlx::query_as("SELECT people.at_clubs($1, $3) OR people.at_clubs($2, $3)")
         .bind(t.from_person_id)
@@ -588,8 +599,9 @@ async fn old_enough(db: &mut PgConnection, person: Uuid, name: &str, rights: &[S
 /// Give one person rights for another.
 #[utoipa::path(post, path = "/v1/relationships", operation_id = "addRelationship", tag = "People", request_body = NewTie,
     responses((status = 201, body = TieMade), (status = 409, body = Problem), (status = 422, body = Problem)))]
-pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, Json(body): Json<NewTie>) -> Result<Answer> {
+pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewTie>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     if body.from_person_id == body.to_person_id {
         return Err(Error::invalid("to_person_id", "Choose someone else. Nobody needs rights for themselves."));
     }
@@ -648,8 +660,9 @@ pub async fn add_tie(State(app): State<App>, caller: Caller, headers: HeaderMap,
 /// Change what one person may do for another, or until when.
 #[utoipa::path(patch, path = "/v1/relationships/{id}", operation_id = "changeRelationship", tag = "People", params(("id" = Uuid, Path), ("If-Match" = String, Header)), request_body = TieChange,
     responses((status = 200, body = TieMade), (status = 412, body = Problem), (status = 422, body = Problem)))]
-pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, Json(body): Json<TieChange>) -> Result<Answer> {
+pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap, body: Sent<TieChange>) -> Result<Answer> {
     let clubs = caller.clubs("people.write")?;
+    let Json(body) = body?;
     let expected = change::expected_version(&headers)?;
     let given = rights(&body.rights)?;
     let mut change = match change::begin(&app, &caller, &headers, &body, &format!("PATCH /v1/relationships/{id} {expected}")).await? {
@@ -662,9 +675,20 @@ pub async fn change_tie(State(app): State<App>, caller: Caller, Path(id): Path<U
     if before.version != expected {
         return Err(Error::stale());
     }
+    if gives_more(&before, &given, body.ends_on) {
+        for person in [before.from_person_id, before.to_person_id] {
+            people::known_at(tx, person, &clubs).await.map_err(|e| match e {
+                Error::Told(_) => Error::forbidden(
+                    "One of the two belongs to another club, so somebody who works there too has to give more rights or a later day. You can take rights away, or end them.",
+                ),
+                broken => broken,
+            })?;
+        }
+    }
     let (from, to) = (full_name(tx, before.from_person_id).await?, full_name(tx, before.to_person_id).await?);
     old_enough(tx, before.from_person_id, &from, &given).await?;
-    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = greatest($3, starts_on), version = version + 1, updated_at = now() WHERE id = $1")
+    // Without a last day it has none. Greatest alone would take the first day for it.
+    sqlx::query("UPDATE people.relationship SET rights = $2, ends_on = CASE WHEN $3::date IS NOT NULL THEN greatest($3, starts_on) END, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&given)
         .bind(body.ends_on)

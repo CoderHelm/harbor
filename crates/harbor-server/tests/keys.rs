@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, world};
-use common::{Client, app, with_person};
+use common::{Client, app, with_key, with_person};
 use harbor::change::NEEDS_KEY;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -26,9 +26,18 @@ const FREE: &[&str] = &[
     "POST /v1/payments/{id}/pretend",
     "POST /v1/payments/{id}/ask",
     "POST /v1/payments/{id}/found",
+    "POST /v1/payments/{id}/keep-credit",
     "POST /v1/payments/{id}/let-go",
     "POST /v1/payments/{id}/looked",
     "POST /v1/price-increases",
+    // A desk has one open drawer.
+    "POST /v1/desk/drawers",
+    // A machine names each entry itself, and each code works once.
+    "POST /v1/machine/entries",
+    "POST /v1/machine/pair",
+    "POST /v1/sign",
+    "POST /v1/sign/code",
+    "POST /v1/sign/code/check",
     // A person can be booked or enrolled once, and a booking cancelled once.
     "POST /v1/appointments",
     "POST /v1/bookings",
@@ -38,6 +47,10 @@ const FREE: &[&str] = &[
     "POST /v1/enrolments/{id}/cancel",
     "POST /v1/programs/{id}/enrolments",
     "POST /v1/schedule/sessions/{id}/attendance",
+    "POST /v1/me/bookings",
+    "DELETE /v1/me/bookings/{id}",
+    // Each code and each refresh token works once.
+    "POST /v1/oauth/token",
     // Moving a club. These find what the first one made or did, or write the same again, and none of them charges.
     "POST /v1/moves",
     "PUT /v1/moves/{id}",
@@ -61,7 +74,15 @@ const FREE: &[&str] = &[
     "PUT /v1/moves/{id}/staff",
     "POST /v1/moves/{id}/turns/{turn}/stop",
     "PUT /v1/moves/{id}/turns/{turn}/unbilled",
+    "POST /v1/moves/{id}/who-pays",
     "PUT /v1/feeds/{source}",
+    "POST /v1/feeds/{source}/key",
+    "PUT /v1/connections/address",
+    "DELETE /v1/feeds/{source}/connection",
+    "POST /v1/feeds/{source}/connection",
+    "PUT /v1/feeds/{source}/connection",
+    "POST /v1/imports/{id}/never-billed",
+    "POST /v1/imports/{id}/nobody-shares",
     // Looking at stored ways to pay and asking for new ones. The provider is asked, and nobody is charged.
     "POST /v1/billing/provider-accounts/{id}/test",
     "POST /v1/clubs/{id}/method-links",
@@ -78,6 +99,12 @@ const FREE: &[&str] = &[
     "DELETE /v1/switch-exceptions/{id}",
     "DELETE /v1/terminals/{id}",
     // Nothing is written.
+    "POST /v1/machine/check",
+    "POST /v1/machine/report",
+    "POST /v1/message-kinds/{kind}/preview",
+    "POST /v1/me/memberships/quote",
+    "POST /v1/me/memberships/{id}/changes/preview",
+    "POST /v1/billing/by-itself/look",
     "POST /v1/billing/splits/preview",
     "POST /v1/content/{id}/check",
     "POST /v1/content/{id}/preview",
@@ -92,6 +119,7 @@ const FREE: &[&str] = &[
     "POST /v1/content/releases",
     "PATCH /v1/content/releases/{id}",
     "POST /v1/content/releases/{id}/publish",
+    "POST /v1/content/differences/{version_id}/seen",
     "POST /v1/content/{id}/answer",
     "POST /v1/content/{id}/ask",
     "POST /v1/content/{id}/call-off",
@@ -99,11 +127,29 @@ const FREE: &[&str] = &[
     "PATCH /v1/content/{id}/draft",
     "POST /v1/content/{id}/draft",
     "POST /v1/content/{id}/publish",
+    "POST /v1/prices-for-new-members/publish",
     "POST /v1/content/{id}/restore",
     // No money.
-    "POST /v1/clubs",
-    "POST /v1/help",
+    "DELETE /v1/apps/{id}",
     "DELETE /v1/help",
+    "DELETE /v1/me/sessions/{id}",
+    "DELETE /v1/people/{id}/sign-ins",
+    "PATCH /v1/me",
+    "POST /v1/apps",
+    "POST /v1/clubs",
+    "PATCH /v1/clubs/{id}",
+    "POST /v1/club-sets",
+    "PUT /v1/club-sets/{id}",
+    "DELETE /v1/club-sets/{id}",
+    "POST /v1/regions",
+    "PUT /v1/regions/{id}",
+    "DELETE /v1/regions/{id}",
+    "POST /v1/regions/{id}/look",
+    "POST /v1/help",
+    "POST /v1/me/sign-links",
+    "POST /v1/oauth/revoke",
+    "PUT /v1/apps/{id}",
+    "PUT /v1/people/{id}/adult",
     "POST /v1/activities",
     "PUT /v1/activities/{id}",
     "PUT /v1/activities/{id}/club",
@@ -119,6 +165,13 @@ const FREE: &[&str] = &[
     "POST /v1/cover/{id}/take",
     "POST /v1/cover/{id}/withdraw",
     "POST /v1/exports",
+    // The mark of a look is used once, so a repeat does nothing.
+    "POST /v1/bulk/{action}",
+    "DELETE /v1/jobs/{id}",
+    "POST /v1/list-exports",
+    "POST /v1/views",
+    "PATCH /v1/views/{id}",
+    "DELETE /v1/views/{id}",
     "PUT /v1/games/{id}/score",
     "PATCH /v1/household-people/{id}",
     "POST /v1/household-people/{id}/leave",
@@ -161,6 +214,7 @@ const FREE: &[&str] = &[
     "POST /v1/roles",
     "DELETE /v1/roles/{id}",
     "PUT /v1/roles/{id}",
+    "PUT /v1/roles/{id}/directory",
     "POST /v1/schedule/holds",
     "POST /v1/schedule/holds/{id}/remove",
     "POST /v1/schedule/patterns",
@@ -171,6 +225,7 @@ const FREE: &[&str] = &[
     "PATCH /v1/schedule/sessions/{id}",
     "POST /v1/schedule/sessions/{id}/cancel",
     "POST /v1/schedule/sessions/{id}/cover",
+    "POST /v1/schedule/uncovered",
     "POST /v1/seasons",
     "PUT /v1/seasons/{id}",
     "POST /v1/seasons/{id}/roll",
@@ -180,13 +235,18 @@ const FREE: &[&str] = &[
     "POST /v1/session/lock",
     "DELETE /v1/session/open/{id}",
     "POST /v1/session/return",
+    "POST /v1/setup/look",
+    "PUT /v1/setup/steps/{step}",
+    "POST /v1/sign-in/emergency/read",
     "POST /v1/sign-in/providers",
     "DELETE /v1/sign-in/providers/{id}",
     "PATCH /v1/sign-in/providers/{id}",
     "POST /v1/sign-in/providers/{id}/groups",
     "DELETE /v1/sign-in/providers/{id}/groups/{rule}",
+    "POST /v1/sign-in/providers/{id}/invitations",
     "POST /v1/sign-in/providers/{id}/off",
     "POST /v1/sign-in/providers/{id}/on",
+    "PUT /v1/sign-in/rule",
     "PUT /v1/sign-in/settings",
     "POST /v1/spaces",
     "PUT /v1/spaces/{id}",
@@ -197,12 +257,108 @@ const FREE: &[&str] = &[
     "POST /v1/team-members/{id}/answer",
     "POST /v1/teams/{id}/invites",
     "POST /v1/updates",
+    "POST /v1/access/machines",
+    "POST /v1/access/machines/{id}/code",
+    "POST /v1/access/machines/{id}/switch-off",
+    "PUT /v1/access/plans/{id}",
+    "POST /v1/access/points",
+    "POST /v1/access/points/{id}/close",
+    "PUT /v1/access/rules",
+    "POST /v1/attachments/{id}/remove",
+    "POST /v1/desk/entries",
+    "POST /v1/desk/entries/{id}/undo",
+    "POST /v1/desk/gift-cards/look",
+    "POST /v1/desk/guests",
+    "POST /v1/desk/guests/{id}/cancel",
+    "POST /v1/desk/loans",
+    "POST /v1/desk/loans/{id}/return",
+    "POST /v1/desk/notes/{id}/done",
+    "PUT /v1/desk/pay-methods",
+    "POST /v1/desk/scan",
+    "POST /v1/desk/waiting/leave",
+    "POST /v1/desk/waiting/take",
+    "PUT /v1/document-keeping",
+    "POST /v1/document-requirements",
+    "POST /v1/document-requirements/{id}/end",
+    "PUT /v1/document-rules",
+    "POST /v1/document-templates",
+    "PUT /v1/document-templates/{id}/draft",
+    "POST /v1/document-templates/{id}/publish",
+    "POST /v1/document-templates/{id}/retire",
+    "PUT /v1/document-approval",
+    "POST /v1/document-templates/{id}/answer",
+    "POST /v1/document-templates/{id}/ask",
+    "POST /v1/document-templates/{id}/call-off",
+    "POST /v1/documents/signed-before",
+    "POST /v1/documents/{id}/take-back",
+    "POST /v1/letter-rules",
+    "POST /v1/letter-rules/{id}/end",
+    "POST /v1/message-adapters",
+    "PUT /v1/message-adapters/{id}",
+    "POST /v1/message-adapters/{id}/check",
+    "PUT /v1/message-adapters/{id}/links",
+    "POST /v1/message-adapters/{id}/word",
+    "POST /v1/message-kinds",
+    "PUT /v1/message-kinds/{kind}",
+    "POST /v1/message-kinds/{kind}/back",
+    "POST /v1/message-kinds/{kind}/call-off",
+    "PUT /v1/message-kinds/{kind}/draft",
+    "POST /v1/message-kinds/{kind}/end",
+    "POST /v1/message-kinds/{kind}/publish",
+    "POST /v1/message-kinds/{kind}/test",
+    "PUT /v1/message-rules",
+    "POST /v1/message-rules/waiting-prices",
+    "PUT /v1/message-setup",
+    "POST /v1/message-stops/{id}/lift",
+    "POST /v1/people/{id}/attachments",
+    "POST /v1/people/{id}/cards",
+    "POST /v1/people/{id}/cards/end",
+    "POST /v1/people/{id}/consents",
+    "POST /v1/people/{id}/export",
+    "POST /v1/people/{id}/hold",
+    "POST /v1/people/{id}/hold/end",
+    "PUT /v1/people/{id}/language",
+    "PUT /v1/session/language",
+    "POST /v1/people/{id}/papers/forget",
+    "POST /v1/people/{id}/papers/forget/agree",
+    "POST /v1/people/{id}/papers/forget/stop",
+    "PUT /v1/people/{id}/photo",
+    "PUT /v1/people/{id}/photo/choice",
+    "POST /v1/people/{id}/sign-links",
+    "PUT /v1/relationships/{id}/proof",
+    "POST /v1/sign/electronic",
+    "POST /v1/stock",
+    "PUT /v1/stock/{id}",
+    "POST /v1/stock/{id}/movements",
+    "POST /v1/stock/{id}/retire",
+    "POST /v1/unsubscribe/{code}",
+    "POST /v1/webhook-deliveries/{id}/resend",
+    "POST /v1/webhooks",
+    "PUT /v1/webhooks/{id}",
+    "POST /v1/webhooks/{id}/secret",
+    "POST /v1/webhooks/{id}/test",
 ];
 
 /// Names that sound like a secret and are none: codes a club gives its own accounts and taxes, the reason something cannot be published, and addresses that need signing in.
 const NO_SECRET: &[(&str, &str)] = &[
+    // Where a club sends things, which staff who may change it can read again, and where a button leads.
+    ("Adapter", "url"),
+    ("Endpoint", "url"),
+    ("MessageBlock", "link"),
+    ("PayMethod", "code"),
+    // Whether a code has to be typed in, and what there is to do for somebody.
+    ("SignPage", "asks_code"),
+    ("SigningRule", "asks_code"),
+    ("Todo", "code"),
     ("ContentFound", "code"),
     ("Export", "url"),
+    // Where a member pays. A repeat gets the same page again, so nobody pays on two.
+    ("JoinedPlan", "pay_url"),
+    ("Page", "url"),
+    // The answer with a member's tokens is never kept.
+    ("Tokens", "access_token"),
+    ("Tokens", "refresh_token"),
+    ("HomeAddress", "postal_code"),
     ("LedgerAccount", "code"),
     ("LedgerAccount", "export_code"),
     ("PlanAccounting", "ledger_code"),
@@ -210,9 +366,27 @@ const NO_SECRET: &[(&str, &str)] = &[
     ("ProviderKind", "code"),
     ("Settings", "default_ledger_code"),
     ("Settings", "fee_ledger_code"),
+    ("SetupStep", "code"),
     ("TaxCategory", "code"),
     ("Trip", "url"),
 ];
+
+/// An id that nothing has.
+const NOBODY: &str = "0190a000-0000-7000-8000-000000000000";
+
+/// Files that open without a fresh sign in, and why. Any other file is for a person who signed in within the last ten minutes.
+const NO_PROOF: &[(&str, &str)] = &[
+    ("/v1/billing/journal.csv", "sums of the books, about nobody"),
+    ("/v1/imports/template", "blank files"),
+    ("/v1/imports/{id}/problems.csv", "lines of files that whoever reads this sent"),
+    ("/v1/jobs/{id}/file", "asks when the list in it is about people, which tests/list_files.rs tries"),
+    ("/v1/moves/example.zip", "invented people"),
+    ("/v1/moves/{id}/plan.csv", "steps and days"),
+    ("/v1/moves/{id}/sheet.csv", "steps, times and who does them"),
+];
+
+/// A key that may take a copy of everything fetches this one.
+const FOR_A_KEY: &str = "/v1/exports/{id}/file";
 
 fn changes(spec: &Value) -> Vec<(String, String, &Value)> {
     let paths = spec["paths"].as_object().unwrap().iter();
@@ -233,10 +407,38 @@ fn every_change_says_whether_it_needs_a_key() {
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_needs_a_fresh_sign_in_or_a_reason(pool: PgPool) {
+    let app = app(pool);
+    let (person, program) = (with_person(&app, harbor::auth::PERMISSIONS).await, with_key(&app, harbor::auth::PERMISSIONS).await);
+    sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&app.pool).await.unwrap();
+    let spec = serde_json::to_value(harbor::app::openapi()).unwrap();
+    let is_file = |what: &Value| {
+        what["responses"].as_object().unwrap().values().any(|r| ["text/csv", "application/zip"].iter().any(|kind| r["content"].get(kind).is_some()))
+    };
+    let mut open = BTreeSet::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for method in methods.as_object().unwrap().iter().filter(|(_, what)| is_file(what)).map(|(method, _)| method.to_uppercase()) {
+            let part = |p: &str| if p.starts_with('{') { NOBODY.to_string() } else { p.to_string() };
+            let to = path.split('/').map(part).collect::<Vec<_>>().join("/") + &format!("?club_id={NOBODY}&from=2030-01-07&to=2030-01-07");
+            let old = person.send(&method, &to, None).await;
+            if old.body["type"] != "prove_again" {
+                open.insert(path.as_str());
+            } else if path != FOR_A_KEY {
+                assert_eq!(program.send(&method, &to, None).await.status, StatusCode::FORBIDDEN, "{method} {path} for a key");
+            }
+        }
+    }
+    let said: BTreeSet<&str> = NO_PROOF.iter().map(|(path, _)| *path).collect();
+    assert_eq!(open.difference(&said).collect::<Vec<_>>(), Vec::<&&str>::new(), "ask with proved_person(), or say in NO_PROOF why not");
+    assert_eq!(said.difference(&open).collect::<Vec<_>>(), Vec::<&&str>::new(), "these ask by now, or are gone");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn without_a_key_no_money_moves(pool: PgPool) {
     let app = app(pool);
     let desk = with_person(&app, harbor::auth::PERMISSIONS).await;
-    for (method, path) in NEEDS_KEY {
+    // Those of members are tried in developers.rs, with a member.
+    for (method, path) in NEEDS_KEY.iter().filter(|r| !r.1.starts_with("/v1/me/")) {
         let part = |p: &str| if p.starts_with('{') { "0190a000-0000-7000-8000-000000000000".to_string() } else { p.to_string() };
         let path = path.split('/').map(part).collect::<Vec<_>>().join("/");
         let desk = || Client { app: app.clone(), headers: desk.headers.clone() };
@@ -312,19 +514,34 @@ fn a_secret_in_an_answer_is_marked() {
         types(&spec, &what["responses"], &mut found);
     }
     let mut open = Vec::new();
-    let mut marked = 0;
+    let mut marked = Vec::new();
     for name in found {
         let mut all = Vec::new();
         fields(&spec["components"]["schemas"][name], &mut all);
         for (field, what) in all {
             let sounds = ["code", "secret", "token", "link", "url", "password"].iter().any(|s| field == *s || field.ends_with(&format!("_{s}")));
             if what.to_string().contains("\"#/components/schemas/Secret\"") {
-                marked += 1;
+                marked.push(format!("{name}.{field}"));
             } else if sounds && !NO_SECRET.contains(&(name, field)) {
                 open.push(format!("{name}.{field}"));
             }
         }
     }
     assert_eq!(open, Vec::<String>::new(), "make it a change::Secret, so it is not kept with the answer");
-    assert_eq!(marked, 8);
+    let shown_once = [
+        "ContentSending.url",
+        "DeliveryKey.key",
+        "GiftCard.code",
+        "LinkPage.url",
+        "MadeAdapter.secret",
+        "MadeKey.key",
+        "MethodLinkMade.url",
+        "PairCode.code",
+        "PayLinkMade.url",
+        "SendTo.url",
+        "SigningLink.url",
+        "StoreSetup.url",
+        "WithSecret.secret",
+    ];
+    assert_eq!(marked, shown_once);
 }

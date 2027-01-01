@@ -4,7 +4,6 @@
 mod common;
 
 use common::club::*;
-use common::with_key;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -143,13 +142,17 @@ async fn a_company_pays_its_part_for_who_qualifies(pool: PgPool) {
     let again = ok(&c, "POST", &format!("{path}/people"), None, json!({ "people": [{ "email": "ADA@example.com" }] })).await;
     assert_eq!((again["added"].as_i64(), again["already"].as_i64()), (Some(0), Some(1)));
 
-    let ada = ok(&c, "POST", "/v1/memberships", None, ask(ADA)).await;
+    let ada = c.sell(ask(ADA)).await;
+    assert_eq!(ada.status, 201, "{}", ada.body);
+    let ada = ada.body;
     no(&c, "POST", "/v1/memberships", None, ask(BEN), "nobody in their household").await;
     let home = ok(&c, "POST", "/v1/households", None, json!({ "name": "Moss", "person_id": ADA })).await;
     let home =
         ok(&c, "POST", &format!("/v1/households/{}/people", home["id"].as_str().unwrap()), v(&home), json!({ "person_id": BEN, "role": "partner" })).await;
     ok(&c, "POST", &format!("/v1/households/{}/people", home["id"].as_str().unwrap()), v(&home), json!({ "person_id": CAM, "role": "other" })).await;
-    let ben = ok(&c, "POST", "/v1/memberships", None, ask(BEN)).await;
+    let ben = c.sell(ask(BEN)).await;
+    assert_eq!(ben.status, 201, "{}", ben.body);
+    let ben = ben.body;
     no(&c, "POST", "/v1/memberships", None, ask(CAM), "used up").await;
 
     // Ada leaves the job. Both lose the company's part tomorrow.
@@ -163,23 +166,19 @@ async fn a_company_pays_its_part_for_who_qualifies(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn only_a_person_makes_a_company_pay_more(pool: PgPool) {
-    let mut c = open(pool).await;
+async fn a_company_pays_more_only_when_somebody_just_signed_in(pool: PgPool) {
+    let c = open(pool).await;
     let (co, path) = company(&c, 1, Some(day(20))).await;
     let agreement = |family: i64, ends: Option<String>| json!({ "who_qualifies": "Payroll", "family_allowed": family, "ends_on": ends });
     let new = json!({ "name": "All of it", "who_qualifies": "Payroll", "basis_points": 10_000, "starts_on": day(0) });
     let (add, change) = (format!("{path}/agreements"), format!("/v1/company-agreements/{}", co["agreements_list"][0]["id"].as_str().unwrap()));
-    let person = std::mem::replace(&mut c.desk, with_key(&c.app, harbor::auth::PERMISSIONS).await);
     let version = v(&co["agreements_list"][0]);
-    no(&c, "POST", &add, None, new.clone(), "person").await;
-    for more in [agreement(2, Some(day(20))), agreement(1, Some(day(21))), agreement(1, None)] {
-        no(&c, "PATCH", &change, version, more, "person").await;
-    }
-    let less = ok(&c, "PATCH", &change, version, agreement(0, Some(day(10)))).await;
-
-    c.desk = person;
     sqlx::query("UPDATE platform.staff_session SET proved_at = now() - interval '11 minutes'").execute(&c.pool).await.unwrap();
     no(&c, "POST", &add, None, new, "prove_again").await;
+    for more in [agreement(2, Some(day(20))), agreement(1, Some(day(21))), agreement(1, None)] {
+        no(&c, "PATCH", &change, version, more, "prove_again").await;
+    }
+    let less = ok(&c, "PATCH", &change, version, agreement(0, Some(day(10)))).await;
     no(&c, "PATCH", &change, v(&less["agreements_list"][0]), agreement(1, Some(day(10))), "prove_again").await;
 }
 
@@ -218,7 +217,7 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(owes)).execute(&c.pool).await.unwrap();
     // An invoice names the account it was made for, and moves with it.
     let theirs_pays: uuid::Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1::uuid").bind(CAM).fetch_one(&c.pool).await.unwrap();
-    let till = common::with_key(&c.app, &["billing.read", "billing.write"]).await.with("idempotency-key", "invoice");
+    let till = common::with_person(&c.app, &["billing.read", "billing.write"]).await.with("idempotency-key", "invoice");
     let made =
         till.send("POST", "/v1/invoices", Some(json!({ "account_id": theirs_pays, "lines": [{ "description": "Towel", "amount_minor": 1_000 }] }))).await;
     assert_eq!(made.status, 201, "{}", made.body);
@@ -267,6 +266,27 @@ async fn two_records_become_one_and_nothing_is_lost(pool: PgPool) {
     assert!(!found.contains(CAM), "the closed record is not found any more");
     assert!(sqlx::query("DELETE FROM people.person_merge").execute(&c.pool).await.is_err());
     no(&c, "POST", &format!("/v1/people/{BEN}/merge"), Some(1), json!({ "other_id": CAM, "other_version": 2, "reason": "x" }), "already").await;
+}
+
+#[sqlx::test]
+async fn what_staff_said_and_a_block_survive_when_two_records_become_one(pool: PgPool) {
+    let c = open(pool).await;
+    sqlx::query("UPDATE people.person SET birth_date = NULL").execute(&c.pool).await.unwrap();
+    let say = async |id: &str, adult: bool| ok(&c, "PUT", &format!("/v1/people/{id}/adult"), None, json!({ "adult": adult, "how": "Saw a card" })).await;
+    // Ada: only the other record says something. Ben: both do, and the one that is kept counts.
+    say(CAM, false).await;
+    say(BEN, true).await;
+    say(DOT, false).await;
+    ok(&c, "POST", &format!("/v1/people/{CAM}/blocks"), None, json!({ "scope": ["sign_in"], "reason": "Asked us to" })).await;
+    for (keep, gone, adult) in [(ADA, CAM, false), (BEN, DOT, true)] {
+        let both = c.desk.get(&format!("/v1/people/{keep}/merge/{gone}")).await.body;
+        let body = json!({ "other_id": gone, "other_version": both["other"]["version"], "reason": "The same person" });
+        ok(&c, "POST", &format!("/v1/people/{keep}/merge"), v(&both["keep"]), body).await;
+        let kept = c.desk.get(&format!("/v1/people/{keep}")).await.body;
+        assert_eq!((&kept["adult_said"], &kept["adult"]), (&json!(adult), &json!(adult)), "{kept}");
+    }
+    let out = |id: &str| sqlx::query_scalar::<_, bool>("SELECT people.kept_out($1::uuid)").bind(id.to_string()).fetch_one(&c.pool);
+    assert_eq!((out(ADA).await.unwrap(), out(BEN).await.unwrap()), (true, false));
 }
 
 #[sqlx::test]

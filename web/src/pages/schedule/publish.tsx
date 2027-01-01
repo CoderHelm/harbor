@@ -31,7 +31,7 @@ export function Publish({ club, from: first, onClose }: { club: { id: string; na
         <Choose label="What" value={group} onChange={(e) => setGroup(e.target.value)}><option value="">Everything planned</option>{[...lists.groups].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</Choose>
         {look.error ? <Failed error={look.error} again={() => look.refetch()} /> : !look.data ? <Loading rows={3} /> : !items.length ? <p>Nothing is planned in these days.</p> : (
           <div className="review" tabIndex={0} role="region" aria-label="What becomes public">
-            {worries.length > 0 && <><h3>Look at these first</h3><ul>{worries.map((i) => row(i, true))}</ul></>}
+            {worries.length > 0 && <><h3>Check these first</h3><ul>{worries.map((i) => row(i, true))}</ul></>}
             {days.map((day) => <section key={day}><h3>{longDay(day)}</h3><ul>{fine.filter((i) => dayOf(i.session.starts_local) === day).map((i) => row(i))}</ul></section>)}
           </div>
         )}

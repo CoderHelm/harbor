@@ -315,7 +315,7 @@ async fn lay_out(tx: &mut PgConnection) -> Result<Option<Town>> {
         let Some((id,)) = row else { return Ok(None) };
         sites.insert(name, site(tx, id).await?);
     }
-    sqlx::query("INSERT INTO bookings.plan_entitlement SELECT id, 'coaching' FROM catalog.plan WHERE name = 'All Clubs'").execute(&mut *tx).await?;
+    sqlx::query("UPDATE catalog.plan SET coaching = true WHERE name = 'All Clubs'").execute(&mut *tx).await?;
     let popular = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO bookings.booking_rule (id, name, who, opens_days, cancel_minutes, waitlist_cutoff_minutes, late_cancel, no_show, fee_minor)
@@ -968,7 +968,11 @@ async fn fill(tx: &mut PgConnection, share: &HashMap<Uuid, i32>) -> Result<()> {
             "WITH s AS (SELECT s.*, CASE WHEN $2 = 100 THEN s.capacity ELSE greatest(1, s.capacity * ($2 - abs(hashtext(s.id::text)) % 20) / 100) END AS want FROM bookings.session s WHERE id = $1),
              who AS (SELECT p.id, row_number() OVER (ORDER BY p.home_club_id IS DISTINCT FROM s.club_id, hashtext(p.id::text || s.id::text)) AS n, s.want, s.waitlist_size, s.capacity
                FROM s CROSS JOIN people.person p WHERE p.status = 'active' AND p.birth_date < now() - interval '17 years'
-                 AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id WHERE mp.person_id = p.id AND m.state = 'active')
+                 AND EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN platform.club c ON c.id = s.club_id
+                   WHERE mp.person_id = p.id AND m.state = 'active' AND CASE WHEN EXISTS (SELECT 1 FROM access.plan_access x WHERE x.plan_id = m.plan_id)
+                     THEN EXISTS (SELECT 1 FROM access.plan_access x, platform.local(s.starts_at, c.zone_moments, c.zone_offsets) t WHERE x.plan_id = m.plan_id AND (x.every_club OR m.club_id = s.club_id)
+                       AND extract(isodow FROM t)::int = ANY(x.days) AND extract(hour FROM t) * 60 + extract(minute FROM t) >= x.opens AND extract(hour FROM t) * 60 + extract(minute FROM t) < x.closes)
+                     ELSE m.club_id = s.club_id END)
                  AND NOT EXISTS (SELECT 1 FROM bookings.booking b JOIN bookings.session o ON o.id = b.session_id
                    WHERE b.person_id = p.id AND b.state <> 'cancelled' AND o.starts_at < s.ends_at AND o.ends_at > s.starts_at))
              INSERT INTO bookings.booking (id, session_id, person_id, state, covered_by, waiting_since)
@@ -1014,9 +1018,11 @@ async fn around(tx: &mut PgConnection, town: &Town) -> Result<()> {
             .await?;
     }
     if let Some((person,)) = some.last() {
-        sqlx::query("INSERT INTO bookings.booking_block (id, person_id, reason, ends_on) VALUES ($1, $2, 'Three classes missed this month. The desk can lift this.', current_date + 7)")
+        sqlx::query("INSERT INTO people.block (id, person_id, club_id, scope, reason, starts_on, ends_on, made_by) VALUES ($1, $2, $3, '{book}', 'Three classes missed this month. The desk can lift this.', current_date, current_date + 7, $4)")
             .bind(Uuid::now_v7())
             .bind(person)
+            .bind(town.sites["Harbour"].id)
+            .bind(json!({ "kind": "staff", "name": "Maya Lund" }))
             .execute(tx)
             .await?;
     }

@@ -67,7 +67,7 @@ async fn an_answer_about_a_company_gets_lost() -> Result<()> {
 
 #[tokio::test]
 async fn a_debit_of_a_company_is_taken_back_by_its_bank() -> Result<()> {
-    let (mut w, company) = with_a_company("ach").await?;
+    let (mut w, company) = with_a_company("sepadirectdebit").await?;
     w.bill().await?;
     ensure!(!w.lists_with(company).await?.is_empty(), "nobody is shown that the company's debit is on its way");
     let payment = w.last_taken(company).await?;

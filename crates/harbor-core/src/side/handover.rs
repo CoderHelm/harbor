@@ -121,7 +121,7 @@ impl Handover {
     pub fn leave(&self) -> Result<Option<Self>, &'static str> {
         match self.step {
             Step::Asked => Ok(None),
-            Step::Released => Err("This handover is finished. Ask for one in the other direction."),
+            Step::Released => Err("This handover is finished. Request one in the other direction."),
             _ => Ok(Some(Self { to: self.from, ..self.clone() })),
         }
     }

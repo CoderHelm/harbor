@@ -3,7 +3,8 @@ import { clock as shown } from "../../format";
 
 /** What the timetable works out on its own, without asking the server: clock times, what is in the way, where a block goes. */
 
-export type Session = Schemas["ClassSession"];
+/** `closed` is worked out here: the room is held for something else while the class is on. */
+export type Session = Schemas["ClassSession"] & { closed?: true };
 export type Timetable = Schemas["Timetable"];
 
 /** Club times travel as `2030-01-31T18:00` and are never moved into another zone. Minutes since 1970 on that wall clock. */
@@ -69,7 +70,7 @@ export function clash(t: Timetable, moving: Pick<Session, "id" | "turnover_minut
     const uses = roomUse(t, to.space_id, moving.id);
     const hit = uses.find((u) => hits(u, to.start, end + moving.turnover_minutes));
     if (hit) {
-      const until = hit.to > hit.ends && to.start >= hit.ends ? `being cleared until ${clock(hit.to % 1440)}` : `taken by ${hit.what} until ${clock(hit.ends % 1440)}`;
+      const until = hit.to > hit.ends && to.start >= hit.ends ? `being cleaned up until ${clock(hit.to % 1440)}` : `taken by ${hit.what} until ${clock(hit.ends % 1440)}`;
       return { with: hit.id, says: `${rooms.get(to.space_id) ?? "The room"} is ${until}`, next: freeNext(uses, to, moving.turnover_minutes) };
     }
   }

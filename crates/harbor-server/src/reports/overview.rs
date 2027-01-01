@@ -23,7 +23,7 @@ const ENOUGH: usize = 26;
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportAsked {
-    /// `club:<id>` for one club. Left out is every club you may see.
+    /// `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.
     pub scope: Option<String>,
     /// The day to look at, at each club by its own clock. Left out is the last day that is over at all of them.
     pub day: Option<NaiveDate>,
@@ -34,7 +34,7 @@ pub struct ReportAsked {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ReportUnusualAsked {
-    /// `club:<id>` for one club. Left out is every club you may see.
+    /// `club:<id>` for one club, `region:<id>` or `set:<id>` for those in it. Left out is every club you may see.
     pub scope: Option<String>,
     /// The day to look at. Left out is the last day that is over at all of them.
     pub day: Option<NaiveDate>,
@@ -292,7 +292,7 @@ impl Asked {
             "SELECT c.id, c.name, c.country::text AS country, c.state, (now() AT TIME ZONE c.time_zone)::date AS today, (c.created_at AT TIME ZONE c.time_zone)::date AS since,
                (SELECT min(starts_on) FROM memberships.membership WHERE club_id = c.id AND void_from IS NULL) AS first_joined,
                (SELECT min(on_date) FROM bookings.session WHERE club_id = c.id) AS first_class
-             FROM platform.club c WHERE $1::uuid IS NULL OR c.id = $1 ORDER BY lower(c.name), c.id",
+             FROM platform.club c WHERE $1::uuid[] IS NULL OR c.id = ANY($1) ORDER BY lower(c.name), c.id",
         )
         .bind(only)
         .fetch_all(tx)

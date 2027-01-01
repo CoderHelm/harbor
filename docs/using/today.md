@@ -1,28 +1,55 @@
 ---
-description: The first page of Harbor lists what needs attention, club by club.
+description: The first page of Harbor shows how yesterday went at every club, and what needs attention.
 order: 5
-also: today dashboard home start tasks attention
+also: today dashboard home start tasks attention numbers yesterday kpi
 ---
 
 # The overview
 
-**Overview** is the page Harbor opens on. It has a line for each thing somebody should look at, and says so when there is nothing.
+**Overview** shows how yesterday went, compared with the same weekday one week and 52 weeks earlier. It is the first page for everyone who can see reports or billing.
 
-![The overview with people who owe money, have no way to pay, or have nobody who can sign](../images/today-light.webp)
+![The overview with the numbers of a day, what needs attention and a table of the clubs](../images/today-wide-light.webp)
 
-1. Choose your club at the top left, or all of them.
-2. Press **View** beside a line to see the people behind it.
-3. Open a person and put it right.
+1. Choose all clubs, a region or one club at the top left. The numbers, the table and what needs attention are then only about those clubs.
+2. Choose another day at the top right, if you want one.
+3. Press a number to see the people or classes it counts.
+
+| The number | What it counts |
+| --- | --- |
+| **Joined** | Memberships that began on this day. A purchase undone within the allowed days is not counted |
+| **Cancelled** | Memberships cancelled on this day, whatever their last day is |
+| **Class attendance** | People marked as attended. Someone in two classes counts twice |
+
+The question mark next to a number explains it too. Each club's day follows its own local time.
+
+## Compare the clubs
+
+The table has a line for each club, with the largest change first. Press a club to see its day beside the table. **Unusual** marks a number that is further from normal than on any same weekday in the past year.
+
+A club that was closed on one of the two days is not compared. The line under the title says how many clubs are.
+
+## See what is owed at each club
+
+Press **Balances** beside the title. The table has the overdue amount of each club, how many payers owe money, how many members have no payment method, how many are active and frozen, and the monthly total of all memberships. Clubs with the most overdue come first, grouped by currency.
+
+Press a number to see who it includes, or a club's name to work with only that club. With one club chosen, the same numbers are above what needs attention.
+
+If Harbor doesn't bill a club, the line says who does. Unpaid amounts in Harbor are always shown. Only staff who can see billing have **Balances**.
+
+## See what needs attention
+
+Press a line under the numbers to see who it includes, then open one and fix it.
+
+Memberships that nobody is charging for come first, with their monthly total.
 
 | The line | What to do |
 | --- | --- |
-| People owe money | Open the person and choose **Payments**. |
-| People have no way to pay chosen | Open the person, choose **Payments** and press **Add a way to pay**. |
-| People pay for a membership without anyone on it | Open the person and see who should be on it. |
-| Children have nobody who can sign for them | Add a parent and [say what they may do](../members/households.md). |
-| People have a freeze with no last day | Ask when they come back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |
-| People have a membership ending in the next 30 days | Call them. |
+| Changes to approve | Read each one and approve it, or describe what to change. The author can't approve their own change. |
+| Payers owe money | [See why each person or company owes](../payments/when-a-payment-fails.md), and what to do. |
+| People have no payment method | Open the person, choose **Payments** and press **Add a way to pay**. |
+| People pay for a membership with nobody on it | Open the person and check who should be on it. |
+| Children with nobody who can sign for them | Add a parent and [say what they may do](../members/households.md). |
+| People have a freeze with no last day | Ask when they are coming back, and [end the freeze](../memberships/freeze.md#end-a-freeze). |
+| People leave in the next 30 days | Call them. |
 
-Below it are the latest changes your colleagues made. **All activity** has the rest.
-
-If you teach, open **My day** beside it. It has your own classes and the cover you could take.
+If you teach, open **My day**. It shows your classes and the classes you could cover.

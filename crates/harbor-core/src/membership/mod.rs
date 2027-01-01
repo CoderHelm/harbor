@@ -10,7 +10,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use change::{Built, Change, Refused, What, build};
+pub use change::{Built, Change, Published, Refused, What, build};
+pub(crate) use due::company_side;
 pub use due::{Billed, Item, Line, Owed, due, next_charge, once, owed, period, unbilled};
 
 pub type Day = NaiveDate;
@@ -73,6 +74,9 @@ pub struct Price {
     pub reason: String,
     pub note: Option<String>,
     pub approved_by: Option<Uuid>,
+    /// The published versions it was taken from. Empty when nobody published it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,8 +129,13 @@ pub struct Share {
 pub struct Charge {
     pub on: Day,
     pub amount_minor: i64,
+    /// `joining`, `freeze` or `buy_out`.
     pub what: String,
+    /// The change that led to it, or the membership itself for the fee on joining. Nothing is billed twice under one id.
     pub change_id: Uuid,
+    /// The code of its tax category at the club, when it is not taxed like the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_category: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -185,6 +194,11 @@ pub struct Life {
 }
 
 /// Whether a day falls in a range that may have no end.
+/// How many months a freeze lasts, with a begun one in full. Without a last day it counts as a year.
+pub fn months_frozen(from: Day, to: Option<Day>) -> i64 {
+    to.map_or(12, |to| ((to - from).num_days() + 30) / 30).max(1)
+}
+
 pub fn within(from: Day, to: Option<Day>, day: Day) -> bool {
     from <= day && to.is_none_or(|t| day <= t)
 }
@@ -228,6 +242,21 @@ impl Life {
     /// The whole price of one period, by what holds on this day.
     pub fn price_on(&self, day: Day) -> i64 {
         self.base_on(day).map_or(0, |p| p.amount_minor) + self.extra_on(day).map_or(0, |p| p.amount_minor)
+    }
+
+    /// The price on this day and each one after it, with the day it begins, for as long as the membership
+    /// lasts. One still to begin is read from its first day, and one that has ended on its last. Empty
+    /// when it has no price at all.
+    pub fn prices_from(&self, day: Day) -> Vec<(Day, i64)> {
+        let day = day.min(self.ends_on.unwrap_or(day)).max(self.starts_on);
+        let mut days = vec![day];
+        days.extend(self.turns().into_iter().filter(|d| *d > day && self.state_on(*d) != State::Ended));
+        if !days.iter().any(|d| self.base_on(*d).or(self.extra_on(*d)).is_some()) {
+            return vec![];
+        }
+        let mut out: Vec<(Day, i64)> = days.into_iter().map(|d| (d, self.price_on(d))).collect();
+        out.dedup_by_key(|p| p.1);
+        out
     }
 
     pub fn people_on(&self, day: Day) -> impl Iterator<Item = &Cover> {

@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::turn::Turn;
 use crate::billing::invoices::Line;
 use crate::billing::owed::{self, Owed, Since};
-use crate::billing::runs::NewPayers;
+use crate::billing::runs::{Before, NewPayers};
 use crate::billing::settings::Club;
 use crate::billing::{accounts, runs, settings};
 use crate::error::Result;
@@ -56,20 +56,20 @@ pub struct PartOf {
 }
 
 /// Who pays which part of what is owed, by the rules of a billing run. The parts come to the whole.
-pub async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
+pub(crate) async fn parts(db: &mut PgConnection, club: Uuid, owed: &[Owed], before: Before<'_>) -> Result<Vec<PartOf>> {
     let club = settings::as_it_is(db, club).await?;
-    parts_by(db, &club, owed, NewPayers::Named).await
+    parts_by(db, &club, owed, NewPayers::Named, before).await
 }
 
 /// The same, and a company that has no account yet gets one.
 pub async fn parts_for_good(tx: &mut PgConnection, club: Uuid, owed: &[Owed]) -> Result<Vec<PartOf>> {
     let club = settings::club(tx, club).await?;
-    parts_by(tx, &club, owed, NewPayers::Made).await
+    parts_by(tx, &club, owed, NewPayers::Made, Before::Bills(&[])).await
 }
 
-async fn parts_by(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers) -> Result<Vec<PartOf>> {
+async fn parts_by(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPayers, before: Before<'_>) -> Result<Vec<PartOf>> {
     let mut held: BTreeMap<(Uuid, Uuid), Vec<Line>> = BTreeMap::new();
-    for (account, line) in runs::parts(db, club, owed, new).await? {
+    for (account, line) in runs::parts(db, club, owed, new, before).await? {
         if let Some(membership) = line.membership_id {
             held.entry((membership, account)).or_default().push(line);
         }
@@ -150,7 +150,7 @@ pub async fn month(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Resul
             f.part_of_month.or(inside(h.starts_on)).or(h.ends_on.and_then(inside)).or(h.frozen_from.and_then(inside)).or(h.frozen_to.and_then(inside));
     }
     let owed = owed::owed(db, club, month, Since::Never, None).await?;
-    for p in parts(db, club, &owed).await? {
+    for p in parts(db, club, &owed, Before::Nothing).await? {
         let new = || Expected { payer: p.payer, person: p.person, name: p.name.clone(), minor: 0, facts: Facts::default() };
         out.entry(p.payer).or_insert_with(new).minor += p.minor;
     }
@@ -186,6 +186,40 @@ pub async fn owed_now(db: &mut PgConnection, club: Uuid, memberships: &[Uuid]) -
     let today = club.today;
     let owed = owed::owed(db, club.id, today, Since::AnySystem, Some(memberships)).await?;
     Ok(owed.into_iter().filter(|o| o.from <= today).collect())
+}
+
+/// Days still to come that the previous system billed already, up to the day given for each membership.
+pub async fn owed_ahead(db: &mut PgConnection, club: Uuid, through: &HashMap<Uuid, NaiveDate>) -> Result<Vec<Owed>> {
+    let today = settings::as_it_is(db, club).await?.today;
+    let mut month = owed::month_of(today).0;
+    let mut out = Vec::new();
+    // Longer than a year ahead is a mistake in the file, and its first year is enough to ask about it.
+    for _ in 0..14 {
+        let ids: Vec<Uuid> = through.iter().filter(|t| *t.1 >= month && *t.1 > today).map(|t| *t.0).collect();
+        if ids.is_empty() {
+            break;
+        }
+        let owed = owed::owed(db, club, month, Since::AnySystem, Some(&ids)).await?;
+        let ahead = |o: &Owed| o.what == owed::For::Plan && o.from > today && o.from >= month && through.get(&o.membership_id).is_some_and(|t| o.from <= *t);
+        out.extend(owed.into_iter().filter(ahead));
+        month = month + Months::new(1);
+    }
+    Ok(out)
+}
+
+/// Somebody of a switch who pays for a membership that stays in Harbor, and whose it is.
+pub async fn pays_for_who_stays(db: &mut PgConnection, club: Uuid, turn: Uuid) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "WITH these AS (SELECT person_id FROM platform.person_here WHERE turn_id = $2)
+         SELECT w.name, p.first_name || ' ' || p.last_name FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN billing.account o ON o.id = m.account_id
+         JOIN people.person p ON p.id = o.person_id
+         WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= platform.today($1)) AND w.person_id IN (SELECT person_id FROM these) AND p.id NOT IN (SELECT person_id FROM these)
+           AND platform.runner($1, 'payments', p.id) = 'here' ORDER BY 1, 2 LIMIT 1",
+    )
+    .bind(club)
+    .bind(turn)
+    .fetch_optional(db)
+    .await?)
 }
 
 /// A paid membership from the previous system that has no last billed day. What was billed for it nobody has said.
@@ -290,8 +324,15 @@ pub struct BilledHere {
     /// Their part, with tax.
     pub amount_minor: i64,
     pub currency: String,
-    /// `paid`, `open`, or `on its way` for a bank payment that is not settled.
+    /// `paid`, `open`, `on its way` for a bank payment that is not settled, `written off` when nothing is left to pay and a part
+    /// was given up, or `credited` when all of it was taken back.
     pub state: String,
+    /// The whole bill these days are on, which can hold more than them. Nothing where nobody had anything to pay.
+    pub bill_minor: Option<i64>,
+    /// What was paid on that bill, also with credit or a gift card.
+    pub paid_minor: i64,
+    /// What was written off of it. Nobody paid that.
+    pub written_off_minor: i64,
 }
 
 pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: &Turn) -> Result<Vec<BilledHere>> {
@@ -300,7 +341,7 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
          SELECT d.membership_id, d.first_day, d.last_day, own.id AS own, own.person_id AS holder, bill.id, bill.account_id, coalesce(bill.amount_minor, d.amount_minor, 0) AS amount_minor
          FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id JOIN billing.account own ON own.id = m.account_id
          LEFT JOIN LATERAL (SELECT i.id, i.account_id, sum(l.net_minor + l.tax_minor) AS amount_minor FROM billing.invoice_line l JOIN billing.invoice i ON i.id = l.invoice_id
-           WHERE l.billed_days_id = d.id AND i.kind = 'invoice' GROUP BY i.id) bill ON true
+           WHERE l.billed_days_id = d.id AND l.period_start IS NOT NULL AND i.kind = 'invoice' GROUP BY i.id) bill ON true
          WHERE m.club_id = $1 AND d.billed_by = 'harbor' AND d.created_at >= $3
          UNION ALL
          SELECT x.membership_id, x.first_day, x.last_day, x.account_id, own.person_id, i.id, i.account_id, i.total_minor
@@ -314,10 +355,12 @@ pub async fn billed_here(db: &mut PgConnection, club: Uuid, source: &str, turn: 
                WHERE x.membership_id = m.id AND x.starts_on <= b.last_day AND (x.ends_on IS NULL OR x.ends_on >= b.first_day))) AS members,
            (SELECT source_key FROM platform.import_record r WHERE r.source = $2 AND r.file = 'people' AND r.target_id = p.id LIMIT 1) AS old_id,
            coalesce(p.first_name || ' ' || p.last_name, co.name, 'A payer without a name') AS payer, c.name AS plan, b.first_day, b.last_day, b.amount_minor::bigint AS amount_minor,
-           a.currency::text AS currency, CASE WHEN b.id IS NULL OR (SELECT open_minor FROM billing.invoice_standing WHERE id = b.id) <= 0 THEN 'paid'
-             WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state
+           a.currency::text AS currency, CASE WHEN s.credited_minor > 0 AND s.credited_minor = s.total_minor THEN 'credited' WHEN s.open_minor <= 0 AND i.written_off_minor > 0 THEN 'written off'
+             WHEN b.id IS NULL OR s.open_minor <= 0 THEN 'paid' WHEN EXISTS (SELECT 1 FROM billing.payment y WHERE y.invoice_id = b.id AND y.state = 'pending') THEN 'on its way' ELSE 'open' END AS state,
+           i.total_minor AS bill_minor, coalesce(s.settled_minor - i.written_off_minor, 0) AS paid_minor, coalesce(i.written_off_minor, 0) AS written_off_minor
          FROM bills b JOIN memberships.membership m ON m.id = b.membership_id JOIN catalog.plan c ON c.id = m.plan_id JOIN billing.account a ON a.id = coalesce(b.account_id, b.own)
          LEFT JOIN people.person p ON p.id = a.person_id LEFT JOIN people.company co ON co.id = a.company_id
+         LEFT JOIN billing.invoice i ON i.id = b.id LEFT JOIN billing.invoice_standing s ON s.id = b.id
          WHERE $4 <> 'people' OR EXISTS (SELECT 1 FROM platform.person_here h WHERE h.turn_id = $5 AND h.person_id IN (b.holder, p.id))
          ORDER BY lower(coalesce(p.last_name, co.name)), lower(p.first_name), b.first_day",
     )
@@ -402,8 +445,7 @@ pub async fn payers(db: &mut PgConnection, club: Uuid, move_id: Uuid) -> Result<
            FROM platform.who_pays($1) w JOIN memberships.membership m ON m.id = w.membership_id JOIN catalog.plan c ON c.id = m.plan_id
              LEFT JOIN billing.payment_method u ON u.account_id = w.account_id AND u.is_default AND billing.usable(u, billing.today($1))
            WHERE m.state <> 'ended' AND (w.ends_on IS NULL OR w.ends_on >= billing.today($1)) AND c.billing_cadence <> 'once'
-             AND ((SELECT sum(l.amount_minor) FROM memberships.membership_price_line l WHERE l.membership_id = m.id AND l.ends_on IS NULL) > 0
-               OR EXISTS (SELECT 1 FROM memberships.brought_price b WHERE b.membership_id = m.id AND b.amount_minor > 0 AND (b.ends_on IS NULL OR b.ends_on >= billing.today($1)))))
+             AND memberships.pays_from(m.id, billing.today($1)))
          SELECT w.payer AS id, w.person_id, w.name, w.state, w.label, r.reason, r.actor ->> 'name' AS reason_by
          FROM (SELECT DISTINCT ON (p.payer, p.account_id) p.*, t.label,
              CASE WHEN p.collect = 'invoice' THEN 'invoice' WHEN t.id IS NULL THEN 'missing' WHEN t.proof = 'matched' THEN 'matched' ELSE 'unproven' END AS state

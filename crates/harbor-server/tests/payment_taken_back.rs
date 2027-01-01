@@ -7,9 +7,9 @@ mod common;
 use axum::http::StatusCode;
 use billing_help::{World, dispute, paid};
 use common::app;
-use harbor::billing::payments;
-use harbor::billing::provider::{About, Outcome};
-use serde_json::json;
+use harbor::billing::provider::{About, Outcome, RefundOutcome};
+use harbor::billing::{debts, payments};
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -270,4 +270,186 @@ async fn a_notice_after_the_time_is_over_counts_once_before_and_after_the_decisi
             w.sound().await;
         }
     }
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_pages_of_what_needs_a_look_leave_nobody_out(pool: PgPool) {
+    let w = billing_help::club(app(pool.clone()), "pages", &["silent"; 7]).await;
+    w.billed().await;
+    let mut ids = Vec::new();
+    for n in 0..7 {
+        ids.push(w.last(n).await.0);
+    }
+    // Two that nobody has to look at, one of them on its way since yesterday.
+    for n in [0, 1, 2, 3] {
+        told(&w, paid(ids[n], PRICE)).await;
+    }
+    for n in [1, 2] {
+        told(&w, named(ids[n], "capture", PRICE, "open")).await;
+    }
+    sqlx::query("UPDATE billing.dispute SET created_at = created_at - interval '11 days'").execute(&w.pool).await.unwrap();
+    for (n, set) in [
+        (1, "look = 'Look at it.'"),
+        (2, "look = NULL"),
+        (3, "look = 'Look at it.'"),
+        (4, "state = 'pending', look = NULL, created_at = now() - interval '11 days'"),
+        (5, "state = 'unknown', provider_ref = NULL, look = NULL, created_at = now() - interval '3 days'"),
+        (6, "state = 'pending', look = NULL, created_at = now() - interval '1 day'"),
+    ] {
+        let sql = format!("UPDATE billing.payment SET {set} WHERE id = $1");
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(ids[n]).execute(&w.pool).await.unwrap();
+    }
+    let mut expected = ids[1..6].to_vec();
+    expected.sort_unstable_by(|a, b| b.cmp(a));
+    let list = format!("/v1/payments?club_id={}&state=look", w.club);
+    for limit in 1..=5 {
+        let (mut seen, mut after) = (Vec::new(), String::new());
+        loop {
+            let page = w.get(&format!("{list}&limit={limit}{after}")).await;
+            seen.extend(page["payments"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap().parse::<Uuid>().unwrap()));
+            let Some(next) = page["next"].as_str() else { break };
+            after = format!("&after={next}");
+        }
+        assert!(seen == expected, "{limit} on a page");
+    }
+    for (n, (account, id)) in w.accounts.iter().zip(&ids).enumerate() {
+        let page = w.get(&format!("{list}&limit=1&account_id={account}")).await;
+        let found = page["payments"].as_array().unwrap().first().map(|p| p["id"] == json!(id));
+        assert_eq!(found, (1..6).contains(&n).then_some(true), "payer {n}");
+        assert!(page["next"].is_null(), "payer {n}");
+    }
+}
+
+/// A payment without an answer that came after all, once the same was paid in cash.
+async fn came_twice(pool: &PgPool, name: &str) -> (World, Uuid) {
+    let w = billing_help::club(app(pool.clone()), name, &["silent"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    let cash = json!({ "account_id": w.accounts[0], "amount_minor": PRICE, "how": "cash", "even_if_open": true, "again": true });
+    w.done("POST", "/v1/payments", cash).await;
+    told(&w, paid(payment, PRICE)).await;
+    assert_eq!((stand(&w).await, still_twice(&w).await), ((0, PRICE), Some(PRICE)));
+    (w, payment)
+}
+
+/// What the list of payments to look at says is still there of money that came twice.
+async fn still_twice(w: &World) -> Option<i64> {
+    let list = w.get(&format!("/v1/payments?account_id={}&state=look", w.accounts[0])).await;
+    list["payments"].as_array().unwrap().iter().find_map(|p| p["twice_minor"].as_i64())
+}
+
+/// The tab To look at of the list of payments: what each is now, and why it is there.
+async fn tab(w: &World) -> Vec<(String, String)> {
+    let page = w.get("/v1/payments/page?where=status:any:look").await;
+    let says = |p: &Value, what: &str| p[what].as_str().unwrap_or_default().to_string();
+    page["rows"].as_array().unwrap().iter().map(|p| (says(p, "standing"), says(p, "in_short"))).collect()
+}
+
+fn row(standing: &str, in_short: &str) -> Vec<(String, String)> {
+    vec![(standing.into(), in_short.into())]
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn money_that_came_twice_is_listed_until_all_of_it_was_given_back(pool: PgPool) {
+    let (w, payment) = came_twice(&pool, "back").await;
+    let (looked, refunds) = (format!("/v1/payments/{payment}/looked"), format!("/v1/payments/{payment}/refunds"));
+    assert!(look(&w, payment).await.contains("129.00 USD is still on this account"));
+    assert_eq!(tab(&w).await, row("paid", "Paid twice"));
+    for (amount, left) in [(5_000, Some(PRICE - 5_000)), (PRICE - 5_000, None)] {
+        assert_eq!(w.ask("POST", &looked, json!({})).await.status, StatusCode::CONFLICT);
+        w.done("POST", &refunds, json!({ "amount_minor": amount, "reason": "Paid twice" })).await;
+        assert_eq!((still_twice(&w).await, w.owes(0).await), (left, 0));
+    }
+    assert_eq!((stand(&w).await, look(&w, payment).await.as_str()), ((0, 0), ""), "nobody has to press anything once it is given back");
+    assert!(tab(&w).await.is_empty());
+
+    // The bank returns the last refund.
+    let (refund, its): (Uuid, String) =
+        sqlx::query_as("SELECT id, provider_ref FROM billing.refund ORDER BY id DESC LIMIT 1").fetch_one(&w.pool).await.unwrap();
+    let outcome = RefundOutcome::Failed { provider_ref: Some(its.clone()), why: "The account is closed.".into() };
+    told(&w, About::Refund { reference: Some(refund), provider_ref: its, outcome }).await;
+    assert_eq!((w.credit(0).await, still_twice(&w).await), (PRICE - 5_000, Some(PRICE - 5_000)));
+    assert!(look(&w, payment).await.starts_with("Not given back: 79.00 USD"));
+    assert_eq!(tab(&w).await, row("partly_refunded", "A refund came back"));
+    assert_eq!(w.ask("POST", &looked, json!({})).await.status, StatusCode::CONFLICT);
+    w.sound().await;
+}
+
+/// What is said later about the same payment does not hide that it came twice.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_dispute_does_not_hide_that_money_came_twice(pool: PgPool) {
+    for (end, left) in [("won", Some(PRICE)), ("lost", None)] {
+        let (w, payment) = came_twice(&pool, end).await;
+        told(&w, named(payment, "D1", PRICE, "open")).await;
+        assert!(look(&w, payment).await.contains("disputes this payment"), "{end}");
+        let keep = w.ask("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They asked" })).await;
+        assert_eq!((keep.status, still_twice(&w).await), (StatusCode::CONFLICT, Some(PRICE)), "{end}: the bank has the money");
+        told(&w, named(payment, "D1", PRICE, end)).await;
+        assert_eq!(still_twice(&w).await, left, "{end}");
+        w.sound().await;
+    }
+}
+
+async fn towels(w: &World) {
+    w.done("POST", "/v1/invoices", json!({ "account_id": w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] })).await;
+}
+
+const CREDIT_LINES: &str = "SELECT count(*) FROM platform.audit_log WHERE action = 'credit.used' AND after ->> 'club_id' = $1::text";
+
+/// The bank takes back a part of a payment that came twice. Nobody has to decide about the rest any more, so it pays.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_bank_leaves_of_money_that_came_twice_pays_what_is_owed(pool: PgPool) {
+    let (w, payment) = came_twice(&pool, "left").await;
+    towels(&w).await;
+    told(&w, named(payment, "D1", 5_000, "open")).await;
+    assert_eq!((stand(&w).await, still_twice(&w).await), ((2_000, PRICE), Some(PRICE)), "while it is disputed it waits");
+    // The same news twice pays once.
+    for _ in 0..2 {
+        told(&w, named(payment, "D1", 5_000, "lost")).await;
+        assert_eq!((stand(&w).await, still_twice(&w).await), ((0, PRICE - 7_000), None));
+        assert_eq!(w.number(CREDIT_LINES).await, 2, "the towels, and what the bank took back");
+    }
+    assert_eq!(w.number("SELECT count(*) FROM billing.debt_case WHERE club_id = $1 AND state = 'open'").await, 0);
+    w.sound().await;
+}
+
+/// News is written down also while a charge has no answer. The credit waits for the regular work then.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_bank_leaves_waits_while_a_charge_is_on_its_way(pool: PgPool) {
+    let (w, payment) = came_twice(&pool, "beside").await;
+    towels(&w).await;
+    w.done("POST", "/v1/payments", json!({ "account_id": w.accounts[0], "amount_minor": 2_000, "how": "stored" })).await;
+    let (second, state, _) = w.last(0).await;
+    assert!(second != payment && state != "paid", "it has no answer");
+    told(&w, named(payment, "D1", 5_000, "lost")).await;
+    assert_eq!((stand(&w).await, w.number(CREDIT_LINES).await), ((7_000, PRICE), 0));
+    told(&w, paid(second, 2_000)).await;
+    assert_eq!(stand(&w).await, (5_000, PRICE), "the card paid the towels");
+    debts::daily(&common::program(&w.app).await, w.club).await.unwrap();
+    assert_eq!(stand(&w).await, (0, PRICE - 5_000));
+    w.sound().await;
+}
+
+/// Money the member never agreed to pay is theirs, so it waits for somebody in the same way.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn more_than_was_asked_for_is_listed_until_somebody_decides(pool: PgPool) {
+    let w = billing_help::club(app(pool.clone()), "more", &["silent"]).await;
+    w.billed().await;
+    let payment = w.last(0).await.0;
+    told(&w, paid(payment, PRICE + 500)).await;
+    assert_eq!((stand(&w).await, still_twice(&w).await), ((0, 500), Some(500)));
+    assert!(look(&w, payment).await.starts_with("More was taken than was asked for: 5.00 USD is still on this account."));
+    assert_eq!(tab(&w).await, row("paid", "Too much was taken"));
+    let looked = w.ask("POST", &format!("/v1/payments/{payment}/looked"), json!({})).await;
+    assert_eq!((looked.status, looked.body["type"].as_str()), (StatusCode::CONFLICT, Some("paid_twice")));
+    let towels = json!({ "account_id": w.accounts[0], "lines": [{ "description": "Towels", "amount_minor": 2_000 }] });
+    w.done("POST", "/v1/invoices", towels.clone()).await;
+    assert_eq!(stand(&w).await, (2_000, 500), "it pays no other bill by itself");
+    w.done("POST", &format!("/v1/payments/{payment}/keep-credit"), json!({ "reason": "They said so" })).await;
+    assert_eq!(still_twice(&w).await, None);
+    assert!(tab(&w).await.is_empty(), "kept as credit, so nobody has to look at it");
+    assert_eq!(stand(&w).await, (1_500, 0), "it pays what is owed at once");
+    w.done("POST", "/v1/invoices", towels).await;
+    assert_eq!(stand(&w).await, (3_500, 0));
+    w.sound().await;
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { picture, type Shows } from "./guide";
@@ -31,6 +31,8 @@ const tooWide = () => {
 async function fine(name: string, shows?: Shows) {
   await expect(page.locator("h1").first()).toBeVisible();
   await expect(page.locator(".loading")).toHaveCount(0);
+  const said = page.getByRole("button", { name: "Close this message" });
+  if (await said.count()) await said.click();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect.soft(await page.evaluate(tooWide), `${name} at ${width} is too wide`).toEqual([]);
@@ -38,6 +40,7 @@ async function fine(name: string, shows?: Shows) {
     await page.screenshot({ path: `shots/moving-${name}-${width}.png`, fullPage: !(await page.getByRole("dialog").count()), scale: "css" });
   }
   await page.setViewportSize({ width: 1200, height: 860 });
+  await page.mouse.move(0, 0);
   if (shows) await picture(page, pictures, name, shows);
 }
 const section = (name: string) => (on: Page) => on.locator("section").filter({ has: on.getByRole("heading", { name, exact: true }) }).last();
@@ -53,13 +56,20 @@ const signIn = async () => {
   await page.goto(link());
   await expect(page.getByRole("heading", { name: "Needs attention" })).toBeVisible();
 };
-const view = (name: string) => page.getByRole("navigation", { name: "Move", exact: true }).getByRole("link", { name, exact: true }).click();
+/** Four stand side by side, and the others behind one button. */
+const view = async (name: string) => {
+  const tabs = page.getByRole("navigation", { name: "Move", exact: true }), tab = tabs.getByRole("link", { name, exact: true });
+  await expect(tabs).toBeVisible();
+  if (await tab.count()) return tab.click();
+  await tabs.getByRole("button", { name: /^More/ }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+};
 
 test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 test.beforeAll(async ({ browser }) => {
   execFileSync(harbor, ["import", "example", folder]);
-  context = await browser.newContext({ reducedMotion: "reduce", deviceScaleFactor: 2 });
+  context = await browser.newContext({ reducedMotion: "reduce", deviceScaleFactor: 2, timezoneId: "America/New_York" });
   page = await context.newPage();
   await signIn();
 });
@@ -76,7 +86,7 @@ test("a move starts, and says what to ask for", async () => {
   await expect(page.getByRole("heading", { level: 1, name: club })).toBeVisible();
   move = new URL(page.url()).pathname;
   await fine("steps-first");
-  await view("Ask");
+  await view("Data request");
   await expect(page.getByRole("row", { name: /Everyone you have a record of/ })).toContainText("Needed");
   await fine("ask", { high: 760 });
   await page.getByRole("button", { name: "Read the letter" }).click();
@@ -100,13 +110,45 @@ test("the exports are matched, checked and loaded, and the money agrees", async 
   await check.click();
   await expect(page.getByRole("heading", { name: /are refused/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: /^Load/ }).click();
-  await expect(page.getByText("Every row is accounted for and all money agrees")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Every other row is accounted for, and its money agrees.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "2 memberships did not come in" })).toBeVisible();
+  await expect(page.getByText(/^Harbor bills nobody for them until somebody decides\./)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Decide" })).toBeVisible();
   await fine("trial", { high: 800 });
+});
+
+test("a balance that did not come in waits for a decision", async () => {
+  const files = exports().map((path) => ({ name: basename(path), mimeType: "text/csv", buffer: readFileSync(path) }));
+  const owing = files.find((f) => f.name.startsWith("Aged"))!;
+  owing.buffer = Buffer.from(owing.buffer.toString().replace("($20.00)", "see note"));
+  await page.goto("/move");
+  await page.getByTestId("files").setInputFiles(files);
+  await page.getByRole("button", { name: "Check every row" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing is new or changed" })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Load and compare" }).click();
+  const lost = section("Balances not imported")(page);
+  await expect(lost.getByText("1 balance waits for a decision, and the club cannot switch before that.")).toBeVisible({ timeout: 30_000 });
+  await fine("balances", { part: section("Balances not imported") });
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect((await lost.getByRole("rowheader").first().boundingBox())!.width).toBeGreaterThan(140);
+  await page.setViewportSize({ width: 1200, height: 860 });
+  await lost.getByRole("button", { name: /^Decide/ }).click();
+  await page.getByRole("dialog").getByRole("radio", { name: "Enter manually" }).check();
+  await page.getByRole("dialog").getByLabel("Which way").selectOption({ label: "They have credit" });
+  await page.getByRole("dialog").getByLabel("All of it").fill("20");
+  await fine("balance-by-hand");
+  await page.getByRole("dialog").getByRole("radio", { name: "Import again" }).check();
+  await say("The note is about a refund. It is corrected in the next export.", "Import again");
+  await expect(lost.getByText("Waits for the corrected file.")).toBeVisible();
+  await page.goto(`${move}/switch`);
+  await expect(page.getByText(/^One balance did not come in\./).first()).toBeVisible();
+  await page.getByRole("link", { name: "Go to the balances" }).click();
+  await expect(lost.getByText("Waits for the corrected file.")).toBeVisible();
 });
 
 test("what stays refused gets a reason", async () => {
   await page.goto(`${move}/files`);
-  const open = page.getByRole("button", { name: /^Say why/ });
+  const open = page.getByRole("button", { name: /^Add reason/ });
   await expect(open.first()).toBeVisible();
   await fine("refused", { part: section("Refused rows") });
   while (await open.count()) {
@@ -120,12 +162,59 @@ test("what stays refused gets a reason", async () => {
 test("the next delivery loads by itself", async () => {
   await page.getByRole("button", { name: "Set up regular updates" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("heading", { name: "How the updates come" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update schedule" })).toBeVisible();
   await page.getByTestId("delivery").setInputFiles(exports());
-  await expect(page.getByText(/Every row is accounted for/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/Every other row is accounted for/)).toBeVisible({ timeout: 30_000 });
   await page.goto(`${move}/files`);
   await expect(page.getByRole("table", { name: "Deliveries" }).getByRole("row", { name: /Loaded/ })).toHaveCount(1);
   await fine("files", { high: 900 });
+});
+
+test("a database is connected once, and a mistake in it is said", async () => {
+  await page.getByRole("link", { name: "Connect the database" }).click();
+  await expect(page.getByLabel("Server", { exact: true })).toBeVisible();
+  await fine("connect");
+  // A whole connection pasted into one field is neither sent nor left on the screen.
+  let sent = 0;
+  await page.route("**/v1/feeds/*/connection", (route) => { sent++; return route.continue(); });
+  await page.getByLabel("Server", { exact: true }).fill("postgres://harbor_reader:only-for-this-test@reports.old-system.invalid");
+  await page.getByLabel("Name of the database", { exact: true }).fill("reports");
+  await page.getByLabel("User", { exact: true }).fill("harbor_reader");
+  await page.getByLabel("Password", { exact: true }).fill("only-for-this-test");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("may have held a password")).toBeVisible();
+  await expect(page.getByLabel("Server", { exact: true })).toHaveValue("");
+  expect(sent).toBe(0);
+  await page.unroute("**/v1/feeds/*/connection");
+  await page.getByLabel("Server", { exact: true }).fill("reports.old-system.invalid");
+  await page.getByLabel("Name of the database", { exact: true }).fill("reports");
+  await page.getByLabel("User", { exact: true }).fill("harbor_reader");
+  await page.getByLabel("Password", { exact: true }).fill("only-for-this-test");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("There is no server called reports.old-system.invalid")).toBeVisible({ timeout: 30_000 });
+  await fine("connect-problem");
+  expect(await page.content()).not.toContain("only-for-this-test");
+  expect(await (await page.request.get("/v1/connections")).text()).not.toContain("only-for-this-test");
+  // The password is asked for again before it would go to another server.
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
+  await page.getByLabel("Server", { exact: true }).fill("other.old-system.invalid");
+  await page.getByRole("button", { name: "Save and test" }).click();
+  await expect(page.getByText("Type the password again")).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // What a trial finds, as a server would answer it.
+  const own = (await (await page.request.get("/v1/connections")).json())[0];
+  const files = [["people", 1204], ["memberships", 861], ["balances", 97]].map(([file, rows]) => ({ file, rows }));
+  const shown = { ...own, problem: null, recipe: "version = 1", found: { at: new Date().toISOString(), refreshed: true, whole: true, files } };
+  await page.route("**/v1/connections", (route) => route.fulfill({ json: [shown] }));
+  await page.route("**/v1/connections/address", (route) => route.fulfill({ json: { can: true, address: "192.0.2.10", changing: false, problem: null } }));
+  await page.reload();
+  await expect(page.getByRole("row", { name: /People/ })).toContainText("1,204");
+  await expect(page.getByRole("button", { name: "Start reading" })).toBeEnabled();
+  await fine("connect-found");
+  await page.unroute("**/v1/connections");
+  await page.unroute("**/v1/connections/address");
 });
 
 test("a program sends a delivery with the commands of the guide", async ({ baseURL }) => {
@@ -157,17 +246,23 @@ test("a program sends a delivery with the commands of the guide", async ({ baseU
 });
 
 test("staff compare members and say what is wrong", async () => {
-  await view("Look");
+  await view("Compare");
   await page.getByRole("button", { name: "Pick members" }).click();
-  await page.getByRole("button", { name: "Look at the next" }).click();
+  await page.getByRole("button", { name: "Compare next" }).click();
   await expect(page.getByRole("button", { name: "Right", exact: true })).toBeVisible();
   await fine("look", { part: (on) => on.locator(".drawer"), tall: 780 });
   await page.getByRole("button", { name: "Right", exact: true }).click();
   await expect(page.getByText(/^1 of /)).toBeVisible();
   await page.getByRole("button", { name: "Wrong", exact: true }).click();
   await say("Pays 79 there, 89 here", "Save");
-  await expect(page.getByRole("heading", { name: "To put right" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Corrections" })).toBeVisible();
   await page.keyboard.press("Escape");
+  // A message stays while the pointer is on it, and does not follow to the next page.
+  const message = page.locator(".toast").getByRole("button", { name: "Close this message" });
+  await message.hover();
+  await page.waitForTimeout(1_100);
+  await view("Billing");
+  await expect(message).toHaveCount(0, { timeout: 3_000 });
 });
 
 test("two months of billing are compared, by cause", async () => {
@@ -184,12 +279,15 @@ test("two months of billing are compared, by cause", async () => {
   await compare(0, "North, this month.csv");
   await expect(page.getByRole("heading", { name: "Everyone on Student differs by the same amount: 3" })).toBeVisible();
   await fine("billing", { high: 900 });
-  await page.getByRole("button", { name: /^Explain it Everyone on Student/ }).click();
+  await page.getByRole("button", { name: /^Add explanation Everyone on Student/ }).click();
   await say("Students keep the price of last year until August.", "Explain");
   await expect(page.getByText(/Explained by .*Students keep/)).toBeVisible();
   await view("Steps");
   await expect(page.getByRole("row", { name: /Keep current/ })).toContainText(/The newest data is from [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2}\s[AP]M\./);
   await expect(page.getByRole("row", { name: /1\. Collect/ })).toContainText(/[A-Z][a-z]{2} \d{1,2}(, \d{4})? to ([A-Z][a-z]{2} )?\d{1,2}/);
+  // Nobody would bill two memberships, and that comes before the first step that is only not done yet.
+  await expect(page.getByRole("heading", { name: "Step 3 of 11: Check" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /3\. Check/ })).toContainText("Needs you");
   await fine("steps", { high: 900 });
 });
 
@@ -217,13 +315,17 @@ test("moving one member shows everyone who has to come along", async () => {
   await view("Switch");
   await expect(page.getByRole("table", { name: "Run sheet" }).getByRole("row")).not.toHaveCount(0);
   await fine("switch", { high: 860 });
-  await page.getByRole("button", { name: "Move some people first" }).click();
+  await page.getByRole("button", { name: "Move a group first" }).click();
   await page.getByRole("combobox", { name: "Members" }).fill("Cy Moss");
   await page.getByRole("option", { name: /Cy Moss/ }).first().click();
-  const along = page.getByRole("table", { name: "Who comes along" });
+  const along = page.getByRole("table", { name: "Included members" });
   await expect(along.getByRole("row", { name: /Ada Moss/ })).toBeVisible();
-  await expect(along.getByRole("button", { name: "Leave behind Ada Moss" })).toHaveCount(0);
-  await fine("people", { part: dialog, high: 900 });
+  await expect(along.getByRole("button", { name: "Remove Ada Moss" })).toHaveCount(0);
+  // Two plans may have one name, and nobody can choose between two that look the same.
+  const plans = await page.getByRole("dialog").getByRole("checkbox").evaluateAll((all) => all.map((e) => e.closest("label")!.innerText));
+  expect(plans.filter((p) => p.startsWith("Family")).length).toBeGreaterThan(0);
+  expect(new Set(plans).size).toBe(plans.length);
+  await fine("people", { part: dialog, high: 960 });
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 });
 
@@ -237,12 +339,12 @@ test("the sheet has names, and desk staff are listed", async () => {
     await expect(lines.nth(n)).toContainText(who);
   }
   await picture(page, pictures, "sheet", { part: section("Run sheet for the switch"), high: 900 });
-  await page.getByRole("button", { name: "Add somebody" }).click();
+  await page.getByRole("button", { name: "Add a person" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("Grace Lin");
   await page.getByRole("dialog").getByLabel("Email").fill("grace@example.com");
   await page.getByRole("dialog").getByRole("button", { name: "Add" }).click();
   await page.getByRole("checkbox", { name: "Grace Lin is trained" }).check();
-  await expect(page.getByRole("row", { name: /Desk staff are trained/ })).toContainText("Yes");
+  await expect(page.getByRole("row", { name: /Desk staff ready/ })).toContainText("Passed");
 });
 
 const rename = async (name: string, to: string) => {
@@ -275,31 +377,56 @@ test("a rehearsal goes there and back, and lists the change made in it", async (
   await rename("Di Ito", "Dee");
   await expect(page.getByText("Goes by Dee")).toBeVisible();
   await page.goto(`${move}/switch`);
-  await page.getByRole("link", { name: "Go on with it" }).click();
+  await page.getByRole("link", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Go back", exact: true }).click();
   await say("Rehearsal", "Go back");
-  await expect(page.getByRole("table", { name: "Changed in Harbor" })).toContainText("Dee", { timeout: 20_000 });
-  await fine("back", { part: section("Changed in Harbor") });
+  await expect(page.getByRole("table", { name: "Changes to enter" })).toContainText("Dee", { timeout: 20_000 });
+  await fine("back", { part: section("Changes to enter") });
 });
 
-test("the club switches once every question is answered, and nobody is charged before somebody confirms", async () => {
+test("the club switches once every check has passed or is skipped, and nobody is charged before somebody confirms", async () => {
   await signIn();
   await page.goto(`${move}/switch`);
   await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();
-  const without = page.getByRole("button", { name: /^Go without/ });
+  const without = page.getByRole("button", { name: /^Skip/ });
   while (await without.count()) {
     const left = await without.count();
     await without.first().click();
-    await say("An invented club, so nothing can go wrong.", "Go without it");
+    await say("An invented club, so nothing can go wrong.", "Skip check");
     await expect(without).toHaveCount(left - 1);
   }
+  const unpaid = page.getByRole("button", { name: /^Mark as not billed/ });
+  await expect(unpaid.first()).toBeVisible();
+  await fine("nobody-bills");
+  while (await unpaid.count()) {
+    const left = await unpaid.count();
+    await unpaid.first().click();
+    await say("It was given up long ago in the old system.", "Mark as not billed");
+    await expect(unpaid).toHaveCount(left - 1);
+  }
+  // Nobody can skip this one.
+  await expect(page.getByText("No file says who shares a bill.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch", exact: true })).toBeDisabled();
+  const here = page.url();
+  await page.getByRole("link", { name: "Open the last import" }).click();
+  await page.getByRole("button", { name: "Nobody shares a bill" }).click();
+  await fine("nobody-shares");
+  await page.getByLabel("Your name").fill("Noor Hale");
+  await page.getByRole("dialog").getByRole("button", { name: "Nobody shares a bill" }).click();
+  await expect(page.getByText("Noor Hale wrote that nobody shares a bill")).toBeVisible();
+  await page.goto(here);
   await page.getByRole("button", { name: "Switch", exact: true }).click();
   await page.getByRole("button", { name: "Switch now" }).click();
-  await expect(page.getByRole("heading", { name: "Harbor runs this club, and charges nobody yet" })).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("link", { name: "Take them off the old billing" }).click();
-  await expect(page.getByRole("table", { name: "Take them off the old billing" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
-  await fine("off", { part: section("Take them off the old billing"), high: 560 });
-  await view("After");
-  await expect(page.getByRole("table", { name: "Every day since the switch" }).getByRole("row")).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Switched to Harbor. Billing is not active yet." })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("link", { name: "Payers to stop in the old system" }).click();
+  await expect(page.getByRole("table", { name: "Payers to stop in the old system" }).getByRole("row", { name: /Ada Moss/ })).toContainText("Family");
+  await fine("off", { part: section("Payers to stop in the old system"), high: 560 });
+  await page.getByRole("button", { name: "Confirm billing has stopped" }).click();
+  await page.getByRole("button", { name: "I have checked, they are off" }).click();
+  await expect(section("Final comparison before charging")(page).getByText(/^This list is from .*, before billing stopped there\. Bring a new one\./)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start charging in Harbor" })).toHaveCount(0);
+  await fine("begin");
+  await view("After the switch");
+  await expect(page.getByRole("table", { name: "Daily checks since the switch" }).getByRole("row")).toHaveCount(2);
   await fine("after", { high: 640 });
 });

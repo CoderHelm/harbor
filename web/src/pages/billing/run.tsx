@@ -1,14 +1,16 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { keepPreviousData, useIsFetching, useQuery } from "@tanstack/react-query";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useOnly } from "../../club";
-import { count, date, many, money, month } from "../../format";
+import { choose, useDay, useOnly, useZone } from "../../club";
+import { count, date, local, many, momentIn, money, month, soonIn } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
-import { feeWords, SettleFee, settles } from "./account";
+import { Credit, feeWords, SettleFee, settles } from "./account";
+import { billsItself, NotByItself, PriceQuestion, PriceQuestions, Reasons } from "./by-itself";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
-import { how, NothingHere, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
+import { WorksAgain } from "./works-again";
+import { how, leftOut, less, NothingHere, priceWords, signed, Sure, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
 type Run = Schemas["BillingRun"];
 type Item = Schemas["RunItem"];
@@ -17,20 +19,27 @@ const change: Record<string, (n: number) => string> = {
   started: (n) => `${many(n, "membership")} started`, ended: (n) => `${many(n, "membership")} ended`, frozen: (n) => `${many(n, "membership")} frozen`, back: (n) => `${count(n)} back from a freeze`,
   price: (n) => `${many(n, "price")} changed`, part_month: (n) => `${count(n)} billed for a part of the month`, yearly: (n) => `${many(n, "yearly payment")}`, once: (n) => `${many(n, "single payment")}`,
   caught_up: (n) => `${count(n)} with days from before`, billed: (n) => `${count(n)} billed already`, shared: (n) => `${many(n, "bill")} shared differently`,
-  extra: (n) => `${many(n, "extra")} added, ended or changed`, free_days: (n) => `${count(n)} with a different number of free days`, leaving: (n) => `${count(n)} paying to leave early`,
+  extra: (n) => `${many(n, "extra")} added, ended or changed`, free_days: (n) => `${count(n)} with a different number of free days`, joining: (n) => `${many(n, "joining fee")} added or paid last month`, leaving: (n) => `${count(n)} paying to leave early`,
   booking_fee: (n) => `${many(n, "payer")} with other fees for late cancels and no shows`,
   corrected: (n) => `${count(n)} corrected for days billed before`,
   left_out: (n) => `${many(n, "membership")} changed after the preview and left out`,
 };
 const odd: Record<string, string> = {
-  no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", below_zero: "Comes to less than zero", large: "Far more than others pay",
+  waits: "Has money that waits for a decision",
+  no_method: "No way to pay is chosen", not_corrected: "Billed days that are not corrected", expired: "Card has expired", owes: "Owes from before", gap: "Was not billed for more than a month", nobody: "Nobody is on the membership", free: "Pays nothing", part_free: "Has a free membership", below_zero: "Comes to less than zero", large: "Far more than others pay", raised: "A price far above the usual one",
+};
+/** Why a payer waits, in a few words. */
+const asks = (i: Item) => {
+  const others = i.waits_for.filter((w) => w.id !== i.id).map((w) => w.payer ?? "Unknown");
+  if (others.length === i.waits_for.length) return `Shares a membership with ${others.join(" and ")}`;
+  return [...i.raised.map((p) => priceWords(p, i.currency)), ...(i.odd.includes("large") ? [odd.large!] : [])].join(", ");
 };
 const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
-const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
-const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before" };
-const settled: Record<string, string> = { paid: "Paid", on_its_way: "On its way", invoiced: "Sent an invoice" };
+const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", fixed_above: "Billed more than their fixed amount", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
+const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
+const settled: Record<string, string> = { paid: "Paid", written_off: "Written off", on_its_way: "On its way", invoiced: "Sent an invoice" };
 
 export function RunPage() {
   const { id = "" } = useParams();
@@ -49,27 +58,35 @@ export function RunPage() {
   return <Worked key={r.id} run={r} named={named} />;
 }
 
-const said = (r: Run) => (r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date((r.finished_at ?? r.created_at).slice(0, 10))}.` : `${runWord[r.state]}.`);
+const said = (r: Run, day: (moment: string) => string, hour?: string, zone?: string) => (hour ? `Billed automatically${zone ? ` on ${soonIn(hour, zone)}` : ""}.` : r.kind === "compare" ? "Only to compare. It cannot bill anyone." : r.state === "ready" ? "Nobody has been billed yet." : r.state === "done" ? `Done on ${date(day(r.finished_at ?? r.created_at))}.${r.payers || r.not_billed_payers ? "" : " Nobody had anything to pay, so nobody was billed."}` : r.state === "dropped" && r.stopped ? r.stopped : `${runWord[r.state]}.`);
 
 function Worked({ run: r, named }: { run: Run; named: string }) {
   const [params, setParams] = useSearchParams();
   const pick = (name: string, value: string) => setParams(params.get(name) === value ? {} : { [name]: value }, { replace: true, preventScrollReset: true });
   const opens = (name: string, value: string, words: ReactNode) => <button type="button" className="link" aria-pressed={params.get(name) === value} onClick={() => { pick(name, value); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }}>{words}</button>;
-  const c = r.currency, can = useCan(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
-  const next = waits ? "approve it" : { ready: "start billing", running: "pause it", paused: "go on billing" }[r.state];
+  const c = r.currency, can = useCan(r.club_id), zone = useZone(r.club_id), day = useDay(r.club_id), waits = r.needs_approval && !r.approved_by && r.state === "ready";
+  const waiting = r.state === "ready" && r.not_billed_payers > 0 ? [{ key: "waits_for", count: r.not_billed_payers, amount_minor: r.not_billed_minor }] : [];
+  const plan = useQuery({ queryKey: ["billing", "by-itself", r.club_id], enabled: r.kind === "bill" && r.state === "ready", queryFn: () => ask(api.GET("/v1/clubs/{id}/billing/by-itself", { params: { path: { id: r.club_id } } })) });
+  const p = plan.data, hour = billsItself(p, r);
+  const next = waits ? "approve it" : { ready: hour ? "bill it sooner" : "start billing", running: "pause it", paused: "go on billing" }[r.state];
   return (
-    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${said(r)}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} />}>
-      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p></Now>}
+    <Page title={money(r.total_minor, c)} about={`${named} at ${r.club}. ${less(r) ? `${money(r.charged_minor!, c)} is charged to cards and bank accounts. ` : ""}${said(r, day, hour, zone)}${r.not_billed_payers > 0 ? ` Not billed in this run: ${leftOut(r)}.${r.state === "ready" ? " They wait for an answer." : ""}` : ""}`} actions={r.kind === "bill" && can("billing.write") && <Actions run={r} named={named} plan={p} known={!plan.isLoading} />}>
+      {p && zone && r.kind === "bill" && r.state === "ready" && <NotByItself plan={p} club={{ id: r.club_id, time_zone: zone }} />}
+      {["running", "paused"].includes(r.state) && r.failure && <Now problem title={r.state === "paused" ? "Harbor paused this run" : "Not everybody is done yet"}><p>{r.failure}</p>{r.refused && <p>Put the key right first. To go on is to say that the provider accepts it again.</p>}</Now>}
+      {r.state === "ready" && r.cannot_charge && !r.stopped && <Now problem title="This run cannot start"><p>{r.cannot_charge} See the <Link to="/billing-setup/provider">payment provider</Link>.</p></Now>}
       {r.kind === "bill" && next && <WhoCan to={next} needs={waits ? ["billing.write", "billing.refund"] : ["billing.write"]} club={r.club_id} />}
       {["running", "paused"].includes(r.state) && <Progress run={r} />}
-      {waits && <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>}
+      {r.stopped && r.state === "ready" && <Now problem title="Harbor did not start this run"><Reasons of={r.stopped} /><p>Nobody has been billed. Put right what is named, and Harbor starts it within the hour. If it is right as it is, start it yourself.</p></Now>}
+      <PriceQuestions run={r} />
+      {r.far_below && <Now title="Far less than the month before"><p>{r.far_below}</p></Now>}
+      {waits && (r.by_itself ? <Now title="Somebody has to approve this run"><p>Harbor starts it when it is approved{r.due_at && zone ? `, not before ${momentIn(r.due_at, zone)}` : ""}.</p></Now> : <Now title="Somebody else has to approve this run"><p>Whoever worked it out cannot approve it.</p></Now>)}
       {r.state === "done" && <Check run={r} />}
       {r.kind === "compare" && <Comparisons run={r} />}
       <div className="halves">
         <div>
           <Section title="Why it changed">
             <Sum
-              lines={[["Last month before tax", money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
+              lines={[[<>Last month before tax{waiting.length > 0 && <small>Without those who wait for an answer</small>}</>, money(r.previous_minor, c)], ...r.by_change.map((x): [ReactNode, ReactNode] => [opens("change", x.key, change[x.key]?.(x.count) ?? x.key), signed(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]}
               total={["This month", money(r.total_minor, c)]}
             />
           </Section>
@@ -83,16 +100,16 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
               ]} />
             </Section>
           )}
-          {r.odd.length > 0 && (
+          {(r.odd.length > 0 || waiting.length > 0) && (
             <Section title="People to look at">
-              <List headed first="Why" label="People to look at" rows={r.odd} id={(o) => o.key} name={(o) => odd[o.key] ?? o.key} open={(o) => { pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
+              <List headed first="Why" label="People to look at" rows={[...waiting, ...r.odd]} id={(o) => o.key} name={(o) => (o.key === "waits_for" ? "Waits for an answer" : odd[o.key] ?? o.key)} open={(o) => { if (o.key === "waits_for") pick("waits", "1"); else pick("odd", o.key); document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" }); }} columns={[
                 { name: "Payers", right: true, phone: true, cell: (o) => count(o.count) }, { name: "Amount", right: true, cell: (o) => money(o.amount_minor, c) },
               ]} />
             </Section>
           )}
         </div>
         <div>
-          <Section title="How it is paid"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={["Total", money(r.total_minor, c)]} /></Section>
+          <Section title="How it is paid"><Sum lines={r.by_how.map((x) => [opens("how", x.key, <>{how[x.key] ?? x.key}, {many(x.count, "payer")}</>), money(x.amount_minor, c)])} total={less(r) ? [<>Billed<small>Charged to cards and bank accounts</small></>, <>{money(r.total_minor, c)}<small>{money(r.charged_minor!, c)}</small></>] : ["Total", money(r.total_minor, c)]} /></Section>
           <Section title="What it is for"><Sum lines={[...r.by_line.map((x): [ReactNode, ReactNode] => [opens("line", x.key, x.key), money(x.amount_minor, c)]), ["Tax", money(r.tax_minor, c)]]} total={["Total", money(r.total_minor, c)]} /></Section>
         </div>
       </div>
@@ -101,25 +118,37 @@ function Worked({ run: r, named }: { run: Run; named: string }) {
   );
 }
 
-function Actions({ run: r, named }: { run: Run; named: string }) {
-  const [asking, setAsking] = useState<"start" | "few" | "drop">();
+function Actions({ run: r, named, plan: p, known }: { run: Run; named: string; plan: Schemas["BillingByItself"] | undefined; known: boolean }) {
+  const location = useLocation(), [asking, setAsking] = useState<"start" | "few" | "drop" | "again" | undefined>(r.state === "ready" && (location.state as { start?: boolean } | null)?.start ? "start" : undefined);
   const act = useDo(
     (body: Partial<Schemas["RunAction"]> & { action: string }, key) => sure(() => api.POST("/v1/billing/runs/{id}", { params: { path: { id: r.id }, header: { "If-Match": `"${r.version}"` } }, headers: key, body: { first_accounts: [], ...body } })),
     (now) => { setAsking(undefined); toast({ running: "Billing has started.", paused: "Paused. Nobody new is billed.", dropped: "Dropped. Nobody was billed.", ready: "Approved." }[now.state] ?? "Done."); },
   );
   const does = (action: string) => () => { if (!act.isPending) act.mutate({ action }); };
+  const [, setParams] = useSearchParams();
+  const toQuestions = () => {
+    setAsking(undefined);
+    setParams({ waits: "1" }, { replace: true, preventScrollReset: true });
+    document.getElementById("payers")?.scrollIntoView({ behavior: "smooth" });
+  };
   const waits = r.needs_approval && !r.approved_by, approves = useCan(r.club_id)("billing.refund");
+  const hour = billsItself(p, r), begin = { name: hour || r.by_itself ? "Run now" : "Start billing", do: () => setAsking("start" as const) };
+  // A button to start it stands on the page only where Harbor waits for a person.
+  const hidden = Boolean(hour || (p && !p.not_yet && (p.paused_at || p.bills === null || p.bills === undefined))), starts = !waits && !r.cannot_charge;
   return (
     <>
       {act.error && !asking && <Wrong error={act.error} />}
-      {r.state === "ready" && <Menu words="More" items={[...(waits ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), { name: "Drop this run", do: () => setAsking("drop" as const) }]} />}
-      {r.state === "ready" && (waits ? approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button> : <Button kind="blue" onClick={() => setAsking("start")}>Start billing</Button>)}
+      {r.state === "ready" && known && !(waits && r.by_itself) && <Menu words="More" items={[...(starts && hidden ? [begin] : []), ...(!starts ? [] : [{ name: "Bill a few first", do: () => setAsking("few" as const) }]), ...(r.by_itself ? [] : [{ name: "Drop this run", do: () => setAsking("drop" as const) }])]} />}
+      {r.state === "ready" && waits && approves && <Button kind="main" busy={act.isPending} onClick={does("approve")}>Approve</Button>}
+      {r.state === "ready" && known && starts && !hidden && <Button kind="blue" onClick={begin.do}>{begin.name}</Button>}
       {r.state === "running" && <Button kind="main" busy={act.isPending} onClick={does("pause")}>Pause</Button>}
-      {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={does("resume")}>Go on billing</Button>}
+      {r.state === "paused" && <Button kind="blue" busy={act.isPending} onClick={r.refused ? () => setAsking("again") : does("resume")}>Go on billing</Button>}
+      {asking === "again" && <WorksAgain club={r.club_id} onClose={() => setAsking(undefined)} />}
       {asking === "start" && (
         <Sure title={`Bill ${named}?`} button={`Bill ${money(r.total_minor, r.currency)}`} blue busy={act.isPending} error={act.error} onYes={() => act.mutate({ action: "start" })} onClose={() => setAsking(undefined)}>
-          <p>{many(r.payers, "payer")} will be billed now.</p>
-          <Facts rows={r.by_how.map((x) => [how[x.key] ?? x.key, `${money(x.amount_minor, r.currency)} from ${count(x.count)}`])} />
+          <p>{many(r.payers, "payer")} will be billed now.{less(r) && ` ${money(r.charged_minor!, r.currency)} is charged to cards and bank accounts.`}</p>
+          <Facts rows={r.by_how.map((x): [string, string] => [how[x.key] ?? x.key, `${money(x.amount_minor, r.currency)} from ${count(x.count)}`])} />
+          {r.not_billed_payers > 0 && <p>Not billed in this run: {leftOut(r)}. They wait for an answer. <button type="button" className="link" onClick={toQuestions}>See the questions</button></p>}
           <p className="quiet">You can pause it. Whoever was charged by then stays charged.</p>
         </Sure>
       )}
@@ -175,11 +204,11 @@ function Check({ run: r }: { run: Run }) {
       {c.listed.length > 0 && (
         <Section title="To look at">
           <List label="To look at" rows={c.listed.slice(0, 100)} id={(l) => l.membership_id} name={(l) => l.payer ?? "Unknown"} sub={(l) => l.plan} to={(l) => (l.person_id ? `/members/${l.person_id}/payments` : "/owed")} columns={[
-            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{l.note && <small>{l.note}</small>}{l.days > 0 && (!l.note || l.in_the_way.length > 0) && <small>{many(l.days, "day")} of the month</small>}{l.in_the_way.map((p) => p.person_id && <Link key={p.person_id} to={`/members/${p.person_id}/payments`}>{p.name}</Link>)}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}</> },
+            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{l.note && <small>{l.note}</small>}{l.days > 0 && (!l.note || l.in_the_way.length > 0) && <small>{many(l.days, "day")} of the month</small>}{l.in_the_way.map((p) => p.person_id && <Link key={p.person_id} to={`/members/${p.person_id}/payments`}>{p.name}</Link>)}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}{l.reason === "fixed_above" && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Give credit</TextButton>}</> },
             { name: "Amount", right: true, cell: (l) => (l.amount_minor ? money(l.amount_minor, r.currency) : null) },
           ]} />
+          {c.listed.some((l) => ["not_billed", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="part quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
           {c.listed.some((l) => l.reason === "not_billed") && <BillTheRest run={r} />}
-          {c.listed.some((l) => ["not_billed", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
           {c.listed.some((l) => l.credit_id) && <WhoCan to="say what a credit was for" needs={["billing.write"]} club={r.club_id} />}
           {c.listed.length > 100 && <p className="quiet">The first 100 of {count(c.listed.length)}.</p>}
         </Section>
@@ -200,14 +229,15 @@ function Check({ run: r }: { run: Run }) {
         <Section title="Booking fees to look at">
           {c.booking_fees_minor > 0 && <p className="quiet">{money(c.booking_fees_minor, r.currency)} for late cancels and no shows is on no bill.</p>}
           <List label="Booking fees to look at" rows={c.booking_fees.slice(0, 100)} id={(f) => f.booking_id} name={(f) => f.person} sub={(f) => `${f.what}, ${date(f.on)}`} open={settles(can) ? setWaiving : undefined} columns={[
-            { name: "Why", cell: (f) => <Problem>{feeWords[f.reason]}</Problem> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
+            { name: "Why", cell: (f) => <>{f.waits ? feeWords[f.reason] : <Problem>{feeWords[f.reason]}</Problem>}{f.waits && <small>{local(f.waits)}</small>}</> }, { name: "Fee", right: true, phone: true, cell: (f) => money(f.amount_minor, r.currency) },
           ]} />
           {!settles(can) && <WhoCan to="settle a fee" needs={["billing.write"]} club={r.club_id} />}
           {c.booking_fees.length > 100 && <p className="quiet">The first 100 of {count(c.booking_fees.length)}.</p>}
         </Section>
       )}
       {waiving && <SettleFee fee={waiving} club={r.club_id} currency={r.currency} onClose={() => setWaiving(undefined)} />}
-      {asking && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
+      {asking?.credit_id && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
+      {asking?.reason === "fixed_above" && <GiveBack row={asking} onClose={() => setAsking(undefined)} />}
     </>
   );
 }
@@ -220,7 +250,7 @@ function BillTheRest({ run: r }: { run: Run }) {
   return (
     <div className="part">
       <p className="quiet">Whoever is not billed yet can be billed for the same month. Nobody is billed twice, and you see who it is first.</p>
-      <Button busy={look.isPending} onClick={() => { if (!look.isPending) look.mutate(); }}>Work out what is left</Button>
+      <p className="part"><Button busy={look.isPending} onClick={() => { if (!look.isPending) look.mutate(); }}>Work out what is left</Button></p>
       <Wrong error={look.error} />
     </div>
   );
@@ -235,6 +265,13 @@ function Names({ title, about, rows, what, cell }: { title: string; about?: stri
       {rows.length > 100 && <p className="quiet">The first 100 of {count(rows.length)}.</p>}
     </Section>
   );
+}
+
+/** Credit for whoever was billed more than their part, who can be a company. */
+function GiveBack({ row: l, onClose }: { row: Schemas["LeftOver"]; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["billing", "account", l.account_id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: l.account_id } } })) });
+  if (q.data) return <Credit account={q.data} for={l.membership_id} onClose={onClose} />;
+  return <Dialog title="Give credit" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={3} />}</Dialog>;
 }
 
 /** A credit from before may have paid for the same days already. Only a person knows. */
@@ -261,46 +298,75 @@ function Payers({ run: r }: { run: Run }) {
   const [open, setOpen] = useState<string>();
   const [search, setSearch] = useState("");
   const get = (name: string) => params.get(name) ?? undefined;
-  const query = { state: get("state"), how: get("how"), change: get("change"), odd: get("odd"), line: get("line"), search: search.trim() || undefined, limit: Math.min(shown, 200) };
+  const query = { state: get("state"), how: get("how"), change: get("change"), odd: get("odd"), line: get("line"), about: get("about"), waits: get("waits") ? true : undefined, search: search.trim() || undefined, limit: Math.min(shown, 200) };
   const q = useQuery({
     queryKey: ["billing", "items", r.id, r.state === "running" ? r.version : r.state, query], placeholderData: keepPreviousData, refetchInterval: r.state === "running" ? 3000 : false,
     queryFn: () => ask(api.GET("/v1/billing/runs/{id}/items", { params: { path: { id: r.id }, query } })),
   });
   const items = q.data?.items ?? [], one = items.find((i) => i.id === open);
-  const chosen = query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
+  const chosen = query.waits ? "Waits for an answer" : query.about ? `Asked about: ${r.prices.find((p) => p.about_id === query.about)?.name ?? "a high price"}` : query.change ? (change[query.change]?.(q.data?.count ?? 0) ?? query.change) : query.odd ? odd[query.odd] : query.how ? how[query.how] : query.line ?? (query.state ? itemWord[query.state] : undefined);
   const started = r.state !== "ready" && r.kind === "bill";
+  // A link from another page comes to this list, once what stands above it is there.
+  const here = useRef<HTMLDivElement>(null), { hash, key } = useLocation(), above = useIsFetching({ queryKey: ["billing", "check", r.id] }), ready = Boolean(q.data) && !above;
+  const came = useRef("");
+  useEffect(() => { if (ready && hash === "#payers" && came.current !== key) { came.current = key; here.current?.scrollIntoView({ block: "start" }); } }, [ready, hash, key]);
   return (
-    <div id="payers">
+    <div id="payers" ref={here}>
       <Section title={chosen ?? "Everyone"} aside={chosen && <Link to="." replace preventScrollReset>Show everyone</Link>}>
-        <Search label="Find a payer" hint="Find a payer" value={search} onChange={setSearch} results={q.data && items.length > 0 && <span role="status">{many(q.data.count, "payer")}, {money(q.data.total_minor, r.currency)}</span>}>
+        <Search label="Find a payer" hint="Find a payer" value={search} onChange={setSearch} results={q.data && items.length > 0 && <span role="status">{many(q.data.count, "payer")}{!chosen && !query.search && r.nothing_to_pay > 0 && `, ${count(r.nothing_to_pay)} with nothing to pay`}, {money(q.data.total_minor, r.currency)}{["card", "bank"].includes(query.how ?? "") && less(q.data) && ` billed, ${money(q.data.charged_minor!, r.currency)} charged`}</span>}>
           {started && <select aria-label="Status" value={query.state ?? ""} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true, preventScrollReset: true })}><option value="">Any status</option>{r.by_state.map((s) => <option key={s.key} value={s.key}>{itemWord[s.key] ?? s.key}</option>)}</select>}
         </Search>
         {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={6} /> : !items.length ? <NothingHere /> : (
           <>
-            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
-              { name: started ? "Status" : "Look at", cell: (i) => (started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
+            <List label="Payers" first="Payer" rows={items} id={(i) => i.id} name={(i) => i.payer ?? "Unknown"} sub={(i) => [...new Set(i.lines.map((l) => l.description))].join(", ") || "Nothing to pay"} short={(i) => (i.waits_for.length > 0 ? <Problem>Waits for an answer</Problem> : started ? (bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : i.note && itemWord[i.state]) : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>)} open={(i) => setOpen(i.id)} current={open} old={q.isPlaceholderData} columns={[
+              { name: started ? "Status" : "Look at", cell: (i) => (i.waits_for.length > 0 ? <><Problem>Waits for an answer</Problem><small>{[asks(i), ...i.odd.filter((o) => o !== "large" && o !== "raised").map((o) => odd[o] ?? o)].join(". ")}</small></> : started ? <>{bad.includes(i.state) ? <Problem>{itemWord[i.state]}</Problem> : itemWord[i.state]}{i.note && <small>{i.note}</small>}</> : i.odd.length > 0 && <Problem>{oddWords(i.odd)}</Problem>) },
               { name: "Pays with", cell: (i) => i.method ?? how[i.how] },
               { name: "Last month", right: true, cell: (i) => money(i.previous_minor, i.currency) },
               { name: "This month", right: true, cell: (i) => money(i.net_minor, i.currency) },
-              { name: "With tax", right: true, phone: true, cell: (i) => money(i.total_minor, i.currency) },
+              { name: "With tax", right: true, phone: true, cell: (i) => <>{money(i.total_minor, i.currency)}{Boolean(i.credit_used_minor) && <small>{money(i.total_minor - i.credit_used_minor!, i.currency)} {["card", "bank"].includes(i.how) ? "charged" : "left to pay"}</small>}</> },
             ]} />
             {q.data.count > items.length && items.length < 200 && <More busy={q.isFetching} load={() => setShown(shown + PAGE * 3)} />}
             {items.length === 200 && q.data.count > 200 && <p className="quiet">The largest 200. Search to find anybody else.</p>}
           </>
         )}
       </Section>
-      {one && <OnePayer item={one} onClose={() => setOpen(undefined)} />}
+      {one && <OnePayer item={one} run={r} onClose={() => setOpen(undefined)} show={(w) => { setSearch(w.payer ?? ""); setOpen(w.id); }} />}
     </div>
   );
 }
 
-function OnePayer({ item: i, onClose }: { item: Item; onClose: () => void }) {
-  const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", leaving: "Leaving early", booking_fee: "Late cancels and no shows", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
+/** An amount far above the usual one, and the button that says it is right. */
+function Confirm({ item: i, run: r }: { item: Item; run: Run }) {
+  const can = useCan(r.club_id), zone = useZone(r.club_id);
+  const yes = useDo((_: void, key) => ask(api.POST("/v1/billing/runs/{id}/items/{item}/confirm", { params: { path: { id: r.id, item: i.id } }, headers: key, body: { total_minor: i.total_minor } })), () => toast("Confirmed. Harbor bills it by itself."));
+  const all = r.prices.filter((p) => i.raised.some((x) => x.about_id === p.about_id && x.price_minor === p.price_minor));
+  if (!i.confirmed_at && all.length > 0 && !i.odd.includes("large") && i.raised.every((p) => p.for_all)) return <>{all.map((p) => <PriceQuestion key={`${p.about_id} ${p.price_minor}`} run={r} price={p} />)}</>;
+  if (i.confirmed_at) return <p className="quiet">{i.confirmed_by ?? "Somebody"} confirmed this amount{zone && ` on ${momentIn(i.confirmed_at, zone)}`}.</p>;
+  return (
+    <div className="part">
+      <h3>Is this amount right?</h3>
+      <Facts rows={[["This month with tax", money(i.total_minor, i.currency)], ["Last month before tax", money(i.previous_minor, i.currency)]]} />
+      {i.raised.map((p) => <Facts key={p.own_id} rows={[[p.kind === "corrected" ? `Billed later for days before, ${p.name}` : p.name, money(p.price_minor, i.currency)], ["Price before", p.was_minor !== null && p.was_minor !== undefined && money(p.was_minor, i.currency)], ["Usual price", p.usual_minor !== null && p.usual_minor !== undefined && money(p.usual_minor, i.currency)], ["Changed by", p.changed_by && `${p.changed_by}${p.changed_at && zone ? `, ${momentIn(p.changed_at, zone)}` : ""}`]]} />)}
+      {can("billing.write") && <p className="confirm"><Button kind="main" busy={yes.isPending} onClick={() => { if (!yes.isPending) yes.mutate(); }}>Confirm {money(i.total_minor, i.currency)}</Button></p>}
+      <p className="quiet">If it is wrong, change the price on the membership.</p>
+      <Wrong error={yes.error} />
+      <WhoCan to="confirm it" needs={["billing.write"]} club={r.club_id} />
+    </div>
+  );
+}
+
+function OnePayer({ item: i, run: r, onClose, show }: { item: Item; run: Run; onClose: () => void; show: (w: Schemas["WaitsFor"]) => void }) {
+  const whom = i.waits_for.some((w) => w.id === i.id) ? [] : i.waits_for;
+  const kinds: Record<string, string> = { started: "Started", ended: "Ended", frozen: "Frozen", back: "Back from a freeze", price: "New price", part_month: "A part of the month", yearly: "Yearly payment", once: "Single payment", caught_up: "Days from before", billed: "Billed already", shared: "Shared differently", extra: "Extras", free_days: "Free days", joining: "Joining fee", leaving: "Leaving early", booking_fee: "Late cancels and no shows", corrected: "Correction of days billed before", left_out: "Left out, changed after the preview" };
   const back = i.lines.filter((l) => l.to_credit);
   return (
-    <SidePanel title={i.payer ?? "Unknown"} about={itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>
+    <SidePanel title={i.payer ?? "Unknown"} about={i.waits_for.length > 0 ? "Waits for an answer" : itemWord[i.state]} to={i.person_id ? `/members/${i.person_id}/payments` : undefined} onClose={onClose} foot={i.invoice_id && <LinkButton to={`/invoices/${i.invoice_id}`}>Open invoice {i.invoice}</LinkButton>}>
       {i.note && <p className="problem">{i.note}</p>}
+      {whom.length > 0 && <p>Not billed until somebody answers for {whom.map((w, n) => <Fragment key={w.id}>{n > 0 && " and "}<button type="button" className="link" onClick={() => show(w)}>{w.payer ?? "Unknown"}</button></Fragment>)}, who shares a membership with this payer. They are billed together.</p>}
+      {r.kind === "bill" && ["new", "held"].includes(i.state) && i.odd.some((o) => o === "large" || o === "raised") && <Confirm item={i} run={r} />}
       <Sum lines={[...i.lines.filter((l) => !l.to_credit).map((l): [ReactNode, ReactNode] => [<>{l.description}{(l.detail || l.from) && <small>{l.detail ?? `${date(l.from!)} to ${date(l.to!)}`}</small>}</>, money(l.net_minor, i.currency)]), ["Tax", money(i.tax_minor, i.currency)]]} total={["This month", money(i.total_minor, i.currency)]} />
+      {Boolean(i.credit_used_minor) && <Sum lines={[["Paid from account credit", money(-i.credit_used_minor!, i.currency)]]} total={[["card", "bank"].includes(i.how) ? "Charged" : "Left to pay", money(i.total_minor - i.credit_used_minor!, i.currency)]} />}
+      {i.waits_minor > 0 && <p>{money(i.waits_minor, i.currency)} of theirs is waiting for a decision. <Link className="link" to="/payments?state=look">Open payments to look at</Link></p>}
       {back.length > 0 && <div className="part"><h3>Goes back as credit</h3><Sum lines={back.map((l): [ReactNode, ReactNode] => [<>{l.description}{l.detail && <small>{l.detail}</small>}</>, money(-(l.net_minor + l.tax_minor), i.currency)])} total={["Credit with tax", money(i.credit_minor, i.currency)]} />{i.credit_note_id && <p><Link className="link" to={`/invoices/${i.credit_note_id}`}>Open the credit note</Link></p>}</div>}
       {i.changes.length > 0 && <div className="part"><h3>Since last month</h3><Sum lines={[["Last month before tax", money(i.previous_minor, i.currency)], ...i.changes.map((c): [ReactNode, ReactNode] => [`${kinds[c.kind] ?? c.kind}: ${c.plan}${c.person ? `, ${c.person}` : ""}`, signed(c.amount_minor, i.currency)])]} total={["This month before tax", money(i.net_minor, i.currency)]} /></div>}
       {i.odd.length > 0 && <div className="part"><h3>Look at</h3>{i.odd.map((o) => <p key={o} className="problem">{odd[o] ?? o}</p>)}</div>}

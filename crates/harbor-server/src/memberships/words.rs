@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use harbor_core::membership::{Cadence, What};
+use harbor_core::membership::{Cadence, Published, What};
 use harbor_core::money;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -77,6 +77,12 @@ impl Names {
     }
 }
 
+/// The lower prices a published one begins with.
+fn at_first(published: &Option<Published>, stays: i64, currency: &str) -> String {
+    let lower = published.iter().flat_map(|p| &p.at_first);
+    lower.filter_map(|p| Some(format!(" {} until {}.", amount(stays + p.amount_minor, currency), p.to?))).collect()
+}
+
 /// A short name for a kind of change, and one sentence with its details.
 pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
     let money = |m: i64| amount(m, &r.row.currency);
@@ -91,37 +97,51 @@ pub fn describe(what: &What, r: &Record, names: &Names) -> (String, String) {
             .unwrap_or("an extra")
     };
     let (title, text) = match what {
-        What::Freeze { until: to, code, fee_minor, .. } => {
-            let fee = if *fee_minor > 0 { format!("{} a month", money(*fee_minor)) } else { "no fee".into() };
+        What::Freeze { until: to, code, fee_minor, once_on, .. } => {
+            let fee = if *fee_minor > 0 { format!("{} {}", money(*fee_minor), if once_on.is_some() { "once" } else { "a month" }) } else { "no fee".into() };
             ("Freeze", format!("{} freeze {}, {fee}.", names.code(code), until(to)))
         }
         What::Unfreeze => ("End of freeze", "Active again.".into()),
-        What::Cancel { asked_on } => ("Cancel", format!("Asked for on {asked_on}.")),
-        What::BuyOut { fee_minor, .. } => ("Buy out", format!("Leaves early for {}.", money(*fee_minor))),
+        What::Cancel { asked_on } => ("Leaving", format!("Asked for on {asked_on}.")),
+        What::BuyOut { fee_minor, .. } => ("Leaving early", format!("Leaves early for {}.", money(*fee_minor))),
         What::CoolOff => ("Taken back", "Reversed within the days allowed. Nothing is owed.".into()),
-        What::ChangePlan { term, amount_minor, reason, .. } => (
-            "Change plan",
-            format!("To {} at {} {}, {}.", term.plan, amount(*amount_minor, &term.currency), every(term.cadence), names.code(reason).to_lowercase()),
+        What::ChangePlan { term, amount_minor, reason, published, .. } => (
+            "Plan change",
+            format!(
+                "To {} at {} {}, {}.{}",
+                term.plan,
+                amount(*amount_minor, &term.currency),
+                every(term.cadence),
+                names.code(reason).to_lowercase(),
+                at_first(published, *amount_minor, &term.currency)
+            ),
         ),
-        What::TransferClub { from_club, club_id, currency, amount_minor, .. } => {
-            ("Move club", format!("From {} to {} at {}.", names.of(*from_club), names.of(*club_id), amount(*amount_minor, currency)))
-        }
-        What::TransferPerson { from_person, to_person, .. } => ("Transfer", format!("From {} to {}.", names.of(*from_person), names.of(*to_person))),
-        What::ChangePayer { account_id } => ("Change payer", format!("{} pays.", names.of(*account_id))),
-        What::Extend { ends_on: Some(d) } => ("Extend", format!("Runs until {d}.")),
-        What::Extend { ends_on: None } => ("Extend", "Goes on with no last day.".into()),
+        What::TransferClub { from_club, club_id, currency, amount_minor, published, .. } => (
+            "Club move",
+            format!(
+                "From {} to {} at {}.{}",
+                names.of(*from_club),
+                names.of(*club_id),
+                amount(*amount_minor, currency),
+                at_first(published, *amount_minor, currency)
+            ),
+        ),
+        What::TransferPerson { from_person, to_person, .. } => ("New holder", format!("From {} to {}.", names.of(*from_person), names.of(*to_person))),
+        What::ChangePayer { account_id } => ("New payer", format!("{} pays.", names.of(*account_id))),
+        What::Extend { ends_on: Some(d) } => ("New last day", format!("Runs until {d}.")),
+        What::Extend { ends_on: None } => ("New last day", "Goes on with no last day.".into()),
         What::FreeDays { until } => ("Free days", format!("Nothing to pay until {until}.")),
         What::Price { amount_minor, reason, until: to, .. } => {
             let how_long = to.map_or(String::new(), |d| format!(" until {d}"));
-            ("Price", format!("{}{how_long}. {}.", money(*amount_minor), names.code(reason)))
+            ("Price change", format!("{}{how_long}. {}.", money(*amount_minor), names.code(reason)))
         }
-        What::AddPerson { person_id, .. } => ("Add a person", format!("{} is covered.", names.of(*person_id))),
-        What::RemovePerson { person_id } => ("Remove a person", format!("{} is no longer covered.", names.of(*person_id))),
+        What::AddPerson { person_id, .. } => ("Person joins", format!("{} is covered.", names.of(*person_id))),
+        What::RemovePerson { person_id } => ("Person leaves", format!("{} is no longer covered.", names.of(*person_id))),
         What::AddAddon { name, amount_minor, cadence, until: to, .. } => {
             let how_long = to.map_or(String::new(), |d| format!(" until {d}"));
-            ("Add an extra", format!("{name} at {} {}{how_long}.", money(*amount_minor), every(*cadence)))
+            ("Extra starts", format!("{name} at {} {}{how_long}.", money(*amount_minor), every(*cadence)))
         }
-        What::EndAddon { addon_id } => ("End an extra", format!("{} ends.", addon(addon_id))),
+        What::EndAddon { addon_id } => ("Extra ends", format!("{} ends.", addon(addon_id))),
         What::StartShare { company, basis_points, until: to, .. } => {
             let how_long = to.map_or(String::new(), |d| format!(" until {d}"));
             ("Company pays", format!("{company} pays {} of the price{how_long}.", percent(*basis_points)))
