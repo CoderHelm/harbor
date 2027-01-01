@@ -9,7 +9,9 @@ use billing_help::{EVERYTHING, World, ago, change, club, club_files, end_of, lef
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, Utc};
 use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
 use harbor::app::Job;
+use harbor::billing::missed::EveryDay;
 use harbor::billing::owed::{Before, billed_before};
+use harbor::billing::stops;
 use harbor::db::migrate;
 use harbor::imports::run_folder;
 use harbor::memberships::changes::{NewChange, Wanted, make_at};
@@ -629,6 +631,50 @@ async fn every_day(w: &World) -> u64 {
 async fn at_night(w: &World) {
     let left = harbor::billing::daily(&program(&w.app).await).await;
     assert!(left.is_empty(), "{left:?}");
+}
+
+/// Time is up after every single membership, and every second worker dies on its way and is replaced. Nobody is left out at any club, and
+/// nothing is listed twice.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_look_at_every_day_goes_on_where_it_stopped(pool: PgPool) {
+    let w = world(app(pool), &["good"; 5]).await;
+    let other = club(w.app.clone(), "b", &["good"; 3]).await;
+    for (w, many) in [(&w, 5), (&other, 3)] {
+        let then = left(w, 0..many).await;
+        runs(w, &[4, 1]).await;
+        assert_eq!(every_day(w).await, many as u64);
+        assert_eq!(listed(w).await.iter().map(|l| (l.0, l.2)).collect::<Vec<_>>(), vec![(then, PRICE); many]);
+    }
+    let all = (listed(&w).await, listed(&other).await);
+    assert_eq!((lost(&w).await, lost(&other).await), (5, 3));
+
+    let night: chrono::DateTime<Utc> = sqlx::query_scalar(
+        "SELECT g FROM platform.club c, generate_series(now() - interval '1 day', now(), interval '1 hour') g WHERE c.id = $1 AND extract(hour FROM platform.local(g, c.zone_moments, c.zone_offsets)) = 3 LIMIT 1",
+    )
+    .bind(w.club)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    let program = program(&w.app).await;
+    let (mut job, mut workers, mut died) = (Some(Job::EveryDay(EveryDay { club: None, after: None, night: Some(night) })), 0, 0);
+    while let Some(now) = job.take() {
+        workers += 1;
+        assert!(workers < 50, "each worker comes further");
+        if workers % 2 == 0 && stops::run(1, program.run(now, None)).await.is_none() {
+            died += 1;
+        }
+        program.run(now, Some(std::time::Duration::ZERO)).await.unwrap();
+        let files = program.files.list("jobs/").await.unwrap();
+        assert!(files.len() < 2, "{files:?}");
+        for file in files {
+            job = Some(serde_json::from_slice(&program.files.get(&file).await.unwrap().unwrap()).unwrap());
+            program.files.remove(&file).await.unwrap();
+        }
+    }
+    assert!(workers > 4 && died > 1, "{workers} workers, {died} of them died");
+    assert_eq!((listed(&w).await, listed(&other).await), all);
+    assert_eq!(w.number("SELECT count(*) FROM billing.missed_days WHERE club_id = $1").await, 5);
+    assert_eq!((every_day(&w).await, every_day(&other).await), (0, 0));
 }
 
 /// Asks for one thing for many, and gives back the look.

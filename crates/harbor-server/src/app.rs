@@ -117,6 +117,8 @@ pub enum Job {
     Prove(Uuid),
     /// Something somebody asked for on a page and waits for.
     Long(Uuid),
+    /// Looks whether a day of a membership is neither billed nor on a list.
+    EveryDay(billing::missed::EveryDay),
 }
 
 type Step<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
@@ -327,6 +329,12 @@ impl App {
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
             Job::Keep => Box::pin(keeping::sweep(self)),
             Job::Long(id) => Box::pin(long_jobs::run(self, id, deadline)),
+            Job::EveryDay(from) => Box::pin(async move {
+                match from.look(self, deadline).await?.1 {
+                    Some(rest) => self.queue(Job::EveryDay(rest)).await,
+                    None => Ok(()),
+                }
+            }),
         }
     }
 

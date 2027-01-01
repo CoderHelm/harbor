@@ -40,6 +40,8 @@ pub(super) async fn nobody_said(db: &mut PgConnection, memberships: &[Uuid]) -> 
     Ok(sqlx::query_scalar(crate::db::fixed(sql)).bind(memberships).fetch_all(db).await?)
 }
 
+const BROUGHT: &str = brought_with_a_price!();
+
 /// What something is owed for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum For {
@@ -1032,9 +1034,9 @@ pub(super) struct Overlooked {
 
 /// Which memberships are asked about.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Whose {
-    /// All of a club, or one, where it is known from which day on Harbor has to bill.
-    Known(Option<Uuid>),
+pub(super) enum Whose<'a> {
+    /// Those of these where it is known from which day on Harbor has to bill.
+    Known(&'a [Uuid]),
     /// Those another system had, when neither a file nor the club says until when it billed. Up to the last day of this month.
     NotKnown(NaiveDate),
 }
@@ -1063,6 +1065,35 @@ struct Asked {
     brought: bool,
 }
 
+/// Memberships of a club, by their ids, with a day up to `last` that is neither on record as billed nor decided. Nearly every one has all
+/// its days there, and only the others are worked out.
+async fn asked(db: &mut PgConnection, club: Uuid, last: NaiveDate, only: Option<&[Uuid]>, after: Option<Uuid>) -> Result<Vec<Asked>> {
+    let sql = format!(
+        "SELECT m.id, b.first, b.there_until, {BROUGHT} AS brought FROM memberships.membership m
+           CROSS JOIN LATERAL (SELECT min(first_day) AS first, CASE WHEN count(*) = 0 THEN m.billed_through ELSE max(there_until) END AS there_until
+             FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') b
+           CROSS JOIN LATERAL (SELECT m.starts_on AS from_day, greatest(m.starts_on, b.there_until + 1) AS plan_from, least(m.ends_on, $2) AS to_day) x
+         WHERE {AT_CLUB} AND ($3::uuid[] IS NULL OR m.id = ANY($3)) AND ($4::uuid IS NULL OR m.id > $4) AND x.from_day <= x.to_day AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
+           AND (EXISTS (SELECT 1 FROM memberships.membership_addon a
+                 CROSS JOIN LATERAL (SELECT greatest(a.starts_on, x.from_day) AS from_day, least(a.ends_on, x.to_day, CASE WHEN a.cadence = 'once' THEN a.starts_on END) AS to_day) y
+               WHERE a.membership_id = m.id AND y.from_day <= y.to_day
+                 AND NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id = a.id
+                      UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id = a.id) d), '{{}}') @> daterange(y.from_day, y.to_day, '[]'))
+             OR x.plan_from <= x.to_day
+               AND NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL
+                  UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id IS NULL AND change_id IS NULL) d), '{{}}') @> daterange(x.plan_from, x.to_day, '[]'))
+         ORDER BY m.id"
+    );
+    Ok(sqlx::query_as(crate::db::fixed(sql)).bind(club).bind(last).bind(only).bind(after).fetch_all(db).await?)
+}
+
+/// Which memberships of a club have days to look at in the months before the one of its newest run. `after` is the last one that was
+/// looked at already.
+pub(super) async fn with_a_hole(db: &mut PgConnection, club: Uuid, after: Option<Uuid>) -> Result<Vec<Uuid>> {
+    let Some(newest) = newest_done(db, club).await? else { return Ok(Vec::new()) };
+    Ok(asked(db, club, newest - Days::new(1), None, after).await?.into_iter().map(|a| a.id).collect())
+}
+
 /// The month of the newest run that is done.
 pub(super) async fn newest_done(db: &mut PgConnection, club: Uuid) -> Result<Option<NaiveDate>> {
     let sql = "SELECT max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'";
@@ -1074,17 +1105,15 @@ pub(super) async fn newest_done(db: &mut PgConnection, club: Uuid) -> Result<Opt
 /// last billed one, so a hole before the first bill or between two bills is found too. It begins on the first day of the membership,
 /// after the last day another system billed or on the day Harbor began to charge, whichever is the latest. An extra was sold by Harbor,
 /// so what another system billed says nothing about it.
-pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<Overlooked>> {
+pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose<'_>, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<Overlooked>> {
     let last = match whose {
         Whose::NotKnown(month) => Some(month_of(month).1),
         // The next run still looks at the month of the newest one.
         Whose::Known(_) => newest_done(db, club).await?.map(|n| n - Days::new(1)),
     };
     let Some(last) = last else { return Ok(Vec::new()) };
-    // Nearly every membership has all its days on record, and only the others are worked out.
-    const BROUGHT: &str = brought_with_a_price!();
-    let only = match whose {
-        Whose::Known(only) => only.map(|id| vec![id]),
+    let only: Vec<Uuid> = match whose {
+        Whose::Known(only) => only.to_vec(),
         // Hardly anybody is one of them, and a page asks, so nobody else is looked at.
         Whose::NotKnown(_) => {
             let harbors = "SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor'";
@@ -1092,29 +1121,13 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
                 "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND {BROUGHT} AND NOT EXISTS ({harbors} AND d.there_until IS NOT NULL)
                    AND (m.billed_through IS NULL OR EXISTS ({harbors}))"
             );
-            Some(sqlx::query_scalar(crate::db::fixed(sql)).bind(club).fetch_all(&mut *db).await?)
+            sqlx::query_scalar(crate::db::fixed(sql)).bind(club).fetch_all(&mut *db).await?
         }
     };
-    if only.as_ref().is_some_and(|ids: &Vec<Uuid>| ids.is_empty()) {
+    if only.is_empty() {
         return Ok(Vec::new());
     }
-    let sql = format!(
-        "SELECT m.id, b.first, b.there_until, {BROUGHT} AS brought FROM memberships.membership m
-           CROSS JOIN LATERAL (SELECT min(first_day) AS first, CASE WHEN count(*) = 0 THEN m.billed_through ELSE max(there_until) END AS there_until
-             FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') b
-           CROSS JOIN LATERAL (SELECT m.starts_on AS from_day, greatest(m.starts_on, b.there_until + 1) AS plan_from, least(m.ends_on, $2) AS to_day) x
-         WHERE {AT_CLUB} AND ($3::uuid[] IS NULL OR m.id = ANY($3)) AND x.from_day <= x.to_day AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
-           AND (EXISTS (SELECT 1 FROM memberships.membership_addon a
-                 CROSS JOIN LATERAL (SELECT greatest(a.starts_on, x.from_day) AS from_day, least(a.ends_on, x.to_day, CASE WHEN a.cadence = 'once' THEN a.starts_on END) AS to_day) y
-               WHERE a.membership_id = m.id AND y.from_day <= y.to_day
-                 AND NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id = a.id
-                      UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id = a.id) d), '{{}}') @> daterange(y.from_day, y.to_day, '[]'))
-             OR x.plan_from <= x.to_day
-               AND NOT coalesce((SELECT range_agg(daterange(d.first_day, d.last_day, '[]')) FROM (SELECT first_day, last_day FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL
-                  UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id IS NULL AND change_id IS NULL) d), '{{}}') @> daterange(x.plan_from, x.to_day, '[]'))
-         ORDER BY m.id"
-    );
-    let rows: Vec<Asked> = sqlx::query_as(crate::db::fixed(sql)).bind(club).bind(last).bind(only).fetch_all(&mut *db).await?;
+    let rows = asked(db, club, last, Some(&only), None).await?;
     let mut out = Vec::new();
     for some in rows.chunks(500) {
         let asked: HashMap<Uuid, &Asked> = some.iter().map(|a| (a.id, a)).collect();

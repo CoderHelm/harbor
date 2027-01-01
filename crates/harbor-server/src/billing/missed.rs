@@ -1,11 +1,13 @@
 //! Months nobody was billed for. They wait until a person bills them or decides not to, also when later months were billed since.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{Months, NaiveDate};
+use chrono::{DateTime, Months, NaiveDate, Utc};
 use harbor_core::membership::Billed;
 use harbor_core::money;
 use serde::{Deserialize, Serialize};
@@ -18,13 +20,14 @@ use super::fees::hold_people;
 use super::invoices::{self, Invoice, Line, New, hold, limit, reason};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since, Whose, month_of};
+use super::part;
 use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_there};
 use super::runs::{Before, Ways, books, dues, payers};
 use super::settings::{self, Club};
 use super::slips::{self, RaisedPrice};
 use super::stops;
 use super::tries::{self, Reach};
-use crate::app::App;
+use crate::app::{App, Job, Work};
 use crate::auth::Caller;
 use crate::bulk::actions::{Choice, Looked, Part, Seen};
 use crate::change::{Answer, audit, begin_change, event};
@@ -65,8 +68,10 @@ pub async fn look_after(app: &App, run: Uuid) {
         let club: Option<Uuid> =
             sqlx::query_scalar("SELECT club_id FROM billing.run WHERE id = $1 AND state = 'done'").bind(run).fetch_optional(&app.pool).await?;
         match club {
-            Some(club) => look_at_every_day(app, club).await,
-            None => Ok(0),
+            // It gets a worker of its own, since the run may have used most of the time of this one.
+            Some(club) if app.work == Work::Queue => app.start(Job::EveryDay(EveryDay { club: Some(club), after: None, night: None })).await,
+            Some(club) => look_at_every_day(app, club).await.map(drop),
+            None => Ok(()),
         }
     };
     if let Err(e) = Box::pin(look).await {
@@ -78,45 +83,123 @@ pub async fn look_after(app: &App, run: Uuid) {
 /// once, so this finds nothing as long as they all do. It bills nobody.
 /// Says how many rows it added.
 pub async fn look_at_every_day(app: &App, club: Uuid) -> Result<u64> {
+    Ok(look_from(app, club, None, None).await?.0)
+}
+
+/// So many memberships are read at once.
+const READ: usize = 1_000;
+
+/// The same from after one membership on, until time is up. Also says after which one to go on, when there are more.
+pub async fn look_from(app: &App, club: Uuid, after: Option<Uuid>, deadline: Option<Instant>) -> Result<(u64, Option<Uuid>)> {
+    // Asked only after something was done, so that whoever goes on always comes further.
+    let over = || deadline.is_some_and(|d| Instant::now() >= d);
     let mut db = one_moment(&app.pool).await?;
     let listed = on_the_list(&mut db, Some(&[club]), None).await?;
-    let mut ids: Vec<Uuid> = owed::overlooked(&mut db, club, Whose::Known(None), &listed).await?.iter().map(|o| o.membership_id).collect();
+    let holes = owed::with_a_hole(&mut db, club, after).await?;
     drop(db);
-    ids.dedup();
     let mut found: BTreeMap<(NaiveDate, &str), u64> = BTreeMap::new();
-    for id in ids {
-        // Asked again while nobody else can bill it or decide.
-        let mut tx = app.pool.begin().await?;
-        sqlx::query("SELECT id FROM memberships.membership WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
-        let listed = on_the_list(&mut tx, None, Some(id)).await?;
-        for o in owed::overlooked(&mut tx, club, Whose::Known(Some(id)), &listed).await? {
-            let new = o.keep(&mut tx).await?;
-            let left_out: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.state = 'held' AND i.memberships && ARRAY[$2::uuid]
-                   AND r.period_start IN ($3::date, ($3::date + interval '1 month')::date))",
-            )
-            .bind(club)
-            .bind(id)
-            .bind(o.month())
-            .fetch_one(&mut *tx)
-            .await?;
-            let how = if left_out {
-                "left out by a run"
-            } else if o.billed {
-                "changed since a run"
-            } else {
-                "never in a run"
-            };
-            if new > 0 {
-                *found.entry((o.month(), how)).or_default() += new;
+    let (last, mut go_on) = (holes.last().copied(), None);
+    'all: for some in holes.chunks(READ) {
+        let mut db = one_moment(&app.pool).await?;
+        let mut ids: Vec<Uuid> = owed::overlooked(&mut db, club, Whose::Known(some), &listed).await?.iter().map(|o| o.membership_id).collect();
+        drop(db);
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            list(app, club, id, &mut found).await?;
+            stops::here().await;
+            if over() && Some(id) != last {
+                go_on = Some(id);
+                break 'all;
             }
         }
-        tx.commit().await?;
+        if over() && some.last().copied() != last {
+            go_on = some.last().copied();
+            break;
+        }
     }
     for ((month, how), days) in &found {
         tracing::warn!(%club, %month, how, days, "days that nobody was billed for were on no list");
     }
-    Ok(found.into_values().sum())
+    Ok((found.into_values().sum(), go_on))
+}
+
+/// Lists the days of one membership, by month and by how they came to be open.
+async fn list(app: &App, club: Uuid, id: Uuid, found: &mut BTreeMap<(NaiveDate, &str), u64>) -> Result<()> {
+    // Asked again while nobody else can bill it or decide.
+    let mut tx = app.pool.begin().await?;
+    sqlx::query("SELECT id FROM memberships.membership WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    let listed = on_the_list(&mut tx, None, Some(id)).await?;
+    for o in owed::overlooked(&mut tx, club, Whose::Known(&[id]), &listed).await? {
+        let new = o.keep(&mut tx).await?;
+        let left_out: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM billing.run_item i JOIN billing.run r ON r.id = i.run_id WHERE r.club_id = $1 AND i.state = 'held' AND i.memberships && ARRAY[$2::uuid]
+               AND r.period_start IN ($3::date, ($3::date + interval '1 month')::date))",
+        )
+        .bind(club)
+        .bind(id)
+        .bind(o.month())
+        .fetch_one(&mut *tx)
+        .await?;
+        let how = if left_out {
+            "left out by a run"
+        } else if o.billed {
+            "changed since a run"
+        } else {
+            "never in a run"
+        };
+        if new > 0 {
+            *found.entry((o.month(), how)).or_default() += new;
+        }
+    }
+    Ok(tx.commit().await?)
+}
+
+/// The look at every day of each club whose night it was at a moment, or of one club after its billing run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EveryDay {
+    /// The club it is at. Empty at the beginning of a night.
+    pub club: Option<Uuid>,
+    /// The last membership it looked at there.
+    pub after: Option<Uuid>,
+    /// Goes on with the clubs after this one. They are those of this moment, however long it takes.
+    pub night: Option<DateTime<Utc>>,
+}
+
+/// The hour of a club's night in which every day of its memberships is looked at. A night that is missed is made up for by the next.
+const AT_NIGHT: f64 = 3.0;
+
+impl EveryDay {
+    async fn clubs(&self, app: &App) -> Result<Vec<Uuid>> {
+        let Some(night) = self.night else { return Ok(self.club.into_iter().collect()) };
+        let sql = "SELECT id FROM platform.club WHERE state <> 'closed' AND extract(hour FROM platform.local($1, zone_moments, zone_offsets))::float8 = $2
+                     AND ($3::uuid IS NULL OR id >= $3) ORDER BY id";
+        Ok(sqlx::query_scalar(sql).bind(night).bind(AT_NIGHT).bind(self.club).fetch_all(&app.pool).await?)
+    }
+
+    /// Looks until time is up. Gives back what could not be done, and where the next worker goes on.
+    pub async fn look(self, app: &App, deadline: Option<Instant>) -> Result<(Vec<&'static str>, Option<Self>)> {
+        let clubs = self.clubs(app).await?;
+        let mut left = Vec::new();
+        for (n, club) in clubs.iter().copied().enumerate() {
+            let after = self.after.filter(|_| self.club == Some(club));
+            let place = Mutex::new(None);
+            let does = || async {
+                let (_, go_on) = look_from(app, club, after, deadline).await?;
+                *place.lock().unwrap_or_else(PoisonError::into_inner) = go_on;
+                Ok(())
+            };
+            left.extend(part(app, "days that are on no list", Some(club), does).await);
+            let go_on = place.into_inner().unwrap_or_else(PoisonError::into_inner);
+            if go_on.is_some() {
+                return Ok((left, Some(Self { club: Some(club), after: go_on, ..self })));
+            }
+            if let Some(next) = clubs.get(n + 1).filter(|_| deadline.is_some_and(|d| Instant::now() >= d)) {
+                return Ok((left, Some(Self { club: Some(*next), after: None, ..self })));
+            }
+        }
+        Ok((left, None))
+    }
 }
 
 /// The days that wait with a run that left them out, or in a row of their own, for each membership.

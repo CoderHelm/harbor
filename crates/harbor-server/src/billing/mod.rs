@@ -41,7 +41,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::app::{App, Work};
+use crate::app::{App, Job, Work};
 use crate::error::Result;
 
 /// Who did it when nobody pressed a button.
@@ -75,18 +75,15 @@ async fn part<F: Future<Output = Result<()>>>(app: &App, what: &'static str, clu
     Some(what)
 }
 
-/// The hour of a club's night in which every day of its memberships is looked at. A night that is missed is made up for by the next.
-const AT_NIGHT: f64 = 3.0;
-
 /// What is done once a night at each club. Gives back what could not be done.
 pub async fn nightly(app: &App) -> Vec<&'static str> {
-    let sql = "SELECT id FROM platform.club WHERE state <> 'closed' AND extract(hour FROM platform.local(now(), zone_moments, zone_offsets))::float8 = $1 ORDER BY id";
-    let Ok(clubs) = sqlx::query_scalar::<_, Uuid>(sql).bind(AT_NIGHT).fetch_all(&app.pool).await else { return vec!["the list of clubs at night"] };
-    let mut left = Vec::new();
-    for club in clubs {
-        left.extend(part(app, "days that are on no list", Some(club), || async { missed::look_at_every_day(app, club).await.map(drop) }).await);
-    }
-    left
+    let night = missed::EveryDay { club: None, after: None, night: Some(chrono::Utc::now()) };
+    // Long work at one club takes no time from the rest of the hour.
+    let looked = if app.work == Work::Queue { app.start(Job::EveryDay(night)).await.map(|()| Vec::new()) } else { night.look(app, None).await.map(|l| l.0) };
+    looked.unwrap_or_else(|e| {
+        tracing::error!(alarm = "billing_work", error = %e, "the clubs whose night it is could not be looked at");
+        vec!["the look at night"]
+    })
 }
 
 /// The regular work: loose ends, debts, installments and payouts. One club's trouble does not hold up another's.
