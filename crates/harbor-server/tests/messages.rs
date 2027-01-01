@@ -906,7 +906,7 @@ async fn several_classes_changed_at_once_are_one_message_to_each_member(pool: Pg
     assert_eq!(done["done"], 3, "{done}");
     let all = told().await;
     assert_eq!(who(&all), both("classes_changed", "coach_changed"), "{all:?}");
-    assert!(all[0].2 == "Class update: 2 of your classes have changed" && all[0].3.matches("now with Omar").count() == 2, "{all:?}");
+    assert!(all[0].2 == "Class update: 2 classes have changed" && all[0].3.matches("now with Omar").count() == 2, "{all:?}");
 
     t.made(&format!("{path}/end"), json!({ "last_day": day(2), "reason": "Low season" })).await;
     let all = told().await;
