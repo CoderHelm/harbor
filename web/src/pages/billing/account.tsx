@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { useZone } from "../../club";
-import { date, dayIn, local, moment, money } from "../../format";
+import { useClock, useZone } from "../../club";
+import { date, dayIn, local, money } from "../../format";
 import { Area, Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, MoneyField, Now, Page, Problem, Section, TextButton, Tick, toast } from "../../ui";
 import { PaymentPanel, TakePayment } from "./payment";
 import { howMuch } from "./share";
@@ -245,13 +245,14 @@ function Store({ account: a, onClose }: { account: Account; onClose: () => void 
 
 /** The proof a bank asks for when somebody says that they never agreed. */
 function Agreed({ account: a, onClose }: { account: Account; onClose: () => void }) {
+  const at = useClock();
   const q = useQuery({ queryKey: ["billing", "agreements", a.id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}/agreements", { params: { path: { id: a.id } } })) });
   const from: Record<string, string> = { link: "On the page of a link", desk: "At the desk", brought: "In the system from before" };
   return (
     <Dialog title="What the payer agreed to" onClose={onClose} wide>
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={3} /> : !q.data.agreements.length ? <p>Nothing is on record. Ask the payer to add their way to pay again, and it is kept.</p> : q.data.agreements.map((g, n) => (
         <Section key={n} title={g.label ?? how[g.kind] ?? g.kind}>
-          <Facts rows={[["When", g.agreed_at ? moment(g.agreed_at) : date(g.agreed_on)], ["Where", from[g.how] ?? g.how], ["Recorded by", g.how === "desk" ? g.recorded_by : null], ["Address", g.came_from], ["Browser", g.browser]]} />
+          <Facts rows={[["When", g.agreed_at ? at.moment(g.agreed_at, a.club_id) : date(g.agreed_on)], ["Where", from[g.how] ?? g.how], ["Recorded by", g.how === "desk" ? g.recorded_by : null], ["Address", g.came_from], ["Browser", g.browser]]} />
           <p>{g.words ?? "The words are with the system from before."}</p>
         </Section>
       ))}
