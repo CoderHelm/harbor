@@ -612,8 +612,8 @@ pub(super) async fn record(tx: &mut PgConnection, o: &Owed, club: &Club, rates: 
         For::Once(_) => return Ok(false),
     };
     sqlx::query(
-        "INSERT INTO billing.billed_days (id, membership_id, addon_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of)
-         VALUES ($1, $2, $3, $4, $5, 'harbor', $6, $7, $8, $9, $10)",
+        "INSERT INTO billing.billed_days (id, membership_id, addon_id, first_day, last_day, billed_by, amount_minor, club_id, tax_rates, prices_include_tax, made_of, period_start)
+         VALUES ($1, $2, $3, $4, $5, 'harbor', $6, $7, $8, $9, $10, $11)",
     )
     .bind(o.id)
     .bind(o.membership_id)
@@ -625,6 +625,7 @@ pub(super) async fn record(tx: &mut PgConnection, o: &Owed, club: &Club, rates: 
     .bind(serde_json::to_value(rates)?)
     .bind(club.settings.prices_include_tax)
     .bind(serde_json::to_value(made_of(o))?)
+    .bind(o.period.0)
     .execute(&mut *tx)
     .await?;
     Ok(true)
