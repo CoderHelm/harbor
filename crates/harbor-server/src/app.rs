@@ -18,6 +18,7 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 
 use crate::asking::{self, Asking};
+use crate::billing::put_back::Home;
 use crate::db::{let_go, lock_key};
 use crate::developer::{self, parts};
 use crate::directory::{self, Directory, Question};
@@ -59,6 +60,8 @@ pub struct App {
     pub address: Option<Arc<str>>,
     /// What payment providers are being asked at the moment.
     pub asking: Asking,
+    /// Which install this is, as far as the server was told.
+    pub home: Arc<Home>,
     /// Set when this is one visitor's copy of the demo. Nothing leaves it.
     pub place: Option<Arc<Place>>,
     /// Set when this is one team of many. Its database, its files and its secrets are its own.
@@ -884,6 +887,8 @@ fn ledger_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::ledger::journal_file))
         .routes(routes!(billing::settings::read, billing::settings::update, billing::settings::set_part))
         .routes(routes!(billing::by_itself::read, billing::by_itself::set, billing::by_itself::act))
+        .routes(routes!(billing::put_back::read))
+        .routes(routes!(billing::put_back::go_on))
         .routes(routes!(billing::by_itself::many::look))
         .routes(routes!(billing::by_itself::many::set))
         .routes(routes!(billing::slips::confirm))

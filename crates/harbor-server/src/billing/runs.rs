@@ -35,7 +35,7 @@ use super::payments::{self, Began, NOT_OURS, NOT_SAVED, ON_ITS_WAY, PAID_THERE, 
 use super::refusals::{self, REFUSED};
 use super::settings::{self, Club, Rates};
 use super::slips::{self, RaisedPrice};
-use super::{by_itself, check, debts, harbor, on_record, stops, tries};
+use super::{by_itself, check, debts, harbor, on_record, put_back, stops, tries};
 use crate::app::{App, Job};
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
@@ -1013,6 +1013,15 @@ pub enum Pass {
 /// One try at a run. What went wrong is in the log, and never looks like the end of the run.
 pub async fn go_on(app: &App, id: Uuid, deadline: Option<Instant>) -> Pass {
     let soon = || Pass::Again(Utc::now() + tries::SOON);
+    // It stays as it is, and goes on by itself once a person has resumed.
+    match put_back::stands(app).await {
+        Ok(false) => {}
+        Ok(true) => return Pass::Through,
+        Err(e) => {
+            tracing::error!(run = %id, error = %e, "nobody knows whether the database was put back");
+            return soon();
+        }
+    }
     let went = match tries::take(app, id).await {
         Ok(Some(mut mine)) => {
             // Named by its type, or the compiler gives up on how deep everything below goes.
@@ -1078,12 +1087,9 @@ async fn go_through(app: &App, id: Uuid, deadline: Option<Instant>, mine: &mut t
     let Some((club, month, actor)) = row else { return Ok(End::Through) };
     // Who decided that Harbor starts it stands on the run, and not on every bill.
     let actor = if actor["kind"] == "harbor" { harbor() } else { actor };
-    let record = match on_record::begin(app, club, month, id, false).await? {
-        Ok(record) => record,
-        Err(mark) => {
-            Box::pin(by_itself::stand_still(app, club, id, mark)).await?;
-            return Ok(End::Through);
-        }
+    let Some(record) = on_record::begin(app, club, month, id, false).await? else {
+        put_back::found(app, "older", None).await?;
+        return Ok(End::Through);
     };
     let mut missed: Option<tries::Missed> = None;
     // Any charge that was saved before a stop, and never asked for or never heard back.
@@ -1307,6 +1313,9 @@ pub async fn carry_on(app: &App) -> Result<()> {
     for id in previews {
         app.start(Job::Preview(id)).await?;
     }
+    if put_back::stands(app).await? {
+        return Ok(());
+    }
     let open: Vec<Uuid> = sqlx::query_scalar(
         "SELECT r.id FROM billing.run r WHERE r.state = 'running' AND NOT EXISTS (SELECT 1 FROM billing.run_work WHERE run_id = r.id AND next_at > now()) AND (
            EXISTS (SELECT 1 FROM billing.run_item WHERE run_id = r.id AND state IN ('new', 'invoiced'))
@@ -1404,6 +1413,11 @@ impl Run<'_> {
             return Err(Went::Late);
         }
         let miss = |item, why| Miss { group, item, why };
+        match put_back::stands(self.app).await {
+            Ok(false) => {}
+            Ok(true) => return Err(Went::Paused),
+            Err(e) => return Ok(vec![miss(invoiced, e)]),
+        }
         let items = match invoiced {
             Some(item) => {
                 let state: sqlx::Result<String> =
@@ -1778,6 +1792,10 @@ impl Run<'_> {
                     held_back = true;
                     ("declined", Some(PAID_THERE))
                 }
+                Began::No(put_back::STOPPED) => {
+                    held_back = true;
+                    ("declined", Some(put_back::STOPPED))
+                }
                 Began::No(UNREAD) => {
                     held_back = true;
                     ("declined", Some(UNREAD))
@@ -1835,10 +1853,7 @@ pub async fn held_back(app: &App, club: &Club) -> Result<()> {
     .fetch_all(&app.pool)
     .await?;
     let Some(&(_, run, month)) = held.last() else { return Ok(()) };
-    let record = match on_record::begin(app, club.id, month, run, true).await? {
-        Ok(record) => record,
-        Err(mark) => return by_itself::nobody_charged(app, club, month, mark).await,
-    };
+    let Some(record) = on_record::begin(app, club.id, month, run, true).await? else { return put_back::found(app, "older", None).await };
     let actor = harbor();
     let mut went = Ok(());
     for (item, run, month) in held {
@@ -2465,6 +2480,9 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         ("approve" | "start" | "pause" | "resume" | "drop", _) => return Err(Error::conflict(format!("This cannot be done with a run that is {state}."))),
         _ => return Err(Error::invalid("action", "Choose approve, start, pause, resume or drop.")),
     };
+    if to == "running" {
+        put_back::first_resume(tx).await?;
+    }
     if to == "running" && half_written(tx, club).await? {
         return Err(Error::conflict(HALF_WRITTEN));
     }
@@ -2516,10 +2534,6 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     }
     if done == "billing_run.approved" {
         sqlx::query("UPDATE billing.run SET approved_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;
-    }
-    // Whoever says that the provider works again has said nothing about a database that was put back.
-    if done == "billing_run.resumed" && !refused && !tries_later {
-        on_record::let_go(tx, club).await?;
     }
     let detail = few.then(|| json!({ "first": body.first, "first_accounts": body.first_accounts }));
     goes_to(tx, id, to, done, &actor, detail).await?;

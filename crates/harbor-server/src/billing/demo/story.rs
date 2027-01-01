@@ -85,7 +85,7 @@ pub async fn tell(app: &App) -> Result<()> {
         starts_by_itself(app, club.id, next).await?;
     }
     // Each copy of the demo has this database, and files of its own.
-    sqlx::query("UPDATE billing.on_record SET kept = false").execute(&app.pool).await?;
+    sqlx::query("UPDATE billing.on_record SET kept = false, asked_kept = false").execute(&app.pool).await?;
     kept_lists(app).await?;
     past::sound(&app.pool).await
 }

@@ -145,6 +145,11 @@ enum Command {
         #[command(flatten)]
         store: Store,
     },
+    /// Say that the database and the files were put back to an earlier state. Run it before Harbor starts again.
+    Restored {
+        #[command(flatten)]
+        store: Store,
+    },
     /// Remove old uploads, answers and sessions.
     Tidy {
         #[command(flatten)]
@@ -248,6 +253,7 @@ async fn open(store: &Store, work: Work) -> anyhow::Result<App> {
         may_call: Arc::default(),
         address: None,
         asking: Asking::default(),
+        home: harbor::billing::put_back::Home::from_env(),
         place: None,
         team: None,
     })
@@ -423,6 +429,19 @@ async fn run(command: Command) -> anyhow::Result<()> {
             }
             anyhow::ensure!(broken.is_empty(), "the audit log does not fit {} of its seals", broken.len());
             println!("The audit log fits all its seals.");
+        }
+        Command::Restored { store } => {
+            let app = open(&store, Work::Caller).await?;
+            db::migrate(&app.pool).await?;
+            let new = harbor::billing::put_back::restored(&app).await?;
+            println!(
+                "{}",
+                if new {
+                    "Harbor charges nobody by itself until somebody has compared the payments and resumes under Billing."
+                } else {
+                    "That was said already. Harbor charges nobody by itself until somebody resumes under Billing."
+                }
+            );
         }
         Command::Tidy { store } => open(&store, Work::Caller).await?.run(Job::Tidy, None).await?,
     }

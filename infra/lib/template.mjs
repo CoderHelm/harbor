@@ -36,6 +36,8 @@ const ALL_VIEWER_EXCEPT_HOST = "b689b0a8-53d0-40ab-baf2-68738e2966ac";
 const CLOUDFRONT_ZONE = "Z2FDTNDATAQYW2";
 /** What only this install's edge knows. Harbor answers no request without it, so nobody goes around the edge. */
 const EDGE_KEY = { "Fn::Select": [2, { "Fn::Split": ["/", ref("AWS::StackId")] }] };
+/** Stays the same with every update and differs for every install, so a database notices that it came to another one. Holds no account number. */
+const INSTALL_ID = { "Fn::Join": ["/", ["database", EDGE_KEY]] };
 /**
  * Says where a visitor calls from and which address they opened. Setting them replaces whatever the visitor sent
  * under these names. The key says that this has run, so where it is missing Harbor believes no address: at a place
@@ -289,7 +291,8 @@ export function template({ version, files, source, helper, updater, mailer }) {
   // The door's own name, which AWS gives behind the id of a zone.
   const doorName = { "Fn::Select": [1, { "Fn::Split": [":", { "Fn::Select": [0, att("TeamDoor", "DnsEntries")] }] }] };
   const python = (code, environment) => ({ Runtime: "python3.13", Handler: "index.handler", Code: { ZipFile: code }, Environment: { Variables: environment } });
-  const database = (user) => ({ AWS_ENDPOINT_URL_STS: when("HoldsMany", { "Fn::Sub": ["https://${Door}", { Door: doorName }] }), HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem" });
+  const database = (user) => ({ AWS_ENDPOINT_URL_STS: when("HoldsMany", { "Fn::Sub": ["https://${Door}", { Door: doorName }] }), HARBOR_VERSION: version, HARBOR_DB_HOST: att("Database", "Endpoint.Address"), HARBOR_DB_USER: user, HARBOR_DB_CA: "/var/task/rds.pem",
+    HARBOR_INSTALL_ID: INSTALL_ID, HARBOR_FROM_SNAPSHOT: ref("RestoreFromSnapshot") });
   const connect = (user) => allow("rds-db:connect", { "Fn::Sub": [arn("rds-db", `dbuser:\${Cluster}/${user}`), { Cluster: att("Database", "DBClusterResourceId") }] });
   // On a server with many teams the functions' own roles reach no team's files. For those they put on
   // the credentials of the team, which name its own places and no other.

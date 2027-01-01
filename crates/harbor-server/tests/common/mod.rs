@@ -44,6 +44,7 @@ pub fn app(pool: PgPool) -> App {
         may_call: Arc::default(),
         address: None,
         asking: Asking::default(),
+        home: Default::default(),
         place: None,
         team: None,
     }

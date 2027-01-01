@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::app::App;
 use crate::billing::invoices::{self, Payer};
 use crate::billing::payments::{self, Began, Want};
-use crate::billing::{ledger, settings};
+use crate::billing::{ledger, put_back, settings};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::developer::door::Member;
 use crate::developer::parts::{Money, Receipt};
@@ -355,6 +355,7 @@ pub async fn pay(State(app): State<App>, me: Member, headers: HeaderMap, Json(bo
     let (id, ask) = match payments::begin_charge(tx, &payer, want).await? {
         Began::Asked(id, ask) => (id, ask),
         Began::No(payments::ON_ITS_WAY) => return Err(Error::conflict("A payment is on its way already. Nothing was taken now. Look again in a few minutes.")),
+        Began::No(put_back::STOPPED) => return Err(Error::conflict(put_back::FOR_MEMBERS)),
         Began::No(_) => return Err(Error::conflict("This card can't be charged. Nothing was taken. Choose another card.")),
     };
     let before = change.finish(&app, Answer::unversioned(StatusCode::OK, &Paid { state: "on_its_way" })?).await?;

@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::invoices::hold;
 use super::payments::{self, Pay, Payment, fresh, provider_account, question, send_saved};
 use super::provider::{AtDesk, Charge, What};
+use super::put_back;
 use super::settings;
 use crate::app::App;
 use crate::auth::Caller;
@@ -134,6 +135,9 @@ pub struct DeskPayment {
     /// Take more than they owe. The rest becomes account credit.
     #[serde(default)]
     pub more_than_owed: bool,
+    /// Take it although the database was put back to an earlier state and an earlier payment may be missing.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Take a payment at a card reader. The answer comes when the member has held the card to it, or a little later. Only a person can.
@@ -166,6 +170,7 @@ pub async fn pay(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
     let actor = caller.actor();
     let at = settings::club(tx, club).await?;
     let meant = payments::Meant { bill: body.invoice_id, amount: body.amount_minor, saw_owed: body.owed_minor, again: body.again };
+    put_back::warn(tx, &caller, body.despite_restore).await?;
     payments::as_seen(tx, &payer, &meant).await?;
     payments::not_too_much(tx, &at, &payer, body.invoice_id, body.amount_minor, body.more_than_owed, &actor).await?;
     let account = provider_account(tx, account).await?;

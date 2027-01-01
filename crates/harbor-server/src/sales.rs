@@ -18,7 +18,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ledger::{Post, post};
 use crate::billing::payments::{self, ByHand, Meant, by_hand};
-use crate::billing::{accounts, debts, invoices, settings};
+use crate::billing::{accounts, debts, invoices, put_back, settings};
 use crate::change::{self, Answer, audit, begin_change, event, refused};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
@@ -777,6 +777,9 @@ pub struct NewDeskPayment {
     /// Take the same amount although it was taken from them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
+    /// Take it although the database was put back to an earlier state and an earlier payment may be missing.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Closes the page on which they could pay the same at home.
@@ -820,6 +823,7 @@ pub async fn take_payment(State(app): State<App>, caller: Caller, headers: Heade
     let account = account(tx, person, &club).await?;
     let (payer, billing) = (invoices::hold(tx, account).await?, settings::club(tx, club.id).await?);
     payments::none_open_at_desk(tx, &payer).await?;
+    put_back::warn(tx, &caller, body.despite_restore).await?;
     payments::as_seen(tx, &payer, &Meant { bill: None, amount, saw_owed: body.owed_minor, again: body.again }).await?;
     payments::not_too_much(tx, &billing, &payer, None, amount, false, &actor).await?;
     let sale = NewSaleRow {
@@ -866,6 +870,9 @@ pub struct NewDeskCharge {
     /// Take the same amount although it was taken from them in the last ten minutes.
     #[serde(default)]
     pub again: bool,
+    /// Take it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person.
+    #[serde(default)]
+    pub despite_restore: bool,
 }
 
 /// Charge the card or bank account on file for what somebody owes, while they stand at the desk. Never more than they owe,
@@ -900,6 +907,7 @@ pub async fn charge(State(app): State<App>, caller: Caller, headers: HeaderMap, 
         more_than_owed: false,
         even_if_open: false,
         open_reason: None,
+        despite_restore: body.despite_restore,
     };
     payments::take_with(app, caller, headers, ask, "desk.use", "POST /v1/desk/charges").await
 }

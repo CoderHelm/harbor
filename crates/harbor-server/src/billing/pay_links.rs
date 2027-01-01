@@ -15,7 +15,7 @@ use super::accounts::{origin, provider_for};
 use super::invoices::{Payer, hold};
 use super::payments::{self, NOT_OURS, Pay, Payment, question, send};
 use super::provider::{About, Answer as Said, Ask, KEYS_LAST, Notice, Outcome, PageNow, PayPage, What};
-use super::{failures, harbor, ledger, provider_said, settings};
+use super::{failures, harbor, ledger, provider_said, put_back, settings};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, Secret, audit, event};
@@ -196,6 +196,9 @@ pub(crate) async fn begin(tx: &mut PgConnection, payer: &Payer, link: Uuid, kind
     }
     if !payments::may_charge(tx, payer.id).await? {
         return Err(Error::conflict("The club does not take payments here yet. Ask your club how to pay."));
+    }
+    if put_back::is_put_back(tx).await? {
+        return Err(Error::conflict(put_back::FOR_MEMBERS));
     }
     let stopped: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.pages_stopped WHERE club_id = $1 AND until > now())")
         .bind(payer.club_id)

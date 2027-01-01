@@ -19,7 +19,7 @@ use super::ledger::{self, OWING, PAYER, Post, post};
 use super::payments::{self, Began, NOT_SAVED, ON_ITS_WAY, PAID_THERE, TRIED_TODAY, Want, begin_charge, may_charge, none_just_taken, send, send_saved};
 use super::refusals::REFUSED;
 use super::settings::{self, Club};
-use super::{harbor, stops};
+use super::{harbor, put_back, stops};
 use crate::app::App;
 use crate::auth::{self, Caller};
 use crate::change::{Answer, audit, begin_change, event};
@@ -153,6 +153,10 @@ async fn close(tx: &mut PgConnection, account: Uuid, case: Uuid, state: &str) ->
 
 /// Opens new debts and takes the steps that are due. Each step is taken once for a debt.
 pub async fn daily(app: &App, club: Uuid) -> Result<()> {
+    // Whoever has paid since would be reminded, kept out or charged again.
+    if put_back::stands(app).await? {
+        return Ok(());
+    }
     let c = settings::to_bill(&mut *app.pool.acquire().await?, club).await?;
     let mut went = super::runs::held_back(app, &c).await;
     // Not while a run is still working on them, or the provider refuses the club.
@@ -266,7 +270,7 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
                             ask = Some(*asked);
                         }
                         // Nothing was tried, so this step and all that follow it stay due.
-                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | REFUSED) => break,
+                        Began::No(ON_ITS_WAY | TRIED_TODAY | PAID_THERE | NOT_SAVED | REFUSED | put_back::STOPPED) => break,
                         // Due again once somebody has looked, or there is a way to pay. The other steps go on.
                         Began::No(_) => continue,
                     }
@@ -316,6 +320,9 @@ async fn steps(app: &App, club: &Club, case: Uuid, account: Uuid) -> Result<()> 
 
 /// Charges the parts of installment plans that are due. A debt that is open already has its own steps.
 pub async fn installments(app: &App, club: Uuid) -> Result<()> {
+    if put_back::stands(app).await? {
+        return Ok(());
+    }
     let c = settings::to_bill(&mut *app.pool.acquire().await?, club).await?;
     let tomorrow = c.today + Days::new(1);
     let due: Vec<(Uuid, Uuid)> = sqlx::query_as(
@@ -705,15 +712,24 @@ pub async fn promise(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     change.finish(&app, answer).await
 }
 
+#[derive(Serialize, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ChargeDebt {
+    /// Charge it although the database was put back to an earlier state and an earlier payment may be missing. Only for a person.
+    #[serde(default)]
+    pub despite_restore: bool,
+}
+
 /// Charge what is due now, on the usual way to pay. Only a person can.
-#[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path)),
-    responses((status = 200, body = DebtNow), (status = 409, body = Problem)))]
-pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, headers: HeaderMap) -> Result<Answer> {
+#[utoipa::path(post, path = "/v1/billing/debts/{id}/charge", operation_id = "chargeDebt", tag = "Billing", params(("id" = Uuid, Path), ChargeDebt),
+    responses((status = 200, body = DebtNow), (status = 409, body = Problem), (status = 422, body = Problem)))]
+pub async fn charge(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, Query(q): Query<ChargeDebt>, headers: HeaderMap) -> Result<Answer> {
     caller.person()?;
     caller.need_any(&["billing.write"])?;
-    let mut change = begin_change!(app, caller, headers, (), &format!("POST /v1/billing/debts/{id}/charge"));
+    let mut change = begin_change!(app, caller, headers, q, &format!("POST /v1/billing/debts/{id}/charge"));
     let tx = &mut change.tx;
     let (payer, club) = held(tx, &caller, id, "billing.write", "debt").await?;
+    put_back::warn(tx, &caller, q.despite_restore).await?;
     none_just_taken(tx, &payer).await?;
     let actor = caller.actor();
     let used = use_credit(tx, &club, &payer, &actor).await?;

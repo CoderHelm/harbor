@@ -5,7 +5,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{EVERYTHING, World, change, club, membership, missed, month, send, world};
+use billing_help::{EVERYTHING, World, backup, change, club, goes_on, gone, membership, missed, month, put_back, send, taken, world, world_in};
 use chrono::{Duration, Months, NaiveDate, Utc};
 use common::club::Club;
 use common::{Client, app, program, with_key, with_person};
@@ -13,8 +13,7 @@ use harbor::app::{App, Job};
 use harbor::billing::{by_itself, runs, stops};
 use harbor_core::membership::{Cadence, What};
 use serde_json::{Value, json};
-use sqlx::postgres::PgPoolOptions;
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 const PRICE: i64 = 12_900;
@@ -62,7 +61,9 @@ async fn work(w: &World) {
         by_itself::look(&app).await.unwrap();
         let sql = "SELECT id, state FROM billing.run WHERE club_id = $1 AND state IN ('previewing', 'running')";
         let open: Vec<(Uuid, String)> = sqlx::query_as(sql).bind(w.club).fetch_all(&w.pool).await.unwrap();
-        if open.is_empty() {
+        // While the database stands as one that was put back, a run stays as it is.
+        let stands = sqlx::query_scalar("SELECT billing.is_put_back()").fetch_one(&w.pool).await.unwrap();
+        if open.is_empty() || stands {
             return;
         }
         // The time of the next try has come.
@@ -1111,73 +1112,19 @@ async fn billing_one_month_by_hand_says_which_price_waits_and_answers_for_nobody
     w.sound().await;
 }
 
-/// What the provider took in all, by its own books, whatever the database knows.
-async fn taken(w: &World) -> i64 {
-    let mut sum = 0;
-    for file in w.app.files.list("payments/demo/charges").await.unwrap() {
-        let kept: Value = serde_json::from_slice(&w.app.files.get(&file).await.unwrap().unwrap()).unwrap();
-        sum += if kept["state"] == "paid" { kept["amount_minor"].as_i64().unwrap() } else { 0 };
-    }
-    sum
-}
-
 /// What stands outside the database about the runs of the club.
 async fn on_record(w: &World) -> Value {
     serde_json::from_slice(&w.app.files.get(&format!("moves/by-itself/{}.json", w.club)).await.unwrap().unwrap()).unwrap()
-}
-
-/// The same club in another database, with the same files.
-async fn world_in(w: &World, pool: PgPool) -> World {
-    let app = App { pool: pool.clone(), ..w.app.clone() };
-    let desk = with_person(&app, EVERYTHING).await;
-    World { app, pool, desk, club: w.club, accounts: w.accounts.clone() }
-}
-
-/// A backup as the database is at this moment. Both can be worked in afterwards.
-async fn backup(w: &mut World) -> World {
-    let options = (*w.pool.connect_options()).clone();
-    let name = options.get_database().unwrap().to_owned();
-    // A name of its own, since a longer one would be cut off.
-    let copy = format!("by_copy_{}", Uuid::now_v7().simple());
-    program(&w.app).await.pool.close().await;
-    w.pool.close().await;
-    // Nothing runs any more, and a connection of the test itself may still be there.
-    let mut other: PgConnection = options.clone().database("postgres").connect().await.unwrap();
-    sqlx::query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1").bind(&name).execute(&mut other).await.unwrap();
-    other.close().await.unwrap();
-    let mut server: PgConnection = options.clone().database("postgres").connect().await.unwrap();
-    let mut done = Err(sqlx::Error::PoolClosed);
-    for _ in 0..50 {
-        done = sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\""))).execute(&mut server).await;
-        if done.is_ok() {
-            break;
-        }
-        // A connection that was closed takes a moment to be gone.
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    done.unwrap();
-    server.close().await.unwrap();
-    let open = async |name: &str| PgPoolOptions::new().max_connections(5).connect_with(options.clone().database(name)).await.unwrap();
-    *w = world_in(w, open(&name).await).await;
-    world_in(w, open(&copy).await).await
-}
-
-async fn gone(copy: World) {
-    let options = (*copy.pool.connect_options()).clone();
-    let name = options.get_database().unwrap().to_owned();
-    program(&copy.app).await.pool.close().await;
-    copy.pool.close().await;
-    let mut server: PgConnection = options.database("postgres").connect().await.unwrap();
-    sqlx::raw_sql(AssertSqlSafe(format!("DROP DATABASE \"{name}\" WITH (FORCE)"))).execute(&mut server).await.unwrap();
 }
 
 /// Nothing goes on by itself in the copy, and it says why.
 async fn stands_still(copy: &World, took: i64) {
     work(copy).await;
     work(copy).await;
-    let now = about(copy).await;
-    assert_eq!(now["paused_by"], "Harbor", "{now}");
-    assert!(now["paused_why"].as_str().unwrap().starts_with("The database was put back"), "{now}");
+    let now = put_back(copy).await;
+    assert!(now["id"].is_string(), "{now}");
+    assert_eq!(copy.number("SELECT count(*) FROM billing.put_back WHERE $1 IS NOT NULL").await, 1, "it is said once");
+    assert_eq!(about(copy).await["paused_by"], Value::Null, "nobody has paused it");
     assert_eq!(taken(copy).await, took, "nobody is charged a second time");
 }
 
@@ -1205,15 +1152,9 @@ async fn a_copy_from_before_a_person_started_the_run_does_not_bill_the_month_aga
     due(&copy, Duration::minutes(1)).await;
     stands_still(&copy, PRICE * 2).await;
     nobody_billed(&copy).await;
-    // The restore is said. That the month passed meanwhile is said a day later, when nobody has let it go on.
-    let said = "SELECT count(*) FROM billing.by_itself WHERE club_id = $1 AND said_late IS NOT NULL";
-    assert_eq!(copy.number(said).await, 0);
-    sql(&copy, "UPDATE billing.by_itself SET paused_at = now() - interval '23 hours'").await;
-    work(&copy).await;
-    assert_eq!(copy.number(said).await, 0);
-    sql(&copy, "UPDATE billing.by_itself SET paused_at = now() - interval '25 hours'").await;
-    work(&copy).await;
-    assert_eq!(copy.number(said).await, 1);
+    // The restore is said, and not the month that passed meanwhile.
+    assert_eq!(copy.number("SELECT count(*) FROM billing.by_itself WHERE club_id = $1 AND said_late IS NOT NULL").await, 0);
+    assert!(harbor::watch::overdue(&program(&copy.app).await).await.unwrap().iter().any(|(what, n)| *what == "billing_stopped" && *n == 1));
     gone(copy).await;
 }
 
@@ -1267,7 +1208,7 @@ async fn a_run_that_began_and_was_cut_off_before_the_first_charge_waits_in_a_cop
     nobody_billed(&copy).await;
     assert_eq!(on_record(&copy).await, record, "the copy has begun nothing");
     // A person has looked and lets it go on. Everybody is billed once.
-    copy.done("POST", &path(&copy), json!({ "action": "go_on" })).await;
+    goes_on(&copy).await;
     work(&copy).await;
     all_once(&copy).await;
     assert_eq!(taken(&copy).await, PRICE * 2);
@@ -1298,9 +1239,7 @@ async fn a_copy_from_the_middle_of_a_run_charges_nobody_again(pool: PgPool) {
     runs::carry_on(&app).await.unwrap();
     assert!(runs::bill(&app, run, None).await.unwrap());
     let now = copy.get(&format!("/v1/billing/runs/{run}")).await;
-    assert!(now["state"] == "paused" && now["failure"].as_str().unwrap().starts_with("The database was put back"), "{now}");
-    let let_go = sqlx::query_scalar::<_, Option<Uuid>>("SELECT let_go FROM billing.on_record").fetch_one(&copy.pool).await.unwrap();
-    assert_eq!(let_go, None, "only a person lets it go on");
+    assert_eq!((now["state"].as_str(), &now["failure"]), (Some("running"), &Value::Null), "it stays as it was: {now}");
     stands_still(&copy, PRICE * 4).await;
     gone(copy).await;
 }
@@ -1328,6 +1267,7 @@ async fn a_bill_that_was_held_back_is_not_charged_again_from_a_copy(pool: PgPool
     assert_eq!(taken(&w).await, PRICE * 2);
     for _ in 0..2 {
         held_back(&copy).await;
+        assert!(put_back(&copy).await["id"].is_string());
         assert_eq!(taken(&copy).await, PRICE * 2, "nobody is charged a second time");
     }
     gone(copy).await;
@@ -2017,20 +1957,14 @@ async fn a_refusal_by_the_provider_and_a_restore_on_top_are_answered_each_on_its
     assert_eq!((taken(&one).await, failure(&one).await.as_str()), (PRICE * 3, "Refused"));
     works_again(&one).await;
     assert_eq!(taken(&one).await, PRICE * 3, "one answer is not enough");
-    assert!(failure(&one).await.starts_with("The database was put back"), "{}", failure(&one).await);
-    let let_go = "SELECT count(*) FROM billing.on_record WHERE club_id = $1 AND let_go IS NOT NULL";
-    assert_eq!(one.number(let_go).await, 0);
-    does(&one, run, "resume").await;
-    assert_eq!(one.number(let_go).await, 1);
+    goes_on(&one).await;
 
     // Letting the refused run go on says the same as that the provider works again, and nothing about the restore.
     let version = two.get(&format!("/v1/billing/runs/{run}")).await["version"].as_i64();
     send(&two.desk, "POST", &format!("/v1/billing/runs/{run}"), json!({ "action": "resume" }), version).await;
     work(&two).await;
-    assert_eq!((taken(&two).await, two.number(let_go).await), (PRICE * 3, 0), "{}", failure(&two).await);
-    assert!(failure(&two).await.starts_with("The database was put back"), "{}", failure(&two).await);
-    does(&two, run, "resume").await;
-    assert_eq!(two.number(let_go).await, 1);
+    assert_eq!(taken(&two).await, PRICE * 3, "{}", failure(&two).await);
+    assert!(put_back(&two).await["id"].is_string());
     gone(one).await;
     gone(two).await;
 }
@@ -2539,13 +2473,9 @@ async fn after_the_database_was_put_back_nothing_starts_until_a_person_says_so(p
     let mark = format!("moves/by-itself/{}.json", w.club);
     let started = json!({ "mark": Uuid::now_v7(), "club": w.club, "month": month().0, "run": Uuid::now_v7(), "written_at": Utc::now(), "asked": [] });
     w.app.files.put(&mark, serde_json::to_vec(&started).unwrap()).await.unwrap();
-    work(&w).await;
-    work(&w).await;
-    let now = about(&w).await;
-    assert_eq!(now["paused_by"], "Harbor", "{now}");
-    assert!(now["paused_why"].as_str().unwrap().starts_with("The database was put back"), "{now}");
+    stands_still(&w, 0).await;
     nobody_billed(&w).await;
-    w.done("POST", &path(&w), json!({ "action": "go_on" })).await;
+    goes_on(&w).await;
     work(&w).await;
     all_once(&w).await;
 }

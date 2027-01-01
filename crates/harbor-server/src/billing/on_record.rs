@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{Connection, FromRow, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::app::App;
@@ -32,19 +32,60 @@ fn file(club: Uuid) -> String {
     format!("moves/by-itself/{club}.json")
 }
 
+/// The same for what is asked for beside the runs.
+fn beside(club: Uuid) -> String {
+    format!("moves/asked/{club}.json")
+}
+
+/// A payment that was asked for beside the runs, with what it takes to write it down again when the provider says what became of it.
+#[derive(Clone, Serialize, Deserialize, FromRow)]
+struct Asked {
+    id: Uuid,
+    /// When it was written down here.
+    at: DateTime<Utc>,
+    created_at: DateTime<Utc>,
+    account_id: Uuid,
+    invoice_id: Option<Uuid>,
+    method_id: Option<Uuid>,
+    terminal_id: Option<Uuid>,
+    provider_account_id: Option<Uuid>,
+    provider: Option<String>,
+    how: String,
+    amount_minor: i64,
+    currency: String,
+    cause: String,
+}
+
 enum Found {
     Nothing,
     Known(Record),
-    /// What the database does not know, and whether a person has let it go on since.
-    Unknown(Uuid, bool),
+    /// What the database does not know, and whether a person has resumed since.
+    Unknown(bool),
 }
 
-async fn look(app: &App, db: &mut PgConnection, club: Uuid) -> Result<Found> {
-    let (kept, let_go): (bool, Option<Uuid>) =
-        sqlx::query_as("SELECT kept, let_go FROM billing.on_record WHERE club_id = $1").bind(club).fetch_optional(&mut *db).await?.unwrap_or_default();
+#[derive(FromRow)]
+struct Kept {
+    kept: bool,
+    asked_kept: bool,
+    let_go: Option<Uuid>,
+    /// What was written before this has been compared by a person.
+    resumed_at: Option<DateTime<Utc>>,
+}
+
+async fn kept(db: &mut PgConnection, club: Uuid) -> Result<Kept> {
+    Ok(sqlx::query_as(
+        "SELECT coalesce(r.kept, false) AS kept, coalesce(r.asked_kept, false) AS asked_kept, r.let_go, (SELECT max(resumed_at) FROM billing.put_back) AS resumed_at
+         FROM (SELECT $1::uuid AS club) c LEFT JOIN billing.on_record r ON r.club_id = c.club",
+    )
+    .bind(club)
+    .fetch_one(db)
+    .await?)
+}
+
+async fn look(app: &App, db: &mut PgConnection, club: Uuid, kept: &Kept) -> Result<Found> {
     let Some(bytes) = app.files.get(&file(club)).await? else {
         // The database knows that there was one, so these are the files of another install.
-        return Ok(if kept { Found::Unknown(Uuid::nil(), let_go == Some(Uuid::nil())) } else { Found::Nothing });
+        return Ok(if kept.kept { Found::Unknown(false) } else { Found::Nothing });
     };
     let record: Record = serde_json::from_slice(&bytes)?;
     let known: bool = sqlx::query_scalar(
@@ -55,26 +96,115 @@ async fn look(app: &App, db: &mut PgConnection, club: Uuid) -> Result<Found> {
     .bind(&record.asked)
     .fetch_one(db)
     .await?;
-    Ok(if known { Found::Known(record) } else { Found::Unknown(record.mark, let_go == Some(record.mark)) })
+    Ok(if known { Found::Known(record) } else { Found::Unknown(kept.let_go == Some(record.mark) || kept.resumed_at.is_some_and(|at| record.written_at <= at)) })
 }
 
-/// Something was started or asked for that the database does not know, and nobody has let it go on since.
-pub(super) async fn unknown(app: &App, db: &mut PgConnection, club: Uuid) -> Result<Option<Uuid>> {
-    Ok(match look(app, db, club).await? {
-        Found::Unknown(mark, false) => Some(mark),
-        _ => None,
-    })
+async fn read_beside(app: &App, club: Uuid) -> Result<Option<Vec<Asked>>> {
+    let bytes = app.files.get(&beside(club)).await?;
+    Ok(bytes.map(|b| serde_json::from_slice(&b)).transpose()?)
 }
 
-/// A person is told now. True the first time.
-pub(super) async fn told(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<bool> {
-    let sql = "INSERT INTO billing.on_record (club_id, told) VALUES ($1, $2) ON CONFLICT (club_id) DO UPDATE SET told = excluded.told WHERE on_record.told IS DISTINCT FROM excluded.told";
-    Ok(sqlx::query(sql).bind(club).bind(mark).execute(tx).await?.rows_affected() > 0)
+/// Whether the database knows everything that was asked for beside the runs, or a person has resumed since.
+async fn knows_beside(db: &mut PgConnection, kept: &Kept, asked: Option<&[Asked]>) -> Result<bool> {
+    let Some(asked) = asked else { return Ok(!kept.asked_kept) };
+    let since: Vec<Uuid> = asked.iter().filter(|a| kept.resumed_at.is_none_or(|at| a.at > at)).map(|a| a.id).collect();
+    Ok(sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM unnest($1::uuid[]) a(id) WHERE NOT EXISTS (SELECT 1 FROM billing.payment WHERE id = a.id))")
+        .bind(since)
+        .fetch_one(db)
+        .await?)
 }
 
-/// A person who was told lets the billing of the club go on.
-pub(super) async fn let_go(tx: &mut PgConnection, club: Uuid) -> Result<()> {
-    sqlx::query("UPDATE billing.on_record SET let_go = told WHERE club_id = $1 AND told IS NOT NULL").bind(club).execute(tx).await?;
+/// Something was started or asked for at a club that the database does not know, and nobody has resumed since.
+pub(super) async fn unknown(app: &App, club: Uuid) -> Result<bool> {
+    let mut db = app.pool.acquire().await?;
+    let kept = kept(&mut db, club).await?;
+    if matches!(look(app, &mut db, club, &kept).await?, Found::Unknown(false)) {
+        return Ok(true);
+    }
+    let asked = read_beside(app, club).await?;
+    Ok(!knows_beside(&mut db, &kept, asked.as_deref()).await?)
+}
+
+/// A person has compared the payments, so a file that is missing stops nothing any more until another one was written.
+pub(super) async fn begin_anew(tx: &mut PgConnection) -> Result<()> {
+    sqlx::query("UPDATE billing.on_record SET kept = false, asked_kept = false WHERE kept OR asked_kept").execute(tx).await?;
+    Ok(())
+}
+
+/// Writes down a payment that is about to be asked for beside the runs. False when the files hold one that the database does not
+/// know, and then nothing is written. With `stopped` it is written in any case.
+pub(super) async fn ask_beside(app: &App, club: Uuid, payment: Uuid, stopped: bool) -> Result<bool> {
+    let mut tx = alone(app, club).await?;
+    let found = read_beside(app, club).await?;
+    let kept = kept(&mut tx, club).await?;
+    if !stopped && !knows_beside(&mut tx, &kept, found.as_deref()).await? {
+        return Ok(false);
+    }
+    let this: Asked = sqlx::query_as(
+        "SELECT id, clock_timestamp() AS at, created_at, account_id, invoice_id, method_id, terminal_id, provider_account_id, provider, how, amount_minor, currency::text AS currency, cause
+         FROM billing.payment WHERE id = $1",
+    )
+    .bind(payment)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut asked = found.unwrap_or_default();
+    asked.retain(|a| a.id != payment);
+    asked.push(this);
+    asked.drain(..asked.len().saturating_sub(KEPT));
+    app.files.put(&beside(club), serde_json::to_vec(&asked)?).await?;
+    sqlx::query("INSERT INTO billing.on_record (club_id, asked_kept) VALUES ($1, true) ON CONFLICT (club_id) DO UPDATE SET asked_kept = true WHERE NOT on_record.asked_kept")
+        .bind(club)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Writes a payment down again that was asked for before the database was put back, now that the provider says what became of it.
+/// When the database refuses it, the notice is kept as one about a payment nobody knows.
+pub(super) async fn bring_back(app: &App, tx: &mut PgConnection, accounts: &[Uuid], payment: Uuid) -> Result<()> {
+    let clubs: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT club_id FROM billing.provider_account WHERE id = ANY($1) AND NOT EXISTS (SELECT 1 FROM billing.payment WHERE id = $2)",
+    )
+    .bind(accounts)
+    .bind(payment)
+    .fetch_all(&mut *tx)
+    .await?;
+    for club in clubs {
+        let Some(lost) = read_beside(app, club).await?.unwrap_or_default().into_iter().find(|a| a.id == payment) else { continue };
+        let mut saving = Connection::begin(&mut *tx).await?;
+        let saved = sqlx::query(
+            "INSERT INTO billing.payment (id, created_at, club_id, account_id, invoice_id, method_id, terminal_id, provider_account_id, how, amount_minor, currency, state, cause, provider, actor)
+             SELECT $1, $2, $3, a.id, (SELECT id FROM billing.invoice WHERE id = $5 AND account_id = a.id), (SELECT id FROM billing.payment_method WHERE id = $6), (SELECT id FROM billing.terminal WHERE id = $7),
+               v.id, $9, $10, $11, 'sent', $12, $13, $14 FROM billing.account a, billing.provider_account v WHERE a.id = $4 AND a.club_id = $3 AND v.id = $8 AND v.id = ANY($15)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(lost.id)
+        .bind(lost.created_at)
+        .bind(club)
+        .bind(lost.account_id)
+        .bind(lost.invoice_id)
+        .bind(lost.method_id)
+        .bind(lost.terminal_id)
+        .bind(lost.provider_account_id)
+        .bind(&lost.how)
+        .bind(lost.amount_minor)
+        .bind(&lost.currency)
+        .bind(&lost.cause)
+        .bind(&lost.provider)
+        .bind(super::harbor())
+        .bind(accounts)
+        .execute(&mut *saving)
+        .await;
+        match saved {
+            Ok(_) => saving.commit().await?,
+            Err(e) => {
+                saving.rollback().await?;
+                tracing::warn!(%payment, error = %e, "a payment from before the restore could not be written down again");
+            }
+        }
+        return Ok(());
+    }
     Ok(())
 }
 
@@ -97,12 +227,13 @@ async fn alone(app: &App, club: Uuid) -> Result<Transaction<'static, Postgres>> 
     Ok(tx)
 }
 
-/// Writes down that a run started, before it charges anybody. Err is what the database does not know. With `after` the run is
+/// Writes down that a run started, before it charges anybody. Nothing when the files hold what the database does not know. With `after` the run is
 /// over and only what it held back is charged, so the last start that stands there stays.
-pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid, after: bool) -> Result<std::result::Result<Writing<'_>, Uuid>> {
+pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid, after: bool) -> Result<Option<Writing<'_>>> {
     let mut tx = alone(app, club).await?;
-    let found = match look(app, &mut tx, club).await? {
-        Found::Unknown(mark, false) => return Ok(Err(mark)),
+    let kept = kept(&mut tx, club).await?;
+    let found = match look(app, &mut tx, club, &kept).await? {
+        Found::Unknown(false) => return Ok(None),
         Found::Known(r) => Some(r),
         _ => None,
     };
@@ -113,7 +244,7 @@ pub(super) async fn begin(app: &App, club: Uuid, month: NaiveDate, run: Uuid, af
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Ok(writing))
+    Ok(Some(writing))
 }
 
 impl Writing<'_> {

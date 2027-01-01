@@ -26,7 +26,7 @@ use super::refusals;
 use super::runs::{self, NewItem, NewMonth, NewPayers, Planned};
 use super::settings::{self, Club};
 use super::slips::{NOTE, SHARES, SLIPS};
-use super::{harbor, on_record};
+use super::{harbor, on_record, put_back};
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::change::{Answer, Done, all_done, audit, begin_change, etag, event, expected_version};
@@ -492,7 +492,7 @@ pub async fn act(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, h
         .execute(&mut **tx)
         .await?;
         if !pause {
-            on_record::let_go(tx, id).await?;
+            put_back::first_resume(tx).await?;
         }
         let what = if pause { "billing_by_itself.paused" } else { "billing_by_itself.resumed" };
         audit(tx, &actor, what, ("club", id), None, None, None).await?;
@@ -545,13 +545,13 @@ const BELOW: &str = "This billing run came to far less than the month before. Op
 const FIRST: &str = "The first billing run after the move is not made yet, so nobody at this club is billed. Open Billing runs, work the month out and bill a small group first.";
 const ONLY_LOOKED: &str = "Harbor looked by itself whether anybody has to pay this month. A person makes the first run of this club.";
 const IN_THE_WAY: &str = "The month cannot be billed, because another billing run stands paused. Open it under Billing runs, and finish it.";
-const STOOD_STILL_ALARM: &str = "The database was put back to an earlier state in the middle of a billing run, so the run paused. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 const LATE: &str = "The day of this month has passed, and no billing run has billed it. Open Billing runs, and let billing go on when it is paused.";
-const HELD_BACK: &str = "The database was put back to an earlier state, so nobody is charged what earlier billing runs held back. Compare the payments with your payment provider. The next billing run pauses and asks a person before anybody is charged.";
-const PUT_BACK: &str = "The database was put back to an earlier state, so no billing starts by itself. Compare the payments with your payment provider, and then let it go on under Billing runs.";
 
 /// Goes through every club that is billed by itself. One club's trouble does not hold up another's.
 pub async fn look(app: &App) -> Result<()> {
+    if put_back::stands(app).await? {
+        return Ok(());
+    }
     let clubs: Vec<Uuid> = sqlx::query_scalar(
         "SELECT b.club_id FROM billing.by_itself b JOIN platform.club c ON c.id = b.club_id WHERE b.bills AND c.state <> 'closed' ORDER BY b.club_id",
     )
@@ -947,9 +947,9 @@ async fn start(app: &App, tx: &mut PgConnection, club: &Club, plan: &Kept, run: 
         event(tx, &harbor(), "billing_run.waits", ("billing_run", run.id), version, json!({})).await?;
         return Ok(Does { job: None, say: Some(Say::new("billing_waits", &club.name, run.period_start, Some(run.id), APPROVE)) });
     }
-    if let Some(mark) = on_record::unknown(app, tx, club.id).await? {
-        nothing_more(tx, club.id, mark).await?;
-        return Ok(Does { job: None, say: Some(Say::new("billing_stopped", &club.name, plan.month, None, PUT_BACK)) });
+    if on_record::unknown(app, club.id).await? {
+        put_back::found(app, "older", None).await?;
+        return Ok(Does::default());
     }
     // The billing day was moved forward after they were told.
     if let Some(day) = crate::messages::remind::told(tx, run.id, club.today).await? {
@@ -1005,59 +1005,6 @@ pub(super) async fn set_aside(tx: &mut PgConnection, run: Uuid) -> Result<bool> 
         .fetch_one(tx)
         .await?;
     Ok(wait > 0 && nobody)
-}
-
-const STOOD_STILL: &str = "The database was put back to an earlier state, and Harbor has billed since. Whoever paid since then would be charged again. Compare the payments with your payment provider, and then let it go on.";
-
-/// Nothing more starts by itself here until a person says so.
-async fn nothing_more(tx: &mut PgConnection, club: Uuid, mark: Uuid) -> Result<bool> {
-    let first = on_record::told(tx, club, mark).await?;
-    let version: Option<i32> = sqlx::query_scalar(
-        "UPDATE billing.by_itself SET paused_by = $2, paused_at = now(), paused_why = $3, version = version + 1, updated_at = now() WHERE club_id = $1 AND bills AND paused_at IS NULL RETURNING version",
-    )
-    .bind(club)
-    .bind(harbor())
-    .bind(STOOD_STILL)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some(version) = version {
-        audit(tx, &harbor(), "billing_by_itself.paused", ("club", club), None, None, Some(json!({ "why": STOOD_STILL }))).await?;
-        event(tx, &harbor(), "billing_by_itself.paused", ("club", club), version, json!({})).await?;
-    }
-    Ok(first)
-}
-
-/// What the runs held back is not charged either, and somebody is told once.
-pub(super) async fn nobody_charged(app: &App, club: &Club, month: NaiveDate, mark: Uuid) -> Result<()> {
-    let mut tx = app.pool.begin().await?;
-    let first = nothing_more(&mut tx, club.id, mark).await?;
-    tx.commit().await?;
-    if first {
-        let bills: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing.by_itself WHERE club_id = $1 AND bills)").bind(club.id).fetch_one(&app.pool).await?;
-        Say::new("billing_stopped", &club.name, month, None, if bills { PUT_BACK } else { HELD_BACK }).out(app);
-    }
-    Ok(())
-}
-
-/// Pauses a run whose database was put back to an earlier state, whoever started it.
-pub(super) async fn stand_still(app: &App, club: Uuid, run: Uuid, mark: Uuid) -> Result<()> {
-    let mut tx = app.pool.begin().await?;
-    let paused: Option<(i32, NaiveDate, String)> = sqlx::query_as(
-        "UPDATE billing.run r SET state = 'paused', failure = $2, told_at = now(), updated_at = now(), version = r.version + 1 FROM platform.club c
-         WHERE r.id = $1 AND r.state = 'running' AND c.id = r.club_id RETURNING r.version, r.period_start, c.name",
-    )
-    .bind(run)
-    .bind(STOOD_STILL)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((version, month, name)) = paused else { return Ok(()) };
-    nothing_more(&mut tx, club, mark).await?;
-    event(&mut tx, &harbor(), "billing_run.trouble", ("billing_run", run), version, json!({})).await?;
-    tx.commit().await?;
-    app.publish().await;
-    Say::new("billing_stopped", &name, month, Some(run), STOOD_STILL_ALARM).out(app);
-    Ok(())
 }
 
 /// What a run comes to beside last month.

@@ -26,6 +26,7 @@ pub mod pay_links;
 pub mod payment_find;
 pub mod payments;
 pub mod provider;
+pub mod put_back;
 pub mod refusals;
 pub mod runs;
 pub mod settings;
@@ -79,6 +80,9 @@ async fn part<F: Future<Output = Result<()>>>(app: &App, what: &'static str, clu
 /// Gives back what could not be done.
 pub async fn daily(app: &App) -> Vec<&'static str> {
     let mut left = Vec::new();
+    // Before anything that could charge somebody. While nobody knows, nothing does.
+    let unsure = part(app, "whether the database was put back", None, || async { put_back::look(app).await.map(drop) }).await;
+    left.extend(unsure);
     left.extend(part(app, "clubs that nobody charges", None, || crate::moving_payments::nobody::daily(app)).await);
     left.extend(part(app, "failed payments that hold nothing back", None, || failures::compare(app)).await);
     // The version before this one may still have been at work while the database was changed.
@@ -86,7 +90,9 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     left.extend(part(app, "payment notices that wait", None, || payments::left_waiting(app)).await);
     left.extend(part(app, "news that never came", None, || news::look(app)).await);
     left.extend(part(app, "news about a payment that could not be read", None, || payments::left_unread(app)).await);
-    left.extend(part(app, "billing that starts by itself", None, || by_itself::look(app)).await);
+    if unsure.is_none() {
+        left.extend(part(app, "billing that starts by itself", None, || by_itself::look(app)).await);
+    }
     let sql = "SELECT id FROM platform.club WHERE state <> 'closed' ORDER BY id";
     let clubs: Vec<Uuid> = match sqlx::query_scalar(sql).fetch_all(&app.pool).await {
         Ok(clubs) => clubs,
@@ -97,8 +103,10 @@ pub async fn daily(app: &App) -> Vec<&'static str> {
     };
     for club in clubs {
         left.extend(part(app, "asking again about payments", Some(club), || payments::loose_ends(app, club, None)).await);
-        left.extend(part(app, "installments", Some(club), || debts::installments(app, club)).await);
-        left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
+        if unsure.is_none() {
+            left.extend(part(app, "installments", Some(club), || debts::installments(app, club)).await);
+            left.extend(part(app, "debts", Some(club), || debts::daily(app, club)).await);
+        }
         left.extend(part(app, "payments that hang", Some(club), || failures::daily(app, club)).await);
         left.extend(part(app, "payouts", Some(club), || matching::ask_payouts(app, club)).await);
         left.extend(part(app, "payments that are not in the bank", Some(club), || overview::check_banked(app, club)).await);

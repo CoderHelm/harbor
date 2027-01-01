@@ -231,6 +231,7 @@ fn app_of(database: &Database, files: Files) -> anyhow::Result<App> {
         may_call: Arc::new(var("HARBOR_MAY_CALL").unwrap_or_default().split_whitespace().map(Into::into).collect()),
         address: var("HARBOR_URL").ok().map(Into::into),
         asking: Asking::default(),
+        home: crate::billing::put_back::Home::from_env(),
         place: None,
         team: None,
     })

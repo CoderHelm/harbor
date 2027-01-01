@@ -562,6 +562,19 @@ test("Harbor is told the address the edge saw, never one a visitor sent", () => 
   assert.deepEqual(handler(sent).headers["x-harbor-edge-ran"], { value: "the key" });
 });
 
+test("whatever charges knows which install it belongs to, and an update leaves that alone", () => {
+  const told = Object.entries(t.Resources).filter(([, r]) => r.Properties?.Environment?.Variables?.HARBOR_DB_HOST);
+  assert.ok(told.length > 2);
+  for (const [name, r] of told) {
+    const { HARBOR_INSTALL_ID: id, HARBOR_FROM_SNAPSHOT: from } = r.Properties.Environment.Variables;
+    // Only the id of the stack is in it, so no other parameter can change it. The account number stands in another part of that id.
+    const named = [...JSON.stringify(id).matchAll(/"Ref":"([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(named, ["AWS::StackId"], name);
+    assert.deepEqual(id["Fn::Join"][1][1], t.Resources.Api.Properties.Environment.Variables.HARBOR_EDGE_KEY, name);
+    assert.deepEqual(from, { Ref: "RestoreFromSnapshot" }, name);
+  }
+});
+
 test("a version that is not a release is refused", () => {
   assert.throws(() => build({ version: "latest", program: "x" }), /not a version/);
 });
