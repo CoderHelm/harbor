@@ -33,7 +33,7 @@ const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membe
 pub fn routes() -> Router<App> {
     let shared: parts::Shared = Arc::new(mine::Mine);
     Router::new()
-        .route("/v1/demo/me", get(me::read))
+        .route("/v1/demo/me", get(me::read).patch(me::update))
         .route("/v1/demo/me/household", get(me::household))
         .route("/v1/demo/me/clubs", get(classes::clubs))
         .route("/v1/demo/me/clubs/{id}/today", get(classes::club_day))

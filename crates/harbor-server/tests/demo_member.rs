@@ -40,12 +40,18 @@ impl Visitor {
         it
     }
     async fn ask(&mut self, method: &str, path: &str, body: Option<Value>, token: Option<&str>) -> Reply {
+        self.ask_with(method, path, body, token, &[]).await
+    }
+    async fn ask_with(&mut self, method: &str, path: &str, body: Option<Value>, token: Option<&str>, more: &[(&str, String)]) -> Reply {
         let mut r = Request::builder().method(method).uri(path).header("x-harbor-request", "1").header("content-type", "application/json");
         if !self.cookies.is_empty() {
             r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
         if path == "/v1/invoices" {
             r = r.header("idempotency-key", Uuid::now_v7().to_string());
+        }
+        for (name, value) in more {
+            r = r.header(*name, value);
         }
         if let Some(token) = token {
             r = r.header(header::AUTHORIZATION, format!("Bearer {token}"));
@@ -80,6 +86,12 @@ impl Visitor {
     async fn mine(&mut self, method: &str, path: &str, body: Value) -> Reply {
         let token = self.token.clone();
         self.ask(method, &format!("/v1/demo/me{path}"), (!body.is_null()).then_some(body), token.as_deref()).await
+    }
+    /// The member changes their own details, as they were at this version.
+    async fn change(&mut self, version: &Value, body: Value) -> Reply {
+        let token = self.token.clone();
+        let more = [("if-match", format!("\"{version}\"")), ("idempotency-key", Uuid::now_v7().to_string())];
+        self.ask_with("PATCH", "/v1/demo/me", Some(body), token.as_deref(), &more).await
     }
     async fn place(&self, main: &App) -> App {
         let places = Places::new(main.clone(), 2, 1);
@@ -131,6 +143,7 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
     all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
+    all.push(("PATCH", String::new()));
     for path in ["/bookings", "/sign-links", "/payments", "/card"] {
         all.push(("POST", path.into()));
     }
@@ -239,6 +252,55 @@ async fn a_member_of_the_demo_is_no_staff_and_reaches_no_other_copy(pool: PgPool
     assert_eq!(a.mine("GET", "", Value::Null).await.status, 401);
     a.member().await;
     assert_ne!(uuid(&a.get("").await["id"]), me);
+    end(&main).await;
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_member_changes_how_the_club_reaches_them(pool: PgPool) {
+    let main = app(pool);
+    keep(&main, &limits(), true).await.unwrap();
+    let demo = Demo::new(main.clone(), limits(), 2, 4);
+    let (mut a, mut b) = (Visitor::new(&demo).await, Visitor::new(&demo).await);
+    a.member().await;
+    b.member().await;
+    let (was, others) = (a.get("").await, b.get("").await);
+    let id = uuid(&was["id"]);
+    let home = json!({ "line1": "9 Mole Street", "line2": null, "city": "Tidewater", "region": "NY", "postal_code": "10011", "country": "US" });
+
+    // Nothing is taken without the version that was read, and nothing of a change that is refused.
+    let wanted = json!({ "phone": "+1 212 555 0177", "address": home });
+    assert_eq!(a.mine("PATCH", "", wanted.clone()).await.status, 428);
+    assert_eq!(a.change(&was["version"], json!({ "phone": "call me", "address": home })).await.body["field"], "phone");
+    assert_eq!(a.change(&was["version"], json!({ "phone": "+1 212 555 0177", "address": { "city": "Tidewater" } })).await.body["field"], "address");
+    assert_eq!(a.get("").await, was);
+
+    let done = a.change(&was["version"], wanted).await;
+    assert_eq!(done.status, 200, "{:?}", done.body);
+    assert_eq!((&done.body["phone"], &done.body["address"]), (&json!("+12125550177"), &home));
+    assert_eq!(a.change(&was["version"], json!({ "phone": "" })).await.status, 412);
+
+    // The staff have it at once, and who did it.
+    let seen = a.staff("GET", &format!("/v1/people/{id}"), Value::Null).await.body;
+    let of = |kind: &str| seen["contacts"].as_array().unwrap().iter().find(|c| c["kind"] == kind).cloned().unwrap();
+    assert_eq!(of("phone")["value"], "+12125550177");
+    assert_eq!((&of("address")["line1"], &of("address")["city"]), (&json!("9 Mole Street"), &json!("Tidewater")));
+    let place = a.place(&main).await;
+    let by: Value =
+        sqlx::query_scalar("SELECT actor FROM platform.audit_log WHERE action = 'person.updated' AND person_id = $1 ORDER BY occurred_at DESC LIMIT 1")
+            .bind(id)
+            .fetch_one(&place.pool)
+            .await
+            .unwrap();
+    assert_eq!(by["kind"], "member", "{by}");
+
+    // The name, the birth date and the email are the club's to change. They are not taken from here, and no other copy has any of it.
+    let now = a.get("").await;
+    a.change(&now["version"], json!({ "first_name": "Zed", "last_name": "Zed", "birth_date": "2001-01-01", "email": "zed@example.com" })).await;
+    let still = a.get("").await;
+    for kept in ["first_name", "last_name", "birth_date", "email", "version"] {
+        assert_eq!(still[kept], now[kept], "{kept}");
+    }
+    assert_eq!(b.get("").await, others);
     end(&main).await;
 }
 

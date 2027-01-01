@@ -17,13 +17,14 @@ import { Messages } from "./messages";
 import { NotYet } from "./not-yet";
 import { Papers, Signing } from "./papers";
 import { type Drawing, Drawn, Nothing, Small, Waits } from "./parts";
+import { Details } from "./details";
 import { You } from "./you";
 import "./member.css";
 
 const tabs: [to: string, name: string, icon: Drawing][] = [["/my", "Home", "home"], ["/my/classes", "Classes", "classes"], ["/my/code", "Door code", "code"], ["/my/bookings", "Bookings", "bookings"], ["/my/account", "You", "you"]];
 /** Everything else is found under You. */
-const under = ["/my/membership", "/my/family", "/my/bills", "/my/papers", "/my/sign", "/my/messages"];
-const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/sign", "Sign"]]);
+const under = ["/my/membership", "/my/family", "/my/bills", "/my/papers", "/my/sign", "/my/messages", "/my/details"];
+const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/sign", "Sign"], ["/my/details", "Your details"]]);
 
 /** What a member of the club sees. The club's name and color lead, and Harbor's own stay out of it. */
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
@@ -72,6 +73,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
                 <Route path="/my/papers" element={<Papers />} />
                 <Route path="/my/sign" element={<Signing />} />
                 <Route path="/my/messages" element={<Messages />} />
+                <Route path="/my/details" element={<Details />} />
                 <Route path="*" element={<><h1 tabIndex={-1}>Page not found</h1><Nothing>There is nothing at this address.</Nothing><LinkButton to="/my">Go to the first page</LinkButton></>} />
               </Routes>
             )}

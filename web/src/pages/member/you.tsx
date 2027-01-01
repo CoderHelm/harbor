@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { Schemas } from "../../api";
-import { date, money } from "../../format";
+import { date, money, phone } from "../../format";
 import { Failed } from "../../ui";
 import { dayAt, due, longDay, type Membership, useBalance, useChildren, useFamily, useMe, useMemberships, usePapers, useVisit } from "./data";
 import { both, Face, Photo, Row, Waits } from "./parts";
@@ -61,6 +61,7 @@ export function You() {
           <Row icon="bill" title="Bills and card" text={balance.data && (card ?? (here || !elsewhere.length ? "No card on file" : undefined))} to="/my/bills" />
           <Row icon="pause" title="Freeze, change or end" text={plans.data && (now.map((m) => m.plan).join(", ") || "You have no membership")} to="/my/membership" />
           <Row icon="mail" title="Messages" text="From the club" to="/my/messages" />
+          <Row icon="you" title="Your details" text={me && (me.phone ? phone(me.phone) : "No phone number")} to="/my/details" />
         </ul>
       </div>
     </>

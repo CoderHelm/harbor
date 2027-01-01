@@ -79,6 +79,7 @@ This shows the same clubs to one invented member, who has a family membership at
 | Bills | See the bills, open one, pay it with an invented card and change the card on file |
 | Papers | Read and sign what is open, and download what was signed |
 | Messages | Read what the club wrote |
+| Your details | See the name, birth date and email the club has, and change the phone and the address |
 
 What is done on one side is there on the other. Nobody signs in for this: the page gets a pass for that one member of that one copy and keeps it in memory only. The pass opens nothing of the back office, and a sign-in to the back office opens nothing of the member's. A Harbor that is not a demo has none of these pages.
 

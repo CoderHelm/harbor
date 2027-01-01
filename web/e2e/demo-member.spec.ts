@@ -148,7 +148,7 @@ test("the week has a lane for everybody, for one alone as well as for six", asyn
 });
 
 test("every page of the member can be read on every screen", async () => {
-  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/account", (await member()).last_name]] as const) {
+  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/details", "Your details"], ["/my/account", (await member()).last_name]] as const) {
     await go(path, name);
     await works(path.slice(4));
   }
@@ -541,6 +541,34 @@ test("a bill is paid with an invented card", async () => {
   await expect(page.getByText("Nothing to pay.")).toHaveCount(0);
   await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
   await works("receipt");
+});
+
+test("a member changes how to reach them, and the staff's page beside it has it at once", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await go("/my/account", (await member()).last_name);
+  await side("Side by side").click();
+  await page.goto(`/people/${(await member()).id}`);
+  const contact = page.locator("#main .aside").filter({ has: page.getByRole("heading", { name: "Contact" }) });
+  await expect(contact).toBeVisible();
+  await page.evaluate(() => { (window as { same?: boolean }).same = true; });
+  await phone.getByRole("link", { name: /Your details/ }).click();
+  const field = (name: string) => phone.getByLabel(name, { exact: true }), save = phone.getByRole("button", { name: "Save" });
+  await expect(phone.getByText("Ask the front desk to change this.")).toBeVisible();
+  await expect(save).toBeDisabled();
+  await field("Phone").fill("call me");
+  await field("Street").fill("9 Mole Street");
+  await field("Town").fill("Tidewater");
+  await save.click();
+  await expect(phone.getByText("This is not a phone number.")).toBeVisible();
+  await expect(field("Street")).toHaveValue("9 Mole Street");
+  await field("Phone").fill("+1 212 555 0177");
+  await save.click();
+  await expect(contact).toContainText("9 Mole Street", { timeout: 10_000 });
+  await expect(contact).toContainText("212 555 0177");
+  await expect(save).toBeDisabled();
+  expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
+  await together("details");
+  await keepsNothing();
 });
 
 test("a membership shows no day before its club is known", async () => {

@@ -5,7 +5,7 @@ import { useKept } from "../../kept";
 import { Button, Failed, LinkButton } from "../../ui";
 import { isAsked, useLeaving } from "./asked";
 import { keepDate } from "./calendar";
-import { type Booking, call, dayAt, dayWord, hour, inLine, renew, said, say, shortDay, span, useClubs, useFamily } from "./data";
+import { type Booking, call, dayAt, inLine, renew, said, say, shortDay, span, until, useClubs, useFamily } from "./data";
 import { Fact, Sheet } from "./parts";
 import { moved } from "./week";
 
@@ -19,10 +19,10 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
     say(waiting ? "You left the waitlist." : "Booking cancelled.");
     onClose();
   }, (e) => { void renew(client); if (isAsked(e)) { say(e.message); onClose(); } });
-  const day = shortDay(dayAt(b.starts_at, zone), zone), word = waiting ? "Leave waitlist" : "Cancel booking", free = b.free_until && dayAt(b.free_until, zone);
+  const day = shortDay(dayAt(b.starts_at, zone), zone), word = waiting ? "Leave waitlist" : "Cancel booking";
   // The sum alone goes into the button. Where it is no sum, such as a visit of a pack, the sentence says it.
   const sum = late ? local(b.late_cost!).match(/costs (.*)\.$/)?.[1] : undefined;
-  const rule = !late && b.state === "booked" && b.late_cost && free && `Free to cancel until ${hour(b.free_until!, zone)}${free === dayAt(b.starts_at, zone) ? "" : ` on ${dayWord(free, zone)}`}. ${local(b.late_cost)}`;
+  const rule = !late && b.state === "booked" && b.late_cost && b.free_until && `Free to cancel until ${until(b.free_until!, zone)}. ${local(b.late_cost)}`;
   return (
     <Sheet title={sure ? `${word}?` : b.name} photo={sure ? undefined : b.name} onClose={onClose}>
       <p className="m-when">{sure ? `${b.name}, ${["Today", "Tomorrow"].includes(day) ? day.toLowerCase() : day}` : day}, {span(b, zone)}</p>

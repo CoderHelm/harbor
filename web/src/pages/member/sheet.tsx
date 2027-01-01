@@ -7,7 +7,7 @@ import { Button, Failed } from "../../ui";
 import { isAsked, useRequests } from "./asked";
 import { BookingSheet } from "./booking";
 import { keepDate } from "./calendar";
-import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, inLine, minutes, renew, said, shortDay, span, useBookings, useCover } from "./data";
+import { ageOn, type Booking, call, type Class, type Club, dayAt, hour, inLine, minutes, renew, said, shortDay, span, until, useBookings, useCover } from "./data";
 import { Drawn, Fact, Sheet } from "./parts";
 import { Chosen, type Person, usePeople } from "./who";
 
@@ -78,7 +78,7 @@ export function ClassSheet({ c, club, onClose }: { c: Class; club: Pick<Club, "n
         {error !== undefined && <Failed error={error} />}
         {bookable && free.length > 0 && <Button kind="main" busy={busy} disabled={!going.length} onClick={book}>{!going.length ? "Choose who is going" : going.length === 1 && going[0]!.who.you ? text : `${text} for ${names(going.map((g) => (g.who.you ? "you" : g.who.name)))}`}</Button>}
         {c.state === "open" && going.length > c.places_left && <p>Only {c.places_left} {c.places_left === 1 ? "place is" : "places are"} left.</p>}
-        {bookable && free.length > 0 && costs && <p>{late ? "It is already too late to cancel this class for free." : `Free to cancel until ${hour(c.free_until!, zone)}${dayAt(c.free_until!, zone) === c.date ? "" : ` on ${dayWord(dayAt(c.free_until!, zone), zone)}`}.`} {local(costs)}</p>}
+        {bookable && free.length > 0 && costs && <p>{late ? "It is already too late to cancel this class for free." : `Free to cancel until ${until(c.free_until!, zone)}.`} {local(costs)}</p>}
         {!(bookable && free.length) && rows.some((r) => r.asked) ? <p>You do not need to ask again.</p> : !bookable && own.length === 0 && <p>{closed(c, zone)}</p>}
       </div>
     </Sheet>
