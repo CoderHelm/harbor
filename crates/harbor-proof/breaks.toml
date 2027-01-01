@@ -1602,12 +1602,17 @@ line = """owed::keep(tx, o, m.club_id).await?;"""
 instead = """let _ = (owed::keep, o);"""
 [[break.change]]
 file = "crates/harbor-server/src/billing/missed.rs"
-line = "owed::opened(tx, &k).await?;"
-instead = "let _ = (owed::opened, k);"
+line = '''owed::older(tx, o).await?;'''
+instead = '''let _ = owed::older;'''
 [[break.change]]
 file = "crates/harbor-server/src/billing/missed.rs"
-line = "owed::older(tx, o).await?;"
-instead = "let _ = owed::older;"
+line = '''owed::opened(tx, &k).await?;'''
+instead = '''let _ = (owed::opened, k);'''
+# The run that left both months out still finds the earlier one by itself, unless it takes all that is before a settled day for billed.
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = "days.entry(id).or_default().push(Billed { addon_id, from, to });"
+instead = "days.entry(id).or_default().push(Billed { addon_id, from: from.min(NaiveDate::MIN), to });"
 
 [[break]]
 name = "whoever lets go of ten days lets go of the whole month"
@@ -1640,6 +1645,14 @@ stories = [
   "a_later_bill_takes_only_what_a_run_left_of_the_amount",
   "the_next_run_takes_only_what_the_one_before_left_of_the_amount",
   "three_bills_of_one_month_take_the_amount_once",
+  "a_later_bill_takes_nothing_when_a_run_took_all_of_the_amount",
+  "the_next_run_takes_nothing_when_the_one_before_took_all_of_the_amount",
+  "a_higher_amount_within_a_month_takes_only_what_is_left_of_it",
+  "a_lower_amount_within_a_month_takes_nothing_when_more_was_billed",
+  "two_amounts_are_each_taken_once_when_the_first_bill_is_small",
+  "two_amounts_are_each_taken_once_when_the_first_bill_is_large",
+  "a_person_and_then_a_run_take_the_amount_once_between_them",
+  "a_run_and_then_a_person_take_the_amount_once_between_them",
 ]
 says = "MORE THAN THEY AGREED TO|each payer owes"
 [[break.change]]
@@ -1865,3 +1878,193 @@ line = 'COMMENT ON COLUMN billing.missed_days.given_back IS'
 instead = '''DROP TRIGGER not_billed_before ON billing.billed_days; DROP TRIGGER not_settled_by_hand ON billing.billed_days;
 ALTER TABLE billing.billed_days DROP CONSTRAINT billed_once;
 COMMENT ON COLUMN billing.missed_days.given_back IS'''
+
+[[break]]
+name = "a month is forgotten when a run passes over it"
+on = "server"
+stories = ["an_earlier_month_waits_also_when_a_run_passes_over_it"]
+says = "is open with 12900, and the list says"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''owed::keep(tx, o, m.club_id).await?;'''
+instead = '''let _ = (owed::keep, o);'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''owed::older(tx, o).await?;'''
+instead = '''let _ = owed::older;'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''owed::opened(tx, &k).await?;'''
+instead = '''let _ = (owed::opened, k);'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''older(tx, o).await?;
+    // While another club'''
+instead = '''let _ = older;
+    // While another club'''
+
+[[break]]
+name = "days that one club billed close the whole month for the other"
+on = "server"
+stories = ["two_clubs_bill_one_month_and_each_of_them_its_own_days"]
+says = "one month belongs to two clubs, and they billed"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''days.entry(id).or_default().push(Billed { addon_id, from, to });'''
+instead = '''days.entry(id).or_default().push(Billed { addon_id, from, to: month_of(to).1 });'''
+
+[[break]]
+name = "what a run gave back of a fixed amount stays taken"
+on = "server"
+stories = ["what_a_run_gave_back_of_two_bills_is_free_again_once"]
+says = "After the member stayed each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '''{ had } else { had.max(whole - *used) }'''
+instead = '''{ had } else { had }'''
+
+[[break]]
+name = "an amount that begins within a month waits for the next one"
+on = "server"
+stories = ["an_amount_that_begins_within_a_month_counts_from_its_first_day"]
+says = "After all of March each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '''s.starts_on <= o.from && s.ends_on.is_none_or(|e| e >= o.from) && (kind'''
+instead = '''s.starts_on <= o.period.0 && s.ends_on.is_none_or(|e| e >= o.from) && (kind'''
+
+[[break]]
+name = "a share in percent is taken of the first bill of a month only"
+on = "server"
+stories = ["a_share_in_percent_is_taken_of_every_bill"]
+says = "After all of March each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '''s.starts_on <= o.from && s.ends_on.is_none_or(|e| e >= o.from) && (kind'''
+instead = '''(s.share_ppm.is_none() || o.from == o.period.0) && s.starts_on <= o.from && s.ends_on.is_none_or(|e| e >= o.from) && (kind'''
+
+[[break]]
+name = "all months share one fixed amount"
+on = "server"
+stories = ["two_months_on_one_bill_have_an_amount_each", "the_rest_of_a_month_and_the_next_one_on_one_bill_have_an_amount_each"]
+says = "After one run for both months each payer owes"
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '''taken.entry((o.membership_id, s.account_id, o.period.0))'''
+instead = '''taken.entry((o.membership_id, s.account_id, NaiveDate::MIN))'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/runs.rs"
+line = '''taken.entry((o.membership_id, payer, o.period.0))'''
+instead = '''taken.entry((o.membership_id, payer, NaiveDate::MIN))'''
+
+[[break]]
+name = "a month is billed at another amount than the list showed"
+on = "server"
+stories = ["a_month_that_later_bills_passed_over_is_billed_once_by_a_person"]
+says = "somebody billed another amount than the list shows"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''same(&club, &m, body.amount_minor)?;
+    if m.billed_before {'''
+instead = '''if m.billed_before {'''
+
+[[break]]
+name = "a month that a person billed is billed by a run as well"
+on = "server"
+stories = ["a_month_left_out_is_billed_once_by_a_person_and_not_by_the_next_run", "a_person_and_then_a_run_bill_the_same_month_at_once"]
+says = "two people billed the same month|the month is billed, and the list still has it|one month at the same moment came to 2 bills"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)
+           UNION ALL SELECT'''
+instead = '''first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1) AND NOT EXISTS (SELECT 1 FROM billing.missed_days h WHERE h.membership_id = billed_days.membership_id AND h.how = 'billed' AND h.first_day = billed_days.first_day)
+           UNION ALL SELECT'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL")'''
+instead = '''ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL AND how <> 'billed'")'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0085_missed_days.sql"
+line = '''WHEN (NEW.billed_by = 'harbor') EXECUTE FUNCTION billing.not_settled_by_hand();'''
+instead = '''WHEN (false) EXECUTE FUNCTION billing.not_settled_by_hand();'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0006_billing.sql"
+line = '''CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, membership_id)) WITH =, daterange(first_day, last_day, '[]') WITH &&)'''
+instead = '''CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, membership_id)) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (false)'''
+
+[[break]]
+name = "a person bills what a run has billed since they looked"
+on = "server"
+stories = ["a_run_and_then_a_person_bill_the_same_month_at_once"]
+says = "one month at the same moment came to 2 bills"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''let (now, more) = one(tx).await?.ok_or_else(nothing)?;'''
+instead = '''let (now, more) = (before, false);'''
+[[break.change]]
+file = "crates/harbor-server/migrations/0006_billing.sql"
+line = '''CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, membership_id)) WITH =, daterange(first_day, last_day, '[]') WITH &&)'''
+instead = '''CONSTRAINT billed_once EXCLUDE USING gist (membership_id WITH =, (coalesce(addon_id, membership_id)) WITH =, daterange(first_day, last_day, '[]') WITH &&) WHERE (false)'''
+
+[[break]]
+name = "a person lets go of what a run has billed since they looked"
+on = "server"
+stories = ["a_month_is_let_go_while_a_run_bills_it"]
+says = "BILLED ALTHOUGH IT WAS LET GO at that moment"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''let (now, more) = one(tx).await?.ok_or_else(nothing)?;'''
+instead = '''let (now, more) = (before, false);'''
+
+[[break]]
+name = "a month that was let go stays on the list"
+on = "server"
+stories = ["a_month_passed_over_and_let_go_is_never_billed"]
+says = "somebody decided, and the list still has it"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2'''
+instead = '''WHERE (settled_at IS NULL OR how = 'let_go') AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL")'''
+instead = '''ANY($1) AND settled_at IS NOT NULL AND change_id IS NULL AND how <> 'let_go'")'''
+
+[[break]]
+name = "a key bills a month that nobody was billed for"
+on = "server"
+stories = ["a_key_decides_about_no_month"]
+says = "a key was not refused"
+[[break.change]]
+file = "crates/harbor-server/src/billing/missed.rs"
+line = '''caller.proved_person()?;
+    let Json(body) = body?;
+    let mut change'''
+instead = '''caller.just_proved()?;
+    let Json(body) = body?;
+    let mut change'''
+
+# The days before are known in four places.
+[[break]]
+name = "nobody knows what the old system billed"
+on = "server"
+stories = ["days_that_another_system_billed_are_never_on_the_list"]
+says = "only 2031-04-01 of Ada0 is not billed, and the list says|the old system billed these, and the list has them"
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''WHERE billing.harbor_from(m) IS NOT NULL")'''
+instead = '''WHERE billing.harbor_from(m) IS NOT NULL AND false")'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''if let Some(to) = k.billed_through {'''
+instead = '''if let Some(to) = k.billed_through.filter(|_| false) {'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1)
+           UNION ALL SELECT'''
+instead = '''first_day, last_day FROM billing.billed_days WHERE membership_id = ANY($1) AND billed_by = 'harbor'
+           UNION ALL SELECT'''
+[[break.change]]
+file = "crates/harbor-server/src/billing/owed.rs"
+line = '''WHERE $6 OR NOT EXISTS'''
+instead = '''WHERE true OR $6 OR NOT EXISTS'''
