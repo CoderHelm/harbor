@@ -834,7 +834,7 @@ test("what a role can do is on one screen", async ({ page }) => {
   expect(await problems(page)).toEqual([]);
   await page.getByRole("group", { name: "Members", exact: true }).getByRole("checkbox", { name: "Edit" }).check();
   await expect(page.getByRole("heading", { name: "Can do 8 of 31" })).toBeVisible();
-  await expect(page.getByText("Edit members")).toBeVisible();
+  await expect(page.getByText("Edit members", { exact: true })).toBeVisible();
   await page.goto("/settings/roles/compare?roles=role-manager,role-desk,role-finance,role-sales");
   await expect(page.getByRole("table").getByRole("columnheader")).toHaveCount(4);
   await expect(page.getByRole("row", { name: /^See members and contact details/ })).toHaveCount(0);
