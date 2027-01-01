@@ -435,10 +435,10 @@ fn own() -> String {
     responses((status = 201, body = Requirement), (status = 422, body = Problem)))]
 pub async fn add_requirement(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<NewRequirement>) -> Result<Answer> {
     caller.need_any(&["documents.write"])?;
+    caller.person()?;
     let Json(body) = body?;
     need_for(&caller, "documents.write", body.club_id)?;
     need_for(&caller, "content.publish", body.club_id)?;
-    caller.person()?;
     if !["self", "payer"].contains(&body.signer.as_str()) {
         return Err(Error::invalid("signer", "Use self or payer."));
     }

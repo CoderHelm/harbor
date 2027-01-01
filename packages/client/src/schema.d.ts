@@ -22052,7 +22052,7 @@ export interface components {
             plan_ids?: string[];
             /** @description `member`, with a guardian for a child, `payer`, or `guardian`: only children, and a guardian signs for them. */
             signer: string;
-            /** @description `joining`, `booking`, or `entry`: whoever has not signed is stopped at the door. */
+            /** @description `joining`, `booking`, or `entry`: whoever has not signed cannot check in. */
             when: string;
         };
         RuleVersion: {
