@@ -1,10 +1,10 @@
-name: CI
+name: Every check
 
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: ["try-*"]
 
 permissions:
   contents: read
@@ -78,6 +78,8 @@ jobs:
         run: bash crates/harbor-server/migrations.sh HEAD^1
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets --features aws -- -D warnings
       - name: The written format and the API description are current
@@ -118,7 +120,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust-tests
-          save-if: ${{ matrix.part == 1 }}
+          save-if: false
       - run: .github/rust-tests.sh ${{ matrix.part }} 4
       - name: Reading a MariaDB and a MySQL
         if: ${{ !cancelled() && matrix.part == 1 }}
@@ -172,6 +174,8 @@ jobs:
         working-directory: web
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
       - run: cargo build --locked
       # An invented other system, for a club that works in Harbor while that one decides.
       - run: cargo build --locked -p harbor-server --example old_system
@@ -240,6 +244,8 @@ jobs:
         working-directory: web
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
       - run: cargo build --locked
       - run: npx playwright install --with-deps chromium
         working-directory: web
