@@ -104,10 +104,10 @@ pub async fn open_at(db: &mut PgConnection, id: Uuid, now: DateTime<Utc>) -> Res
 pub async fn load(db: &mut PgConnection, ids: &[Uuid], now: DateTime<Utc>) -> Result<Vec<Record>> {
     let mut rows: Vec<Row> = sqlx::query_as(
         "SELECT m.id, m.account_id, m.plan_id, m.club_id, m.state, m.starts_on, m.ends_on, m.void_from, m.commitment_ends_on, m.billed_through, m.next_on, m.version,
-           a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, catalog.term_at(p, m.club_id, 'notice_days') AS notice_days,
+           a.currency::text AS currency, c.time_zone, p.name AS plan, p.billing_cadence, p.people_covered, least(n.days, coalesce(catalog.term_at(p, m.club_id, 'notice_days'), 0)) AS notice_days,
            s.life, s.how, s.reason AS began_reason, s.made_by AS began_by, s.made_at AS began_at, m.created_at AS added_at
          FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN platform.club c ON c.id = m.club_id JOIN catalog.plan p ON p.id = m.plan_id
-         LEFT JOIN memberships.membership_start s ON s.membership_id = m.id
+         LEFT JOIN memberships.membership_start s ON s.membership_id = m.id LEFT JOIN memberships.signed_notice n ON n.membership_id = m.id
          WHERE m.id = ANY($1)",
     )
     .bind(ids)

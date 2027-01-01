@@ -61,9 +61,9 @@ A family number for each member, the role of each person in the family, and the 
 
 ### Memberships and contracts
 
-Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
+Member number, plan, club, status, start and end dates, end of the commitment, the notice this member agreed to, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
 
-**Why:** The price each member pays often differs from the price list. The last day already billed tells Harbor where to begin. Without it a person has to look up each membership before Harbor may charge.
+**Why:** The price each member pays often differs from the price list. The last day already billed tells Harbor where to begin. Without it a person has to look up each membership before Harbor may charge. The notice can differ between two members on one plan, because somebody who joined years ago signed other terms.
 
 Every membership that costs money needs that day. When nobody was ever billed for one, ask for the word `never` there. Harbor [refuses](matching.md#the-last-day-already-billed) an empty one.
 
@@ -163,7 +163,7 @@ We need:
 1. Everyone you have a record of. Member number, first and last name, birth date, home club, status and joining date. Include children, people who left and people who only pay.
 2. Emails, phones and addresses. Member number with every email, phone and address, and which one is used first.
 3. Families, and who looks after whom. A family number for each member, the role of each person in the family, and the member number of a child's parent or guardian.
-4. Memberships and contracts. Member number, plan, club, status, start and end dates, end of the commitment, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
+4. Memberships and contracts. Member number, plan, club, status, start and end dates, end of the commitment, the notice this member agreed to, the price this member really pays, how often it is billed, who pays, and the last day already billed, or the word never when nobody was billed for it yet.
 5. Who shares a bill. Membership number, the member number or the company of everybody who pays a part, the amount or the percent each pays, and from when to when. If no bill is shared, please say so in writing.
 6. Freezes, with their dates. Member number, first day, last day and reason, for current and coming freezes.
 7. Plans and prices. Name, price, how often it is billed, the commitment, the notice, and how many people it covers.

@@ -143,6 +143,8 @@ impl Sample {
             free_until: Some(c.starts_at - Duration::hours(12)),
             late_cost: Some("You lose the session.".into()),
             can_cancel: ahead && h.state != "cancelled",
+            moved_from: None,
+            cancelled_by_club: false,
         })
     }
 }
