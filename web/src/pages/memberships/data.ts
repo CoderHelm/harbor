@@ -24,7 +24,10 @@ export const committed = (p: Terms, club?: string) => {
 /** What a club sells on a day, at the prices that are published for it. */
 export const usePlansForSale = (club?: string, on?: string | null) =>
   useQuery({ queryKey: ["plans-for-sale", club, on], queryFn: () => ask(api.GET("/v1/plans-for-sale", { params: { query: { club_id: club!, on: on! } } })), enabled: !!club && !!on, placeholderData: (last, q) => (q?.queryKey[1] === club ? last : undefined) });
-export const usePlans = () => useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), staleTime: 60_000 }).data ?? [];
+const usePlanList = () => useQuery({ queryKey: ["plans"], queryFn: () => ask(api.GET("/v1/plans")), staleTime: 60_000 });
+export const usePlans = () => usePlanList().data ?? [];
+/** They are still on their way, so nobody knows yet how many there are. */
+export const usePlansWait = () => usePlanList().isPending;
 
 /** The address of one thing and the version of it that was looked at. */
 export const seen = (id: string, version: number) => ({ path: { id }, header: { "If-Match": `"${version}"` } });
