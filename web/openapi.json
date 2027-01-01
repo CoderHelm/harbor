@@ -6898,6 +6898,19 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "description": "Only this month, by any of its days.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
           }
         ],
         "responses": {
@@ -7058,7 +7071,7 @@
         "tags": [
           "Billing"
         ],
-        "summary": "Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can, and more\nthan the club's limit needs `billing.refund`.",
+        "summary": "Decide that nobody is billed for a month. No run bills it afterwards, and it cannot be taken back. Only a person can. What\none person lets go at a club in a day is counted together, and more than the club's limit needs `billing.refund`.",
         "description": "Needs an `Idempotency-Key`. Without one nothing is done, and the answer is `400` with the type `key_needed`.",
         "operationId": "letUnbilledMonthGo",
         "parameters": [
@@ -58257,6 +58270,60 @@
           }
         }
       },
+      "BilledUntilUnknown": {
+        "type": "object",
+        "description": "A membership from another system for which nobody knows until when it was billed there.",
+        "required": [
+          "membership_id",
+          "club_id",
+          "plan",
+          "starts_on"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "payer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Whoever holds it."
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "starts_on": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "BillingAccount": {
         "type": "object",
         "required": [
@@ -58572,6 +58639,7 @@
               "has_provider",
               "by_itself",
               "left_out",
+              "no_last_day",
               "runs"
             ],
             "properties": {
@@ -58596,6 +58664,11 @@
                 "type": "string",
                 "format": "date",
                 "description": "The first day of the month to bill next."
+              },
+              "no_last_day": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before."
               },
               "nobody_charges": {
                 "oneOf": [
@@ -60629,7 +60702,8 @@
               "to_deposit",
               "to_deposit_minor",
               "missing",
-              "left_out"
+              "left_out",
+              "no_last_day"
             ],
             "properties": {
               "club": {
@@ -60667,6 +60741,11 @@
                   "type": "string"
                 },
                 "description": "What the club has not set up yet: `provider`, `address`, or `by_itself` when nobody has decided whether Harbor bills it by itself."
+              },
+              "no_last_day": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before."
               },
               "run": {
                 "oneOf": [
@@ -60799,7 +60878,8 @@
           "to_deposit",
           "to_deposit_minor",
           "missing",
-          "left_out"
+          "left_out",
+          "no_last_day"
         ],
         "properties": {
           "answer_soon": {
@@ -60858,6 +60938,11 @@
             "format": "int64",
             "description": "Debts whose steps have come to one that needs a person."
           },
+          "no_last_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Members from another system when neither a file nor the club says until when that system billed them, so nobody knows what they owe for months before."
+          },
           "run": {
             "oneOf": [
               {
@@ -60896,7 +60981,7 @@
           "waits": {
             "type": "integer",
             "format": "int64",
-            "description": "Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days."
+            "description": "Everything that waits for somebody: the next eight numbers, whoever the newest run left over, and whoever only an older run left out until they are billed or owe nothing for these days, and the members without a last billed day."
           },
           "waits_long": {
             "type": "integer",
@@ -95636,6 +95721,42 @@
           }
         }
       },
+      "UnbilledIn": {
+        "type": "object",
+        "description": "All of one month that nobody was billed for.",
+        "required": [
+          "month",
+          "count",
+          "amount_minor",
+          "ended",
+          "ended_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many memberships."
+          },
+          "ended": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of these memberships are over."
+          },
+          "ended_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "month": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day of the month."
+          }
+        }
+      },
       "UnbilledMonth": {
         "type": "object",
         "description": "A month of a membership that nobody was billed for.",
@@ -95676,6 +95797,14 @@
           },
           "currency": {
             "type": "string"
+          },
+          "ended_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day of the membership, when it is over."
           },
           "from": {
             "type": "string",
@@ -95748,19 +95877,35 @@
         "type": "object",
         "required": [
           "count",
-          "months"
+          "months",
+          "in_months",
+          "not_known"
         ],
         "properties": {
           "count": {
             "type": "integer",
             "format": "int64",
-            "description": "How many there are. The oldest 500 are shown."
+            "description": "How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for."
+          },
+          "in_months": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnbilledIn"
+            },
+            "description": "What each month comes to, also what is not shown."
           },
           "months": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/UnbilledMonth"
             }
+          },
+          "not_known": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BilledUntilUnknown"
+            },
+            "description": "Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether\nclosed months are owed here. Each is here once and without an amount. Load the memberships again with the last billed day. The first 500."
           }
         }
       },
