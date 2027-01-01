@@ -447,6 +447,54 @@ async fn a_month_that_files_call_paid_is_listed_only_when_harbor_is_right(pool: 
     }
 }
 
+/// A month waits on the list when files call it paid. Nobody bills it or lets it go before the answer, neither alone nor with many
+/// others, and not either when the file comes between the look and the yes.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn nobody_decides_about_a_month_in_question(pool: PgPool) {
+    let w = world(app(pool), &["good"; 3]).await;
+    let then = left(&w, 0..3).await;
+    runs(&w, &[4, 1]).await;
+    at_night(&w).await;
+    assert_eq!(listed(&w).await.len(), 3);
+    sqlx::query("UPDATE billing.club_settings SET refund_limit_minor = $2 WHERE club_id = $1").bind(w.club).bind(3 * PRICE).execute(&w.pool).await.unwrap();
+    let small = with_person(&w.app, &["billing.read", "billing.write"]).await;
+    let (ids, set) = chosen(&w, 0..3, then).await;
+    let acts = ["unbilled.bill", "unbilled.let-go"];
+    let mut before = Vec::new();
+    for act in acts {
+        let look = looked(&small, act, &ids, &set).await;
+        assert_eq!((&look["can"], why_not(&look)), (&json!(3), vec![]), "{act}");
+        before.push(look["mark"].clone());
+    }
+
+    let asked = files_say(&w, 0, end_of(then)).await;
+    for act in ["bill", "let-go"] {
+        let r = send(&small, "POST", &address(&w, 0, then, act).await, json!({ "amount_minor": PRICE, "reason": "On us" }), None).await;
+        assert!(r.status == StatusCode::CONFLICT && r.body.to_string().contains("files of the other system"), "{act}: {}", r.body);
+    }
+    for (act, mark) in acts.iter().zip(&before) {
+        let look = looked(&small, act, &ids, &set).await;
+        assert_eq!((&look["can"], why_not(&look)), (&json!(2), vec![("said_paid".into(), 1)]), "{act}");
+        let late = done_to_many(&small, act, &ids, &set, mark).await;
+        assert!(!late.status.is_success(), "{act}: {}", late.body);
+    }
+    at_night(&w).await;
+    assert_eq!(listed(&w).await.len(), 3, "nothing is decided");
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 0);
+
+    // The others are let go at once, and this one after the answer.
+    let look = looked(&small, acts[1], &ids, &set).await;
+    let r = done_to_many(&small, acts[1], &ids, &set, &look["mark"]).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    at_night(&w).await;
+    assert_eq!(listed(&w).await, [(then, w.accounts[0], PRICE)]);
+    answered(&w, &[asked], true).await;
+    w.done("POST", &address(&w, 0, then, "let-go").await, json!({ "amount_minor": PRICE, "reason": "On us" })).await;
+    at_night(&w).await;
+    assert_eq!((every_day(&w).await, listed(&w).await), (0, vec![]));
+    w.sound().await;
+}
+
 /// Whoever left at the end of last month is still billed for it by the next run, so files that call it paid are asked about as well.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_last_month_of_somebody_who_left_waits_for_an_answer_too(pool: PgPool) {
