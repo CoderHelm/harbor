@@ -21,7 +21,7 @@ type Sent = { action: string; key?: string; body: { select: { ids: string[] }; s
 async function months(page: Page, not_known: object[] = []): Promise<Sent[]> {
   const sent: Sent[] = [];
   await world(page, { role: "administrator" });
-  await page.route("**/v1/billing/unbilled?*", (r) => { const month = new URL(r.request().url()).searchParams.get("month"), its = all.filter((m) => !month || m.month === month); return r.fulfill(said({ count: its.length, months: its, in_months, not_known })); });
+  await page.route("**/v1/billing/unbilled?*", (r) => { const month = new URL(r.request().url()).searchParams.get("month"), its = all.filter((m) => !month || m.month === month); return r.fulfill(said({ count: its.length, months: its, in_part: [], in_months, not_known })); });
   await page.route("**/v1/bulk/unbilled.*", (r) => {
     const body = r.request().postDataJSON() as Sent["body"], action = r.request().url().split("/").pop()!, its = all.filter((m) => body.select.ids.includes(m.membership_id));
     sent.push({ action, key: r.request().headers()["idempotency-key"], body });

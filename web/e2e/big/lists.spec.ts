@@ -1051,7 +1051,7 @@ test("an amount is asked for in the currency its filter names", async ({ page })
 test("a joining fee that was not billed is decided apart from the days of its month", async ({ page }) => {
   await world(page, { role: "administrator", at: "club-0-3" });
   const both = { membership_id: "m-1", month: "2026-11-01", club_id: "club-0-3", account_id: "a-1", person_id: "p1", person: "Iris Moran", payer: "Iris Moran", plan: "One Club", from: "2026-11-09", ended_on: null, currency: "USD", run_id: null, cannot_bill: null, raised: [], large: false };
-  await page.route((url) => url.pathname === "/v1/billing/unbilled", (route) => route.fulfill({ json: { count: 2, months: [{ ...both, joining_fee: false, to: "2026-11-30", amount_minor: 9460 }, { ...both, joining_fee: true, to: "2026-11-09", amount_minor: 5000 }], in_months: [{ month: "2026-11-01", count: 1, amount_minor: 14460, ended: 0, ended_minor: 0 }], not_known: [] } }));
+  await page.route((url) => url.pathname === "/v1/billing/unbilled", (route) => route.fulfill({ json: { count: 2, months: [{ ...both, joining_fee: false, to: "2026-11-30", amount_minor: 9460 }, { ...both, joining_fee: true, to: "2026-11-09", amount_minor: 5000 }], in_months: [{ month: "2026-11-01", count: 1, amount_minor: 14460, ended: 0, ended_minor: 0 }], in_part: [], not_known: [] } }));
   await page.goto("/unbilled");
   await expect(row(page, 1)).toContainText("$94.60");
   await expect(row(page, 2)).toContainText("One Club, joining fee");

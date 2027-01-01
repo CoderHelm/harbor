@@ -64,7 +64,7 @@ export function Who({ days: d, like, onClose }: { days: Days; like: Days[]; onCl
     <Dialog title={`Has ${who} paid up to ${date(d.paid_to)}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && ready) does.mutate(); }}>
         <Facts rows={[["Plan", d.plan], ["Paid by", d.payer], ["In the files", `Paid up to ${date(d.paid_to)}`], ["In Harbor", harbor(d)], ...d.differs.map((c): [string, string] => [Part(c), `${said(c.before)} in Harbor, ${said(c.now)} in the files`])]} />
-        {change && <p>The files also change {d.differs.map(part).join(" and ")}, and nobody has said yes to that. Your answer here is only about the days.{d.not_billed && " To bill them with the change, say yes to it on the import first."} {d.import_id && <Link className="link" to={`/move/${d.import_id}`}>Open the import</Link>}</p>}
+        {change && <p>The files also change something else: {d.differs.map(part).join(" and ")}. Nobody has said yes to that. Your answer here is only about the days.{d.not_billed && " To bill them with the change, say yes to it on the import first."} {d.import_id && <Link className="link" to={`/move/${d.import_id}`}>Open the import</Link>}</p>}
         {d.billed_too === "closed" && <p><Problem>These days may be paid twice.</Problem> Harbor gives nothing back by itself. If both took the money, give it back once.</p>}
         {may ? <>
           <Choose label="Who is right" value={right} onChange={(e) => { setRight(e.target.value); setOld(false); }}>

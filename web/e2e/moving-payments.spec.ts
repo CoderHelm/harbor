@@ -170,6 +170,8 @@ test("days that a file calls paid wait for somebody to say who is right", async 
   await page.goto("/owed?filter=decide");
   const list = page.getByLabel("Days that files call paid");
   await expect(list.getByText("Billed and paid here too")).toBeVisible();
+  await sound(page, "said paid list");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: /^Priya Nolan/ }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Has Priya Nolan paid up to Feb 28, 2030?" })).toBeVisible();
