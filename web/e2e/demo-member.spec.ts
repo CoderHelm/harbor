@@ -126,10 +126,15 @@ test("late in the day the classes that are over make room for tomorrow", async (
   const has = (await theirs()).map((b) => b.class_id), first = ofToday.find((c) => c.state !== "cancelled" && !has.includes(c.id))!;
   const rows = () => page.locator(".m-classes li"), begun = () => rows().filter({ hasText: first.name }).first(), last = ofToday.map((c) => c.ends_at).sort().at(-1)!;
   expect(day(new Date(first.starts_at))).toBe(today);
-  // A page of its own, so that no later story reads a clock that stands still.
-  const shared = page;
-  page = await context.newPage();
+  // A browser context of its own, with the same copy: a clock set on one page stands still on every page of its context, also in later stories.
+  const shared = page, apart = await context.browser()!.newContext({ baseURL, viewport: { width: 1440, height: 900 }, storageState: await context.storageState() });
+  page = await apart.newPage();
   page.on("pageerror", (e) => trouble.push(e.message));
+  // The copy is open until after the last class, or the page would take it for ended when this runs at night.
+  await page.route("**/v1/demo", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...await answer.json(), ends_at: new Date(Date.parse(last) + 3 * 3_600_000).toISOString() } });
+  });
   try {
     // In the middle of a class of today: it has started, and nobody can book it any more.
     await page.clock.setFixedTime(new Date((Date.parse(first.starts_at) + Date.parse(first.ends_at)) / 2));
@@ -148,7 +153,7 @@ test("late in the day the classes that are over make room for tomorrow", async (
     await expect(rows().getByText("Started", { exact: true })).toHaveCount(0);
     await works("classes-late");
   } finally {
-    await page.close();
+    await apart.close();
     page = shared;
   }
 });

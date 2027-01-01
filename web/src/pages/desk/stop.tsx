@@ -16,7 +16,7 @@ export function Stop() {
   return (
     <main className="sign">
       <p className="sign-club">{n?.club ?? <Logo />}</p>
-      {gone ? <><h1>This link is not complete</h1><p>Open it from the message again, or ask the club to stop sending you news.</p></>
+      {gone ? <><h1>This link is not complete</h1><p>Open the link in the message again, or ask the club to stop sending you news.</p></>
         : news.error ? <Failed error={news.error} again={() => news.refetch()} />
           : !n ? <Loading rows={3} />
             : n.stopped ? <><h1>You are unsubscribed</h1><p>{from.replace(/^t/, "T")} will still contact you about your bookings and payments.</p></>

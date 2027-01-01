@@ -39,7 +39,7 @@ export function Review({ template: t, draft }: { template: Template; draft: Vers
   const answer = useChange((body: Schemas["ApprovalAnswer"], key) => ask(api.POST("/v1/document-templates/{id}/answer", { params, headers: key, body })), { fresh, done: (_, a) => { setSending(false); toast(a.approved ? "Approved." : "Sent back."); } });
   if (!t.second_person || !r) return null;
   if (r.approved && r.same_text) return <Now title={`${r.answered_by} approved this text`}><p>It can be published as it is. Any change needs a new approval.</p></Now>;
-  if (!waits(t)) return r.approved === false ? <Now title={`${r.answered_by} sent it back`}><p>{r.answer_note}</p></Now> : null;
+  if (!waits(t)) return r.approved === false ? <Now title={`${r.answered_by} sent this back`}><p>{r.answer_note}</p></Now> : null;
   return (
     <Now title={wrote ? "Someone else has to approve this" : `${r.asked_by} asks you to approve this`} action={!wrote && <><Button onClick={() => { answer.clear(); setSending(true); }}>Send back</Button><Button kind="main" busy={answer.busy} onClick={() => answer.go({ approved: true })}>Approve</Button></>}>
       <p>{r.asked_note ?? (wrote ? `${r.asked_by} asked on ${date(day(r.asked_at!))}.` : "It can be published once you approve it.")}</p>

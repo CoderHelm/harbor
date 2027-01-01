@@ -31,6 +31,8 @@ pub enum About {
     Cover,
     /// A court, lane or field somebody booked.
     Space,
+    /// Several classes of one person that changed at once.
+    Classes,
 }
 
 pub struct Kind {
@@ -211,7 +213,7 @@ pub static KINDS: &[Kind] = &[
     kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]).none_yet(),
     kind("refund_done", PAYMENTS, "Refund complete", "When the bank confirms it", "payment.refunded", About::Payment).needs(&["amount"]),
     kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent().none_yet(),
-    kind("card_link", PAYMENTS, "Link to add a way to pay", "When staff send one", "method_link.sent", About::Payment)
+    kind("card_link", PAYMENTS, "Link to add a payment method", "When staff send one", "method_link.sent", About::Payment)
         .needs(&["link:card"])
         .urgent()
         .none_yet(),
@@ -252,6 +254,16 @@ pub static KINDS: &[Kind] = &[
         .needs(&["space", "starts"])
         .only(|d| is(d, "by", "club"))
         .urgent(),
+    kind(
+        "classes_changed",
+        BOOKINGS,
+        "Several classes changed",
+        "When several of their classes change or are cancelled at once",
+        super::together::ENDED,
+        About::Classes,
+    )
+    .needs(&["what", "classes"])
+    .urgent(),
     kind("booking_reminder", BOOKINGS, "Reminder", "A few hours before", "booking.starts_soon", About::Booking).needs(&["class", "starts"]).ahead(24),
     kind("course_joined", COURSES, "Course enrollment", "When someone is enrolled", "enrolment.made", About::Course).needs(&["course", "starts_on"]),
     kind("course_waiting", COURSES, "Course waitlist", "When it is full", "enrolment.waiting", About::Course).needs(&["course"]),
@@ -363,6 +375,12 @@ const SPACE: &[Word] = &[
     w("starts", "Day and time", "Thursday, March 4 at 4:30 PM"),
     w("reason", "Why the club cancelled it", "The floor is being repaired"),
 ];
+const CLASSES: &[Word] = &[
+    w("for_whom", "Who it is for", "Leo"),
+    w("what", "What changed, in a few words", "Junior swim is now every Thursday at 4:30 PM"),
+    w("classes", "The classes as they are now", "- Junior swim, every Thursday at 4:30 PM from March 4, 6 classes, Pool, was at 3:30 PM"),
+    w("reason", "Reason they were cancelled", "The pool is being repaired"),
+];
 const COURSE: &[Word] = &[
     w("for_whom", "Who it is for", "Leo"),
     w("course", "Course or camp", "Summer camp"),
@@ -407,7 +425,7 @@ const PAYMENT: &[Word] = &[
 const CODE: &[Word] = &[w("code", "Code", "318 204"), w("minutes", "Minutes until it expires", "10")];
 const DAY: &[Word] = &[w("to_do", "What needs attention, one on each line", "4 members have a paper to sign")];
 const FRAME: &[Word] = &[
-    w("messages", "The messages, one on each line", "Your booking is confirmed: Junior swim"),
+    w("messages", "The messages, one on each line", "Booked for Leo: Junior swim, Thursday, March 4 at 4:30 PM"),
     w("phone", "Phone of the club", "+1 212 555 0134"),
     w("why_you", "Why they get it", "You are getting this because you are a member of Tidewater North."),
 ];
@@ -437,6 +455,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
         About::Day => &[DAY],
         About::Cover => &[COVER],
         About::Space => &[SPACE],
+        About::Classes => &[CLASSES],
     };
     EVERYWHERE.iter().chain(own.iter().copied().flatten())
 }
@@ -444,6 +463,7 @@ pub fn words(about: About) -> impl Iterator<Item = &'static Word> {
 /// What an event of a club's own choice is about, by its name.
 pub fn about(event: &str) -> About {
     match event.split('.').next().unwrap_or_default() {
+        _ if event == super::together::ENDED => About::Classes,
         "membership" => About::Membership,
         "booking" => About::Booking,
         "enrolment" => About::Course,

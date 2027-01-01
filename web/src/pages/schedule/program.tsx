@@ -158,7 +158,7 @@ function LevelForm({ e, o, onClose }: { e: Enrolment; o: Detail; onClose: () => 
 
 function CancelProgram({ o, onClose }: { o: Detail; onClose: () => void }) {
   const [reason, setReason] = useState(""), [tell, setTell] = useState(true);
-  const heard = heardOf([...o.next_sessions, ...o.games].filter((s) => s.state !== "cancelled" && new Date(s.starts_at) > new Date()).flatMap((s) => s.staff), useInstructors().data ?? []);
+  const heard = heardOf(o.coaches, useInstructors().data ?? []);
   const body: Schemas["OfferingForm"] = { season_id: o.season_id, activity_id: o.activity_id, name: o.name, description: o.description, level_taught_id: o.level_taught_id, level_needed_id: o.level_needed_id, min_age: o.min_age, max_age: o.max_age, capacity: o.capacity, waitlist_size: o.waitlist_size, timing: o.timing, team_size: o.team_size, win_points: o.win_points, draw_points: o.draw_points, state: "cancelled", reason, ...(heard.told.length ? { tell_coaches: tell } : {}) };
   const save = useChange((_: void, key) => ask(api.PUT("/v1/programs/{id}", { params: { path: { id: o.id }, header: match(o.version) }, headers: key, body })), () => { onClose(); return `${o.name} is cancelled.`; });
   return (

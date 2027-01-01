@@ -23,6 +23,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::together;
 use crate::people;
 
 /// Someone's place in a session, or on its waitlist.
@@ -596,6 +597,25 @@ pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, 
         data["session_id"] = json!(session);
         data["person_id"] = json!(person);
         event(tx, actor, kind, ("booking", id), version, data).await?;
+    }
+    Ok(())
+}
+
+/// Ends what was done to several classes at once: one event for each person, with all that happened to their bookings.
+/// `weekly` says that the classes are weeks of the same weekly classes.
+pub async fn tell_together(tx: &mut PgConnection, actor: &By, weekly: bool) -> Result<()> {
+    let Some(set) = actor.together.filter(|_| actor.tells && !actor.quiet) else { return Ok(()) };
+    let all: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT (data ->> 'person_id')::uuid, array_agg(id ORDER BY id) FROM platform.outbox_event WHERE id > $1 AND data ->> 'together' = $2 AND type = ANY($3)
+           AND data -> 'tell' IS DISTINCT FROM 'false' GROUP BY 1 ORDER BY 1",
+    )
+    .bind(set)
+    .bind(set.to_string())
+    .bind(&together::HELD[..])
+    .fetch_all(&mut *tx)
+    .await?;
+    for (person, events) in all {
+        event(tx, actor, together::ENDED, ("person", person), 1, json!({ "events": events, "weekly": weekly })).await?;
     }
     Ok(())
 }

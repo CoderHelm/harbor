@@ -199,7 +199,7 @@ export function Table<T extends { id: string }>({ label, list: newest, first, co
   };
   /** Enter means the page itself, and a press means the panel. */
   const full_ = useRef(false);
-  useKeys([{ key: "j", says: "Next row", run: () => { box.current?.focus({ preventScroll: true }); go(at + 1); } }, { key: "k", says: "Row before", run: () => { box.current?.focus({ preventScroll: true }); go(at - 1); } }]);
+  useKeys([{ key: "j", says: "Next row", run: () => { box.current?.focus({ preventScroll: true }); go(at + 1); } }, { key: "k", says: "Previous row", run: () => { box.current?.focus({ preventScroll: true }); go(at - 1); } }]);
 
   const natural = useNatural(label, box, `${list.answers} ${columns.map((c) => c.key).join()}`, phone || !list.ready ? 0 : Math.min(30, Array.from({ length: Math.max(0, Math.min(view.last, total - 1) - view.first + 1) }, (_, i) => list.row(view.first + i)).filter(Boolean).length), { "*first": first.width, ...Object.fromEntries(columns.map((c) => [c.key, c.width])) });
   const wide = (c: Col<T>) => layout.widths[c.key] ?? Math.max(natural[c.key] ?? c.width, c.whole ? c.width : 0);
@@ -340,8 +340,8 @@ export function ColumnsButton<T>({ columns, layout, onLayout, onReset, changed }
               );
             })}
           </ul>
-          <fieldset><legend>Height of a row</legend>{(["compact", "usual", "comfortable"] as const).map((d) => <label key={d}><input type="radio" name="density" checked={layout.density === d} onChange={() => onLayout({ density: d })} />{{ compact: "Compact", usual: "Usual", comfortable: "Roomy" }[d]}</label>)}</fieldset>
-          {changed && <footer><button type="button" className="link" onClick={onReset}>As it was at first</button></footer>}
+          <fieldset><legend>Row height</legend>{(["compact", "usual", "comfortable"] as const).map((d) => <label key={d}><input type="radio" name="density" checked={layout.density === d} onChange={() => onLayout({ density: d })} />{{ compact: "Compact", usual: "Usual", comfortable: "Roomy" }[d]}</label>)}</fieldset>
+          {changed && <footer><button type="button" className="link" onClick={onReset}>Reset to default</button></footer>}
         </Pop>
       )}
     </>

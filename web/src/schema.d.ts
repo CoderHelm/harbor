@@ -4706,7 +4706,10 @@ export interface paths {
         };
         /** An instructor's photo. */
         get: operations["readInstructorPhoto"];
-        /** Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. */
+        /**
+         * Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
+         *     only what it shows, not where or when it was taken.
+         */
         put: operations["setInstructorPhoto"];
         post?: never;
         delete?: never;
@@ -7808,7 +7811,10 @@ export interface paths {
         };
         /** A person's photo. */
         get: operations["readPhoto"];
-        /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
+        /**
+         * Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it
+         *     shows, not where or when it was taken.
+         */
         put: operations["setPhoto"];
         post?: never;
         delete?: never;
@@ -11148,6 +11154,8 @@ export interface components {
             credit_minor: number;
             currency: string;
             debt?: components["schemas"]["Debt"] | null;
+            /** @description Parts of other people's memberships that this account was billed for and that have ended, the latest first. */
+            ended_splits: components["schemas"]["SplitRow"][];
             /** @description The latest first. */
             entries: components["schemas"]["AccountEntry"][];
             /** Format: uuid */
@@ -13783,6 +13791,8 @@ export interface components {
             lost: string[];
             /** @description Whether the terms have to be set aside to do this. */
             needs_waiver: boolean;
+            /** @description Who pays for it and has no way to pay at the club it moves to, and that their bill waits. */
+            no_way_to_pay?: string | null;
             /**
              * Format: date
              * @description The day it takes effect.
@@ -15795,7 +15805,7 @@ export interface components {
             payers: number;
             /**
              * Format: uuid
-             * @description The run that left them out. Empty when later bills passed over the month, so that no run bills it any more.
+             * @description The run that left them out. Empty when no run waits for an answer about them.
              */
             run_id?: string | null;
         };
@@ -15831,7 +15841,8 @@ export interface components {
             plan: string;
             /**
              * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
-             *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something
+             *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a
+             *     fixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something
              *     else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
              *     them is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then
              *     what is still owed, or below zero what is to be given back.
@@ -18350,7 +18361,8 @@ export interface components {
             person_id?: string | null;
             /**
              * Format: int32
-             * @description A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the
+             * @description A share in millionths, for a person, or a fixed amount a month, or a year for a
+             *     plan paid by the year. It counts once, however many bills that time comes in. 1000000 is whatever the
              *     others leave. A company that pays a share does so by an agreement.
              */
             share_ppm?: number | null;
@@ -18633,6 +18645,8 @@ export interface components {
         };
         /** @description A program with everyone and everything in it. */
         OfferingDetail: components["schemas"]["Offering"] & {
+            /** @description Everyone who teaches a session or game still to come. */
+            coaches: components["schemas"]["ProgramCoach"][];
             enrolments: components["schemas"]["Enrolment"][];
             games: components["schemas"]["ClassSession"][];
             next_sessions: components["schemas"]["ClassSession"][];
@@ -20263,6 +20277,12 @@ export interface components {
             status: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description Someone who teaches in a program. */
+        ProgramCoach: {
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
         };
         ProgramPart: {
             /** Format: int32 */
@@ -24293,7 +24313,8 @@ export interface components {
             raised: components["schemas"]["RaisedPrice"][];
             /**
              * Format: uuid
-             * @description The run that left it out. Empty when later months were billed since, so that no run bills this one any more.
+             * @description The run that left it out. Empty when no run waits for an answer about it, because later months were billed since or the days opened
+             *     afterwards. The next run still bills it when it is at most one month back.
              */
             run_id?: string | null;
             /** Format: date */

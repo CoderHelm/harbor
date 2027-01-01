@@ -217,7 +217,7 @@ test("a view says what was left out of it, and one that others share cannot be c
   await world(page);
   await page.route("**/v1/views?*", (r) => r.fulfill(said([{ ...view, shared: true, mine: false, left_out: ["club_id"] }])));
   await page.goto("/members?view=v1");
-  await expect(page.locator(".view-note")).toContainText("This view also asks for Club.");
+  await expect(page.locator(".view-note")).toContainText("This view also uses Club.");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Print these rows" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /Frozen in the north/ })).toHaveCount(0);
