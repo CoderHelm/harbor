@@ -224,11 +224,27 @@ pub async fn ways(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
     caller.need_of("memberships.read", r.row.club_id, "membership")?;
     let life = r.built()?.life;
     let day = q.on.unwrap_or(r.today).max(r.today).max(life.starts_on);
-    let term = life.term_on(day);
-    let rules = Rules::of(&mut db, r, term.plan_id, term.club_id, &term.currency, day).await?;
-    let counted = rules.codes_that_count().into_iter().map(Into::into).collect();
-    let s = standing(&mut db, r, &life, counted).await?;
+    let (rules, s) = by_day(&mut db, r, &life, day).await?;
     Ok(Json(rules.freezes().into_iter().map(|f| s.way(f, q.on)).collect()))
+}
+
+async fn by_day<'a>(db: &mut PgConnection, r: &Record, life: &'a Life, day: NaiveDate) -> Result<(Rules, Standing<'a>)> {
+    let term = life.term_on(day);
+    let rules = Rules::of(db, r, term.plan_id, term.club_id, &term.currency, day).await?;
+    let counted = rules.codes_that_count().into_iter().map(Into::into).collect();
+    let s = standing(db, r, life, counted).await?;
+    Ok((rules, s))
+}
+
+/// The kind of freeze a member can ask for without staff.
+pub(crate) const BY_THEMSELVES: &str = "ordinary";
+
+/// What the rules offer a member who asks without staff, from tomorrow on. Nothing when no rule offers it for this plan,
+/// and nothing when somebody has to see a paper first.
+pub(super) async fn by_themselves(db: &mut PgConnection, r: &Record, life: &Life) -> Result<Option<FreezeWay>> {
+    let (rules, s) = by_day(db, r, life, r.today.max(life.starts_on)).await?;
+    let rule = rules.freeze(BY_THEMSELVES).filter(|f| f.paper.is_none());
+    Ok(rule.map(|f| s.way(FreezeTerms { notice_days: f.notice_days.max(1), ..f }, None)))
 }
 
 impl Standing<'_> {
