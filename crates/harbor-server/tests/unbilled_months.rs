@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, ago, change, club, club_files, end_of, left_out, membership, month, send, world};
-use chrono::{Datelike, Days, Months, NaiveDate, Utc};
+use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, Utc};
 use common::{A_NEW_KEY, Browser, Client, actor, app, list_file, program, with_key, with_person};
 use harbor::app::Job;
 use harbor::billing::owed::{Before, billed_before};
@@ -1127,9 +1127,11 @@ async fn a_bill_of_the_release_before_keeps_the_last_day_too(pool: PgPool) {
 async fn an_extra_is_found_while_the_plan_is_billed_elsewhere(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
     through(&w, 0, Some(end_of(ago(0) + Months::new(6)))).await;
-    let locker =
-        What::AddAddon { addon_id: Uuid::now_v7(), name: "Locker".into(), amount_minor: 1_500, cadence: Cadence::Monthly, until: None, while_frozen: true };
-    change(&w, 0, ago(2), locker).await;
+    let locker = Wanted::AddAddon { name: "Locker".into(), price_minor: 1_500, cadence: "monthly".into(), until: None, while_frozen: true };
+    let ask = NewChange { on: Some(ago(2)), reason: "They want a locker".into(), reason_id: None, waive: false, change: locker };
+    let mut tx = w.pool.begin().await.unwrap();
+    make_at(&mut tx, &actor(), membership(&w, 0).await, &ask, ago(2).and_time(NaiveTime::from_hms_opt(17, 0, 0).unwrap()).and_utc()).await.unwrap();
+    tx.commit().await.unwrap();
     runs(&w, &[3, 2, 1]).await;
     assert_eq!(every_day(&w).await, 1);
     assert_eq!(listed(&w).await, [(ago(2), w.accounts[0], 1_500)]);
