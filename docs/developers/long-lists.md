@@ -338,6 +338,8 @@ Up to 100 rows are done before the answer. More go on as a job in parts of 100, 
 
 For `club-hours.day`, `set` has `on`, and either `closed` or both `opens` and `closes`. `why` is what members read. You need `content.write` and `content.publish` at each club.
 
+`unbilled.bill` bills members for a month that was missed, and `unbilled.let-go` decides not to. The ids are memberships. `set` has `club_id`, `month`, and `amounts` with the amount of each membership from `GET /v1/billing/unbilled`. A line with `joining_fee` goes into `joining_fees` the same way, and has an invoice of its own. If an amount has changed since, that member is left out. `unbilled.let-go` also takes a `reason`. You need `billing.read` and `billing.write` at the club, and a sign in within the last ten minutes. Letting go more in a day than the club's limit also needs `billing.refund`.
+
 Views, exports, jobs and work on many rows belong to a person who signed in. An API key is answered with `403`.
 
 | List | Columns |
