@@ -147,7 +147,7 @@ pub async fn put_session(tx: &mut PgConnection, by: &By, site: &Site, r: Ref<'_>
     };
     if let Some(reason) = cancelled {
         let s = sessions::held(tx, by, id).await?;
-        sessions::call_off(tx, by, &s, reason).await?;
+        sessions::call_off(tx, by, &s, reason, None).await?;
     }
     Ok(id)
 }

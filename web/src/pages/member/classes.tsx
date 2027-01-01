@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { local } from "../../format";
 import { useKeptEach } from "../../kept";
 import { Button, Dialog, Failed } from "../../ui";
@@ -10,9 +10,16 @@ import { usePeople, Who } from "./who";
 
 const AHEAD = 14;
 
+/** The time now, so that a class leaves the list when it ends and not when somebody presses something. */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
+  return now;
+}
+
 /** The classes of a day. Two weeks ahead, a week is asked for at a time. */
 export function Classes() {
-  const visit = useVisit().data, clubs = useClubs().data, bookings = useBookings().data?.bookings.filter((b) => !b.cancelled_by_club) ?? [];
+  const visit = useVisit().data, asked = useClubs(), clubs = asked.data, bookings = useBookings().data?.bookings.filter((b) => !b.cancelled_by_club) ?? [];
   const [picked, setClub] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const club = clubs?.find((c) => c.id === (picked ?? visit?.club.id));
@@ -24,20 +31,26 @@ export function Classes() {
     queryKey: ["my", "classes", club?.id, from], enabled: Boolean(club), refetchInterval: 60_000,
     queryFn: () => call<{ classes: Class[] }>(`/classes?club_id=${club!.id}&from=${from}&to=${next(from, 6)}`),
   });
-  // In the evening, when the last class of today has begun, it starts with tomorrow.
-  const over = Boolean(week.data) && !week.data!.classes.some((c) => c.date === today && Date.parse(c.starts_at) > Date.now());
-  const day = chosen && chosen >= today ? chosen : over ? next(today, 1) : today;
-  const ofDay = week.data?.classes.filter((c) => c.date === day) ?? [];
+  const now = useNow(), tomorrow = next(today, 1);
+  const day = chosen && chosen >= today ? chosen : today;
   const groups = [...new Set(week.data?.classes.map((c) => c.group))].sort();
-  const shown = ofDay.filter((c) => !group || c.group === group);
+  // What has ended leaves the list, and what has begun can't be booked any more.
+  const on = (d: string) => (week.data?.classes ?? []).filter((c) => c.date === d && (!group || c.group === group) && Date.parse(c.ends_at) > now)
+    .map((c) => (c.state !== "cancelled" && Date.parse(c.starts_at) <= now ? { ...c, state: "started" } : c));
+  const shown = on(day);
+  // When nothing of today is still to begin, tomorrow follows on the same page.
+  const over = day === today && !shown.some((c) => Date.parse(c.starts_at) > now);
   const mine = new Set(bookings.filter((b) => b.club_id === club?.id).map((b) => dayAt(b.starts_at, b.time_zone)));
   const [open, setOpen] = useState<Class>();
   const [booking, setBooking] = useState<Booking>();
+  const list = (classes: Class[]) => classes.length > 0 && <ul className="m-classes">{classes.map((c) => <Line key={c.id} c={c} zone={zone} picture={visit?.pictures[c.name]} own={bookings.filter((b) => b.class_id === c.id)} onOpen={() => setOpen(c)} onBooking={setBooking} />)}</ul>;
+  const none = <Nothing>{group ? `No ${group} on this day.` : "No classes on this day."}</Nothing>;
   return (
     <>
       <header className="m-head"><h1 tabIndex={-1}>Classes</h1>{club && (clubs!.length > 1 ? <button type="button" className="m-choice" aria-haspopup="dialog" onClick={() => setChoosing(true)}><span className="hidden">Club: </span>{club.name}</button> : <span className="quiet">{club.name}</span>)}</header>
       <div className="m-week" role="group" aria-label="Day">
-        {Array.from({ length: AHEAD }, (_, n) => next(today, n)).map((d) => (
+        {/* Which day it is there is only known with the club. Until then the days keep their place and cannot be pressed. */}
+        {!club ? Array.from({ length: AHEAD }, (_, n) => <button key={n} type="button" disabled aria-hidden="true"><span>{"\u00a0"}</span><b /></button>) : Array.from({ length: AHEAD }, (_, n) => next(today, n)).map((d) => (
           <button key={d} type="button" aria-pressed={d === day} onClick={() => setDay(d)} className={mine.has(d) ? "has" : undefined}>
             <span>{weekday(d)}</span><b>{Number(d.slice(8))}</b>{mine.has(d) && <span className="hidden">, you have a booking</span>}
           </button>
@@ -48,10 +61,13 @@ export function Classes() {
           {[undefined, ...groups].map((g) => <button key={g ?? ""} type="button" aria-pressed={g === group} onClick={() => setGroup(g)}>{g ?? "All"}</button>)}
         </div>
       )}
-      <h2 className="m-date">{dayWord(day, zone)}</h2>
-      {week.error ? <Failed error={week.error} again={() => week.refetch()} /> : !week.data ? <Waits rows={6} tall />
-        : shown.length === 0 ? <Nothing>{group ? `No ${group} on this day.` : "No classes on this day."}</Nothing>
-          : <ul className="m-classes">{shown.map((c) => <Line key={c.id} c={c} zone={zone} picture={visit?.pictures[c.name]} own={bookings.filter((b) => b.class_id === c.id)} onOpen={() => setOpen(c)} onBooking={setBooking} />)}</ul>}
+      <h2 className="m-date">{club ? dayWord(day, zone) : <span className="hidden">Loading</span>}{!club && "\u00a0"}</h2>
+      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : week.error ? <Failed error={week.error} again={() => week.refetch()} /> : !week.data ? <Waits rows={6} tall />
+        : <>
+            {list(shown)}
+            {over ? <Nothing>{group ? `No more ${group} today.` : "No more classes today."}</Nothing> : shown.length === 0 && none}
+            {over && <><h2 className="m-date">{dayWord(tomorrow, zone)}</h2>{on(tomorrow).length ? list(on(tomorrow)) : none}</>}
+          </>}
       {open && club && <ClassSheet c={open} club={club} own={bookings.filter((b) => b.class_id === open.id)} picture={visit?.pictures[open.name]} onBooking={(b) => { setOpen(undefined); setBooking(b); }} onClose={() => setOpen(undefined)} />}
       {booking && <BookingSheet booking={booking} onClose={() => setBooking(undefined)} />}
       {choosing && <ChooseClub clubs={clubs ?? []} onChoose={(id) => { setClub(id); setGroup(undefined); setChoosing(false); }} onClose={() => setChoosing(false)} />}
@@ -59,7 +75,7 @@ export function Classes() {
   );
 }
 
-const word = (c: Class, zone: string) => ({ open: `${c.places_left} left`, waitlist: "Full", full: "Full", closed: "Closed", cancelled: "Cancelled", not_yet: c.opens_at ? `Opens ${said(dayWord(dayAt(c.opens_at, zone), zone), hour(c.opens_at, zone))}` : "Not open yet" })[c.state] ?? "";
+const word = (c: Class, zone: string) => ({ open: `${c.places_left} left`, waitlist: "Full", full: "Full", closed: "Closed", started: "Started", cancelled: "Cancelled", not_yet: c.opens_at ? `Opens ${said(dayWord(dayAt(c.opens_at, zone), zone), hour(c.opens_at, zone))}` : "Not open yet" })[c.state] ?? "";
 
 function Line({ c, zone, own, picture, onOpen, onBooking }: { c: Class; zone: string; own: Booking[]; picture?: string; onOpen: () => void; onBooking: (b: Booking) => void }) {
   const names = useNames(), waiting = own[0]?.state === "waiting";

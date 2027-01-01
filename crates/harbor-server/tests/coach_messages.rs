@@ -427,18 +427,36 @@ async fn a_whole_weekly_class_is_one_message_to_each(pool: PgPool) {
     assert!(lines.iter().all(|b| b.contains(&format!("every {day} at 6:00 PM from {date}, 5 classes")) && b.matches("6:00 PM").count() == 1), "{lines:?}");
     assert_eq!(told(&t).await, [], "once is enough");
 
-    // Nobody hears of another time, or of a coach when it was not chosen.
-    change(json!({ "at_time": "19:00", "tell_coaches": true })).await;
+    // Another time and room are one message to whoever teaches it.
+    change(json!({ "at_time": "18:30", "space_id": t.second_room, "minutes": 75, "tell_coaches": true })).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("taught_moved", "coach2@example.com")]);
+    assert_eq!(now[0].3, format!("New time or room: Row every {day} at 6:30 PM in Studio 2 from {date}"));
+    let line: String = sqlx::query_scalar("SELECT body FROM messages.message WHERE kind = 'taught_moved'").fetch_one(&t.app.pool).await.unwrap();
+    assert!(line.contains(&format!("Row, every {day} at 6:30 PM from {date}, 5 classes, 75 minutes, Studio 2")), "{line}");
+
+    // Nobody hears when it was not chosen, or when neither the time, the room nor the coach is another.
+    change(json!({ "at_time": "19:00" })).await;
     change(json!({ "staff": by(&t.coaches[0]) })).await;
+    change(json!({ "capacity": 9, "tell_coaches": true })).await;
     assert_eq!(told(&t).await, []);
 
     // On another day of the week its classes are new ones, and go to the new coach all the same.
+    let old = every.replace("6:00 PM", "7:00 PM");
     change(json!({ "staff": by(&t.coaches[1]), "weekdays": [on(2)], "tell_coaches": true })).await;
     let now = told(&t).await;
     let (day, date) = day_of(2);
     let every = format!("Row every {day} at 7:00 PM from {date}");
-    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_lost", "coach0@example.com")]);
-    assert_eq!((now[0].3.clone(), now[1].3.clone()), (format!("You are teaching {every}"), format!("{every}: given to Omar")));
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("taught_cancelled", "coach0@example.com")]);
+    assert_eq!((now[0].3.clone(), now[1].3.clone()), (format!("You are teaching {every}"), format!("Cancelled: {old}")));
+
+    // Whoever stays on it hears of the days there are now, and not of the ones that are gone.
+    change(json!({ "weekdays": [on(3)], "tell_coaches": true })).await;
+    let now = told(&t).await;
+    let (day, date) = day_of(3);
+    let every = format!("Row every {day} at 7:00 PM from {date}");
+    assert_eq!(who(&now), [("taught_moved", "coach1@example.com")]);
+    assert_eq!(now[0].3, format!("New time or room: {}", every.replace(" from", " in Studio 2 from")));
 
     // Weeks made later are not told each time.
     change(json!({ "weeks_ahead": 8 })).await;
@@ -448,4 +466,166 @@ async fn a_whole_weekly_class_is_one_message_to_each(pool: PgPool) {
     let now = told(&t).await;
     assert_eq!(who(&now), [("cover_off", "coach1@example.com")]);
     assert_eq!(now[0].3, format!("You are no longer teaching {every}"));
+
+    // Its end is one message about all that no longer takes place.
+    change(json!({ "staff": by(&t.coaches[2]) })).await;
+    let end = |dry: bool, tell: bool| json!({ "last_day": today() + Duration::days(10), "reason": "Low season", "tell_coaches": tell, "dry_run": dry });
+    t.made(&format!("{path}/end"), end(true, true)).await;
+    assert_eq!(told(&t).await, []);
+    t.made(&format!("{path}/end"), end(false, true)).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("taught_cancelled", "coach2@example.com")]);
+    assert_eq!(now[0].3, format!("Cancelled: Row every {day} at 7:00 PM from {}", day_of(17).1));
+    assert!(!texts(&t).await.contains("Low season"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_that_moves_or_is_cancelled_is_told_to_whoever_teaches_it(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let writer = begin(&t).await;
+    Browser::staff(&t.app, "boss@example.com", &[]).await;
+    let maya = Browser::staff(&t.app, "coach0@example.com", &[("Coach", None)]).await;
+    let news =
+        async || maya.get("/v1/my-day").await.body["news"].as_array().unwrap().iter().map(|n| n["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let change = async |s: &Value, with: Value| {
+        let now = t.read(s).await;
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(s)), &now["version"], with).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    let line = async |kind: &'static str| -> String {
+        sqlx::query_scalar("SELECT body FROM messages.message WHERE kind = $1 ORDER BY id DESC LIMIT 1").bind(kind).fetch_one(&t.app.pool).await.unwrap()
+    };
+    let (day, date) = day_of(3);
+    let s = t.add(&at(3, "09:00"), json!({ "staff": by(&t.coaches[0]), "space_id": t.room })).await;
+
+    change(&s, json!({ "starts_local": at(3, "09:30") })).await;
+    assert_eq!(told(&t).await, [], "nobody chose to tell");
+    change(&s, json!({ "note": "Bring a towel", "tell_coaches": true })).await;
+    assert_eq!(told(&t).await, [], "neither time nor room");
+    change(&s, json!({ "starts_local": at(3, "10:00"), "space_id": t.second_room, "tell_coaches": true })).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("taught_moved", "coach0@example.com")]);
+    let first = format!("New time or room: Row on {day}, {date} at 10:00 AM in Studio 2");
+    assert_eq!(now[0].3, first);
+    let said = line("taught_moved").await;
+    assert!(said.contains(&format!("Row, {day}, {date} at 10:00 AM, Studio 2, was {day}, {date} at 9:30 AM, Studio 1")), "{said}");
+    assert_eq!(told(&t).await, [], "once is enough");
+    t.sql("UPDATE messages.message SET test = false").await.unwrap();
+    assert_eq!(news().await, [first]);
+
+    // Taken back before anybody heard of it, and moved twice before that.
+    t.sql("UPDATE messages.message SET test = true").await.unwrap();
+    change(&s, json!({ "starts_local": at(3, "12:00"), "tell_coaches": true })).await;
+    change(&s, json!({ "starts_local": at(3, "10:00"), "tell_coaches": true })).await;
+    assert_eq!(told(&t).await, []);
+    change(&s, json!({ "starts_local": at(3, "12:00"), "tell_coaches": true })).await;
+    change(&s, json!({ "starts_local": at(3, "13:00"), "minutes": 90, "tell_coaches": true })).await;
+    assert_eq!(who(&told(&t).await), [("taught_moved", "coach0@example.com")]);
+    let said = line("taught_moved").await;
+    assert!(said.contains(&format!("at 1:00 PM, 90 minutes, Studio 2, was {day}, {date} at 10:00 AM, 60 minutes")), "{said}");
+    t.sql("UPDATE messages.message SET test = false").await.unwrap();
+    assert_eq!(news().await.len(), 1, "what was overtaken is not read any more");
+    t.sql("UPDATE messages.message SET test = true").await.unwrap();
+
+    // To another coach at another time: one hears of the time it had, the other of the time it has.
+    change(&s, json!({ "starts_local": at(3, "15:00"), "staff": by(&t.coaches[1]), "tell_coaches": true })).await;
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_lost", "coach0@example.com")]);
+    assert!(now[0].3.ends_with("at 3:00 PM") && now[1].3.contains("at 1:00 PM: given to Omar"), "{now:?}");
+
+    let cancel = async |s: &Value, with: Value| {
+        let mut body = json!({ "reason": "Broken pipe" });
+        body.as_object_mut().unwrap().extend(with.as_object().unwrap().clone());
+        t.made(&format!("/v1/schedule/sessions/{}/cancel", id(s)), body).await
+    };
+    let quiet = t.add(&at(4, "09:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+    cancel(&quiet, json!({})).await;
+    assert_eq!(told(&t).await, []);
+    let loud = t.add(&at(4, "11:00"), json!({ "staff": by(&t.coaches[0]) })).await;
+    cancel(&loud, json!({ "tell_coaches": true })).await;
+    let now = told(&t).await;
+    let (day, date) = day_of(4);
+    let gone = format!("Cancelled: Row on {day}, {date} at 11:00 AM");
+    assert_eq!((who(&now), &now[0].2, &now[0].3), (vec![("taught_cancelled", "coach0@example.com")], &"sent".to_string(), &gone));
+    assert!(!texts(&t).await.contains("pipe"), "why is not in it");
+    t.sql("UPDATE messages.message SET test = false WHERE kind = 'taught_cancelled'").await.unwrap();
+    assert_eq!(news().await, [gone]);
+    drop(writer);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn many_that_move_or_are_cancelled_are_one_message_to_each(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let mut all = Vec::new();
+    for hour in 9..12 {
+        all.push(t.add(&at(3, &format!("{hour:02}:00")), json!({ "staff": by(&t.coaches[0]), "space_id": t.room })).await);
+    }
+    let set = Uuid::now_v7();
+    for (n, s) in all.iter().enumerate() {
+        assert_eq!(told(&t).await, []);
+        let with = json!({ "space_id": t.second_room, "tell_coaches": true, "set": { "id": set, "more": n < 2 } });
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(s)), &s["version"], with).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let now = told(&t).await;
+    assert_eq!((who(&now), now[0].3.as_str()), (vec![("taught_moved", "coach0@example.com")], "New time or room: 3 classes"));
+    let said: String = sqlx::query_scalar("SELECT body FROM messages.message").fetch_one(&t.app.pool).await.unwrap();
+    assert_eq!((said.matches("Studio 2, was Studio 1").count(), said.contains("minutes")), (3, false), "{said}");
+
+    // One is given to Omar and two are cancelled, all at once: one message to Maya about the three.
+    let mut classes = Vec::new();
+    for (n, s) in all.iter().enumerate() {
+        let version = t.read(s).await["version"].clone();
+        classes.push(if n == 0 {
+            json!({ "session_id": id(s), "version": version, "action": "assign", "instructor_id": t.coaches[1], "tell_coaches": true })
+        } else {
+            json!({ "session_id": id(s), "version": version, "action": "cancel", "reason": "No coach", "tell_coaches": true, "tell_members": false })
+        });
+    }
+    maya_is_ill(&t, 5).await;
+    let r = t.made(SETTLE, json!({ "classes": classes })).await;
+    assert_eq!((&r["done"], &r["classes"][1]["told_coaches"]), (&json!(3), &json!(1)));
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("cover_given", "coach1@example.com"), ("cover_off", "coach0@example.com")]);
+    let off: String = sqlx::query_scalar("SELECT body FROM messages.message WHERE kind = 'cover_off'").fetch_one(&t.app.pool).await.unwrap();
+    assert_eq!((off.matches("now Omar").count(), off.matches(", cancelled").count()), (1, 2), "{off}");
+
+    // All of them cancelled one after the other.
+    let (a, b) = (t.add(&at(4, "09:00"), json!({ "staff": by(&t.coaches[2]) })).await, t.add(&at(4, "11:00"), json!({ "staff": by(&t.coaches[2]) })).await);
+    let set = Uuid::now_v7();
+    for (s, more) in [(&a, true), (&b, false)] {
+        assert_eq!(told(&t).await, []);
+        let with = json!({ "reason": "Repairs", "tell_coaches": true, "set": { "id": set, "more": more } });
+        t.made(&format!("/v1/schedule/sessions/{}/cancel", id(s)), with).await;
+    }
+    let now = told(&t).await;
+    assert_eq!((who(&now), now[0].3.as_str()), (vec![("taught_cancelled", "coach2@example.com")], "Cancelled: 2 classes"));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_cancelled_program_is_one_message_to_each_of_its_coaches(pool: PgPool) {
+    let t = Town::new(pool).await;
+    begin(&t).await;
+    let season = t
+        .made(
+            "/v1/seasons",
+            json!({ "club_id": t.club, "kind": "term", "state": "published", "name": "Winter", "starts_on": today(), "ends_on": today() + Duration::days(60) }),
+        )
+        .await;
+    let p =
+        t.made("/v1/programs", json!({ "season_id": id(&season), "activity_id": t.class, "name": "Learn to row", "capacity": 8, "state": "published" })).await;
+    let (day, date) = day_of(3);
+    let monday = i64::from((today() + Duration::days(3)).weekday().number_from_monday());
+    let weekly = json!({ "activity_id": t.class, "club_id": t.club, "offering_id": id(&p), "weekdays": [monday], "at_time": "17:00", "minutes": 45, "capacity": 8,
+        "starts_on": today() + Duration::days(3), "ends_on": today() + Duration::days(24), "weeks_ahead": 20, "publishes": true, "staff": by(&t.coaches[0]) });
+    t.made("/v1/schedule/patterns", weekly).await;
+    told(&t).await;
+    let now = t.get(&format!("/v1/programs/{}", id(&p))).await;
+    let body = json!({ "season_id": now["season_id"], "activity_id": now["activity_id"], "name": now["name"], "capacity": 8, "state": "cancelled", "reason": "Too few", "tell_coaches": true });
+    let r = t.change("PUT", &format!("/v1/programs/{}", id(&p)), &now["version"], body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let now = told(&t).await;
+    assert_eq!(who(&now), [("taught_cancelled", "coach0@example.com")]);
+    assert_eq!(now[0].3, format!("Cancelled: Learn to row every {day} at 5:00 PM from {date}"));
 }

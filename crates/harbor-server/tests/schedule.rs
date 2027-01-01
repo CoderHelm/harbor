@@ -350,6 +350,46 @@ async fn a_booking_keeps_the_start_it_was_made_for_and_who_gave_it_up(pool: PgPo
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_class_that_moves_again_is_told_with_the_start_each_has_booked(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let s = t.add(&at(5, "17:00"), json!({ "space_id": t.room, "capacity": 2, "waitlist_size": 3 })).await;
+    let p = t.members(4).await;
+    let book = async |who: Uuid| t.made("/v1/bookings", json!({ "session_id": s["id"], "person_id": who, "or_wait": true })).await;
+    let change = async |to: Value| {
+        let r = t.change("PATCH", &format!("/v1/schedule/sessions/{}", id(&s)), &t.read(&s).await["version"], to).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    };
+    // The start each of them read last as the one before, by the clock of the club.
+    let told = async |who: Uuid| -> Option<String> {
+        sqlx::query_scalar(
+            "SELECT to_char((data -> 'was' ->> 'starts_at')::timestamptz AT TIME ZONE 'America/New_York', 'HH24:MI') FROM platform.outbox_event
+             WHERE type = 'booking.session_changed' AND data ->> 'person_id' = $1 ORDER BY id DESC LIMIT 1",
+        )
+        .bind(who.to_string())
+        .fetch_one(&t.app.pool)
+        .await
+        .unwrap()
+    };
+    book(p[0]).await;
+    book(p[1]).await;
+    assert_eq!(book(p[2]).await["state"], "waiting");
+    let five = Some("17:00".to_string());
+
+    change(json!({ "starts_local": at(5, "18:00") })).await;
+    assert_eq!((told(p[0]).await, told(p[2]).await), (five.clone(), five.clone()));
+    // Whoever books now knows only of six.
+    book(p[3]).await;
+    change(json!({ "starts_local": at(5, "19:00") })).await;
+    assert_eq!((told(p[0]).await, told(p[2]).await, told(p[3]).await), (five.clone(), five, Some("18:00".into())));
+    // Another room says nothing of the time, however often it moved.
+    change(json!({ "space_id": t.second_room })).await;
+    assert_eq!((told(p[0]).await, told(p[3]).await), (None, None));
+    // Back at the start they booked, they read from where it came.
+    change(json!({ "starts_local": at(5, "17:00") })).await;
+    assert_eq!((told(p[0]).await, told(p[2]).await, told(p[3]).await), (Some("19:00".into()), Some("19:00".into()), Some("18:00".into())));
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_qualification_is_warned_of_before_and_needs_a_reason_after(pool: PgPool) {
     let t = Town::new(pool).await;
     let kind = id(&t.made("/v1/qualifications", json!({ "name": "Lifeguard" })).await);

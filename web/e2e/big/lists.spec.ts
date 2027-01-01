@@ -50,6 +50,41 @@ test("whoever types and goes on at once is not brought back to the list", async 
   await expect(page).toHaveURL(/\/members\/p\d+$/);
 });
 
+for (const first of ["the search", "the press"]) test(`a search and a press on a row at the same moment both count, ${first} first`, async ({ page }) => {
+  await world(page);
+  // The second comes when the address has taken in the first and the page has not been drawn again.
+  await page.addInitScript((first) => {
+    const wait = window.setTimeout.bind(window), replace = history.replaceState.bind(history), due: (() => void)[] = [], search = () => { for (const run of due.splice(0)) run(); };
+    window.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 180 ? due.push(run) : wait(run, ms, ...rest))) as typeof window.setTimeout;
+    if (first === "the search") window.addEventListener("click", search, true);
+    else history.replaceState = (...to) => { replace(...to); if (new URL(window.location.href).searchParams.has("open")) search(); };
+  }, first);
+  await page.goto("/members");
+  const its = page.locator(".row .lead a").first(), name = await its.textContent();
+  await page.getByRole("searchbox", { name: "Search people" }).fill("a");
+  await its.click();
+  await expect(panel(page).getByRole("heading").first()).toHaveText(name!);
+  await expect(page).toHaveURL(/search=a(&|$)/);
+  await expect(page).toHaveURL(/open=p\d+/);
+  await expect(page.getByRole("searchbox", { name: "Search people" })).toHaveValue("a");
+});
+
+test("a press opens the row it began on when another answer comes before it is let go", async ({ page }) => {
+  await world(page, { hold: 700 });
+  await page.goto("/members");
+  const its = page.locator(".row .lead a").nth(5), many = page.locator(".how-many"), name = await its.textContent(), before = await many.textContent();
+  await page.getByRole("searchbox", { name: "Search people" }).fill(name!);
+  await expect(page.locator(".table-body.old")).toBeVisible();
+  await its.hover();
+  await page.mouse.down();
+  await expect(many).not.toHaveText(before!);
+  await page.mouse.up();
+  await expect(panel(page).getByRole("heading").first()).toHaveText(name!);
+  // Let go, the list shows the new answer.
+  await expect(page.locator(".table-body.old")).toHaveCount(0);
+  await expect(many).toHaveText(await grid(page).evaluate((g) => { const n = Number(g.getAttribute("aria-rowcount")) - 1; return `${n.toLocaleString()} ${n === 1 ? "person" : "people"}`; }));
+});
+
 test("rows are chosen one by one, by a range and all that match", async ({ page }) => {
   await world(page);
   await page.goto("/owed?view=late");
