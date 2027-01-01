@@ -4,10 +4,12 @@
 mod billing_help;
 mod common;
 
+use axum::http::StatusCode;
 use billing_help::{EVERYTHING, World, club, end_of, membership, month, on, world};
 use chrono::{Days, Months, NaiveDate, NaiveTime};
 use common::{actor, app, folder, with_person};
 use harbor::app::App;
+use harbor::billing::debts;
 use harbor::imports::run_folder;
 use harbor::memberships::changes::{NewChange, Wanted, make_at};
 use serde_json::json;
@@ -179,6 +181,44 @@ async fn an_open_bill_stays_at_the_old_club(pool: PgPool) {
     let found = bills(&here, id).await;
     let of = |club: &str| found.iter().filter(|b| b.stands_at == club && b.other).map(|b| b.minor).collect::<Vec<_>>();
     assert_eq!((of(A), of(B)), (vec![5_000], vec![5_000]), "{found:?}");
+    here.sound().await;
+    there.sound().await;
+}
+
+/// Their only card is at the old club, which cannot charge it for another one. The amount stays owed at the new club until they have a card there.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_card_at_the_old_club_pays_nothing_for_the_new_one(pool: PgPool) {
+    let app = app(pool);
+    let (here, there) = (world(app.clone(), &["good", "good"]).await, club(app.clone(), "b", &["good"]).await);
+    let id = membership(&here, 0).await;
+    shared(&here, id).await;
+    moves(&here.pool, id, there.club, month().0).await;
+    here.billed().await;
+    there.billed().await;
+    let sql = "SELECT i.id, i.account_id FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
+               WHERE a.person_id = $2 AND EXISTS (SELECT 1 FROM billing.invoice_line WHERE invoice_id = i.id AND membership_id = $1)";
+    let (bill, account): (Uuid, Uuid) = sqlx::query_as(sql).bind(id).bind(other(&here).await).fetch_one(&here.pool).await.unwrap();
+    let took = (here.provider_took().await, there.provider_took().await);
+
+    let charge = |account: Uuid| json!({ "account_id": account, "invoice_id": bill, "amount_minor": 5_000, "how": "stored" });
+    let r = there.ask("POST", "/v1/payments", charge(account)).await;
+    assert_eq!((r.status, r.body["detail"].as_str()), (StatusCode::CONFLICT, Some("There is no way to pay on file.")));
+    let r = there.ask("POST", "/v1/payments", charge(here.accounts[1])).await;
+    assert!(r.status.is_client_error(), "the bill is not one of their account at the old club: {}", r.status);
+
+    // All the steps about the debt come due.
+    for days in [0, 3, 5, 7, 30] {
+        sqlx::query("UPDATE billing.debt_case SET opened_on = opened_on - $1::int").bind(days).execute(&here.pool).await.unwrap();
+        sqlx::query("UPDATE billing.payment SET tried_on = tried_on - $1::int").bind(days).execute(&here.pool).await.unwrap();
+        for w in [&here, &there] {
+            debts::daily(&common::program(&app).await, w.club).await.unwrap();
+        }
+    }
+    assert_eq!((here.provider_took().await, there.provider_took().await), took, "nobody was charged for it");
+    let list = there.get(&format!("/v1/billing/debts?club_id={}", there.club)).await;
+    let debt = list["debts"].as_array().unwrap().iter().find(|d| d["account_id"] == json!(account)).unwrap();
+    assert_eq!((&debt["open_minor"], &debt["ask_for_card"], debt["id"].is_null()), (&json!(5_000), &json!(true), false));
+    assert_eq!(here.get(&format!("/v1/billing/debts?club_id={}", here.club)).await["count"], 0, "the old club has nothing to collect");
     here.sound().await;
     there.sound().await;
 }
