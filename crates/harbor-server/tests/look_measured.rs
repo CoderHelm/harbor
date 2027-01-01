@@ -68,10 +68,21 @@ async fn sixteen_thousand_members(pool: PgPool) {
     let (few, again) = (look(&w).await, look(&w).await);
     fill(&w, &format!("DELETE FROM billing.billed_days WHERE first_day = '{hole}'")).await;
     let (all, listed) = (look(&w).await, (page(&w).await, clubs(&w).await));
+    // The first run comes months after the last day that another system billed, and its list is lost.
+    let there = ago(5) - chrono::Days::new(1);
+    fill(
+        &w,
+        &format!(
+        "TRUNCATE billing.missed_days; DELETE FROM billing.billed_days WHERE first_day <> '{first}'; UPDATE billing.billed_days SET there_until = '{there}';
+         DELETE FROM billing.run WHERE period_start <> '{first}'"
+    ),
+    )
+    .await;
+    let late = (look(&w).await, page(&w).await, clubs(&w).await, look(&w).await);
     fill(&w, "TRUNCATE billing.missed_days; DELETE FROM billing.billed_days; UPDATE memberships.membership SET billed_through = NULL").await;
     let unknown = (look(&w).await, page(&w).await, clubs(&w).await);
     // GitHub shows what a test says only when it fails.
     panic!(
-        "MEASURED {MANY} members, 24 months (rows, seconds): nothing open {clean:?}, page {empty:?}; 160 holes {few:?}, again {again:?}; a hole for each {all:?}, page (count, not known, seconds) and list of clubs (not known, seconds) {listed:?}; last billed day of nobody known {unknown:?}"
+        "MEASURED {MANY} members, 24 months (rows, seconds): nothing open {clean:?}, page {empty:?}; 160 holes {few:?}, again {again:?}; a hole for each {all:?}, page (count, not known, seconds) and list of clubs (not known, seconds) {listed:?}; five months never billed for each, the night, page, clubs and next night {late:?}; last billed day of nobody known {unknown:?}"
     );
 }
