@@ -13,7 +13,7 @@ export default client;
 
 /** A failure in words a person can act on. */
 export class Failure extends Error {
-  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number, /** What fills the room at that time. */ readonly blocked?: Schemas["BlockedBy"] | null) {
+  constructor(message: string, readonly status: number, readonly field?: string | null, readonly kind?: string, /** Seconds until another try is worth it, when Harbor said so. */ readonly after?: number) {
     super(message);
   }
 }
@@ -48,7 +48,7 @@ export async function ask<T>(request: Promise<Reply<T>>): Promise<T> {
   const { status, headers } = reply.response;
   // The firewall in front of Harbor answers with a page and not with words of ours.
   const why = crowded(status) ? "Harbor is busy right now. Try again in a moment." : status === 403 ? "The firewall blocked this request. If it happens again, ask your administrator to check the firewall." : "Something went wrong. Try again.";
-  throw new Failure(problem.detail ?? why, status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined, problem.blocked_by);
+  throw new Failure(problem.detail ?? why, status, problem.field, problem.type, Number(headers.get("retry-after")) || undefined);
 }
 
 let prove: (() => Promise<boolean>) | undefined;
