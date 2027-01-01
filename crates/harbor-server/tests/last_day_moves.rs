@@ -979,10 +979,14 @@ async fn settled(w: &World) {
     w.billed().await;
 }
 
+/// How many members the clubs of the tests in any order have.
+const MEMBERS: usize = 4;
+
 /// The last day moves, runs come, and a person bills or lets go what is listed, in any order.
 async fn in_any_order(w: &World, price: i64, rounds: u64) {
     let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| Uuid::new_v4().as_u64_pair().0 | 1);
     println!("SEED={seed}");
+    assert!(w.accounts.len() == MEMBERS, "the club has other members");
     let mut any = Any(seed);
     w.let_days_go_back().await;
     sqlx::query("UPDATE memberships.membership SET billed_through = $2 WHERE club_id = $1")
@@ -993,14 +997,14 @@ async fn in_any_order(w: &World, price: i64, rounds: u64) {
         .unwrap();
     // One of them has another payer for a fixed amount.
     shared(w, json!({ "amount_minor": 5_000 })).await;
-    for n in 0..w.accounts.len() {
+    for n in 0..MEMBERS {
         for months in [3, 2, 1] {
             left_out(w, n, months).await;
         }
     }
     let days = (month().1 - ago(3)).num_days() as u64 + 1;
     for round in 1..=rounds {
-        let n = any.below(w.accounts.len() as u64) as usize;
+        let n = any.below(MEMBERS as u64) as usize;
         match any.below(11) {
             0 => {
                 println!("{round}: {n} stays");
