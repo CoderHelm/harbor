@@ -176,6 +176,8 @@ Open the run and look at the check. Every membership is in one of three lists: c
 - **The files are right:** Harbor never bills those days.
 - **Harbor is right:** Harbor bills them, and the payer goes on in the run that left them out.
 
+The same file can also change the price, or something else of the membership. Both stand together at the member, and each has an answer of its own. A yes to the new price does not say that the days are paid, and an answer about the days is no yes to the price. To bill the days with the new price, say yes to it on the import first and send the files again. Otherwise Harbor bills them only if you say that they are billed as Harbor has them now.
+
 If Harbor has billed the same days already, they are on this list as well, because they may be paid twice. Harbor gives nothing back by itself. Reading the same file again does not ask twice, and a file whose last billed day is earlier than Harbor's asks nothing: Harbor has simply billed since. Only a month that stands under **Months not billed** is asked about then too.
 
 Harbor can only hold back what it has heard of in time. When both charge in the same minutes, the payer has paid twice, and is on this list.

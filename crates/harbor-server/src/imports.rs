@@ -1209,9 +1209,11 @@ async fn load_chunk(
             }
         }
     }
+    let mut differ = Vec::new();
     if ASKED.contains(&w.spec.name) && !ready.is_empty() {
         let rows: Vec<_> = ready.iter().map(|(what, r)| (r.row, (!matches!(what, Fate::New)).then_some(r.target))).collect();
         let mut found = around.listed.look_at(db, w.source, Some(w.batch), links, w.spec.name, &rows).await?;
+        differ = said_paid::besides(&found.waiting);
         counts.waiting.append(&mut found.waiting);
         ready.retain_mut(|(_, r)| {
             if let Some(Refusal { column, message, kind }) = found.refused.remove(&r.row.id) {
@@ -1222,6 +1224,9 @@ async fn load_chunk(
                 told.push(Told { line: r.row.line, id: r.row.id.clone(), message, kind });
             }
             if let Some(day) = found.billed.remove(&r.row.id) {
+                r.values["billed_through"] = json!(day);
+            }
+            if let Some(day) = found.apart.remove(&r.row.id) {
                 r.values["billed_through"] = json!(day);
             }
             true
@@ -1345,8 +1350,10 @@ async fn load_chunk(
             .collect();
         if !said.is_empty() {
             said_paid::note(db, w.source, w.batch, &said).await?;
+            said_paid::settled_besides(db, w.source, &said).await?;
         }
     }
+    said_paid::differs_besides(db, w.source, &differ).await?;
     Ok((refused, told))
 }
 
@@ -2067,6 +2074,7 @@ async fn load_held(app: &App, batch: Uuid, source: &str, deadline: Option<Instan
                 let mut told = gone_prices("refused", found.refused.into_iter().map(|(id, r)| (id, r.message, Some(r.kind))));
                 told.extend(gone_prices("warning", found.told.into_iter().map(|(id, (message, kind))| (id, message, kind))));
                 save_problems(&mut tx, batch, &told).await?;
+                said_paid::differs_besides(&mut tx, source, &said_paid::besides(&found.waiting)).await?;
                 if let Some(c) = all.iter_mut().find(|c| c.file == file.spec.name) {
                     c.waiting.append(&mut found.waiting);
                 }

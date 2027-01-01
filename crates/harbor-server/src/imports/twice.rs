@@ -68,6 +68,13 @@ pub struct Arrival {
     /// What Harbor charges for it now. Missing for a new one.
     #[serde(default)]
     pub was: Option<ArrivalPrice>,
+    /// The last billed day, when the files call later days paid than Harbor billed and something else changes as well. A yes to the change
+    /// says nothing about those days. They are asked about on their own, and `listDaysSaidPaid` has them.
+    #[serde(default)]
+    pub also_paid: Option<ArrivalChange>,
+    /// Harbor's own last billed day, which stays then.
+    #[serde(skip)]
+    pub(super) billed_here: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
@@ -147,7 +154,7 @@ impl Arrival {
 }
 
 /// For the reason of a refused row.
-pub(super) fn in_words(changed: &[ArrivalChange]) -> String {
+pub(crate) fn in_words(changed: &[ArrivalChange]) -> String {
     let what = |c: &ArrivalChange| match c.what.as_str() {
         "cadence" => "how often it is paid",
         "later_prices" => "its later prices",
@@ -239,6 +246,8 @@ pub(super) struct Found {
     pub refused: HashMap<String, Refusal>,
     /// The last billed day to write, where the row names an earlier one and a person said it is the same membership.
     pub billed: HashMap<String, NaiveDate>,
+    /// Harbor's own last billed day, where a person has to say on its own whether the later days in the row are paid.
+    pub apart: HashMap<String, Option<NaiveDate>>,
     pub waiting: Vec<Arrival>,
     /// What a row changes where Harbor does not charge, and the same without names.
     pub told: HashMap<String, (String, Option<&'static str>)>,
@@ -646,6 +655,8 @@ impl Listed {
             changed: Vec::new(),
             differs: Vec::new(),
             was: None,
+            also_paid: None,
+            billed_here: None,
         }
     }
 

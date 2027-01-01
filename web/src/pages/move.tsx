@@ -7,13 +7,14 @@ import { ago, count, date, local, many, money, size } from "../format";
 import { DEMO, InventedFiles, NoRealPeople } from "./demo";
 import { everywhere, takesAll, useSession } from "../session";
 import { useNewMemberPrices } from "./content/new-members";
+import { cadences, Part, part, said, since } from "./differs";
 import { Outcome } from "./left-out";
 import { LostBalances } from "./lost-balances";
 import { Match } from "./match";
 import { Moves } from "./moving/list";
 import { NeverBilled } from "./never-billed";
 import { SharedBills } from "./shared-bills";
-import { SaidPaid } from "./billing/said-paid";
+import { alike as sameDays, SaidPaid, useSaidPaid, Who } from "./billing/said-paid";
 import { useMoves } from "./moving/use";
 import { send } from "./send";
 import { Button, Empty, Failed, LinkButton, List, Loading, More, Now, Page, Problem, Section, TextButton } from "../ui";
@@ -175,7 +176,7 @@ export function Import() {
       {i.charged_there.length > 0 && <p className="lead">Harbor charges nobody at {i.charged_there.length > 2 ? many(i.charged_there.length, "club") : i.charged_there.join(" and ")} yet. Your current system goes on charging there until somebody switches.</p>}
       {i.state === "done" && i.reconcile && <Proof import={i} refused={refused} />}
       {i.state === "done" && <LostBalances import={i} />}
-      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} />{i.state === "done" && <SaidPaid importId={i.id} />}<NeverBilled import={i} /><SharedBills import={i} /></>}
+      {["ready", "done"].includes(i.state) && !matching && <><Changes import={i} /><Waiting import={i} />{i.state === "done" && <SaidPaid importId={i.id} beside={changes(i).filter((d) => d.also_paid).map((d) => d.membership_id)} />}<NeverBilled import={i} /><SharedBills import={i} /></>}
       {i.state === "done" && prices && prices.total > 0 && !prices.done && (
         <Section title="Prices for new members" aside={<Link className="link" to={prices.page}>Look at them</Link>}>
           <p>{count(prices.published)} of {count(prices.total)} published. Harbor took a price for each plan from what its members pay. Nobody can join at one until you publish it, and the members you brought in keep the price they pay.</p>
@@ -187,15 +188,11 @@ export function Import() {
   );
 }
 
-const cadences: Record<string, string> = { monthly: "a month", yearly: "a year", once: "once" };
-
-const parts: Record<string, string> = { price: "price", cadence: "how often it is paid", later_prices: "later prices", plan: "plan", payer: "payer", people: "people", club: "club", starts_on: "first day", ends_on: "last day", billed_through: "last billed day" };
-const said = (v: string) => cadences[v] ?? v.replace(/\b(\d+)\.(\d\d) ([A-Z]{3})\b/g, (_, whole, cents, currency) => money(Number(whole + cents), currency)).replace(/\b\d{4}-\d\d-\d\d\b/g, (d) => date(d));
-/** What was different when somebody answered. */
-const since = (c: Schemas["ArrivalChange"]) => `${parts[c.what] ?? c.what} was ${said(c.before)}`;
-
 /** What waits, once for each number: one change can be in the list of plans and in the memberships. */
 const waits = (i: Import) => [...new Map((i.state === "done" ? i.counts : i.preview ?? []).flatMap((c) => c.waiting ?? []).map((d) => [d.number, d])).values()];
+
+/** What the files change of memberships Harbor charges already. */
+const changes = (i: Import) => waits(i).filter((d) => d.differs?.length);
 
 /** Sends the answers, after which the files are checked again. */
 function useAnswers(i: Import, done: () => void) {
@@ -210,7 +207,8 @@ function useAnswers(i: Import, done: () => void) {
 function Changes({ import: i }: { import: Import }) {
   const [yes, setYes] = useState<Record<string, boolean>>({}), [most, setMost] = useState(100);
   const save = useAnswers(i, () => setYes({}));
-  const rows = waits(i).filter((d) => d.differs?.length);
+  const rows = changes(i), [days, setDays] = useState<Schemas["DaysSaidPaid"]>();
+  const asked = useSaidPaid({ importId: i.id, on: i.state === "done" && rows.some((d) => d.also_paid) }).data?.days ?? [];
   if (!rows.length) return null;
   // Only a price in the same currency can be answered with one press. Everything else is looked at one by one.
   const alike = rows.filter((d) => d.was && d.was.currency === d.currency && d.cadence !== "once" && d.was.cadence !== "once" && d.differs?.some((c) => ["price", "cadence"].includes(c.what)));
@@ -221,10 +219,13 @@ function Changes({ import: i }: { import: Import }) {
   const sums = new Map<string, number>();
   for (const d of plain) sums.set(d.currency, (sums.get(d.currency) ?? 0) + more(d));
   const choices = rows.filter((d) => yes[d.number]).map((d) => ({ number: d.number, other: d.other, same: false }));
-  const side = (d: (typeof rows)[number], now: boolean) => d.differs?.map((c) => <small key={c.what}>{(parts[c.what] ?? c.what).replace(/^./, (l) => l.toUpperCase())}: {said(now ? c.now : c.before)}</small>);
+  const both = (d: (typeof rows)[number]) => [...(d.differs ?? []), ...(d.also_paid ? [d.also_paid] : [])];
+  const side = (d: (typeof rows)[number], now: boolean) => both(d).map((c) => <small key={c.what}>{Part(c)}: {said(now ? c.now : c.before)}</small>);
+  const open = (d: (typeof rows)[number]) => (d.also_paid ? asked.find((a) => a.membership_id === d.membership_id) : undefined);
   return (
     <Section title="Changes to what Harbor charges">
       <p>Harbor charges these members already. They stay as they are in Harbor until you say yes.{i.state === "done" && " Your answers count when you send the files again."}</p>
+      {rows.some((d) => d.also_paid) && <p>For some of them the files also say that later days are paid. That is a question of its own. A yes to the change does not say that they paid, and Harbor bills none of those days until somebody has said who is right.{i.state !== "done" && " You can say so here once the files are loaded."}</p>}
       {plain.length > 1 && (
         <p>
           {plain.length === rows.length ? `All ${count(plain.length)}` : `${count(plain.length)} of them`} change only the price. Together that is {[...sums].map(([currency, minor]) => signed(minor, currency)).join(" and ")} a month. <TextButton onClick={() => setYes((s) => ({ ...s, ...Object.fromEntries(plain.map((d) => [d.number, true])) }))}>Change these {count(plain.length)}</TextButton>
@@ -232,22 +233,27 @@ function Changes({ import: i }: { import: Import }) {
       )}
       <List
         label="Changes to what Harbor charges" first="Member" rows={rows.slice(0, most)} id={(d) => d.number} name={(d) => d.person || d.payer || d.number} sub={(d) => <>{d.plan} <span className="code">{d.number}</span>{d.changed?.length ? <Problem>Changed since the last answer: {d.changed.map(since).join(", ")}</Problem> : null}</>}
-        short={(d) => <>{d.differs?.map((c) => <span key={c.what}>{parts[c.what] ?? c.what}: {said(c.before)}, now {said(c.now)}<br /></span>)}</>}
+        short={(d) => <>{both(d).map((c) => <span key={c.what}>{part(c)}: {said(c.before)}, now {said(c.now)}<br /></span>)}</>}
         columns={[
           { name: "In Harbor", cell: (d) => side(d, false) },
           { name: "In the files", cell: (d) => side(d, true) },
           { name: "A month", right: true, cell: (d) => (alike.includes(d) ? signed(more(d), d.currency) : "") },
-          { name: "Your answer", phone: true, right: true, cell: (d) => (
-            <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
-              <option value="">Leave it</option>
-              <option value="yes">Change it</option>
-            </select>
-          ) },
+          { name: "Your answer", phone: true, right: true, cell: (d) => {
+            const paid = open(d);
+            return <>
+              <select aria-label={`Change of ${d.number} of ${d.person}`} value={yes[d.number] ? "yes" : ""} onChange={(e) => setYes({ ...yes, [d.number]: e.target.value === "yes" })}>
+                <option value="">Leave it</option>
+                <option value="yes">Change it</option>
+              </select>
+              {paid && <><br /><TextButton onClick={() => setDays(paid)}>Paid up to {date(paid.paid_to)}?</TextButton></>}
+            </>;
+          } },
         ]}
       />
       {rows.length > most && <More busy={false} load={() => setMost(most + 100)} />}
       {save.error && <Failed error={save.error} />}
       <div className="after-list"><Button disabled={!choices.length} busy={save.isPending} onClick={() => save.mutate(choices)}>Save {choices.length ? many(choices.length, "answer") : "answers"}</Button></div>
+      {days && <Who key={days.id} days={days} like={sameDays(asked, days)} onClose={() => setDays(undefined)} />}
     </Section>
   );
 }

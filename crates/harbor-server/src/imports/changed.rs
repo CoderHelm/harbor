@@ -22,6 +22,8 @@ struct Stands {
     id: Uuid,
     /// Harbor charges it, or would after the change.
     charged: bool,
+    /// Harbor charges it now, and asks about days that files call paid.
+    asks: bool,
     today: NaiveDate,
     club_id: Uuid,
     club: String,
@@ -83,7 +85,13 @@ impl Listed {
                 let there: Vec<(String, Uuid)> =
                     own.iter().filter(|(number, _)| !found.refused.contains_key(*number)).filter_map(|(n, id)| Some((n.to_string(), (*id)?))).collect();
                 for (d, charged) in self.differ(db, source, batch, links, &there, &found.billed, file).await? {
-                    self.say(&mut found, &d, charged, &[d.number.as_str()]);
+                    if d.also_paid.is_some() {
+                        found.apart.insert(d.number.clone(), d.billed_here);
+                    }
+                    // Later prices are asked about with their own rows.
+                    if d.differs.iter().any(|c| brought_by(file, &c.what)) {
+                        self.say(&mut found, &d, charged, &[d.number.as_str()]);
+                    }
                 }
                 Ok(found)
             }
@@ -199,6 +207,9 @@ impl Listed {
             d.person,
             in_words(&d.differs)
         );
+        if let Some(days) = &d.also_paid {
+            message += &format!(" The files also call it paid up to {}. That is asked on its own.", days.now);
+        }
         if !d.changed.is_empty() {
             message = format!("Somebody answered for this before it changed: {}. {message}", in_words(&d.changed));
         }
@@ -206,9 +217,11 @@ impl Listed {
         found.waiting.push(d);
     }
 
-    /// A person said yes to exactly this. What was written of it since no longer differs.
+    /// A person said yes to exactly this. What was written of it since no longer differs. The last billed day counts only where the yes
+    /// is about it.
     fn agreed_to(&self, d: &Arrival) -> bool {
-        let shown = |was: &Arrival| d.since(was).is_empty() && d.differs.iter().all(|c| was.differs.contains(c));
+        let days = d.differs.iter().any(|c| c.what == "billed_through");
+        let shown = |was: &Arrival| d.since(was).iter().all(|c| !days && c.what == "billed_through") && d.differs.iter().all(|c| was.differs.contains(c));
         // The prices for a time that came with a new membership were shown with it.
         let with_it =
             || d.differs.iter().all(|c| c.what == "later_prices") && self.said.get(&d.number).is_some_and(|s| !s.same && s.of.later_prices == d.later_prices);
@@ -251,6 +264,7 @@ impl Listed {
         let all: Vec<Stands> = sqlx::query_as(
             "SELECT r.number, m.id, m.club_id, c.name AS club, platform.today(m.club_id) AS today, a.person_id AS payer_id, p.id AS plan_id, p.name AS plan, p.billing_cadence AS cadence,
                platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer) AS charged,
+               platform.billed_by_harbor(m.club_id, a.person_id) AND platform.harbor_began(m.club_id, a.person_id) AS asks,
                (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS payer,
                (SELECT string_agg(h.first_name || ' ' || h.last_name, ', ' ORDER BY h.id) FROM memberships.membership_person o JOIN people.person h ON h.id = o.person_id
                  WHERE o.membership_id = m.id AND (o.ends_on IS NULL OR o.ends_on >= platform.today(m.club_id))) AS people,
@@ -279,7 +293,7 @@ impl Listed {
         for s in all {
             let to = ids(&s.number);
             let d = self.as_it_would_be(&s, to, billed.get(&s.number).copied(), &plans)?;
-            if d.differs.iter().any(|c| brought_by(file, &c.what)) {
+            if d.differs.iter().any(|c| brought_by(file, &c.what)) || file == "memberships" && d.also_paid.is_some() {
                 out.push((d, s.charged));
             }
         }
@@ -389,6 +403,12 @@ impl Listed {
             ),
         ];
         d.differs = all.into_iter().filter(|c| c.1).map(|(what, _, before, now)| ArrivalChange { what: what.into(), before, now }).collect();
+        // A yes to another price is no answer about days that the files call paid.
+        let days = |c: &ArrivalChange| c.what == "billed_through";
+        if s.asks && d.billed_through > s.billed_through && d.differs.iter().any(days) && !d.differs.iter().all(days) {
+            d.also_paid = d.differs.extract_if(.., |c| days(c)).next();
+            d.billed_here = s.billed_through;
+        }
         Ok(d)
     }
 }

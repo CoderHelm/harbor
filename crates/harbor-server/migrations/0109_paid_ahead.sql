@@ -9,6 +9,8 @@ CREATE TABLE billing.said_paid (
   -- a person has answered for the days up to here before
   after          date,
   batch_id       uuid REFERENCES platform.import_batch (id),
+  -- what else these files change of the membership, while nobody has said yes to it
+  differs        jsonb,
   told_at        timestamptz NOT NULL DEFAULT now(),
   -- the files say another day by now
   gone_at        timestamptz,
