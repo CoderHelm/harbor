@@ -585,17 +585,22 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
     Ok(all.len())
 }
 
-/// One event for each person booked or waiting.
+/// One event for each person booked or waiting. Of a class that moves again, each is told the start they booked, which a move before
+/// may have left. Back at that start, they are told the one it had last.
 pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, data: Value) -> Result<()> {
-    let all: Vec<(Uuid, Uuid, i32, bool)> = sqlx::query_as(
+    let all: Vec<(Uuid, Uuid, i32, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
         "UPDATE bookings.booking SET version = version + 1, updated_at = now() WHERE session_id = $1 AND state IN ('booked', 'waiting')
-         RETURNING id, person_id, version, state = 'waiting'",
+         RETURNING id, person_id, version, state = 'waiting', moved_from",
     )
     .bind(session)
     .fetch_all(&mut *tx)
     .await?;
-    for (id, person, version, waiting) in all {
+    let moves = data["was"]["starts_at"].is_string();
+    for (id, person, version, waiting, booked) in all {
         let mut data = data.clone();
+        if let Some(booked) = booked.filter(|_| moves) {
+            data["was"]["starts_at"] = json!(booked);
+        }
         data["waiting"] = json!(waiting);
         data["session_id"] = json!(session);
         data["person_id"] = json!(person);
