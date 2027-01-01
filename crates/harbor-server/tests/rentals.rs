@@ -5,7 +5,7 @@ mod common;
 mod town;
 
 use chrono::Duration;
-use common::{Browser, Client, Reply, with_key, with_person};
+use common::{Browser, Client, Reply, program, with_key, with_person};
 use harbor::app::Job;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -324,6 +324,45 @@ async fn who_rents_is_read_only_by_a_person_on_the_staff(pool: PgPool) {
     let sent: Vec<String> =
         sqlx::query_scalar("SELECT data::text FROM platform.outbox_event WHERE type LIKE 'rental.%'").fetch_all(&h.t.app.pool).await.unwrap();
     assert!(!sent.is_empty() && sent.iter().all(|e| !e.contains("Moss") && !e.contains("training")), "{sent:?}");
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_file_of_rentals_takes_the_right_to_export_and_to_see_people(pool: PgPool) {
+    let h = Hall::new(pool).await;
+    h.made(h.weeks(2), json!({ "held_until": soon() })).await;
+    let app = &h.t.app;
+    h.t.sql(
+        "INSERT INTO platform.role (name, permissions) VALUES ('Exports', '{export.read,schedule.read,people.read}'), ('Looks', '{schedule.read,people.read}'), ('Timetable', '{export.read,schedule.read}')",
+    )
+    .await
+    .unwrap();
+    let ask = json!({ "list": "rental-agreements" });
+    for (role, views) in [("Looks", 200), ("Timetable", 403)] {
+        let who = Browser::staff(app, &format!("{}@example.com", role.to_lowercase()), &[(role, None)]).await;
+        assert_eq!(who.get("/v1/views?list=rental-agreements").await.status, views, "{role}");
+        assert_eq!(who.post("/v1/list-exports", ask.clone()).await.status, 403, "{role}");
+    }
+    let elsewhere = Browser::staff(app, "elsewhere@example.com", &[("Exports", Some(vec![h.t.other]))]).await;
+    let look = json!({ "list": "rental-agreements", "dry_run": true });
+    assert_eq!(elsewhere.post("/v1/list-exports", look).await.body["rows"]["count"], 0, "another club");
+
+    let who = Browser::staff(app, "exports@example.com", &[("Exports", Some(vec![h.t.club]))]).await;
+    let r = who.post("/v1/list-exports", ask).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    let job: Uuid = r.body["job_id"].as_str().unwrap().parse().unwrap();
+    program(app).await.run(Job::Long(job), None).await.unwrap();
+    let r = who.get(&format!("/v1/jobs/{job}/file")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let text = String::from_utf8(r.bytes.to_vec()).unwrap();
+    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
+    assert_eq!(lines[0], "Purpose,Rented by,Status,Held until,Next date,Room,Dates left,Payment,Club,Rental number");
+    assert_eq!(lines.len(), 2, "{text}");
+    for part in ["Winter training,Ada Moss 1,Held,", &at(3, "17:00").replace('T', " "), ",2,Paid outside Harbor,"] {
+        assert!(lines[1].contains(part), "{part}: {text}");
+    }
+    // The file is gone for whoever may no longer see people.
+    h.t.sql("UPDATE platform.role SET permissions = '{export.read,schedule.read}' WHERE name = 'Exports'").await.unwrap();
+    assert_eq!(who.get(&format!("/v1/jobs/{job}/file")).await.status, 403);
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

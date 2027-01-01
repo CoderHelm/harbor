@@ -267,7 +267,7 @@ async fn a_contact_with_two_records_is_one_after_they_are_joined(pool: PgPool) {
     s.add(s.people[1], json!(["signs", "bills"])).await;
     let held = s.rents(2, json!({ "booked_by_id": s.people[0] })).await.body;
     // The town's people differ in name and address, which does not stop a person from joining them.
-    let staff = with_person(&s.t.app, &["people.read", "people.write", "accounts.read", "memberships.write"]).await;
+    let staff = with_person(&s.t.app, &["people.read", "people.write", "accounts.read", "memberships.write"]).await.with("idempotency-key", "joined-once");
     let body = json!({ "other_id": s.people[0], "other_version": 1, "reason": "The same teacher" });
     let r = send(&s.t.app, &staff, "POST", &format!("/v1/people/{}/merge", s.people[1]), &json!(1), Some(body)).await;
     assert_eq!(r.status, 200, "{}", r.body);

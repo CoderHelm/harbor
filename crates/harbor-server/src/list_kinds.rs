@@ -21,6 +21,7 @@ use crate::lists::{Ask, Asked, List, Own};
 use crate::memberships::find::{self as planned, CHANGES, INCREASES};
 use crate::people_find::{self, PEOPLE, UNPAID, WITHOUT_MONEY};
 use crate::schedule::instructor_find::{self, INSTRUCTORS};
+use crate::schedule::rentals::{self, RENTALS};
 use crate::staff_find::{self, STAFF};
 use crate::stock_find::{self, STOCK};
 
@@ -130,6 +131,7 @@ const RUN: Holds = Holds::Says(&[
     ("done", "Done"),
     ("failed", "Could not be worked out"),
 ]);
+const RENTED: Holds = Holds::Says(&[("held", "Held"), ("confirmed", "Confirmed"), ("cancelled", "Cancelled"), ("ended", "Hold ended")]);
 const NEEDS: Holds = Holds::Says(&[("guardian", "Guardian"), ("way_to_pay", "Payment method"), ("nobody_covered", "People"), ("no_end", "End of freeze")]);
 const NAME: Column = words("name", "Name");
 const NUMBER: Column = column("name", "Number", "number", Holds::Words);
@@ -405,6 +407,32 @@ pub static KINDS: &[Kind] = &[
             column("next_week", "Classes in the next 7 days", "next_week", Holds::Number),
         ],
         rows: |db, _, _, ids| Box::pin(async move { values(instructor_find::rows(db, ids).await?) }),
+    },
+    Kind {
+        list: || &RENTALS,
+        without: None,
+        sooner: None,
+        own: None,
+        found: None,
+        title: "Rentals",
+        personal: true,
+        right: "schedule.read",
+        // It names the people who rent.
+        beside: &["people.read"],
+        also: &[],
+        columns: &[
+            column("name", "Purpose", "title", Holds::Words),
+            words("renter", "Rented by"),
+            column("state", "Status", "state", RENTED),
+            column("state", "Held until", "held_until_local", Holds::Words),
+            column("next", "Next date", "next_local", Holds::Words),
+            column("space", "Room", "next_space", Holds::Words),
+            column("left", "Dates left", "left", Holds::Number),
+            column("pays", "Payment", "bills", Holds::Says(&[("outside", "Paid outside Harbor")])),
+            CLUB,
+            column("number", "Rental number", "number", Holds::Number),
+        ],
+        rows: |db, _, _, ids| Box::pin(rentals::rows_in_words(db, ids)),
     },
     Kind {
         list: || &ENTRIES,

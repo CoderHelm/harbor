@@ -25,3 +25,4 @@ CREATE FUNCTION rentals.books_for(company uuid, person uuid) RETURNS boolean LAN
   SELECT EXISTS (SELECT 1 FROM people.company_contact WHERE company_id = company AND person_id = person AND ended_at IS NULL AND 'books' = ANY (roles))
 $$;
 CREATE INDEX agreement_booked_by ON rentals.agreement (booked_by_id) WHERE booked_by_id IS NOT NULL;
+ANALYZE people.company (sort);
