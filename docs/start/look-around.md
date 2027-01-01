@@ -55,6 +55,8 @@ Press **Member** in the bar at the top. You now see the same club as one of its 
 
 Press **Run the club** to go back. The class you booked is in the calendar, and what you change there is on the member's side.
 
+On a wide screen, press **Side by side** to see both at once, with the member's phone on the right. Book a class on the phone, and the calendar counts it a moment later. Open **Door code** on the phone and press **Scan a sample card** at the front desk, and this member comes up.
+
 To start on the member's side, press **Be a member** on the first page, or open `https://demo.harborforclubs.com/my`.
 
 ## Troubleshooting
