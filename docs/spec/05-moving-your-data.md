@@ -115,7 +115,7 @@ Each club has one answer for each kind of data: **there**, the system it comes f
 
 A followed system sends deliveries: everything, or only what changed. They come through the page, the API, `harbor import deliver`, or the club's own bucket under `incoming/<source>/<any name>/`, with `ready.json` written last. A delivery is loaded without a person when nothing is odd about it. It is held, and changes nothing, when it is older than the newest one here, when a file is missing or shrank more than the club allows, when it has a heading or a word nobody has settled, when it says it is from another system, or when it [changes what somebody pays](#what-a-program-may-load) at a club that Harbor charges. Silence for twice the expected time is an event and a warning.
 
-Only a complete delivery can show that something is gone. It is marked then, and never erased. A free period, a price for a time or a freeze that is gone stops counting, because it would go on changing what a member is billed.
+Only a complete delivery can show that something is gone. It is marked then, and never erased. A free period, a price for a time or a freeze that is gone stops counting, because it would go on changing what a member is billed. Where Harbor charges, a person says so first. A freeze that is over stays there, and the import says that it is no longer in the files.
 
 ### Reading the other database
 
@@ -194,12 +194,20 @@ At a club that Harbor bills, a file cannot make days billable again:
 
 - The last billed day of a membership never goes back. Harbor knows the latest one from what it billed, what the old system's bills say and what earlier files said. A row with an earlier day, or with none, is refused. When days were given back, a person gives the member a credit in Harbor.
 - A new membership that costs something needs its last billed day, or `never` when nobody was billed for it yet.
-- A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price.
+- A new membership that costs something waits until a person who signed in says that Harbor charges for it. The import lists each with its name and price, and says who else pays a part.
 - When it covers somebody on the same plan and the same days as one with another number, both numbers are shown. The person says whether it is the same membership, which then takes the new number, or a second one. Two children on one bill are two people.
 
-**A change of a membership that Harbor charges already waits in the same way.** Price, currency, how often it is paid, plan, payer, first day, last billed day and prices for a time: the import shows each as it is in Harbor and as the files have it. A person takes it from the files, one by one, or all that change only the price at once, with what that comes to a month. Until then Harbor keeps and bills the old values. A lower price asks too. An earlier end does not, because Harbor only charges less. A yes counts for one load. Where the old system still charges, the files are followed, and the import lists what changed.
+**A change of a membership that Harbor charges already waits in the same way.** Price, currency, how often it is paid, plan, payer, who else pays and what, first day, last billed day and prices for a time: the import shows each as it is in Harbor and as the files have it. A person takes it from the files, one by one, or all that change only the price at once, with what that comes to a month. Until then Harbor keeps and bills the old values. A lower price asks too. An earlier end does not, because Harbor only charges less. A freeze that is new or longer is followed for the same reason, and one that loses days or is gone waits. A yes counts for one load. Where the old system still charges, the files are followed, and the import lists what changed.
 
-An answer holds for what was shown. When the next file names another price, plan, payer, day or person for that number, the row waits again and says what changed.
+Who shares a bill is asked about even when nothing else of the membership changes. While a membership waits, new people on it and its freezes wait too, and one yes lets all of it in. Nobody is billed at the club between the first and the last file of a load.
+
+A yes brings what was shown and nothing else. Once Harbor billed a membership, or somebody changed in Harbor who pays for it, a file no longer changes the parts. The import then shows them as they stay, with what the files have beside them and what each payer pays before and after. When somebody pays a fixed amount and the files have the membership in another currency, nobody can say yes until that part is ended in Harbor.
+
+**A price from a file never reaches back into days that Harbor billed.** It holds from the first day that is not billed, and the question names that day. A price with a date of its own holds from its date. When the date lies inside billed days, the price begins after them and the question names both days. A price for a time that is over by then is refused. Whoever wants the difference for the days before gives a credit or adds a charge in Harbor. A year that was billed ahead keeps its price, and the new one comes with the next year. When another bill goes out between the question and the yes, the import asks again with the new day.
+
+Payer, plan, club, currency, how often it is paid and the first day stand in a file once, for all days. Once Harbor billed a membership, a file no longer changes them. The import lists these under **Changes to make in Harbor**, by what is different, with both sides and a link to the member. In Harbor the same change can begin on any day.
+
+An answer holds for what was shown. When the next file names another price, plan, payer, part, day or person for that number, the row waits again and says what changed.
 
 Who charges a club is changed by a person and never by a load. The one exception is a club where nobody has said it yet and Harbor has nothing to charge: its old system goes on until the switch, and the import says so. Before Harbor may charge anybody there, every paid membership it holds without a last billed day is listed by name, and a person says who billed it and up to when.
 

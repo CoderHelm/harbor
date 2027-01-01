@@ -331,6 +331,7 @@ async fn yearly_plan(w: &World) -> Uuid {
 async fn a_fixed_amount_counts_once_in_a_year_that_is_billed_in_parts(pool: PgPool) {
     let w = world(app(pool), &["good", "good"]).await;
     w.let_days_go_back().await;
+    w.made_here(membership(&w, 0).await).await;
     sqlx::query("UPDATE memberships.membership SET plan_id = $2, starts_on = $3, billed_through = NULL WHERE id = $1")
         .bind(membership(&w, 0).await)
         .bind(yearly_plan(&w).await)

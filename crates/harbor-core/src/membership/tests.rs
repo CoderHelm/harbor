@@ -298,6 +298,32 @@ fn prices_set_before_it_was_moved_in_hold_on_their_days() {
 }
 
 #[test]
+fn billed_days_keep_the_price_they_were_billed_at() {
+    let set = |from: &str, to: Option<&str>, amount_minor, reason: &str| Price {
+        from: d(from),
+        to: to.map(d),
+        amount_minor,
+        reason: reason.into(),
+        note: None,
+        approved_by: None,
+        versions: vec![],
+    };
+    let dated = vec![
+        set("2030-01-01", Some("2030-02-14"), 8_000, KEPT),
+        set("2030-02-15", Some("2030-02-28"), 2_000, "set_before"),
+        set("2030-03-01", Some("2030-03-31"), 9_000, KEPT),
+        set("2030-03-10", None, 12_000, "set_before"),
+    ];
+    let l = life("2030-01-01", 10_000).with_dated_prices(dated);
+    let at = |day: &str| l.price_on(d(day));
+    assert_eq!([at("2030-01-01"), at("2030-02-14"), at("2030-02-15"), at("2030-02-28")], [8_000, 8_000, 2_000, 2_000]);
+    assert_eq!([at("2030-03-01"), at("2030-03-31"), at("2030-04-01")], [9_000, 9_000, 12_000]);
+    // They were the usual price then, so only the two weeks were for a while.
+    assert_eq!(l.extras.iter().map(|p| (p.from, p.to)).collect::<Vec<_>>(), [(d("2030-02-15"), Some(d("2030-02-28")))]);
+    assert_eq!(l.prices.iter().filter(|p| p.reason == KEPT).count(), 0);
+}
+
+#[test]
 fn a_company_and_the_member_split_every_cent() {
     let start = life("2030-01-01", 9_999);
     let share = What::StartShare { agreement_id: id(7), company_id: id(8), company: "Quayworks".into(), basis_points: 3_333, until: Some(d("2030-01-20")) };

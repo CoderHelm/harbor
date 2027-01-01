@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::fees::hold_people;
 use super::invoices::{self, Invoice, Line, New, hold, limit, reason};
 use super::ledger::PAYER;
-use super::owed::{self, For, Owed, Whose, month_of};
+use super::owed::{self, For, Owed, Since, Whose, month_of};
 use super::payments::{NOT_OURS, PAID_THERE, PART_NOT_OURS, may_charge, paid_there};
 use super::runs::{Before, Ways, books, dues, payers};
 use super::said_paid::{self, SAID_PAID};
@@ -139,11 +139,27 @@ fn days_of(all: &[Month]) -> HashMap<Uuid, Vec<Billed>> {
 }
 
 /// Each membership with days that may be owed, when nobody knows until when another system billed it, and who pays for it.
-async fn without_a_day(db: &mut PgConnection, club: Uuid, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<(Uuid, Uuid)>> {
+async fn without_a_day(db: &mut PgConnection, club: Uuid, month: NaiveDate, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<(Uuid, Uuid)>> {
     let mut found: Vec<(Uuid, Uuid)> =
-        owed::overlooked(db, club, Whose::NotKnown, listed).await?.into_iter().map(|o| (o.membership_id, o.account_id)).collect();
+        owed::overlooked(db, club, Whose::NotKnown(month), listed).await?.into_iter().map(|o| (o.membership_id, o.account_id)).collect();
     found.dedup_by_key(|f| f.0);
     Ok(found)
+}
+
+/// The month their page is about: that of the newest run that is done, or this one at a club that has none yet.
+async fn month_shown(db: &mut PgConnection, club: Uuid) -> Result<NaiveDate> {
+    Ok(match owed::newest_done(db, club).await? {
+        Some(month) => month,
+        None => month_of(crate::db::today(db, Some(club)).await?).0,
+    })
+}
+
+/// How many memberships a run of this month bills nothing for, because nobody knows until when another system billed them.
+pub(super) async fn wait_for_a_day(db: &mut PgConnection, club: Uuid, month: NaiveDate) -> Result<i64> {
+    let found = owed::overlooked(db, club, Whose::NotKnown(month), &HashMap::new()).await?;
+    // A run looks one month back. Whoever left before that is in none.
+    let here = found.iter().filter(|o| !o.billed && o.last_day() >= month - Months::new(1));
+    Ok(here.map(|o| o.membership_id).collect::<HashSet<_>>().len() as i64)
 }
 
 /// How many there are at each club that has some. Only a club that Harbor charged from the start can have them, since a switch asks
@@ -151,7 +167,6 @@ async fn without_a_day(db: &mut PgConnection, club: Uuid, listed: &HashMap<Uuid,
 pub(super) async fn no_last_day(db: &mut PgConnection, clubs: Option<&[Uuid]>) -> Result<HashMap<Uuid, i64>> {
     let at: Vec<Uuid> = sqlx::query_scalar(concat!(
         "SELECT c.id FROM platform.club c WHERE ($1::uuid[] IS NULL OR c.id = ANY($1)) AND NOT EXISTS (SELECT 1 FROM platform.run_by WHERE club_id = c.id AND area = 'payments')
-           AND EXISTS (SELECT 1 FROM billing.run WHERE club_id = c.id AND kind = 'bill' AND state = 'done')
            AND EXISTS (SELECT 1 FROM memberships.membership m WHERE m.club_id = c.id AND m.billed_through IS NULL AND ",
         owed::brought_with_a_price!(),
         ") ORDER BY c.id"
@@ -162,7 +177,8 @@ pub(super) async fn no_last_day(db: &mut PgConnection, clubs: Option<&[Uuid]>) -
     let mut out = HashMap::new();
     for club in at {
         let listed = on_the_list(db, Some(&[club]), None).await?;
-        let many = without_a_day(db, club, &listed).await?.len() as i64;
+        let month = month_shown(db, club).await?;
+        let many = without_a_day(db, club, month, &listed).await?.len() as i64;
         if many > 0 {
             out.insert(club, many);
         }
@@ -172,17 +188,26 @@ pub(super) async fn no_last_day(db: &mut PgConnection, clubs: Option<&[Uuid]>) -
 
 /// Their names for the page.
 async fn not_known(db: &mut PgConnection, club: Uuid, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<BilledUntilUnknown>> {
-    let mut found = without_a_day(db, club, listed).await?;
+    let month = month_shown(db, club).await?;
+    let mut found = without_a_day(db, club, month, listed).await?;
     found.truncate(SHOWN);
     let (memberships, accounts): (Vec<Uuid>, Vec<Uuid>) = found.into_iter().unzip();
+    let mut costs: HashMap<Uuid, i64> = HashMap::new();
+    for o in owed::owed(db, club, month, Since::Never, Some(&memberships)).await?.iter().filter(|o| o.what == For::Plan) {
+        *costs.entry(o.membership_id).or_default() += o.amount();
+    }
     let sql = format!(
-        "SELECT m.id AS membership_id, m.club_id, {PAYER} AS payer, h.id AS person_id, h.first_name || ' ' || h.last_name AS person, p.name AS plan, m.starts_on, m.ends_on
+        "SELECT m.id AS membership_id, m.club_id, {PAYER} AS payer, h.id AS person_id, h.first_name || ' ' || h.last_name AS person, p.name AS plan, m.starts_on, m.ends_on, a.currency::text AS currency
          FROM unnest($1::uuid[], $2::uuid[]) x(id, account_id) JOIN memberships.membership m ON m.id = x.id JOIN billing.account a ON a.id = x.account_id JOIN catalog.plan p ON p.id = m.plan_id
            LEFT JOIN LATERAL (SELECT person_id FROM memberships.membership_person WHERE membership_id = m.id ORDER BY role = 'holder' DESC, starts_on DESC, person_id LIMIT 1) w ON true
            LEFT JOIN people.person h ON h.id = w.person_id
          ORDER BY lower(h.last_name), lower(h.first_name), m.id"
     );
-    Ok(sqlx::query_as(fixed(sql)).bind(memberships).bind(accounts).fetch_all(db).await?)
+    let mut rows: Vec<BilledUntilUnknown> = sqlx::query_as(fixed(sql)).bind(memberships).bind(accounts).fetch_all(db).await?;
+    for row in rows.iter_mut().filter(|r| r.ends_on.is_none_or(|on| on >= month)) {
+        row.month_minor = Some(costs.get(&row.membership_id).copied().unwrap_or(0));
+    }
+    Ok(rows)
 }
 
 /// Such days are on a bill from before, and the database keeps each day on one bill.
@@ -308,8 +333,9 @@ pub struct UnbilledMonths {
     pub months: Vec<UnbilledMonth>,
     /// What each month comes to, also what is not shown.
     pub in_months: Vec<UnbilledIn>,
-    /// Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether
-    /// closed months are owed here. Each is here once and without an amount. Load the memberships again with the last billed day. The first 500.
+    /// Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows which
+    /// days are owed here. Those Harbor has never billed are in no run until somebody gives that day. Load the memberships again with the
+    /// last billed day. The first 500.
     pub not_known: Vec<BilledUntilUnknown>,
 }
 
@@ -325,6 +351,11 @@ pub struct BilledUntilUnknown {
     pub plan: String,
     pub starts_on: NaiveDate,
     pub ends_on: Option<NaiveDate>,
+    /// What the month of the newest run that is done costs by what is known now, whoever pays it and without tax that is added. The
+    /// month of today when the club has no such run. Empty for somebody who had left before it.
+    #[sqlx(default)]
+    pub month_minor: Option<i64>,
+    pub currency: String,
 }
 
 /// All of one month that nobody was billed for.

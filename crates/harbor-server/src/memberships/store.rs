@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, Life, Price, Share, State, Term, What, build, within};
+use harbor_core::membership::{Built, Cadence, Change, Cover, Freeze, KEPT, Life, Price, Share, State, Term, What, build, within};
 use harbor_core::zone::Zone;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -206,19 +206,27 @@ async fn brought_in(db: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid,
     if ids.is_empty() {
         return Ok(out);
     }
-    type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, bool);
+    type PriceRow = (Uuid, NaiveDate, Option<NaiveDate>, i64, bool, bool);
     type FreezeRow = (Uuid, NaiveDate, Option<NaiveDate>, Option<String>, bool, Option<String>, i64);
     type CoverRow = (Uuid, NaiveDate, Option<NaiveDate>, Uuid, String);
     let prices: Vec<PriceRow> = sqlx::query_as(
-        "SELECT membership_id, starts_on, NULL::date, amount_minor, false FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND reason = 'imported'
-         UNION ALL SELECT membership_id, starts_on, ends_on, amount_minor, true FROM memberships.brought_price WHERE membership_id = ANY($1)",
+        "SELECT membership_id, starts_on, NULL::date, amount_minor, false, false FROM memberships.membership_price_line WHERE membership_id = ANY($1) AND reason = 'imported'
+         UNION ALL SELECT membership_id, starts_on, ends_on, amount_minor, true, coalesce(reason = $2, false) FROM memberships.brought_price WHERE membership_id = ANY($1)",
     )
     .bind(ids)
+    .bind(KEPT)
     .fetch_all(&mut *db)
     .await?;
-    for (id, from, to, amount_minor, dated) in prices {
+    for (id, from, to, amount_minor, dated, kept) in prices {
         let brought = out.entry(id).or_default();
-        let reason = if dated { "set_before" } else { "imported" }.into();
+        let reason = if kept {
+            KEPT
+        } else if dated {
+            "set_before"
+        } else {
+            "imported"
+        }
+        .into();
         let price = Price { from, to, amount_minor, reason, note: None, approved_by: None, versions: vec![] };
         if dated { &mut brought.dated } else { &mut brought.prices }.push(price);
     }
