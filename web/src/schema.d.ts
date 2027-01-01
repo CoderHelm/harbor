@@ -10363,6 +10363,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/spaces/{id}/ahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readSpaceAhead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -12034,6 +12050,8 @@ export interface components {
             waiting: number;
             /** Format: int32 */
             waitlist_size: number;
+            /** Format: int32 */
+            setup_minutes: number;
         };
         Classes: {
             /** @description Every type of class with a time ahead, and who runs it. */
@@ -15100,6 +15118,10 @@ export interface components {
             space_id: string;
             starts_local: string;
             title: string;
+            /** Format: int32 */
+            setup_minutes: number;
+            /** Format: int32 */
+            turnover_minutes: number;
         };
         Holds: {
             /**
@@ -17896,6 +17918,10 @@ export interface components {
             space_id: string;
             starts_local: string;
             title: string;
+            /** Format: int32 */
+            setup_minutes?: number | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
         };
         NewHolds: {
             /** Format: uuid */
@@ -18226,6 +18252,10 @@ export interface components {
              * @description How many weeks ahead sessions are made. Eight when it is left out.
              */
             weeks_ahead?: number | null;
+            /** Format: int32 */
+            setup_minutes?: number | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
         };
         NewPayLink: {
             /** @description `card` or `bank`. */
@@ -18469,6 +18499,8 @@ export interface components {
             turnover_minutes?: number | null;
             /** Format: int32 */
             waitlist_size?: number | null;
+            /** Format: int32 */
+            setup_minutes?: number | null;
         };
         NewSignLink: {
             /** @description Harbor's own address as they will open it, such as https://harbor.example.com */
@@ -19497,6 +19529,10 @@ export interface components {
             weekdays: number[];
             /** Format: int32 */
             weeks_ahead: number;
+            /** Format: int32 */
+            setup_minutes?: number | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
         };
         /** @description Only the fields you send are changed, for sessions from a day on. */
         PatternChange: {
@@ -19522,6 +19558,10 @@ export interface components {
             weekdays?: number[] | null;
             /** Format: int32 */
             weeks_ahead?: number | null;
+            /** Format: int32 */
+            setup_minutes?: number | null;
+            /** Format: int32 */
+            turnover_minutes?: number | null;
         };
         PatternEnd: {
             dry_run?: boolean;
@@ -22786,6 +22826,8 @@ export interface components {
             turnover_minutes?: number | null;
             /** Format: int32 */
             waitlist_size?: number | null;
+            /** Format: int32 */
+            setup_minutes?: number | null;
         };
         /** @description One session with everyone in it. */
         SessionDetail: components["schemas"]["ClassSession"] & {
@@ -23600,6 +23642,10 @@ export interface components {
             touches: string[];
             /** Format: int32 */
             version: number;
+            /** Format: int32 */
+            setup_minutes: number;
+            /** Format: int32 */
+            clearing_minutes: number;
         };
         /** @description A space somebody booked for a time. */
         SpaceBooking: {
@@ -23661,6 +23707,10 @@ export interface components {
             name: string;
             /** @description Every seat, bike or mat. Left as they are when this is left out. */
             spots?: components["schemas"]["SpotPlace"][] | null;
+            /** Format: int32 */
+            setup_minutes?: number | null;
+            /** Format: int32 */
+            clearing_minutes?: number | null;
         };
         /** @description How members may book a space, and how many bookings of theirs are ahead. */
         SpaceOnline: {
@@ -25262,6 +25312,15 @@ export interface components {
         WorksAgain: {
             /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
             runs?: string[];
+        };
+        SpaceAhead: {
+            /** Format: int32 */
+            keep: number;
+            /** Format: int32 */
+            too_close: number;
+            /** Format: int32 */
+            weekly: number;
+            pairs: components["schemas"]["Meeting"][];
         };
     };
     responses: never;
@@ -62381,6 +62440,30 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readSpaceAhead: {
+        parameters: {
+            query: {
+                setup_minutes: number;
+                clearing_minutes: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceAhead"];
                 };
             };
         };
