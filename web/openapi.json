@@ -66307,6 +66307,13 @@
             "type": "boolean",
             "description": "Whether the terms have to be set aside to do this."
           },
+          "no_way_to_pay": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who pays for it and has no way to pay at the club it moves to, and that their bill waits."
+          },
           "on": {
             "type": "string",
             "format": "date",

@@ -46,6 +46,7 @@ export function WhatChanges({ effect: e }: { effect: Schemas["Effect"] }) {
   if (e.paid_ahead_minor < 0) rows.push(["More on the next bill", `${money(-e.paid_ahead_minor, currency)}, for days billed already`]);
   if (e.paid_elsewhere_minor) rows.push([e.paid_elsewhere_minor > 0 ? "To give back by hand" : "To take by hand", `${money(Math.abs(e.paid_elsewhere_minor), currency)}, for days that another system billed`]);
   rows.push(["Next payment", next ? <><NextPayment of={next} currency={currency} />{moved && <small>It was {money(was.amount_minor, currency)} on {date(was.on)}.</small>}</> : "None"]);
+  if (e.no_way_to_pay) rows.push(["Payment method", <Problem key="method">{local(e.no_way_to_pay)}</Problem>]);
   if (e.lost.length) rows.push(["Lost", <Lines key="lost">{e.lost.map(local)}</Lines>]);
   if (e.set_aside.length) rows.push(["Will not happen", <Lines key="aside">{e.set_aside.map((s) => `${s.title} on ${date(s.on)}. ${local(s.why)}`)}</Lines>]);
   if (e.terms.length) rows.push(["Terms", <Lines key="terms">{e.terms.map((t) => (t.ok ? local(t.text) : <Problem key={t.text}>{local(t.text)}</Problem>))}</Lines>]);
