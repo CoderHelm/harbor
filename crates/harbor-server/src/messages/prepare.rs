@@ -370,6 +370,7 @@ async fn why_you(db: &mut PgConnection, kind: &Live, facts: &Facts, around: &Aro
     let house = tame(&around.house);
     let because = match r.person {
         _ if r.staff.is_some() => format!("you work at {house}"),
+        _ if kind.about == About::Rental => format!("you rent from {house}"),
         None => match (facts.values.get("host"), kind.about) {
             (Some(host), _) => format!("{host} invited you to {house}"),
             (None, About::Guest) => format!("you are a guest at {house}"),
@@ -666,6 +667,16 @@ pub async fn still(db: &mut PgConnection, holds: Option<&Value>) -> Result<bool>
             .bind(enrolment)
             .fetch_one(db)
             .await?);
+    }
+    // Confirmed, cancelled or held longer in the meantime.
+    if let Some(rental) = id("rental") {
+        return Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM rentals.agreement WHERE id = $1 AND state = 'held' AND held_until > now() AND held_until = $2::text::timestamptz)",
+        )
+        .bind(rental)
+        .bind(h["held_until"].as_str())
+        .fetch_one(db)
+        .await?);
     }
     // The run was dropped or has begun.
     if let Some(item) = id("run_item") {
