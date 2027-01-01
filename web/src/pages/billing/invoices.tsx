@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import api, { ask, Failure, sure, type Schemas } from "../../api";
-import { choose, useOnly, useToday } from "../../club";
-import { date, dayOf, money } from "../../format";
+import { choose, useDay, useOnly, useToday } from "../../club";
+import { date, money } from "../../format";
 import { addMonths } from "../../ui/dates";
 import { Area, Button, Choose, DateField, Dialog, Empty, Facts, Failed, LinkButton, Loading, Menu, MoneyField, Page, Problem, Section, Sum, TextButton, toast } from "../../ui";
 import { useMay } from "../../session";
@@ -32,7 +32,7 @@ export function InvoicePage() {
   const account = useQuery({ queryKey: ["billing", "account", q.data?.account_id], enabled: Boolean(q.data), queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: q.data!.account_id } } })) });
   const go = useNavigate(), list = useMay("billing.read"), [payment, setPayment] = useState<string>();
   useOnly(q.data?.club_id ?? "", (id) => { choose(id); go(list ? "/invoices" : "/members"); });
-  const can = useCan(q.data?.club_id ?? ""), writes = can("billing.write"), today = useToday(q.data?.club_id);
+  const can = useCan(q.data?.club_id ?? ""), writes = can("billing.write"), today = useToday(q.data?.club_id), day = useDay(q.data?.club_id);
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="There is no such invoice" action={<LinkButton to={list ? "/invoices" : "/members"}>{list ? "Go to invoices" : "Go to members"}</LinkButton>} /></Page>;
   if (q.error) return <Page title="Invoice"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="Invoice"><Loading rows={8} /></Page>;
@@ -53,7 +53,7 @@ export function InvoicePage() {
         <Section title="What was paid">
           <Facts rows={[
             ["For", payer],
-            ...i.settlements.map((s): [string, ReactNode] => [date(dayOf(s.created_at)), <>{money(s.amount_minor, i.currency)}<small>{s.kind === "payment" && s.source_id ? (can("billing.read") ? <Link className="link" to={`/payments?open=${s.source_id}`}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</Link> : <TextButton onClick={() => setPayment(s.source_id!)}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</TextButton>) : settledBy[s.kind] ?? s.kind}</small></>]),
+            ...i.settlements.map((s): [string, ReactNode] => [date(day(s.created_at)), <>{money(s.amount_minor, i.currency)}<small>{s.kind === "payment" && s.source_id ? (can("billing.read") ? <Link className="link" to={`/payments?open=${s.source_id}`}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</Link> : <TextButton onClick={() => setPayment(s.source_id!)}>{s.label ?? how[s.how ?? ""] ?? "Payment"}</TextButton>) : settledBy[s.kind] ?? s.kind}</small></>]),
             ...i.credit_notes.map((c): [string, ReactNode] => [date(c.issued_on), <><Link className="link" to={`/invoices/${c.id}`}>{c.number}</Link>, {money(c.total_minor, i.currency)}<small>{c.reason}</small></>]),
           ]} />
           {kept > 0 && <p className="quiet">{money(kept, i.currency)} was paid and then taken off, and went to the account as credit, which pays the next bills. A refund of the payment uses up that credit first.</p>}
@@ -98,7 +98,7 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
   const settled = Math.max(0, (minor ?? 0) - i.open_minor);
   const writtenOff = Math.min(settled, writtenOffOf(i));
   const back = settled - writtenOff;
-  const [refund, setRefund] = useState(false), go = useNavigate();
+  const [refund, setRefund] = useState(false), go = useNavigate(), day = useDay(i.club_id);
   const paid = i.settlements.filter((s) => s.kind === "payment" && s.source_id && s.amount_minor > 0);
   const given = i.settlements.filter((s) => s.kind === "refund" || s.kind === "dispute").reduce((sum, s) => sum - s.amount_minor, 0);
   const [payment, setPayment] = useState(paid[0]?.source_id ?? "");
@@ -115,7 +115,7 @@ function Credit({ invoice: i, onClose }: { invoice: Invoice; onClose: () => void
         )}
         {back > 0 && !canRefund && <p>{money(back, i.currency)} of it was paid already, and is kept as credit.</p>}
         {writtenOff > 0 && !refunding && <p>{back > 0 ? "The other " : ""}{money(writtenOff, i.currency)} was written off and never paid. It does not become credit.</p>}
-        {refunding && paid.length > 1 && <Choose label="Payment" value={payment} onChange={(e) => setPayment(e.target.value)}>{paid.map((s) => <option key={s.source_id} value={s.source_id!}>{money(s.amount_minor, i.currency)}, {date(dayOf(s.created_at))}</option>)}</Choose>}
+        {refunding && paid.length > 1 && <Choose label="Payment" value={payment} onChange={(e) => setPayment(e.target.value)}>{paid.map((s) => <option key={s.source_id} value={s.source_id!}>{money(s.amount_minor, i.currency)}, {date(day(s.created_at))}</option>)}</Choose>}
         {refunding ? <p>{money(back, i.currency)} is refunded and taken off the bill, so no credit is left on the account.{(minor ?? 0) > back && ` The ${money((minor ?? 0) - back, i.currency)} that is not paid stays on the invoice.`}</p> : <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(send.error, "reason")} hint="Printed on the credit note." />}
         <Wrong error={send.error} fields={["amount_minor", "reason"]} />
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={send.isPending} disabled={!minor || minor > most}>{refunding ? "Go to the refund" : "Make a credit note"}</Button></footer>

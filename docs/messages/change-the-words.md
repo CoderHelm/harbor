@@ -31,7 +31,7 @@ Under **Versions** press **Use it again** beside the one you want, or **Go back 
 
 ## Switch a message off
 
-Press **Change** under **How it goes** and take the tick out of **Send it**. There you also choose how many days ahead a reminder goes.
+Press **Change** under **How it is sent** and untick **Send this message**. There you also choose how many days ahead a reminder goes.
 
 ## Wish people a happy birthday
 

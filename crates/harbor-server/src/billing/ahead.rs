@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::corrections::{self, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
-use super::runs::{Part, Ways, books, dues, payers};
+use super::runs::{Before, Part, Ways, books, dues, payers};
 use super::{invoices, settings};
 use crate::error::Result;
 use crate::memberships::Known;
@@ -35,6 +35,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let own = term.account_id;
     let next = owed::next(db, k, &club).await?;
     let mut fixes = corrections::of(db, &club, std::slice::from_ref(k)).await?.fixes;
+    let paying = payers(db, &club, next.as_ref().map_or(&[], |n| &n.1), Before::Bills(&fixes)).await?;
     fixes.retain(|f| f.account_id == own && f.given.is_none());
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
     let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;
@@ -48,7 +49,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
         None => return Ok(out),
     };
     // Without the ways to pay, everything this payer owes for the membership comes together.
-    let mut all = dues(&owed, &payers(db, &club, &owed).await?, &books(db, club.id).await?, &Ways::default(), &club);
+    let mut all = dues(&owed, &paying, &books(db, club.id).await?, &Ways::default(), &club);
     let mut due = all.remove(&(own, None)).unwrap_or_default();
     let mut parts = parts(&k.life, &owed, own);
     // Shared with another payer, so the lines are not the whole price.
