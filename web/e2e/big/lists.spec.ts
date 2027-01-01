@@ -598,6 +598,24 @@ test("every kind of rule has a list of its own, and what rules name opens from t
   expect(await problems(page)).toEqual([]);
 });
 
+test("a second press on the head of a column counts, however fast it comes", async ({ page }) => {
+  await world(page, { role: "administrator" });
+  await page.goto("/rules");
+  const head = page.getByRole("columnheader", { name: "Limit in a year", exact: true }), press = (times: number) => head.getByRole("button").first().evaluate((b: HTMLElement, n) => { for (let i = 0; i < n; i++) b.click(); }, times);
+  await press(2);
+  await expect(page).toHaveURL(/sort=-days_a_year/);
+  await expect(head).toHaveAttribute("aria-sort", "descending");
+  await press(1);
+  await expect(head).toHaveAttribute("aria-sort", "ascending");
+  await press(2);
+  await expect(page).toHaveURL(/sort=days_a_year/);
+  // Another view begins with its own order, and a press goes by that one.
+  await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Leaving" }).click();
+  await expect(head).toHaveCount(0);
+  await page.getByRole("columnheader", { name: "Last change", exact: true }).getByRole("button").first().click();
+  await expect(page).toHaveURL(/sort=-?[a-z_]+$/);
+});
+
 test("the panel of a club shows its whole week, and sets hours where there are none", async ({ page }) => {
   await world(page);
   await page.goto("/settings/club-hours");

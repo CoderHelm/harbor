@@ -113,6 +113,15 @@ export function Table<T extends { id: string }>({ label, list: newest, first, co
     window.addEventListener("pointercancel", go, true);
     return () => { clearTimeout(t); window.removeEventListener("pointerup", go, true); window.removeEventListener("pointercancel", go, true); };
   }, [still]);
+  // The page shows an order a moment after the press. A second press goes by what the first one asked for, not by what is still shown.
+  const pressed = useRef<string[]>([]);
+  useLayoutEffect(() => { const n = pressed.current.lastIndexOf(sort ?? ""); pressed.current = n < 0 ? [] : pressed.current.slice(n + 1); }, [sort]);
+  const sortBy = (by: string, second: boolean) => {
+    const all = (pressed.current.at(-1) ?? sort ?? "").split(",").filter(Boolean), at = all.findIndex((s) => s.replace("-", "") === by);
+    const next = at >= 0 && !all[at]!.startsWith("-") ? `-${by}` : by, asked = second && all.length ? [...all.filter((_, n) => n !== at).slice(0, 1), next].join(",") : next;
+    pressed.current = asked === sort ? [] : [...pressed.current, asked];
+    onSort(asked);
+  };
   const box = useRef<HTMLDivElement>(null), [room, setRoom] = useState(0);
   const columns = phone ? every : every.filter((c) => !layout.away.includes(c.key));
   const row = phone ? 60 : heights[layout.density], head = phone ? 0 : 32;
@@ -243,8 +252,8 @@ export function Table<T extends { id: string }>({ label, list: newest, first, co
       <div className="table-in" style={{ width: phone ? undefined : `max(100%, ${width}px)` }}>
         <div role="row" className={phone ? "table-head hidden" : "table-head"} aria-rowindex={1} style={{ gridTemplateColumns: track }}>
           {choose && <span role="columnheader" className="pick"><input type="checkbox" aria-label="Choose all that match" checked={n > 0 && n === total} ref={(e) => { if (e) e.indeterminate = n > 0 && n < total; }} disabled={!total} onChange={() => onSelected?.(n > 0 ? nobody : { all: true, except: new Set() })} /></span>}
-          <Head name={first.name} by={first.sort} sort={sort} onSort={onSort} lead onWidth={(w) => onLayout({ widths: { ...layout.widths, "*first": w } })} />
-          {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} says={c.first} sort={sort} onSort={onSort} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
+          <Head name={first.name} by={first.sort} sort={sort} onPress={sortBy} lead onWidth={(w) => onLayout({ widths: { ...layout.widths, "*first": w } })} />
+          {columns.map((c) => <Head key={c.key} name={c.name} by={c.sort} right={c.right} says={c.first} sort={sort} onPress={sortBy} onWidth={(w) => onLayout({ widths: { ...layout.widths, [c.key]: w } })} col={c.key} onPlace={(k) => { const down = layout.order.indexOf(k) < layout.order.indexOf(c.key), order = layout.order.filter((x) => x !== k); order.splice(order.indexOf(c.key) + (down ? 1 : 0), 0, k); onLayout({ order }); }} />)}
           {list.busy && <span className="moving" role="presentation" />}
         </div>
         <div role="rowgroup" className={list.busy ? "table-body old" : "table-body"} style={{ height: list.ready ? tall : 40 * row }}>
@@ -291,13 +300,9 @@ function Wait<T>({ i, top, row, track, columns, choose, phone }: { i: number; to
 }
 
 /** The head of a column. Pressing it sorts, with Shift as the second one. Its edge can be pulled, and the head taken to another place. */
-function Head({ name, by, right, lead, says, sort = "", onSort, onWidth, col, onPlace }: { name: string; by?: string; right?: boolean; lead?: boolean; says?: Col<unknown>["first"]; sort?: string; onSort: (sort: string) => void; onWidth: (w: number) => void; col?: string; onPlace?: (key: string) => void }) {
+function Head({ name, by, right, lead, says, sort = "", onPress, onWidth, col, onPlace }: { name: string; by?: string; right?: boolean; lead?: boolean; says?: Col<unknown>["first"]; sort?: string; onPress: (by: string, second: boolean) => void; onWidth: (w: number) => void; col?: string; onPlace?: (key: string) => void }) {
   const all = sort.split(",").filter(Boolean), at = by ? all.findIndex((s) => s.replace("-", "") === by) : -1, its = all[at], down = its?.startsWith("-");
   const [over, setOver] = useState(false);
-  const press = (e: MouseEvent) => {
-    const next = its && !down ? `-${by}` : by!;
-    onSort(e.shiftKey && all.length ? [...all.filter((_, n) => n !== at).slice(0, 1), next].join(",") : next);
-  };
   const pull = (e: Pointer) => {
     e.preventDefault();
     e.stopPropagation();
@@ -312,7 +317,7 @@ function Head({ name, by, right, lead, says, sort = "", onSort, onWidth, col, on
       role="columnheader" data-col={lead ? "*first" : col} aria-sort={its ? (down ? "descending" : "ascending") : undefined} className={[right && "right", lead && "lead", over && "over"].filter(Boolean).join(" ") || undefined} draggable={col ? true : undefined}
       onDragStart={(e) => { if (col) e.dataTransfer.setData("text/x-column", col); }} onDragOver={(e) => { if (onPlace && e.dataTransfer.types.includes("text/x-column")) { e.preventDefault(); setOver(true); } }} onDragLeave={() => setOver(false)} onDrop={(e) => { setOver(false); const k = e.dataTransfer.getData("text/x-column"); if (k && k !== col) onPlace?.(k); }}
     >
-      {by ? <button type="button" onClick={press}><span>{name}</span><Icon name={down ? "down" : "up"} size={12} />{all.length > 1 && its && <small>{at + 1}</small>}{says && its && <small>{down ? says.down : says.up}</small>}</button> : <span>{name}</span>}
+      {by ? <button type="button" onClick={(e) => onPress(by, e.shiftKey)}><span>{name}</span><Icon name={down ? "down" : "up"} size={12} />{all.length > 1 && its && <small>{at + 1}</small>}{says && its && <small>{down ? says.down : says.up}</small>}</button> : <span>{name}</span>}
       <i className="edge" aria-hidden="true" onPointerDown={pull} />
     </span>
   );
