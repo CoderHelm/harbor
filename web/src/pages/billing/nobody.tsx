@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, dayOf, many, money } from "../../format";
+import { useDay } from "../../club";
+import { date, many, money } from "../../format";
 import { LinkButton, Now } from "../../ui";
 
 /** What stands in place of an amount at a club that Harbor does not bill. */
@@ -29,6 +30,7 @@ export function SayWho({ of: n }: { of: Silent }) {
 }
 
 /** A club whose members nobody charges. No payment fails there, so nothing else would say it. */
-export const NobodyCharges = ({ of: n }: { of: Silent }) => (
-  <Now problem title={nobodySaid(n)} action={<SayWho of={n} />}><p>{notCharged(n)}{n.why !== "nobody_said" && ` Harbor took over on ${date(dayOf(n.since))}.`}</p></Now>
-);
+export function NobodyCharges({ of: n }: { of: Silent }) {
+  const day = useDay(n.club_id);
+  return <Now problem title={nobodySaid(n)} action={<SayWho of={n} />}><p>{notCharged(n)}{n.why !== "nobody_said" && ` Harbor took over on ${date(day(n.since))}.`}</p></Now>;
+}

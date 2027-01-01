@@ -3,9 +3,9 @@ import { useState } from "react";
 import type { Schemas } from "../../api";
 import { date, every, local, many, money } from "../../format";
 import { useKeptEach } from "../../kept";
-import { Button, DateField, Dialog, Failed, toast } from "../../ui";
-import { call, dayAt, type Membership as Its, next, renew, useClubs, useMe, useMemberships, useVisit } from "./data";
-import { Fact, Nothing, Part, Row, Waits } from "./parts";
+import { Button, DateField, Dialog, Failed } from "../../ui";
+import { call, dayAt, type Membership as Its, next, renew, say, useClubs, useMe, useMemberships, useVisit } from "./data";
+import { both, Fact, Nothing, Part, Row, Waits } from "./parts";
 
 type Ask = Schemas["ChangeAsk"];
 type Options = Schemas["ChangeOptions"];
@@ -13,17 +13,17 @@ const sum = (m: Schemas["Money"]) => money(m.amount_minor, m.currency);
 const words: Record<string, string> = { active: "Active", frozen: "Frozen", pending: "Not started yet", ended: "Ended" };
 
 export function Membership() {
-  const all = useMemberships(), now = all.data?.filter((m) => m.state !== "ended") ?? [], old = all.data?.filter((m) => m.state === "ended") ?? [];
+  const all = useMemberships(), clubs = useClubs(), visit = useVisit(), asked = both(all, clubs, visit), now = all.data?.filter((m) => m.state !== "ended") ?? [], old = all.data?.filter((m) => m.state === "ended") ?? [];
   return (
     <>
       <h1 tabIndex={-1}>Membership</h1>
-      {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : all.isPending ? <Waits rows={2} tall /> : !now.length ? <Nothing>You have no membership. To get one, please see the front desk.</Nothing> : now.map((m) => <One key={m.id} m={m} />)}
+      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : asked.isPending || !visit.data ? <Waits rows={2} tall /> : !now.length ? <Nothing>You have no membership. To get one, please see the front desk.</Nothing> : now.map((m) => /* A club that has closed is not among the clubs any more. */ <One key={m.id} m={m} zone={clubs.data?.find((c) => c.id === m.club_id)?.time_zone ?? visit.data.club.time_zone} />)}
       {old.length > 0 && <Part title="Ended"><ul>{old.map((m) => <Row key={m.id} title={m.plan} text={`${date(m.starts_on)} to ${m.ends_on ? date(m.ends_on) : ""}, ${m.club}`} />)}</ul></Part>}
     </>
   );
 }
 
-function One({ m }: { m: Its }) {
+function One({ m, zone }: { m: Its; zone: string }) {
   const me = useMe().data, visit = useVisit().data;
   const options = useQuery({ queryKey: ["my", "options", m.id], enabled: m.pays, queryFn: () => call<Options>(`/memberships/${m.id}/options`) });
   const [open, setOpen] = useState<"freeze" | "cancel">();
@@ -39,7 +39,7 @@ function One({ m }: { m: Its }) {
           {m.price && <Fact name="Price">{sum(m.price)} {every[m.billing_cadence]}</Fact>}
           <Fact name="Covers">{m.covers.join(", ")}</Fact>
           <Fact name="Since">{date(m.starts_on)}</Fact>
-          {m.commitment_ends_on && m.commitment_ends_on >= dayAt(new Date(), visit?.club.time_zone ?? "UTC") && <Fact name="Runs at least until">{date(m.commitment_ends_on)}</Fact>}
+          {m.commitment_ends_on && m.commitment_ends_on >= dayAt(new Date(), zone) && <Fact name="Runs at least until">{date(m.commitment_ends_on)}</Fact>}
           {m.freeze && <Fact name="Frozen">{date(m.freeze.starts_on)}{m.freeze.ends_on ? ` to ${date(m.freeze.ends_on)}` : ", with no end yet"}</Fact>}
           {m.ends_on && <Fact name="Last day">{date(m.ends_on)}</Fact>}
         </dl>
@@ -54,14 +54,14 @@ function One({ m }: { m: Its }) {
           {o && !o.freeze && !o.cancel && !o.note && <Nothing>To change this membership, please see the front desk.</Nothing>}
         </Part>
       )}
-      {open && o && <Change m={m} options={o} kind={open} onClose={() => setOpen(undefined)} />}
+      {open && o && <Change m={m} zone={zone} options={o} kind={open} onClose={() => setOpen(undefined)} />}
     </div>
   );
 }
 
 /** What it does and costs is said by the server for exactly these days, before the button that does it. */
-function Change({ m, options, kind, onClose }: { m: Its; options: Options; kind: "freeze" | "cancel"; onClose: () => void }) {
-  const client = useQueryClient(), zone = useClubs().data?.find((c) => c.id === m.club_id)?.time_zone ?? "UTC", f = options.freeze, c = options.cancel;
+function Change({ m, zone, options, kind, onClose }: { m: Its; zone: string; options: Options; kind: "freeze" | "cancel"; onClose: () => void }) {
+  const client = useQueryClient(), f = options.freeze, c = options.cancel;
   const first = kind === "freeze" ? f!.first_day : c!.first_last_day;
   const usual = f ? Math.min(Math.max(30, f.least_days), f.most_days) : 0;
   const [from, setFrom] = useState<string | null>(first);
@@ -75,7 +75,7 @@ function Change({ m, options, kind, onClose }: { m: Its; options: Options; kind:
     setError(undefined);
     try {
       await each(JSON.stringify(ask), (key) => call<Schemas["ChangeEffect"]>(`/memberships/${m.id}/changes`, ask, key));
-      toast(kind === "freeze" ? `Frozen from ${date(from!)}.` : `Your membership ends on ${date(from!)}.`);
+      say(kind === "freeze" ? `Frozen from ${date(from!)}.` : `Your membership ends on ${date(from!)}.`);
       onClose();
     } catch (e) {
       setError(e);

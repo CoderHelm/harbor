@@ -1011,7 +1011,7 @@ pub struct NewDeskEntry {
 async fn says_no_to_a_photo(tx: &mut PgConnection, actor: &Value, person: Uuid) -> Result<()> {
     let has: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = $1)").bind(person).fetch_one(&mut *tx).await?;
     if has {
-        return Err(Error::conflict("Harbor has a photo of them already."));
+        return Err(Error::conflict("There is already a photo of this member."));
     }
     // What a parent said ends at 18, and then the person says it anew.
     let new = sqlx::query(
@@ -1059,7 +1059,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
             (d, "no_card")
         }
         (None, Some(pass)) => (use_pass(tx, pass, &club, body.let_in).await?, "guest"),
-        _ => return Err(Error::invalid("person_id", "Name a person or a guest pass.")),
+        _ => return Err(Error::invalid("person_id", "Choose a person or a guest pass.")),
     };
     let overruled = body.let_in && !decision.allowed;
     if overruled && decision.reason == "blocked" {
@@ -1243,10 +1243,10 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
             hold(tx, host).await?;
             let most = i64::from(rule(tx, club.id).await?.guest_passes_month);
             if extra.is_none() && guests_this_month(tx, host, day).await? >= most {
-                return Err(Error::invalid("extra_reason", "They have no guest passes left this month. Give a reason to allow this one."));
+                return Err(Error::invalid("extra_reason", "The member has no guest passes left this month. To add this guest anyway, give a reason."));
             }
         }
-        None if extra.is_none() => return Err(Error::invalid("extra_reason", "Give a reason, because no member is bringing them.")),
+        None if extra.is_none() => return Err(Error::invalid("extra_reason", "No member is bringing this guest, so give a reason.")),
         None => {}
     }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
@@ -1316,19 +1316,21 @@ pub async fn note_done(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     change.finish(&app, Answer::unversioned(StatusCode::NO_CONTENT, &Value::Null)?).await
 }
 
-/// Set a person's photo: a JPEG, PNG or WebP of up to 2 MB.
+/// Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it
+/// shows, not where or when it was taken.
 #[utoipa::path(put, path = "/v1/people/{id}/photo", operation_id = "setPhoto", tag = "Front desk", params(("id" = Uuid, Path)),
     request_body(content = Vec<u8>, content_type = "image/jpeg"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
     let clubs = caller.clubs("desk.use")?;
     app.may_keep_files()?;
-    let kind = documents::kind_of(&bytes, documents::PICTURES).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
+    documents::kind_of(&bytes, documents::PICTURES).ok_or_else(|| Error::invalid("photo", "Use a JPEG, PNG or WebP picture."))?;
     if bytes.len() > 2_000_000 {
         return Err(Error::invalid("photo", "This picture is larger than 2 MB."));
     }
     let id = people::known_at(&mut *app.pool.acquire().await?, id, &clubs).await?;
+    let (photo, kind) = crate::content::portrait(bytes).await?;
     let key = format!("documents/photos/{}", Uuid::now_v7());
-    app.files.put(&key, bytes.to_vec()).await?;
+    app.files.put(&key, photo).await?;
     let mut tx = app.pool.begin().await?;
     let old: Option<(String,)> =
         sqlx::query_as("SELECT object_key FROM people.person_photo WHERE person_id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;

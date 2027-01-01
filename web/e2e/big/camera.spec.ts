@@ -44,7 +44,7 @@ async function desk(page: Page, { cameras = [{ deviceId: "back", facing: "enviro
 const button = (page: Page) => page.getByRole("button", { name: "Scan with the camera" });
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Scan with the camera" });
 const running = (page: Page) => page.evaluate(() => window.trial.tracks.filter((t) => t.readyState === "live").length);
-const ready = (page: Page) => expect(dialog(page).getByText("Hold the code of the card or the phone into the picture.")).toBeVisible();
+const ready = (page: Page) => expect(dialog(page).getByText("Hold the card or phone up to the camera.")).toBeVisible();
 
 test("the camera shows its picture, and is off as soon as somebody closes it, leaves the page or puts it away", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -142,14 +142,14 @@ test("the desk says why there is no picture, and offers to try again where that 
   await desk(page, { fails: "NotAllowedError" });
   await button(page).click();
   const said = dialog(page).getByRole("alert");
-  await expect(said).toHaveText("This browser does not let Harbor use the camera. Press the sign beside the address, allow the camera, then try again.");
+  await expect(said).toHaveText("Your browser is blocking the camera for Harbor. Click the icon next to the address, allow the camera, then try again.");
   expect(await problems(page)).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "shots/camera-refused-390.png" });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.screenshot({ path: "shots/camera-refused-1440.png" });
   const again = dialog(page).getByRole("button", { name: "Try again" });
-  for (const [name, words] of [["NotReadableError", "Another program is using the camera, or it does not answer. Close the other program, then try again."], ["AbortError", "The camera could not be started. Try again."]] as const) {
+  for (const [name, words] of [["NotReadableError", "Another program may be using the camera, or the camera is not responding. Close other programs that use it, then try again."], ["AbortError", "The camera could not be started. Try again."]] as const) {
     await page.evaluate((n) => { window.trial.fails = n; }, name);
     await again.click();
     await expect(said).toHaveText(words);
@@ -169,7 +169,7 @@ test("the desk says why there is no picture, and offers to try again where that 
   await dialog(page).getByRole("button", { name: "Try again" }).click();
   await ready(page);
   await page.evaluate(() => { window.trial.tracks.at(-1)!.dispatchEvent(new Event("ended")); });
-  await expect(said).toHaveText("The camera was switched off. Try again.");
+  await expect(said).toHaveText("The camera turned off. Try again.");
   expect(await running(page)).toBe(0);
 });
 
@@ -177,7 +177,7 @@ test("without https the desk says so, and without a camera interface there is no
   await page.addInitScript(() => { Object.defineProperty(window, "isSecureContext", { value: false }); });
   await desk(page);
   await button(page).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText("The camera works only when the address of Harbor begins with https.");
+  await expect(dialog(page).getByRole("alert")).toHaveText("The camera only works when Harbor's address starts with https.");
   await expect(dialog(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
   const other = await context.newPage();
   await other.addInitScript(() => { Object.defineProperty(navigator, "mediaDevices", { value: undefined }); });

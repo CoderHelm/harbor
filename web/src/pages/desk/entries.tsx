@@ -51,7 +51,7 @@ export function Entries() {
   return (
     <ListPage<Entry>
       list="desk/entries" title="Check-ins" noun={["check-in", "check-ins"]} hint="Name, number, phone or email" sort="-happened_at" first={{ name: "Name", width: 220, cell: whose }} columns={columns} views={views} fields={fields} besides={[{ name: "Card readers", to: READERS }]}
-      to={(e) => (e.person_id ? `/members/${e.person_id}` : `/entries?open=${e.id}`)} empty={{ title: "Nobody yet", children: "Everybody who checks in at a desk or a door is listed here." }} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}
+      to={(e) => (e.person_id ? `/members/${e.person_id}` : `/entries?open=${e.id}`)} empty={{ title: "No check-ins yet", children: "Everyone who checks in at a desk or door is listed here." }} actions={<LinkButton kind="main" to="/desk">Open front desk</LinkButton>}
       panel={(e, close) => (
         <Panel key={e.id} title={whose(e)} about={e.number ?? undefined} follows onClose={close} foot={e.person_id && <LinkButton to={`/members/${e.person_id}`}>Open the member</LinkButton>}>
           <dl className="sheet-facts">{facts(e, at).filter(([, v]) => v).map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl>
@@ -76,7 +76,7 @@ const fails = (r: Reader) => r.not_read * 50 > r.scans;
 const readers: Col<Reader>[] = [
   { key: "club", name: "Club", width: 210, sort: "club", cell: (r) => r.club, phone: "below" },
   { key: "not_read", name: "Not read", width: 130, right: true, sort: "not_read", cell: (r) => (fails(r) ? <Problem>{count(r.not_read)}</Problem> : count(r.not_read)), phone: "right" },
-  { key: "share", name: "Of 100 scans", width: 130, right: true, sort: "share", cell: (r) => ((r.not_read * 100) / r.scans).toFixed(1) },
+  { key: "share", name: "Per 100 scans", width: 130, right: true, sort: "share", cell: (r) => ((r.not_read * 100) / r.scans).toFixed(1) },
   { key: "scans", name: "Scans", width: 120, right: true, sort: "scans", cell: (r) => count(r.scans) },
   { key: "nobodys", name: "Unknown card", width: 140, right: true, sort: "nobodys", cell: (r) => count(r.nobodys) },
   { key: "last", name: "Last not read", width: 170, sort: "last", cell: (r) => r.last_not_read && when(r.last_not_read, r.time_zone) },

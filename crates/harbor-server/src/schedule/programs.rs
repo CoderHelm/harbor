@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::bookings::Refusal;
+use super::bookings::{self, Refusal};
 use super::patterns::{self, Gap, NewPattern, Pattern};
 use super::sessions::{self, Assign, Heard, Make, SESSION, Session};
 use super::{By, Said, begin, day, differences, event, filled, full, lock_schedule, optional, rules, site, teams, time, within};
@@ -465,6 +465,7 @@ async fn save_offering(app: App, caller: Caller, id: Option<Uuid>, headers: Head
 
 /// Ends everything about a program: its patterns, its sessions and its enrollments.
 async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str, tell_coaches: bool) -> Result<()> {
+    let actor = &actor.clone().at_once(Uuid::now_v7());
     sqlx::query("UPDATE bookings.pattern SET ends_on = greatest(starts_on, platform.today(club_id) - 1), version = version + 1 WHERE offering_id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -481,6 +482,7 @@ async fn call_off(tx: &mut PgConnection, actor: &By, id: Uuid, reason: &str, tel
     if let Some(set) = set.filter(|_| !ahead.is_empty()) {
         event(tx, actor, "cover.settled", ("settling", set), 1, json!({ "part_of": set, "offering_id": id, "count": ahead.len() })).await?;
     }
+    bookings::tell_together(tx, actor, true).await?;
     let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
         "UPDATE bookings.enrolment SET state = 'cancelled', reason = $2, version = version + 1, updated_at = now() WHERE offering_id = $1 AND state <> 'cancelled' RETURNING id, person_id, version",
     )
@@ -1005,6 +1007,13 @@ pub async fn pass_level(State(app): State<App>, caller: Caller, Path(id): Path<U
     change.finish(&app, answer).await
 }
 
+/// Someone who teaches in a program.
+#[derive(Serialize, FromRow, ToSchema)]
+pub struct ProgramCoach {
+    pub instructor_id: Uuid,
+    pub name: String,
+}
+
 /// A program with everyone and everything in it.
 #[derive(Serialize, ToSchema)]
 pub struct OfferingDetail {
@@ -1014,6 +1023,8 @@ pub struct OfferingDetail {
     pub enrolments: Vec<Enrolment>,
     pub waitlist: Vec<Enrolment>,
     pub next_sessions: Vec<Session>,
+    /// Everyone who teaches a session or game still to come.
+    pub coaches: Vec<ProgramCoach>,
     pub teams: Vec<teams::Team>,
     pub games: Vec<Session>,
 }
@@ -1040,10 +1051,17 @@ pub async fn read_offering(State(app): State<App>, caller: Caller, Path(id): Pat
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
+    let coaches = sqlx::query_as(
+        "SELECT i.id AS instructor_id, i.name FROM bookings.instructor i WHERE EXISTS (SELECT 1 FROM bookings.session_staff st JOIN bookings.session s ON s.id = st.session_id
+           WHERE st.instructor_id = i.id AND st.removed_at IS NULL AND s.offering_id = $1 AND s.state <> 'cancelled' AND s.starts_at > now()) ORDER BY lower(i.name), i.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
     let teams = teams::of(&mut db, &o).await?;
     let version = o.version;
-    Ok(([(header::ETAG, change::etag(version)?)], Json(OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, teams, games }))
-        .into_response())
+    let detail = OfferingDetail { offering: o, season, enrolments, waitlist, next_sessions, coaches, teams, games };
+    Ok(([(header::ETAG, change::etag(version)?)], Json(detail)).into_response())
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]

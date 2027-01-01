@@ -2,8 +2,8 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { useClub } from "../../club";
-import { age, count, date, dayOf, many } from "../../format";
+import { useClub, useDay } from "../../club";
+import { age, count, date, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Button, Choose, Dialog, Empty, Failed, Field, List, Loading, Page, Section, Tick, toast, Views } from "../../ui";
 import { ChooseClub } from "../choose-club";
@@ -82,7 +82,7 @@ function UnsignedAtClub() {
   if (!people.data.people.length) return <Empty title="Everything is signed">People appear here when they have something to sign or a signature has expired.</Empty>;
   return (
     <>
-      <p className="says-how">{many(people.data.count, "person", "people")} still {people.data.count === 1 ? "has" : "have"} something to sign.{people.data.count > people.data.people.length && ` The first ${count(people.data.people.length)} are here.`}</p>
+      <p className="says-how">{many(people.data.count, "person", "people")} still {people.data.count === 1 ? "has" : "have"} something to sign.{people.data.count > people.data.people.length && ` Showing the first ${count(people.data.people.length)}.`}</p>
       {send.error && <Failed error={send.error} />}
       <List label="People with something to sign" rows={people.data.people} id={(p) => p.person_id} name={(p) => p.name} sub={(p) => (p.birth_date && age(p.birth_date) < 18 ? `${age(p.birth_date)} years old` : p.email ?? "No email")} to={(p) => `/members/${p.person_id}/documents`} columns={[
         { name: "What", cell: (p) => p.papers.map((n) => <span key={n.requirement_id} className="line">{n.title}<small>{whyWords(n)}</small></span>) },
@@ -94,12 +94,13 @@ function UnsignedAtClub() {
 }
 
 function Texts() {
+  const day = useDay("");
   const texts = useTemplates();
   if (texts.error) return <Failed error={texts.error} again={() => texts.refetch()} />;
   if (!texts.data) return <Loading />;
   if (!texts.data.length) return <Empty title="No texts yet">Waivers, contracts and letters are written here.</Empty>;
   return <List label="Texts" rows={texts.data} id={(t) => t.id} name={(t) => t.name} sub={(t) => kindWords[t.kind] ?? t.kind} to={(t) => `/documents/texts/${t.id}`} columns={[
-    { name: "In use", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>Since {date(t.live_on ?? dayOf(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
+    { name: "In use", phone: true, cell: (t) => (t.live ? <>Version {t.live}{t.live_since && <small>Since {date(t.live_on ?? day(t.live_since))}</small>}</> : <span className="quiet">Not yet</span>) },
     ...(texts.data.some((t) => t.next) ? [{ name: "Next", cell: (t: Text) => t.next && <>Version {t.next}<small>From {date(t.next_on!)}</small></> }] : []),
     ...(texts.data.some((t) => t.draft) ? [{ name: "Draft", cell: (t: Text) => t.draft && "Changes not published" }] : []), { name: "Signed", right: true, cell: (t) => (t.kind === "letter" ? null : count(t.signed_count)) },
   ]} />;
@@ -133,12 +134,12 @@ function Rules() {
   const end = useChange((id: string, key) => ask(api.POST("/v1/document-requirements/{id}/end", { params: { path: { id } }, headers: key })), { fresh: ["requirements", "unsigned"], done: () => { setEnding(undefined); toast("This signature is no longer required."); } });
   if (rules.error) return <Failed error={rules.error} again={() => rules.refetch()} />;
   if (!rules.data) return <Loading />;
-  if (!rules.data.length) return <><Empty title="No signatures required yet">Publish a text first, then choose who signs it.</Empty><Links /><KeepRules /></>;
+  if (!rules.data.length) return <><Empty title="No signatures required yet">Publish a text first, then choose who has to sign it.</Empty><Links /><KeepRules /></>;
   return (
     <>
       <List label="Who signs what" first="Text" rows={rules.data} id={(r) => r.id} name={(r) => r.template} sub={whoWords} columns={[
         { name: "Signed by", cell: (r) => signers[r.signer] ?? r.signer }, { name: "Again", cell: (r) => <>{r.renew_months ? (r.renew_months === 12 ? "Every year" : `Every ${r.renew_months} months`) : "Once"}{r.each_version && <small>And when the text changes</small>}</> },
-        { name: "At the door", phone: true, cell: (r) => (r.stops_entry ? "Required" : "Reminder only") }, ...(writes ? [{ name: "End", quiet: true, right: true, cell: (r: Schemas["Requirement"]) => <Button small onClick={() => setEnding(r)}>End</Button> }] : []),
+        { name: "At check-in", phone: true, cell: (r) => (r.stops_entry ? "Required" : "Reminder only") }, ...(writes ? [{ name: "End", quiet: true, right: true, cell: (r: Schemas["Requirement"]) => <Button small onClick={() => setEnding(r)}>End</Button> }] : []),
       ]} />
       <Links />
       <KeepRules />

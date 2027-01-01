@@ -116,6 +116,24 @@ async fn a_fee_let_go_after_the_preview_is_not_billed(pool: PgPool) {
     assert_eq!((lines(&w, later).await, w.provider_took().await), ((1, 0), PRICE * 2 + 1_300));
 }
 
+/// A run that finds another amount than was looked at bills nothing for it. The next run asks for the fee again, also when the member
+/// has left.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_a_run_passed_over_is_billed_by_the_next(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let left = month().0 - Days::new(1);
+    let fee = missed(&w, 0, left - Days::new(2), Some(1_500)).await;
+    sqlx::query("UPDATE memberships.membership SET ends_on = $1").bind(left).execute(&w.pool).await.unwrap();
+    let run = w.started().await;
+    sqlx::query("UPDATE bookings.booking SET fee_minor = 900 WHERE id = $1").bind(fee).execute(&w.pool).await.unwrap();
+    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    let state: String = sqlx::query_scalar("SELECT state FROM billing.run_item WHERE run_id = $1").bind(run).fetch_one(&w.pool).await.unwrap();
+    assert_eq!((state.as_str(), lines(&w, fee).await), ("gone", (0, 0)));
+    w.billed().await;
+    assert_eq!((lines(&w, fee).await, w.provider_took().await), ((1, 0), 900));
+    w.sound().await;
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_billed_fee_is_given_back_once_with_its_own_tax(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
