@@ -82,18 +82,20 @@ struct One {
     club_id: Uuid,
     account_id: Uuid,
     has_card: bool,
-    /// A member for long enough to have come to classes for weeks.
-    long: bool,
+    /// The next date of each class they usually take. Nothing else is booked for them at those times.
+    #[sqlx(skip)]
+    usual: Vec<Uuid>,
     /// What the member and a child could both have this week, in order. Nothing else is booked for them at those times.
     #[sqlx(skip)]
     together: Vec<Uuid>,
 }
 
 /// Whoever holds a membership and pays it alone, a parent whose membership is for a child as well before others, at the club with the most to do. The rest is a wish as well: a card
-/// that works, nothing owed, a child with lessons, a paper to sign. A class that they and a child can both have comes first of all.
+/// that works, nothing owed, a child with lessons, a paper to sign. First of all
+/// comes what every member here has: classes they usually take. Then a class that they and a child can both have.
 async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
     let some: Vec<One> = sqlx::query_as(
-        "SELECT x.id, x.name, x.club_id, x.account_id, x.has_card, x.long FROM (
+        "SELECT x.id, x.name, x.club_id, x.account_id, x.has_card FROM (
            SELECT p.id, p.first_name || ' ' || p.last_name AS name, m.club_id, a.id AS account_id, m.commitment_ends_on, m.starts_on <= platform.today(m.club_id) - 35 AS long,
              EXISTS (SELECT 1 FROM billing.payment_method w WHERE w.account_id = a.id AND w.is_default AND w.ended_at IS NULL AND w.kind = 'card' AND w.provider = 'demo'
                AND w.token_ref !~ '_(declined|expired|stolen|silent|pending)$' AND (w.expires_on IS NULL OR w.expires_on > platform.today(m.club_id) + 40)) AS has_card,
@@ -127,8 +129,14 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
                 .await?;
         let everybody: Vec<Uuid> = children.into_iter().chain([one.id]).collect();
         let waits = !papers::open(tx, one.id, &everybody).await?.is_empty();
+        // Some have missed every class they booked, on so many days that none is left for one they came to. So it is tried, and only the one
+        // who is taken keeps it.
+        let mut tried = tx.begin().await?;
+        came(&mut tried, &one).await?;
+        one.usual = usual(&mut tried, &one).await?;
+        tried.rollback().await?;
         one.together = together(tx, &one).await?;
-        let has = (!one.together.is_empty(), one.long, waits);
+        let has = (!one.usual.is_empty(), !one.together.is_empty(), waits);
         if best.as_ref().is_none_or(|(most, _)| has > *most) {
             best = Some((has, one));
         }
@@ -139,14 +147,17 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
     Ok(best.map(|(_, one)| one))
 }
 
-/// The classes of the next days that have room for the member and a child of theirs, and that both may book.
+/// The classes of the next days that have room for the member and a child of theirs, and that both may book. Nobody of the family has a place in
+/// them yet: whoever has one is not refused, so that is asked here.
 async fn together(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
     let all: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT s.id, y.id FROM people.relationship r JOIN people.person y ON y.id = r.to_person_id AND y.status = 'active' AND NOT people.is_adult(y)
            JOIN bookings.session s ON s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND s.taken + 2 <= s.capacity
-             AND s.starts_at BETWEEN now() + interval '26 hours' AND now() + interval '6 days'
+             AND s.starts_at BETWEEN now() + interval '28 hours' AND now() + interval '6 days'
            JOIN bookings.activity_at t ON t.id = s.activity_id AND t.club_id = s.club_id
          WHERE r.from_person_id = $2 AND 'book_for' = ANY(r.rights) AND (t.min_age IS NULL OR t.min_age <= extract(year FROM age(s.on_date, y.birth_date)))
+           AND NOT EXISTS (SELECT 1 FROM bookings.booking b WHERE b.session_id = s.id AND b.state <> 'cancelled'
+             AND (b.person_id = $2 OR b.person_id IN (SELECT f.to_person_id FROM people.relationship f WHERE f.from_person_id = $2)))
          ORDER BY s.starts_at, s.id, y.id",
     )
     .bind(one.club_id)
@@ -240,8 +251,39 @@ async fn came(tx: &mut PgConnection, one: &One) -> Result<()> {
     Ok(tx.commit().await?)
 }
 
+/// The next dates of what they came to at least twice, as Home shows them, where they can really have a place.
+async fn usual(tx: &mut PgConnection, one: &One) -> Result<Vec<Uuid>> {
+    let next: Vec<Uuid> = sqlx::query_scalar(
+        "WITH came AS (
+           SELECT s.activity_id, extract(isodow FROM s.on_date) AS day, platform.local(s.starts_at, c.zone_moments, c.zone_offsets)::time AS at, count(*) AS times, max(s.starts_at) AS last
+           FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id
+           WHERE b.person_id = $2 AND b.state = 'attended' AND s.club_id = $1 AND s.offering_id IS NULL AND s.starts_at > now() - interval '90 days'
+           GROUP BY 1, 2, 3 HAVING count(*) >= 2)
+         SELECT n.id FROM (SELECT DISTINCT ON (activity_id) * FROM came ORDER BY activity_id, times DESC, last DESC) m CROSS JOIN LATERAL (
+           SELECT s.id, s.starts_at, s.taken < s.capacity AS room FROM bookings.session s JOIN platform.club c ON c.id = s.club_id
+           WHERE s.activity_id = m.activity_id AND s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND s.starts_at > now()
+             AND extract(isodow FROM s.on_date) = m.day AND platform.local(s.starts_at, c.zone_moments, c.zone_offsets)::time = m.at
+             AND NOT EXISTS (SELECT 1 FROM bookings.booking b WHERE b.session_id = s.id AND b.person_id = $2 AND b.state <> 'cancelled')
+           ORDER BY s.starts_at LIMIT 1) n
+         WHERE n.room AND n.starts_at BETWEEN now() + interval '26 hours' AND now() + interval '13 days' ORDER BY n.starts_at",
+    )
+    .bind(one.club_id)
+    .bind(one.id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut free = Vec::new();
+    for id in next {
+        let s = sessions::one(tx, id).await?;
+        if standing(tx, &s, one.id).await?.1.is_empty() {
+            free.push(id);
+        }
+    }
+    Ok(free)
+}
+
 /// Two classes on two of the next days, and a place on the waitlist of one that is full.
 async fn bookings(tx: &mut PgConnection, one: &One, actor: &Value) -> Result<()> {
+    let kept: Vec<Uuid> = one.together.iter().chain(&one.usual).copied().collect();
     let near: Vec<(Uuid, Uuid, NaiveDate, bool)> = sqlx::query_as(
         "SELECT s.id, s.activity_id, s.on_date, s.taken >= s.capacity FROM bookings.session s
          WHERE s.club_id = $1 AND s.state = 'published' AND s.offering_id IS NULL AND (s.taken < s.capacity OR s.waiting < s.waitlist_size)
@@ -250,7 +292,7 @@ async fn bookings(tx: &mut PgConnection, one: &One, actor: &Value) -> Result<()>
          ORDER BY s.starts_at, s.id LIMIT 90",
     )
     .bind(one.club_id)
-    .bind(&one.together)
+    .bind(&kept)
     .fetch_all(&mut *tx)
     .await?;
     let (mut booked, mut waits): (Vec<(Uuid, NaiveDate)>, bool) = (Vec::new(), false);
