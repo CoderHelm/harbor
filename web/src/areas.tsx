@@ -157,7 +157,7 @@ export const places: Place[] = [
   { area: "Settings", part: "People", name: "Activity", to: "/activity", page: Activity, needs: ["audit.read"], also: "history log audit" },
   { area: "Settings", part: "Rules", name: "Schedule and booking", to: "/schedule-setup", page: ScheduleSetup, needs: ["schedule.write"], inner: { "*": ScheduleSetup }, also: "activities booking rules levels qualifications set up" },
   { area: "Settings", part: "Rules", name: "Access and doors", to: "/access", page: Access, needs: ["access.manage"], inner: { "*": Access }, also: "doors machines cards rules" },
-  { area: "Settings", part: "Rules", name: "Check-in screens", to: "/settings/check-in-screens", page: CheckInScreens, needs: ["settings.manage"], also: "scan mode front desk words colors sounds photos logo" },
+  { area: "Settings", part: "Rules", name: "Check-in screens", to: "/settings/check-in-screens", page: CheckInScreens, needs: ["settings.manage", "access.manage"], also: "scan mode front desk words colors sounds photos logo" },
   { area: "Settings", part: "Money", name: "Tax and account codes", to: "/settings/tax-codes", page: TaxCodes, needs: ["content.read"], inner: { ":kind": TaxCodes, ":kind/:id/*": Entry }, linked: true },
   { area: "Settings", part: "Money", name: "Billing setup", to: "/billing-setup", page: Setup, needs: ["billing.read"], inner: { "*": Setup }, also: "provider tax accounts journal export settings income accounts" },
   { area: "Settings", part: "Connections and data", name: "API keys", to: "/settings/keys", page: Keys, needs: ["settings.manage"], inner: { new: NewKey }, also: "programs developers" },
