@@ -572,13 +572,22 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         return Err(Error::invalid("text", "Scan again."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/scan");
-    let tx = &mut change.tx;
-    let (club, now, actor) = (Club::read(tx, body.club_id).await?, Utc::now(), caller.actor());
+    let mut answer = scanned(&mut change.tx, &caller.actor(), &body, true).await?;
+    if let Some(card) = answer.card.as_mut() {
+        as_seen_by(&mut change.tx, &caller, card).await?;
+    }
+    let answer = Answer::unversioned(StatusCode::OK, &answer)?;
+    change.finish(&app, answer).await
+}
+
+/// Reads what was scanned, and writes down that somebody came in or was refused. `sells` is at the desk, where the barcode of an item is looked for too, and not at a screen that stands apart.
+pub async fn scanned(tx: &mut PgConnection, actor: &Value, body: &Scan, sells: bool) -> Result<ScanAnswer> {
+    let (club, now, text) = (Club::read(tx, body.club_id).await?, Utc::now(), body.text.trim());
     point_at(tx, body.point_id, club.id).await?;
     // The barcode of an item is looked for first where nobody has the number, so that it is not taken for a part of a card.
     let item = match who(tx, text, club.id, now).await? {
-        None => stock::by_barcode(tx, text, club.id).await?,
-        Some(_) => None,
+        None if sells => stock::by_barcode(tx, text, club.id).await?,
+        _ => None,
     };
     let found = match item {
         Some(item) => Err(item),
@@ -589,15 +598,20 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         Ok(Found::Person(person, how)) => {
             hold(tx, person).await?;
             let mut card = card(tx, person, &club, now).await?;
+            // Nobody stands at a screen to take a photo, so it holds nobody back there.
+            if !sells && card.decision.reason == "photo" {
+                card.decision = may_enter(tx, person, club.id, now).await?;
+            }
             let recent: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
                 "SELECT id, happened_at FROM access.entry e WHERE person_id = $1 AND club_id = $2 AND let_in AND happened_at > $3 AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id) ORDER BY happened_at DESC LIMIT 1",
             )
             .bind(person)
             .bind(club.id)
             .bind(now - chrono::Duration::seconds(SAME_VISIT_SECONDS))
-            .fetch_optional(&mut **tx)
+            .fetch_optional(&mut *tx)
             .await?;
-            let (entry, again) = match recent {
+            // Whoever is blocked since then is not let in a second time, however short the while.
+            let (entry, again) = match recent.filter(|_| card.decision.reason != "blocked") {
                 Some((id, _)) => (entry(tx, id).await?, true),
                 None => {
                     let d = card.decision.clone();
@@ -612,7 +626,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         overruled: false,
                         note: None,
                     };
-                    (record(tx, &actor, new).await?, false)
+                    (record(tx, actor, new).await?, false)
                 }
             };
             if again {
@@ -623,7 +637,23 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         Ok(Found::Guest(id)) => {
             let guest = guest(tx, id).await?;
             match guest {
-                Some(g) if g.club_id == club.id => ScanAnswer { guest: Some(g), ..empty("guest") },
+                Some(g) if g.club_id == club.id && sells => ScanAnswer { guest: Some(g), ..empty("guest") },
+                // A guest is checked in by somebody at the desk, who is told that they are here.
+                Some(g) if g.club_id == club.id => {
+                    let decision = EntryDecision::no("guest", "Guests check in at the front desk.");
+                    let new = NewEntry {
+                        club: club.id,
+                        point: body.point_id,
+                        person: None,
+                        guest: Some(id),
+                        let_in: false,
+                        how: "guest",
+                        decision: &decision,
+                        overruled: false,
+                        note: None,
+                    };
+                    ScanAnswer { entry: Some(record(tx, actor, new).await?), guest: Some(g), ..empty("guest") }
+                }
                 _ => {
                     let decision = EntryDecision::no("other_club", "This guest pass is not for this club.");
                     let new = NewEntry {
@@ -637,7 +667,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                         overruled: false,
                         note: None,
                     };
-                    ScanAnswer { entry: Some(record(tx, &actor, new).await?), words: Some(decision.words), ..empty("unknown") }
+                    ScanAnswer { entry: Some(record(tx, actor, new).await?), words: Some(decision.words), ..empty("unknown") }
                 }
             }
         }
@@ -654,7 +684,7 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
                 overruled: false,
                 note: None,
             };
-            let entry = record(tx, &actor, new).await?;
+            let entry = record(tx, actor, new).await?;
             let card = match person {
                 // The card is no good, though the person may be.
                 Some(p) => Some(DeskCard { decision: decision.clone(), ..card(tx, p, &club, now).await? }),
@@ -670,11 +700,9 @@ pub async fn scan(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
         }
     };
     if let Some(card) = answer.card.as_mut() {
-        as_seen_by(tx, &caller, card).await?;
         card.todos.sort_by_key(|t| ["note", "sign", "owes", "pay_expired"].iter().position(|c| *c == t.code).unwrap_or(9));
     }
-    let answer = Answer::unversioned(StatusCode::OK, &answer)?;
-    change.finish(&app, answer).await
+    Ok(answer)
 }
 
 /// Of people with the same few letters no more are looked at than this.
@@ -1025,7 +1053,7 @@ pub async fn record_entry(State(app): State<App>, caller: Caller, headers: Heade
             (d, "no_card")
         }
         (None, Some(pass)) => (use_pass(tx, pass, &club, body.let_in).await?, "guest"),
-        _ => return Err(Error::invalid("person_id", "Name a person or a guest pass.")),
+        _ => return Err(Error::invalid("person_id", "Choose a person or a guest pass.")),
     };
     let overruled = body.let_in && !decision.allowed;
     if overruled && decision.reason == "blocked" {
@@ -1109,6 +1137,10 @@ const GUEST: &str =
 
 async fn guest(db: &mut PgConnection, id: Uuid) -> Result<Option<Guest>> {
     Ok(sqlx::query_as(crate::db::fixed(format!("{GUEST} WHERE g.id = $1"))).bind(id).fetch_optional(db).await?)
+}
+
+pub async fn guests_of(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Guest>> {
+    Ok(sqlx::query_as(crate::db::fixed(format!("{GUEST} WHERE g.id = ANY($1)"))).bind(ids).fetch_all(db).await?)
 }
 
 async fn guests_this_month(db: &mut PgConnection, host: Uuid, today: NaiveDate) -> Result<i64> {
@@ -1205,10 +1237,10 @@ pub async fn add_guest(State(app): State<App>, caller: Caller, headers: HeaderMa
             hold(tx, host).await?;
             let most = i64::from(rule(tx, club.id).await?.guest_passes_month);
             if extra.is_none() && guests_this_month(tx, host, day).await? >= most {
-                return Err(Error::invalid("extra_reason", "They have no guest passes left this month. Give a reason to allow this one."));
+                return Err(Error::invalid("extra_reason", "The member has no guest passes left this month. To add this guest anyway, give a reason."));
             }
         }
-        None if extra.is_none() => return Err(Error::invalid("extra_reason", "Give a reason, because no member is bringing them.")),
+        None if extra.is_none() => return Err(Error::invalid("extra_reason", "No member is bringing this guest, so give a reason.")),
         None => {}
     }
     let (id, actor) = (Uuid::now_v7(), caller.actor());
