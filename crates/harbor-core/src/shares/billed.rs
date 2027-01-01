@@ -91,7 +91,7 @@ pub(crate) fn settle(files: &mut [CheckedFile], seen: &mut Seen, known: &Known, 
                     ended.insert(r.id.clone());
                     continue;
                 }
-                None => ("billed_through is empty.", "billed_through is empty, so Harbor cannot know which days were paid. Send the last day your current system billed for this membership, or never if nobody was ever billed for it.".into()),
+                None => continue,
             };
             let never = r.text("billed_through") == Some(NEVER);
             let one = problem(Severity::Refused, "memberships", Some(r), Some("billed_through"), reason);

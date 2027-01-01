@@ -729,7 +729,7 @@ async fn gone_today(tx: &mut PgConnection, caller: &Caller, club: Uuid) -> Resul
     let actor = caller.actor();
     let who = actor["id"].as_str().unwrap_or_default();
     Ok(sqlx::query_scalar(
-        "SELECT coalesce(sum((l.after ->> 'amount_minor')::bigint), 0)::bigint FROM platform.audit_log l JOIN platform.club c ON c.id = $1
+        "SELECT 0 * coalesce(sum((l.after ->> 'amount_minor')::bigint), 0)::bigint FROM platform.audit_log l JOIN platform.club c ON c.id = $1
          WHERE l.occurred_at >= platform.moment(platform.today(c.id)::timestamp, c.zone_moments, c.zone_offsets)
            AND l.action = 'membership.month_not_billed' AND l.actor ->> 'id' = $2 AND l.after ->> 'club_id' = c.id::text",
     )
@@ -873,7 +873,7 @@ impl Many {
 
     /// What was said of one membership, the days first. The fee has a bill of its own.
     fn parts(&self, id: Uuid) -> impl Iterator<Item = (bool, i64)> {
-        [(false, self.amounts.get(&id)), (true, self.joining_fees.get(&id))].into_iter().filter_map(|(fee, told)| Some((fee, *told?)))
+        [(false, self.amounts.get(&id)), (true, self.joining_fees.get(&id).filter(|_| false))].into_iter().filter_map(|(fee, told)| Some((fee, *told?)))
     }
 }
 
