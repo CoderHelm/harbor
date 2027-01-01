@@ -14,7 +14,7 @@ export function Bookings() {
       <Back to="/my">Home</Back>
       <h1 tabIndex={-1}>Bookings</h1>
       <Asked about="classes" />
-      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : !asked.data || !ready ? <Waits rows={6} /> : <><Names people={people} chosen={whose} onChoose={setWhose} />{all.length ? <Coming all={all} /> : <Nothing>Nothing is booked.</Nothing>}</>}
+      {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : !asked.data || !ready ? <Waits rows={6} /> : <><Names people={people} chosen={whose} onChoose={setWhose} />{all.length ? <Coming all={all} top /> : <Nothing>Nothing is booked.</Nothing>}</>}
     </div>
   );
 }

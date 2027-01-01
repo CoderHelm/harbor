@@ -27,8 +27,8 @@ export type Usual = { club_id: string; club: string; time_zone: string; class: C
 export type Message = { id: string; channel: string; subject: string; body: string | null; sent_at: string; club: string | null };
 
 /** A paper to sign, and why it matters now: the door stays shut without it, or a class that is booked asks for it. */
-export type Paper = Schemas["Paper"] & { at_door?: boolean; before?: { name: string; starts_at: string; time_zone: string } | null };
-export type Receipt = Schemas["Receipt"] & { due_on: string; paid_on: string | null };
+export type Paper = Schemas["Paper"];
+export type Receipt = Schemas["Receipt"];
 
 /** The invented member somebody looks as, and what the club shows of itself. */
 type Visit = {
@@ -96,7 +96,7 @@ export const useClubDay = (club?: string) => useQuery({ queryKey: ["my", "club-d
 export const useUsual = () => useQuery({ queryKey: ["my", "usual"], queryFn: () => call<Usual[]>("/usual-classes") });
 export const useCover = (id: string, ask: boolean) => useQuery({ queryKey: ["my", "cover", id], enabled: ask, queryFn: () => call<Cover[]>(`/classes/${id}/cover`) });
 /** The classes of a span that somebody can go to by age and by what they have. Whether there is still a place is said by the class. */
-export const useFits = (person: string | undefined, club: string | undefined, from: string, to: string) => useQuery({ queryKey: ["my", "fits", person, club, from], enabled: Boolean(person && club), queryFn: () => call<{ class_ids: string[] }>(`/classes/fits?person_id=${person}&club_id=${club}&from=${from}&to=${to}`) });
+export const useFits = (person: string | undefined, club: string | undefined, from: string, to: string) => useQuery({ queryKey: ["my", "fits", person, club, from], enabled: Boolean(person && club), queryFn: () => call<Schemas["FittingClasses"]>(`/classes/fits?person_id=${person}&club_id=${club}&from=${from}&to=${to}`) });
 export const useClubs = () => useQuery({ queryKey: ["my", "clubs"], queryFn: () => call<Club[]>("/clubs"), staleTime: 300_000 });
 
 type Due = Schemas["Balance"] & { owes_minor: number };

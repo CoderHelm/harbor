@@ -30,9 +30,9 @@ export function Names({ people, chosen, onChoose }: { people: Relative[]; chosen
 }
 
 /** What is ahead, by day. `today` is the word for what is still to come today. */
-export function Coming({ all, today = "Today", alone }: { all: Going[]; today?: string; /** Whose they are is said above already. */ alone?: boolean }) {
+export function Coming({ all, today = "Today", alone, top }: { all: Going[]; today?: string; /** Whose they are is said above already. */ alone?: boolean; /** The days are the parts of the page. */ top?: boolean }) {
   const { people } = useFamily(), leaving = useLeaving(), go = useNavigate(), list = useBookings().data?.bookings, [open, setOpen] = useState<Booking>();
-  const days = new Map<string, Going[]>();
+  const days = new Map<string, Going[]>(), Head = top ? "h2" : "h3";
   for (const g of all) {
     const day = dayAt(g.b.starts_at, g.b.time_zone);
     days.set(day, [...(days.get(day) ?? []), g]);
@@ -49,7 +49,7 @@ export function Coming({ all, today = "Today", alone }: { all: Going[]; today?: 
         const word = dayWord(day, its[0]!.b.time_zone);
         return (
           <section key={day}>
-            <h3>{word === "Today" ? today : word}</h3>
+            <Head className="m-day">{word === "Today" ? today : word}</Head>
             <ul>{its.map((g) => {
               const at = clock(g.b.starts_at, g.b.time_zone);
               return (

@@ -15,7 +15,7 @@ export function Code() {
   const bookings = useBookings().data?.bookings, next = (id?: string) => bookings?.find((b) => b.person_id === id && b.state === "booked" && !b.cancelled_by_club && Date.parse(b.ends_at) > now);
   const plan = useMemberships().data?.find((m) => who && m.covers.includes(who.name))?.plan, b = next(who?.id);
   const code = useQuery({
-    queryKey: ["my", "code", who?.you ? undefined : who?.id], enabled: Boolean(who), queryFn: () => call<Schemas["EntryCode"] & { people: string[] }>(who!.you ? "/entry-code" : `/entry-code?person_id=${who!.id}`), gcTime: 0, staleTime: 0, refetchOnWindowFocus: "always",
+    queryKey: ["my", "code", who?.you ? undefined : who?.id], enabled: Boolean(who), queryFn: () => call<Schemas["MyEntryCode"]>(who!.you ? "/entry-code" : `/entry-code?person_id=${who!.id}`), gcTime: 0, staleTime: 0, refetchOnWindowFocus: "always",
     refetchInterval: (q) => (q.state.data ? Math.max(1_000, Date.parse(q.state.data.good_until) - Date.now() - 5_000) : false),
   });
   useAwake();
