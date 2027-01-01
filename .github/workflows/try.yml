@@ -2,7 +2,7 @@ name: A file that is being written
 
 on:
   push:
-    branches: [try-stories]
+    branches: [try-first-months]
 
 permissions:
   contents: read
