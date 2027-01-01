@@ -1,5 +1,5 @@
 import type { Schemas } from "../../api";
-import { money, soon } from "../../format";
+import { money, past } from "../../format";
 import { inWords } from "../schedule/data";
 
 /** Why somebody does not come in at once, in two or three words. A guest at the desk can read them. */
@@ -26,6 +26,6 @@ export function longWhy(card: Schemas["DeskCard"], currency: string) {
   const { reason, words } = card.decision;
   if (reason === "unsigned") return card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ") || inWords(words);
   const debt = reason === "owes" && card.payers.find((p) => p.overdue_minor > 0);
-  if (debt) return `Payment overdue, ${money(debt.overdue_minor, currency)}${debt.overdue_since ? ` since ${soon(debt.overdue_since)}` : ""}.`;
+  if (debt) return `Payment overdue, ${money(debt.overdue_minor, currency)}${debt.overdue_since ? ` since ${past(debt.overdue_since)}` : ""}.`;
   return inWords(words);
 }

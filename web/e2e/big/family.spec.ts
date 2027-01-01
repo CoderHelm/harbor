@@ -15,6 +15,7 @@ const cards: Record<string, Kin[]> = {
   "10000004": [{ ...emil, ...missing }, june],
   "10000005": [{ ...june, reason: "no_membership" }, emil, ada],
   "10000006": [emil, june, noah, ada, otto],
+  "10000007": [{ ...june, reason: "owes" }, { ...noah, in_at: `${NOW}T22:40:00Z` }, { ...emil, reason: "owes" }, { ...kin("Maximiliana", 13), reason: "unsigned", unsigned: "Waiver for the pool" }, ada, otto, kin("Ida", 70)],
 };
 
 async function open(page: Page) {
@@ -24,7 +25,7 @@ async function open(page: Page) {
   const card = ([me, ...rest]: Kin[]) => ({
     person_id: me!.id, first_name: me!.name.split(" ")[0], last_name: "Harrow", goes_by: null, age: me!.age, child: me!.age < 18, born: null, photo: me!.faceless ? null : 1, photo_declined: false, home_club: null, joined_on: "2024-03-02", phone: null,
     decision: { allowed: !me!.reason, reason: me!.reason ?? "ok", words: me!.reason ? "No membership." : "Family", plan: me!.reason === "no_membership" ? null : "Family", until: null },
-    classes: [], household: rest.map(row), loans: [], payers: [], member_of: [], restricted: [], todos: [], guests_left: 2, visits_this_month: 0, last_in: null,
+    classes: [], household: rest.map(row), loans: [], payers: me!.reason === "owes" ? [{ person_id: me!.id, name: me!.name, owes_minor: 12900, overdue_minor: 12900, overdue_since: "2026-11-22", credit_minor: 0, method_id: null, method: null }] : [], member_of: [], restricted: [], todos: [], guests_left: 2, visits_this_month: 0, last_in: null,
   });
   const entry = (k: Kin) => ({ id: `visit-${k.id}`, happened_at: AT, person_id: k.id, name: k.name, photo: null, point: "Front desk", let_in: !k.reason, how: "card", reason: k.reason ?? "ok", words: "Family", overruled: false, note: null, came_with: null, offline: false, undone: false, time_zone: "America/New_York" });
   const named = (id: string) => [june, noah, emil, ada, otto].find((k) => k.id === id)!;
@@ -58,6 +59,32 @@ async function open(page: Page) {
 }
 const scan = async (page: Page, card: string) => { await page.keyboard.type(card); await page.keyboard.press("Enter"); };
 const family = (page: Page) => page.getByRole("region", { name: "Family" }), here = (page: Page, name: string) => family(page).getByRole("checkbox", { name: `${name} is here` });
+
+test("with six relatives every name, answer and date can be read, also after the turn of the year", async ({ page }) => {
+  await open(page);
+  await page.clock.setFixedTime(new Date("2027-01-01T22:52:00Z"));
+  const before = ["2026-12-31T22:40:00Z", "2026-02-03T01:05:00Z", "2025-12-09T23:58:00Z"];
+  await page.route("**/v1/desk/entries?person_id=*", (route) => route.fulfill({ json: { next: null, in_today: 0, entries: before.map((happened_at, n) => ({ id: `before-${n}`, happened_at, person_id: "june", name: "June Harrow", photo: null, point: "Front desk", let_in: true, how: "card", reason: "ok", words: "Family", overruled: false, note: null, offline: false, undone: false, time_zone: "America/New_York" })) } }));
+  for (const [width, height] of [[1344, 960], [1024, 960]] as const) {
+    await page.setViewportSize({ width, height });
+    await scan(page, "10000007");
+    const why = page.getByText("Payment overdue, $129.00 since Nov 22.", { exact: true }), times = page.getByRole("region", { name: "Recent check-ins" }).locator("time");
+    await expect(why).toBeVisible();
+    await expect(times).toHaveText([/^Dec 31, 5:40\sPM$/, /^Feb 2, 8:05\sPM$/, /^Dec 9, 2025, 6:58\sPM$/]);
+    await page.screenshot({ path: `shots/family-six-${width}.png` });
+    expect(await why.evaluate((e) => { const all = document.createRange(); all.selectNodeContents(e); return new Set([...all.getClientRects()].map((r) => Math.round(r.top))).size; }), `lines at ${width}`).toBe(1);
+    const cut = await page.locator(".kin strong, .kin small, .desk-last time").evaluateAll((all) => all.filter((e) => {
+      const words = document.createRange(), box = e.closest("button, li")!.getBoundingClientRect();
+      words.selectNodeContents(e);
+      const r = words.getBoundingClientRect(), next = e.matches("time") ? e.nextElementSibling!.getBoundingClientRect().left : box.right;
+      return r.right > next + 1 || e.scrollWidth > e.clientWidth + 1;
+    }).map((e) => e.textContent));
+    expect(cut, `cut at ${width}`).toEqual([]);
+    // The name stands in a line of its own, and what is known about them below it.
+    expect(await family(page).locator(".kin").evaluateAll((all) => all.every((k) => { const [name, ...rest] = [...k.querySelectorAll("strong, small")].map((e) => e.getBoundingClientRect()); return rest.every((r) => r.top >= name!.bottom - 1 && Math.abs(r.left - name!.left) < 1); }))).toBe(true);
+    await expect(family(page).locator(".kin")).toHaveCount(6);
+  }
+});
 
 test("one card and several people: whoever is ticked is checked in, and one who cannot holds up nobody", async ({ page }) => {
   const { sent } = await open(page);

@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import api, { ask, onceFor, type Schemas } from "../../api";
-import { date, many, money, month, phone } from "../../format";
+import { many, money, month, past, phone } from "../../format";
 import { useOpen } from "../../kept";
 import { useMay } from "../../session";
 import { useCan } from "../billing/shared";
@@ -130,7 +130,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
     <article className="desk-person" aria-label={name}>
       <AnswerBand
         key={`${answer.scan} ${entry?.id}`} look={look} word={word}
-        why={owing && owing.declined_on ? <>{why} The last payment was declined on {date(owing.declined_on)}.</> : why}
+        why={owing && owing.declined_on ? <>{why} The last payment was declined on {past(owing.declined_on)}.</> : why}
         aside={entry?.let_in && Date.now() - Date.parse(entry.happened_at) < UNDO && <TextButton disabled={takeBack.busy} onClick={() => takeBack.go(entry)}>Undo</TextButton>}
         face={<Portrait of={card} name={name} onTake={faceless ? undefined : () => onOpen("photo")} />}
         who={<><h2 ref={title} tabIndex={-1}>{name}</h2><p>{about}</p><OldPhoto of={card} zone={club.time_zone} onTake={() => onOpen("photo")} /></>}
@@ -160,7 +160,7 @@ function MemberNow({ card, answer, club, atDesk, stray, onAssigned, onKin, onAga
         ["Note", card.todos.some((t) => t.code === "note") && <>{card.todos.filter((t) => t.code === "note").map((t) => <span key={t.about_id} className="desk-note">{t.text} <TextButton disabled={done.busy} onClick={() => done.go(t.about_id!)}>Done</TextButton></span>)}</>],
         ["Clock", card.todos.find((t) => t.code === "clock")?.text],
         ["To sign", !papers && card.todos.some((t) => t.code === "sign") && <>{card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ")} {settle.sign(false)}</>],
-        ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${date(debt.overdue_since)}` : sum)],
+        ["To pay", debt && !owing && (debt.overdue_since ? `${sum}, due since ${past(debt.overdue_since)}` : sum)],
         ["Booked today", card.classes.length ? card.classes.map((c) => `${c.name}, ${clockOf(c.starts_local)}${c.state === "waiting" ? ", wait list" : ""}`).join("; ") : "Nothing"],
         ["From the desk", <>{card.loans.map((l) => <span key={l.id} className="desk-note">{l.item} <TextButton disabled={back.busy} onClick={() => back.go(l)}>Give back</TextButton></span>)}<TextButton onClick={() => setAsking("lend")}>Lend</TextButton></>],
         ["This month", !(isOver(reason) && !card.visits_this_month) && !brings && `${many(card.visits_this_month, "visit")}, ${many(card.guests_left, "guest")} left`],

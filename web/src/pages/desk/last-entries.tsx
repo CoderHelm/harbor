@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import api, { ask, type Schemas } from "../../api";
+import { pastIn } from "../../format";
 import { Failed, Loading } from "../../ui";
-import { dayThere, todayThere, when } from "./common";
+import { clockThere, dayThere, todayThere, when } from "./common";
 import { useFloor } from "./line";
 import { inColumn, isForManager, shortWhy } from "./why";
 
 const unread = (reason: string) => reason === "not_read";
+/** The time of a visit of today, and the day with any other. */
+const visited = (text: string, zone: string) => (dayThere(text, zone) === todayThere(zone) ? clockThere : pastIn)(text, zone);
 const why = (e: Pick<Schemas["EntryRow"], "let_in" | "reason" | "words">) => (e.let_in || unread(e.reason) ? undefined : e.reason === "owes" || isForManager(e.reason) ? shortWhy(e.reason) : inColumn(e.words));
 
 /** When somebody came before, through which door, and what was in the way when they were not checked in. `last` is the entry the answer above speaks of. */
@@ -21,7 +24,7 @@ export function LastEntries({ id, last }: { id: string; last?: string }) {
       <ul>
         {before?.map((e) => (
           <li key={e.id}>
-            <time dateTime={e.happened_at}>{when(e.happened_at, e.time_zone)}</time>
+            <time dateTime={e.happened_at}>{visited(e.happened_at, e.time_zone)}</time>
             <span>{e.point ?? "Front desk"}</span>
             {e.undone ? <span>Undone</span> : e.let_in ? <span>{e.overruled ? "Checked in anyway" : "Checked in"}</span> : <span className="stands">{unread(e.reason) ? "Not read" : "Not checked in"}</span>}
             <span title={e.note ?? why(e)}>{e.note ?? why(e)}</span>

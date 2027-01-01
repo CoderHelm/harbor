@@ -18,6 +18,10 @@ const monthShort = new Intl.DateTimeFormat(undefined, { month: "short", timeZone
 const monthLong = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
 /** A day of the next months. The year is only said when it is another one. */
 export const soon = (text: string) => (text.slice(0, 4) === today().slice(0, 4) ? dayShort : dayFormat).format(day(text));
+/** Whether a day was within the last twelve months, where month and day alone say which one it was. */
+const lately = (text: string) => { const now = today(); return text <= now && text > `${Number(now.slice(0, 4)) - 1}${now.slice(4)}`; };
+/** A day that is over. The year is only said when it is more than twelve months ago. */
+export const past = (text: string) => (lately(text) ? dayShort : dayFormat).format(day(text));
 export const month = (text: string, long = false) => (long ? monthLong : monthShort).format(day(text));
 const monthAlone = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" });
 /** A month inside a sentence. The year is only said when it is another one. */
@@ -34,6 +38,8 @@ function sayMoment(text: string, timeZone?: string, soon = false) {
 export const moment = (text: string) => sayMoment(text);
 /** A moment by the clock of a club. */
 export const momentIn = (text: string, timeZone: string) => sayMoment(text, timeZone);
+/** A moment that is over, by the clock of a club. The year is only said when it is more than twelve months ago. */
+export const pastIn = (text: string, timeZone: string) => sayMoment(text, timeZone, lately(text.slice(0, 10)));
 /** The same within the next days, which needs no year. */
 export const soonIn = (text: string, timeZone: string) => sayMoment(text, timeZone, true);
 
