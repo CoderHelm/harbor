@@ -917,6 +917,48 @@ async fn several_classes_changed_at_once_are_one_message_to_each_member(pool: Pg
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn classes_that_move_again_together_are_told_with_the_start_each_was_booked_at(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let (_, people) = two_who_hear(&t).await;
+    let day = |n: i64| town::today() + chrono::Duration::days(n);
+    let body = json!({ "activity_id": t.class, "club_id": t.club, "space_id": t.room, "weekdays": [day(2).weekday().number_from_monday()], "at_time": "18:00", "starts_on": day(2), "weeks_ahead": 2,
+        "publishes": true, "staff": [{ "instructor_id": t.coaches[0] }] });
+    let pattern = t.made("/v1/schedule/patterns", body).await["pattern"].clone();
+    let weeks = t.get(&format!("/v1/schedule?club_id={}&from={}&to={}", t.club, day(0), day(13))).await["sessions"].clone();
+    assert_eq!(weeks.as_array().unwrap().len(), 2);
+    let book = async |who: Uuid, week: usize| t.made("/v1/bookings", json!({ "session_id": weeks[week]["id"], "person_id": who })).await;
+    let moves = async |from: chrono::NaiveDate, to: &str| {
+        let v = t.get(&format!("/v1/schedule/patterns?club_id={}", t.club)).await[0]["version"].clone();
+        let r = t.change("PATCH", &format!("/v1/schedule/patterns/{}", id(&pattern)), &v, json!({ "from": from, "at_time": to })).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        newly_told(&t).await
+    };
+    book(people[0], 0).await;
+    book(people[0], 1).await;
+    newly_told(&t).await;
+
+    // Only the second week moves. Whoever books both now knows one at six and one at seven.
+    let all = moves(day(9), "19:00").await;
+    assert_eq!(all.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>(), [("booking_changed", "member0@example.com")], "{all:?}");
+    book(people[1], 0).await;
+    book(people[1], 1).await;
+    newly_told(&t).await;
+
+    // Both move. The first booked both at six and reads one line. The second reads the start of each.
+    let both = [("classes_changed", "member0@example.com"), ("classes_changed", "member1@example.com")];
+    let all = moves(day(0), "20:00").await;
+    assert_eq!(all.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>(), both, "{all:?}");
+    assert!(all[0].3.contains("2 classes, Studio 1, was at 6:00 PM") && !all[0].3.contains("7:00 PM"), "{}", all[0].3);
+    assert!(all[1].3.matches("was at 6:00 PM").count() == 1 && all[1].3.matches("was at 7:00 PM").count() == 1, "{}", all[1].3);
+
+    // Back at six, the first has the start they booked, so both read the one it had last. The second week of the other was booked at seven.
+    let all = moves(day(0), "18:00").await;
+    assert_eq!(all.iter().map(|m| (m.0.as_str(), m.1.as_str())).collect::<Vec<_>>(), both, "{all:?}");
+    assert!(all[0].3.contains("2 classes, Studio 1, was at 8:00 PM") && !all[0].3.contains("was at 6:00 PM"), "{}", all[0].3);
+    assert!(all[1].3.matches("was at 8:00 PM").count() == 1 && all[1].3.matches("was at 7:00 PM").count() == 1, "{}", all[1].3);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_a_club_switched_off_decides_how_several_changes_are_told(pool: PgPool) {
     let t = Town::new(pool).await;
     let (staff, people) = two_who_hear(&t).await;
