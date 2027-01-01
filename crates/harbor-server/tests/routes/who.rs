@@ -233,6 +233,8 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "listUnbilledMonths",
             "billUnbilledMonth",
             "letUnbilledMonthGo",
+            "previewRestOfMonth",
+            "billRestOfMonth",
             "listRunsToGoOn",
             "chargeAgain",
             "checkBillingRun",
