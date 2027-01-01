@@ -73671,6 +73671,10 @@
           "can_cancel": {
             "type": "boolean"
           },
+          "cancelled_by_club": {
+            "type": "boolean",
+            "description": "The club cancelled the class. It stays among the upcoming ones until its day is over."
+          },
           "class_id": {
             "type": "string",
             "format": "uuid"
@@ -73716,6 +73720,14 @@
             ],
             "description": "What cancelling after that costs, in words. Null when it costs nothing.",
             "example": "You lose the session."
+          },
+          "moved_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The start they booked, when the club has moved the class since."
           },
           "name": {
             "type": "string",

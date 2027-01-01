@@ -633,6 +633,9 @@ pub async fn alter(tx: &mut PgConnection, actor: &By, site: &Site, before: &Sess
     if new_room {
         bookings::reseat(tx, id).await?;
     }
+    if starts != before.starts_at {
+        bookings::moved(tx, id, before.starts_at, starts).await?;
+    }
     let after = one(tx, id).await?;
     let taught_by = |s: &Session| {
         let mut ids: Vec<Uuid> = s.staff.iter().map(|t| t.instructor_id).collect();
