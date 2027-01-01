@@ -85,6 +85,7 @@ async fn parts_by(db: &mut PgConnection, club: &Club, owed: &[Owed], new: NewPay
     let mut known: HashMap<Uuid, (Uuid, Option<Uuid>, String)> = known.into_iter().map(|(id, payer, person, name)| (id, (payer, person, name))).collect();
     if accounts.iter().any(|a| !known.contains_key(a)) {
         known.extend(accounts::to_come(db, club.id).await?.into_iter().map(|(id, c)| (id, (c.company, None, c.name))));
+        known.extend(accounts::people_to_come(db, club.id).await?.into_iter().map(|(id, (person, name))| (id, (person, Some(person), name))));
     }
     Ok(held
         .into_iter()

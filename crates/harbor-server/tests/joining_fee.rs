@@ -628,3 +628,33 @@ async fn the_fee_is_no_part_of_a_fixed_amount(pool: PgPool) {
     let second = first + Months::new(1);
     assert_eq!((paid(0, second).await, paid(1, second).await), (FIXED, PRICE - FIXED), "and the next month has its own");
 }
+
+/// One look at a month settles the days and the fee of the same membership together, each with the amount that was seen.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_days_and_the_fee_are_billed_at_once_with_others(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    left_out(&w, id).await;
+    let (first, days) = (month().0, rest(today()));
+    let page = w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await;
+    let is = json!([{ "month": first, "count": 1, "amount_minor": days + FEE, "ended": 0, "ended_minor": 0 }]);
+    assert_eq!((&page["count"], &page["in_months"]), (&json!(2), &is), "two things to decide about one membership");
+
+    let id_text = id.to_string();
+    let set = |days: i64, fee: i64| json!({ "club_id": w.club, "month": first, "amounts": { &id_text: days }, "joining_fees": { &id_text: fee } });
+    let ask = async |body: Value| {
+        let r = post(&w.desk, "/v1/bulk/unbilled.bill", None, body).await;
+        assert!(r.status.is_success(), "{}", r.body);
+        r.body
+    };
+    let wrong = ask(json!({ "select": { "ids": [id] }, "set": set(days, FEE - 1), "dry_run": true })).await;
+    assert_eq!((&wrong["can"], &wrong["cannot"][0]["key"]), (&json!(0), &json!("changed")), "{wrong}");
+    let look = ask(json!({ "select": { "ids": [id] }, "set": set(days, FEE), "dry_run": true })).await;
+    assert_eq!(look["can"], json!(1), "{look}");
+    ask(json!({ "select": { "ids": [id] }, "set": set(days, FEE), "mark": look["mark"] })).await;
+    assert_eq!(waiting(&w).await, []);
+    assert_eq!(lines(&w, id).await, [("One Club".to_string(), days), ("One Club, joining fee".to_string(), FEE)]);
+    assert_eq!(w.number("SELECT count(*) FROM billing.invoice WHERE club_id = $1").await, 2);
+    w.sound().await;
+}

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import { Failure } from "../../api";
 import { Failed, LinkButton, Offline, Toasts } from "../../ui";
+import { Bill } from "./bill";
 import { Bills } from "./bills";
 import { Classes } from "./classes";
 import { Code } from "./code";
@@ -40,7 +41,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
     if (phone) main.current?.scrollTo(0, 0); else window.scrollTo(0, 0);
     if (first.current) first.current = false;
     else main.current?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
-    if (visit.data && !phone) document.title = [titles.get(pathname), visit.data.club.name].filter(Boolean).join(" · ");
+    if (visit.data && !phone) document.title = [titles.get(pathname) ?? (pathname.startsWith("/my/bills/") && "Bill"), visit.data.club.name].filter(Boolean).join(" · ");
   }, [pathname, visit.data, phone]);
   // The copy is gone or was never made. The door of the demo says so, and leads back here.
   if (visit.error instanceof Failure && visit.error.status === 401) {
@@ -67,6 +68,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
             <Route path="/my/code" element={<Code />} />
             <Route path="/my/membership" element={<Membership />} />
             <Route path="/my/bills" element={<Bills />} />
+            <Route path="/my/bills/:id" element={<Bill />} />
             <Route path="/my/family" element={<Family />} />
             <Route path="/my/account" element={<Account />} />
             <Route path="/my/papers" element={<Papers />} />
@@ -76,7 +78,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
           </Routes>
         )}
       </Main>
-      <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={pathname === to || (to === "/my/account" && below.includes(pathname)) ? "page" : undefined}><Drawn name={icon} /><span>{name}</span></Link>)}</nav>
+      <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={pathname === to || (to === "/my/bills" && pathname.startsWith("/my/bills/")) || (to === "/my/account" && below.includes(pathname)) ? "page" : undefined}><Drawn name={icon} /><span>{name}</span></Link>)}</nav>
       <Toasts by="member" />
     </div>
   );
