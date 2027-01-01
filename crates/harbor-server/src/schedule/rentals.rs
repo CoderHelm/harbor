@@ -133,6 +133,17 @@ async fn rows(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<RentalAgreement
     Ok(sqlx::query_as(fixed(sql)).bind(ids).fetch_all(db).await?)
 }
 
+/// The same for a file, where a time stands as the clock of the club shows it.
+pub(crate) async fn rows_in_words(db: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<Value>> {
+    let rows = rows(db, ids).await?.into_iter().map(|mut r| {
+        for at in [&mut r.held_until_local, &mut r.next_local].into_iter().flatten() {
+            *at = at.replace('T', " ");
+        }
+        Ok(serde_json::to_value(r)?)
+    });
+    rows.collect()
+}
+
 /// A page of the rentals. Only a person can read it, since it names the renters.
 #[utoipa::path(get, path = "/v1/rental-agreements/page", operation_id = "pageRentalAgreements", tag = "Schedule", params(Ask),
     responses((status = 200, body = RentalAgreementPage), (status = 422, body = Problem)))]

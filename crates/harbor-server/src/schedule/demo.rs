@@ -960,13 +960,17 @@ async fn everyday(tx: &mut PgConnection, actor: &By, town: &Town) -> Result<()> 
 async fn rent(tx: &mut PgConnection, town: &Town) -> Result<()> {
     let site = &town.sites["Harbour"];
     let today = time::today(site.zone);
-    let school = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Saltmarsh School', 'Wren Adair', 'sport@saltmarsh.example.com')",
-    )
-    .bind(school)
-    .execute(&mut *tx)
-    .await?;
+    // The school that already pays for its teachers, where the demo has it.
+    let known: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people.company WHERE name = 'Saltmarsh District School'").fetch_optional(&mut *tx).await?;
+    let school = known.unwrap_or_else(Uuid::now_v7);
+    if known.is_none() {
+        sqlx::query(
+            "INSERT INTO people.company (id, name, contact_name, contact_email) VALUES ($1, 'Saltmarsh District School', 'Theo Brandt', 'office@saltmarsh.example.com')",
+        )
+        .bind(school)
+        .execute(&mut *tx)
+        .await?;
+    }
     let person: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM people.person WHERE home_club_id = $1 AND birth_date < '1985-01-01' ORDER BY md5(last_name || first_name) LIMIT 1")
             .bind(site.id)
