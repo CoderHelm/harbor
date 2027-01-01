@@ -633,7 +633,7 @@ pub(super) fn why(d: &Arrival) -> String {
         message += &format!(" The new price holds from {from}. What Harbor billed before stays as it is.");
     }
     if let Some(day) = d.corrects_to {
-        message += &format!(" Harbor billed up to {day}. The days that are no longer frozen are on the next bill.");
+        message += &format!(" Harbor billed up to {day}. The days that are no longer frozen are worked out on the next bill.");
     }
     for c in &d.stays {
         message += &format!(" Who pays a part stays as it is in Harbor, {}. The files have {}. Make that change in Harbor.", c.before, c.now);
