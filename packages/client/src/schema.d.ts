@@ -4706,7 +4706,10 @@ export interface paths {
         };
         /** An instructor's photo. */
         get: operations["readInstructorPhoto"];
-        /** Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. */
+        /**
+         * Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
+         *     only what it shows, not where or when it was taken.
+         */
         put: operations["setInstructorPhoto"];
         post?: never;
         delete?: never;
@@ -7808,7 +7811,10 @@ export interface paths {
         };
         /** A person's photo. */
         get: operations["readPhoto"];
-        /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
+        /**
+         * Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it
+         *     shows, not where or when it was taken.
+         */
         put: operations["setPhoto"];
         post?: never;
         delete?: never;
