@@ -1126,11 +1126,11 @@ fn with_notice(plan: &str, ada: &str, fay: &str) -> Folder {
     clubs(&[
         ("plans", "billing_cadence\n", "billing_cadence,notice_days\n"),
         ("plans", "solo,Solo,monthly", &format!("solo,Solo,monthly,{plan}")),
-        ("memberships", "currency\n", "currency,notice_days\n"),
-        ("memberships", "50.00,USD\n", "50.00,USD,\n"),
-        ("memberships", "di,active,2020-01-01,80.00,USD\n", "di,active,2020-01-01,80.00,USD,\n"),
-        ("memberships", "ada,active,2020-01-01,80.00,USD\n", &format!("ada,active,2020-01-01,80.00,USD,{ada}\n")),
-        ("memberships", "fay,active,2020-01-01,80.00,USD\n", &format!("fay,active,2020-01-01,80.00,USD,{fay}\n")),
+        ("memberships", "through\n", "through,notice_days\n"),
+        ("memberships", "50.00,USD,2020-01-31\n", "50.00,USD,2020-01-31,\n"),
+        ("memberships", "di,active,2020-01-01,80.00,USD,2020-01-31\n", "di,active,2020-01-01,80.00,USD,2020-01-31,\n"),
+        ("memberships", "ada,active,2020-01-01,80.00,USD,2020-01-31\n", &format!("ada,active,2020-01-01,80.00,USD,2020-01-31,{ada}\n")),
+        ("memberships", "fay,active,2020-01-01,80.00,USD,2020-01-31\n", &format!("fay,active,2020-01-01,80.00,USD,2020-01-31,{fay}\n")),
     ])
 }
 

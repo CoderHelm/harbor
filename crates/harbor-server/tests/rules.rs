@@ -768,9 +768,6 @@ async fn a_booked_class_opens_nothing_while_frozen_by_the_rule_or_after_leaving(
 async fn a_longer_notice_does_not_reach_members_who_were_moved_in(pool: PgPool) {
     let c = open(pool).await;
     let office = Office::open(&c).await;
-    let price = json!({ "kind": "price", "values": { "product": SOLO, "amount": { "amount_minor": 4900, "currency": "USD" } } });
-    let price = ok(office.ada.post("/v1/content", price).await)["id"].as_str().unwrap().to_string();
-    office.publish(&price, json!({})).await;
     let ada = c.old(SOLO, ADA, 4900, -400, None).await;
     let notice = async |id: &str| c.read(id).await["notice_days"].as_i64().unwrap();
     assert_eq!(notice(&ada).await, 30);
