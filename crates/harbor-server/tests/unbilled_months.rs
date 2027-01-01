@@ -1172,6 +1172,13 @@ async fn costs(w: &World) -> Vec<Value> {
     page["not_known"].as_array().unwrap().iter().map(|m| json!([m["month_minor"], m["currency"]])).collect()
 }
 
+/// Who a run names to look at, with the reason, the days and the amount.
+async fn looked_at(w: &World, run: Uuid) -> Vec<Value> {
+    let check = w.get(&format!("/v1/billing/runs/{run}/check")).await;
+    let rows = check["listed"].as_array().unwrap().iter();
+    rows.map(|l| json!([l["membership_id"], l["reason"], l["days"], l["amount_minor"]])).collect()
+}
+
 /// One came with no last billed day. No run bills it anything, not even the run's own month, and the preview says that it waits. Harbor
 /// goes on from the day a file gives.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
@@ -1188,7 +1195,9 @@ async fn nobody_is_billed_before_it_is_known_until_when_they_were(pool: PgPool) 
     assert!(harbor::billing::runs::bill(&program(&w.app).await, run, None).await.unwrap());
     assert_eq!((w.provider_took().await, w.owes(0).await), (2 * PRICE, 0), "the one sold here is billed as ever");
     assert_eq!((of_run().await["no_last_day"].as_i64(), not_known(&w).await, costs(&w).await), (Some(1), vec![id], vec![json!([PRICE, "USD"])]));
-    assert_eq!((waits(&w).await, listed(&w).await), ((1, vec![]), vec![]));
+    assert_eq!((waits(&w).await, listed(&w).await), ((1, vec![]), vec![]), "counted once");
+    let days = i64::from(end_of(ago(0)).day());
+    assert_eq!(looked_at(&w, run).await, [json!([id, "no_last_day", days, PRICE])]);
     assert_eq!((every_day(&w).await, another_run(&w).await), (0, 0));
 
     let known = harbor::memberships::known(&mut w.pool.acquire().await.unwrap(), &[id]).await.unwrap().remove(0);
@@ -1219,6 +1228,8 @@ async fn an_extra_is_billed_while_the_last_billed_day_is_not_known(pool: PgPool)
     let run = w.billed().await;
     assert_eq!(w.provider_took().await, 1_500);
     assert_eq!(w.get(&format!("/v1/billing/runs/{run}")).await["no_last_day"], 1);
+    let days = i64::from(end_of(ago(0)).day());
+    assert_eq!(looked_at(&w, run).await, [json!([membership(&w, 0).await, "no_last_day", days, PRICE])], "what the extra cost is paid");
     let mut all = costs(&w).await;
     all.sort_by_key(|c| c[0].as_i64());
     assert_eq!(all, [json!([null, "USD"]), json!([PRICE, "USD"])]);

@@ -597,7 +597,7 @@ fn parts_wait(checked: &Checked, asked: &[Arrival]) -> Vec<Value> {
     let named: HashSet<&str> = rows_of(checked, "membership_payers").iter().filter_map(|r| r.text("membership_id")).collect();
     let gone = asked.iter().filter(|d| !named.contains(d.number.as_str()));
     gone.map(
-        |d| json!({ "severity": "refused", "file": "memberships", "old_id": d.number, "message": changed::why(d), "kind": changed::CHANGE, "value": d.number }),
+        |d| json!({ "severity": "refused", "file": "memberships", "old_id": d.number, "message": changed::why(d), "kind": changed::kind(d), "value": d.number }),
     )
     .collect()
 }
@@ -669,7 +669,7 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                 counts.waiting.append(&mut found.waiting);
                 for (row, _) in written.iter().filter(|_| OF_A_MEMBERSHIP.contains(&file.spec.name)) {
                     if let Some(d) = row.text("membership_id").and_then(|m| waiting.get(m)) {
-                        found.refused.insert(row.id.clone(), Refusal { column: "membership_id", message: changed::why(d), kind: changed::CHANGE });
+                        found.refused.insert(row.id.clone(), Refusal { column: "membership_id", message: changed::why(d), kind: changed::kind(d) });
                     }
                 }
                 for (row, what) in written {

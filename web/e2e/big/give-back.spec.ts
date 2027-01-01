@@ -16,7 +16,7 @@ const account: Account = {
 };
 const run: Schemas["BillingRun"] = {
   id: RUN, club_id: CLUB, club: "Tidewater", kind: "bill", period_start: "2026-12-01", period_end: "2026-12-31", state: "done", currency: "USD", total_minor: 12_900, net_minor: 12_900, tax_minor: 0, previous_minor: 12_900, payers: 1, not_billed_minor: 0, not_billed_payers: 0, nothing_to_pay: 0, needs_approval: false, first_only: false, by_itself: true, created_at: "2026-12-01T06:00:00Z", version: 3,
-  by_state: [], by_how: [], by_change: [], odd: [], by_line: [], corrections: { count: 0, less_minor: 0, more_minor: 0, to_credit_minor: 0 }, prices: [], asked_one_by_one: { payers: 0, first: [] }, refused: false,
+  by_state: [], by_how: [], by_change: [], odd: [], by_line: [], corrections: { count: 0, less_minor: 0, more_minor: 0, to_credit_minor: 0 }, prices: [], asked_one_by_one: { payers: 0, first: [] }, refused: false, no_last_day: 0,
 };
 const row: Schemas["LeftOver"] = { membership_id: "m-2", account_id: "acc-c", person_id: null, payer: "Saltmarsh Rowing", plan: "One Club", reason: "fixed_above", days: 0, amount_minor: 10_000, note: "They pay a fixed 50.00 USD for the year and were billed 150.00. If that is wrong, give them the difference as credit for this membership.", in_the_way: [], credit_id: null };
 
