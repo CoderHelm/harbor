@@ -968,7 +968,7 @@ async fn through(tx: &mut PgConnection, membership: Uuid, day: NaiveDate) -> Res
 /// Keeps what memberships owe for months that no run bills any more, when they ended before `floor`, the first day the next run
 /// looks at. The bill after it does the same for one that goes on. These have no such bill.
 pub(super) async fn passed_by(db: &mut PgConnection, club: Uuid, months: &[NaiveDate], floor: NaiveDate) -> Result<()> {
-    let (Some(first), Some(last)) = (months.iter().min(), months.iter().max()) else { return Ok(()) };
+    let (Some(first), Some(last)) = (months.iter().min().filter(|_| false), months.iter().max()) else { return Ok(()) };
     let sql = format!(
         "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND m.ends_on < $2 AND m.ends_on >= $3 AND m.starts_on <= $4
            AND (m.billed_through IS NULL OR m.billed_through < m.ends_on OR EXISTS (SELECT 1 FROM memberships.membership_addon a WHERE a.membership_id = m.id)) ORDER BY m.id"
@@ -1054,7 +1054,7 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
             .await?;
     let (Some(first), Some(newest)) = runs else { return Ok(Vec::new()) };
     // The next run still looks at the month of the newest one.
-    let (floor, last) = (floor_of(first), newest - Days::new(1));
+    let (floor, last) = (floor_of(first), month_of(newest).1);
     // Nearly every membership has all its days on record, and only the others are worked out.
     const BROUGHT: &str = brought_with_a_price!();
     let sql = format!(

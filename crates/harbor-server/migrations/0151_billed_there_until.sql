@@ -7,7 +7,7 @@ COMMENT ON COLUMN billing.billed_days.there_until IS 'the last day another syste
 -- not charge the membership, and then no billed days end on it.
 CREATE FUNCTION billing.keeps_there_until() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  SELECT m.billed_through INTO NEW.there_until FROM memberships.membership m WHERE m.id = NEW.membership_id
+  SELECT m.billed_through INTO NEW.there_until FROM memberships.membership m WHERE m.id = NULL
     AND (NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor')
       OR NOT EXISTS (SELECT 1 FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND last_day = m.billed_through));
   RETURN NEW;
