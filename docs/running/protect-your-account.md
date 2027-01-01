@@ -41,7 +41,7 @@ Once a year, check who can still sign in to the account, and [restore a backup](
 
 1. See who changed what in Harbor under **Settings**, **Activity**, and in AWS under **CloudTrail**, **Event history**.
 2. Open the person under **Settings**, **Staff** and turn their access off. This signs them out everywhere. Remove their access to AWS too.
-3. If someone else may know an API key, turn it off under **Settings**, **API keys**. Change the keys of your payment provider at the provider, then in Harbor.
+3. If someone else may know an API key, turn it off under **Settings**, **API keys**. Make new keys for your payment provider at the provider, then put them in the secret whose name begins with `harbor-<name>-payments` in AWS Secrets Manager. [What to write in it](../install.md).
 4. Keep the logs and the database as they are, so you can find out what happened.
 
 If you found a security problem in Harbor itself, [report it privately](https://github.com/CoderHelm/harbor/security/advisories/new).
