@@ -638,7 +638,9 @@ async fn a_payment_is_written_about_once_and_by_why_it_failed(pool: PgPool) {
     kinds.dedup();
     assert_eq!(kinds, ["payment_failed", "payment_method_finished", "payment_short", "payment_taken_back", "receipt", "staff_dispute"]);
     assert_eq!(p.one::<i64>("SELECT count(*) FROM messages.message WHERE kind = 'staff_dispute' AND staff_id IS NULL").await, 0, "a dispute is for staff");
-    assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "Your bank returned your payment of $20.00");
+    assert_eq!(p.one::<String>("SELECT subject FROM messages.message WHERE kind = 'payment_taken_back'").await, "About your payment to Tidewater North");
+    let told: String = p.one("SELECT body FROM messages.message WHERE kind = 'payment_taken_back'").await;
+    assert!(told.contains("Your bank has returned your payment of $20.00"), "{told}");
     let all: String = p.one("SELECT string_agg(subject || body || coalesce(html, ''), ' ') FROM messages.message WHERE kind <> 'way_changed'").await;
     assert!(all.contains("$50.00") && !all.contains("ending 4242"), "{all}");
 }
@@ -816,7 +818,7 @@ async fn a_changed_class_is_told_to_each_member_as_it_is_for_them(pool: PgPool) 
     for m in &all {
         assert!(m.2.contains("at 7:00 PM") && m.2.contains("at 6:00 PM") && m.2.contains("Room before"), "{}", m.2);
     }
-    assert!(all[0].2.contains("You still have your spot"), "{}", all[0].2);
+    assert!(all[0].2.contains("The spot is still booked"), "{}", all[0].2);
     assert!(all[1].2.contains("still on the waitlist") && !all[1].2.contains("have your spot"), "{}", all[1].2);
 
     assert!(told(json!({ "staff": [lead(0), helps(1)] })).await.is_empty(), "an assistant is no news");

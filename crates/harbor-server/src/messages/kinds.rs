@@ -211,7 +211,7 @@ pub static KINDS: &[Kind] = &[
     kind("refund_started", PAYMENTS, "Refund on its way", "When it is sent", "payment.refund_sent", About::Payment).needs(&["amount"]).none_yet(),
     kind("refund_done", PAYMENTS, "Refund complete", "When the bank confirms it", "payment.refunded", About::Payment).needs(&["amount"]),
     kind("pay_link", PAYMENTS, "Link to pay", "When staff send one", "pay_link.sent", About::Payment).needs(&["amount", "link:pay"]).urgent().none_yet(),
-    kind("card_link", PAYMENTS, "Link to add a way to pay", "When staff send one", "method_link.sent", About::Payment)
+    kind("card_link", PAYMENTS, "Link to add a payment method", "When staff send one", "method_link.sent", About::Payment)
         .needs(&["link:card"])
         .urgent()
         .none_yet(),
@@ -413,7 +413,7 @@ const PAYMENT: &[Word] = &[
 const CODE: &[Word] = &[w("code", "Code", "318 204"), w("minutes", "Minutes until it expires", "10")];
 const DAY: &[Word] = &[w("to_do", "What needs attention, one on each line", "4 members have a paper to sign")];
 const FRAME: &[Word] = &[
-    w("messages", "The messages, one on each line", "Your booking is confirmed: Junior swim"),
+    w("messages", "The messages, one on each line", "Booked for Leo: Junior swim, Thursday, March 4 at 4:30 PM"),
     w("phone", "Phone of the club", "+1 212 555 0134"),
     w("why_you", "Why they get it", "You are getting this because you are a member of Tidewater North."),
 ];

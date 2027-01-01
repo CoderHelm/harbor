@@ -377,7 +377,8 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
     Ok(([(header::CACHE_CONTROL, "private, max-age=300")], download("photo", PICTURES, bytes)?).into_response())
 }
 
-/// Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte.
+/// Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
+/// only what it shows, not where or when it was taken.
 #[utoipa::path(put, path = "/v1/instructors/{id}/photo", operation_id = "setInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     request_body(content = Vec<u8>, content_type = "image/*"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
@@ -386,9 +387,10 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
         return Err(Error::invalid("photo", "Choose a JPEG, PNG or WebP picture of at most one megabyte."));
     }
     may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?, "instructor")?;
+    let (photo, _) = crate::content::portrait(bytes).await?;
     let key = format!("photos/{}", Uuid::now_v7());
     // Stored before it is named, so a record never points at a picture that is not there.
-    app.files.put(&key, bytes.to_vec()).await?;
+    app.files.put(&key, photo).await?;
     let mut tx = app.pool.begin().await?;
     let old: Option<(Option<String>, i32)> =
         sqlx::query_as("SELECT photo_key, version FROM bookings.instructor WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;

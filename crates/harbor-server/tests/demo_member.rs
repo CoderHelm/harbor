@@ -44,6 +44,9 @@ impl Visitor {
         if !self.cookies.is_empty() {
             r = r.header(header::COOKIE, self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
+        if path == "/v1/invoices" {
+            r = r.header("idempotency-key", Uuid::now_v7().to_string());
+        }
         if let Some(token) = token {
             r = r.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
@@ -111,6 +114,7 @@ fn everything(some: Uuid) -> Vec<(&'static str, String)> {
             .collect();
     all.push(("GET", format!("/classes?club_id={some}")));
     all.push(("GET", format!("/documents/{some}/file")));
+    all.push(("GET", format!("/receipts/{some}")));
     all.push(("GET", format!("/memberships/{some}/options")));
     all.push(("DELETE", format!("/bookings/{some}")));
     for path in ["/bookings", "/sign-links", "/payments", "/card"] {
@@ -246,6 +250,12 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
     .await
     .unwrap();
     let person = other("SELECT id FROM people.person WHERE id <> ALL($1) AND status = 'active' LIMIT 1").await.unwrap();
+    let bill = other(
+        "SELECT i.id FROM billing.invoice_standing i JOIN billing.account a ON a.id = i.account_id WHERE a.person_id <> ALL($1) AND i.open_minor > 0 LIMIT 1",
+    )
+    .await
+    .unwrap();
+    let at: Uuid = sqlx::query_scalar("SELECT club_id FROM billing.invoice WHERE id = $1").bind(bill).fetch_one(&place.pool).await.unwrap();
     let class = a.get("/bookings").await["bookings"][0]["class_id"].clone();
     for (method, path, body) in [
         ("DELETE", format!("/bookings/{booking}"), Value::Null),
@@ -256,6 +266,8 @@ async fn a_member_reads_what_is_theirs_and_their_childrens_alone(pool: PgPool) {
         ("POST", format!("/memberships/{membership}/changes"), json!({ "kind": "cancel", "last_day": null })),
         ("POST", "/sign-links".into(), json!({ "person_id": person })),
         ("GET", format!("/documents/{}/file", Uuid::now_v7()), Value::Null),
+        ("GET", format!("/receipts/{bill}"), Value::Null),
+        ("POST", "/payments".into(), json!({ "club_id": at, "invoice_id": bill, "amount_minor": 100 })),
     ] {
         let reply = a.mine(method, &path, body).await;
         assert_eq!(reply.status, 404, "{method} {path}: {:?}", reply.body);
@@ -356,6 +368,14 @@ async fn staff_and_member_work_on_the_same_club(pool: PgPool) {
         assert!(waits.body["in_line"].as_i64().unwrap() >= 1);
     }
 
+    // Whoever the visitor is has a photo, so the desk asks for none.
+    let photo: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM people.person_photo WHERE person_id = $1)")
+        .bind(uuid(&json!(me)))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    assert!(photo);
+
     // The code at the door is the member's own.
     let code = a.mine("GET", "/entry-code", Value::Null).await;
     assert_eq!(code.headers[header::CACHE_CONTROL], "no-store");
@@ -387,6 +407,14 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
     assert_eq!(not.status, 409, "{:?}", not.body);
     assert_eq!(count().await.unwrap(), before + 1);
+    // Staff see who asked for it, and of no other payment that a member did.
+    let own: Uuid = sqlx::query_scalar("SELECT id FROM billing.payment WHERE actor ->> 'kind' = 'member'").fetch_one(&place.pool).await.unwrap();
+    let shown = a.staff("GET", &format!("/v1/payments/{own}"), Value::Null).await;
+    assert_eq!((shown.status.as_u16(), shown.body["cause"].as_str()), (200, Some("member")), "{:?}", shown.body);
+    let listed = a.staff("GET", "/v1/payments/page?sort=-on", Value::Null).await;
+    assert_eq!(listed.status, 200, "{:?}", listed.body);
+    let asked: Vec<_> = listed.body["rows"].as_array().unwrap().iter().filter(|p| p["cause"] == "member").map(|p| p["id"].clone()).collect();
+    assert_eq!(asked, [json!(own)]);
     assert_eq!(a.mine("POST", "/payments", pay(sum, Value::Null)).await.status, 409);
     let now = a.get("/balance").await.as_array().unwrap().iter().find(|b| b["club_id"] == club).cloned().unwrap();
     assert_eq!((now["owes_minor"].as_i64(), now["pays_with"].as_str()), (Some(0), Some("Mastercard ending 4444")));
@@ -400,13 +428,43 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
         .unwrap();
     assert_eq!(usual, 1);
 
+    // Of two bills one is paid, and the other stays open.
+    let account: Uuid = sqlx::query_scalar("SELECT id FROM billing.account WHERE person_id = $1 AND club_id = $2 ORDER BY created_at, id LIMIT 1")
+        .bind(uuid(&a.get("").await["id"]))
+        .bind(uuid(&club))
+        .fetch_one(&place.pool)
+        .await
+        .unwrap();
+    let mut made = Vec::new();
+    for (what, minor) in [("Towel", 1_100), ("Swim camp", 4_300)] {
+        let bill = a.staff("POST", "/v1/invoices", json!({ "account_id": account, "lines": [{ "description": what, "amount_minor": minor }] })).await;
+        assert_eq!(bill.status, 201, "{:?}", bill.body);
+        made.push((bill.body["id"].clone(), bill.body["open_minor"].as_i64().unwrap()));
+    }
+    let ((towel, small), (camp, large)) = (made[0].clone(), made[1].clone());
+    let one = |bill: &Value, minor: i64| json!({ "club_id": club, "invoice_id": bill, "amount_minor": minor });
+    let shown = a.get(&format!("/receipts/{}", camp.as_str().unwrap())).await;
+    assert_eq!((shown["open_minor"].as_i64(), shown["lines"][0]["what"].as_str(), shown["put"].as_array().unwrap().len()), (Some(large), Some("Swim camp"), 0));
+    let taxes: i64 = shown["taxes"].as_array().unwrap().iter().map(|t| t["tax_minor"].as_i64().unwrap()).sum();
+    assert_eq!(Some(taxes), shown["tax_minor"].as_i64(), "each rate of the bill: {shown:?}");
+    assert_eq!(a.mine("POST", "/payments", one(&camp, small + large)).await.status, 409, "the whole balance is another sum than this bill");
+    let paid = a.mine("POST", "/payments", one(&camp, large)).await;
+    assert_eq!((paid.status.as_u16(), paid.body["state"].as_str()), (200, Some("paid")), "{:?}", paid.body);
+    assert_eq!(a.mine("POST", "/payments", one(&camp, large)).await.status, 409);
+    let receipt = a.get(&format!("/receipts/{}", camp.as_str().unwrap())).await;
+    assert_eq!(
+        (receipt["open_minor"].as_i64(), receipt["put"][0]["kind"].as_str(), receipt["put"][0]["label"].as_str()),
+        (Some(0), Some("payment"), Some("Mastercard ending 4444"))
+    );
+    assert_eq!(receipt["put"][0]["amount_minor"].as_i64(), Some(large));
+    assert_eq!(a.get(&format!("/receipts/{}", towel.as_str().unwrap())).await["open_minor"].as_i64(), Some(small));
+
     // A freeze is shown first and saved as it was shown. Longer than the terms allow is refused.
     let plan = a.get("/memberships").await.as_array().unwrap().iter().find(|m| m["pays"] == json!(true) && m["state"] == "active").cloned().unwrap();
     let id = plan["id"].as_str().unwrap().to_string();
     // The member is offered what the club's rules say, as staff read them. Those are asked first, in case it turns midnight.
     let ways = a.staff("GET", &format!("/v1/memberships/{id}/freezes"), Value::Null).await;
-    let options = a.get(&format!("/memberships/{id}/options")).await;
-    let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+    let mut options = a.get(&format!("/memberships/{id}/options")).await;
     let rule = ways.body.as_array().unwrap().iter().find(|w| w["code"] == "ordinary").unwrap();
     let offer = &options["freeze"];
     assert!(offer["first_day"].as_str() > rule["first_day"].as_str(), "never from today on: {offer:?}");
@@ -415,11 +473,6 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     if let Some(left) = rule["days_left"].as_i64() {
         assert!(offer["most_days"].as_i64().unwrap() <= left, "{offer:?} {rule:?}");
     }
-    let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
-    let most = options["freeze"]["most_days"].as_u64().unwrap();
-    assert_eq!(a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(most + 1)).await.status, 409);
-    let shown = a.mine("POST", &format!("/memberships/{id}/changes/preview"), freeze(30)).await;
-    assert_eq!(shown.status, 200, "{:?}", shown.body);
     // Nobody else pays a part of it, so the price on the page is what this member pays.
     let shared: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM billing.split WHERE membership_id = $1) + (SELECT count(*) FROM memberships.membership_share WHERE membership_id = $1)",
@@ -429,9 +482,29 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(shared, 0);
-    assert_eq!(a.get(&format!("/memberships/{id}/options")).await, options);
-    let saved = a.mine("POST", &format!("/memberships/{id}/changes"), freeze(30)).await;
-    assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));
+    let (preview, change) = (format!("/memberships/{id}/changes/preview"), format!("/memberships/{id}/changes"));
+    // At midnight the first day is over. Refused for that alone, it is read again, once.
+    let over = |r: &Reply| r.status == 422 && r.body["detail"] == "Choose a day after today.";
+    for again in [true, false] {
+        let first: chrono::NaiveDate = options["freeze"]["first_day"].as_str().unwrap().parse().unwrap();
+        let freeze = |days: u64| json!({ "kind": "freeze", "from": first, "until": first + chrono::Days::new(days - 1) });
+        let long = a.mine("POST", &preview, freeze(options["freeze"]["most_days"].as_u64().unwrap() + 1)).await;
+        let shown = a.mine("POST", &preview, freeze(30)).await;
+        let still = a.get(&format!("/memberships/{id}/options")).await;
+        if again && still["freeze"]["first_day"] != options["freeze"]["first_day"] {
+            options = still;
+            continue;
+        }
+        assert_eq!((long.status.as_u16(), shown.status.as_u16()), (409, 200), "{:?} {:?}", long.body, shown.body);
+        assert_eq!(still, options, "looking changes nothing");
+        let saved = a.mine("POST", &change, freeze(30)).await;
+        if again && over(&saved) {
+            options = a.get(&format!("/memberships/{id}/options")).await;
+            continue;
+        }
+        assert_eq!((saved.status.as_u16(), &saved.body), (201, &shown.body));
+        break;
+    }
     let after = a.get(&format!("/memberships/{id}/options")).await;
     assert!(after["freeze"].is_null() && !after["note"].is_null(), "{after:?}");
     assert_eq!(a.staff("GET", &format!("/v1/memberships/{id}"), Value::Null).await.status, 200);

@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import api, { ask, type Schemas } from "../../api";
-import { count, many, moment, money } from "../../format";
+import { useClock } from "../../club";
+import { count, many, money } from "../../format";
 import { Button, Dialog, Failed, Field, List, Loading, Problem, Section, Sum, Tick } from "../../ui";
 import { signed, useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -11,7 +12,7 @@ const kinds: Record<string, string> = { different: "Different", only_here: "Only
 
 /** The file of another system, held against what Harbor worked out. */
 export function Comparisons({ run: r }: { run: Run }) {
-  const [asking, setAsking] = useState(false), writes = useCan(r.club_id)("billing.write");
+  const [asking, setAsking] = useState(false), writes = useCan(r.club_id)("billing.write"), at = useClock();
   const [shown, setShown] = useState("");
   const q = useQuery({ queryKey: ["billing", "comparisons", r.id], queryFn: () => ask(api.GET("/v1/billing/runs/{id}/comparisons", { params: { path: { id: r.id } } })) });
   const last = q.data?.[0], d = last?.result;
@@ -24,7 +25,7 @@ export function Comparisons({ run: r }: { run: Run }) {
       ) : (
         <>
           <div className="half"><Sum lines={[["The other system", money(d.there_minor, r.currency)], [`Difference, from ${many(d.differences.length, "payer")}`, signed(d.here_minor - d.there_minor, r.currency)]]} total={["Harbor", money(d.here_minor, r.currency)]} /></div>
-          <p className="quiet">{last.file_name}, {moment(last.created_at)}. {many(d.same, "payer")} the same to the cent{d.with_tax ? ", with tax" : ", before tax"}.</p>
+          <p className="quiet">{last.file_name}, {at.moment(last.created_at, r.club_id)}. {many(d.same, "payer")} the same to the cent{d.with_tax ? ", with tax" : ", before tax"}.</p>
           {d.differences.length > 0 && (
             <>
               <div className="search part"><select aria-label="Kind of difference" value={shown} onChange={(e) => setShown(e.target.value)}><option value="">Every difference</option>{kindsHere.map((k) => <option key={k} value={k}>{kinds[k]}</option>)}</select></div>
