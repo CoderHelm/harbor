@@ -7,6 +7,7 @@ import { Button, Failed } from "../../ui";
 import { isAsked, useRequests } from "./asked";
 import { BookingSheet } from "./booking";
 import { keepDate } from "./calendar";
+import { CoachOf, showsCoach } from "./coach";
 import { ageOn, type Booking, call, type Class, type Club, dayAt, hour, inLine, minutes, renew, said, shortDay, span, until, useBookings, useCover } from "./data";
 import { Drawn, Fact, Sheet } from "./parts";
 import { Chosen, type Person, usePeople } from "./who";
@@ -59,16 +60,17 @@ export function ClassSheet({ c, club, onClose }: { c: Class; club: Pick<Club, "n
   if (came) return <Done c={c} zone={zone} came={came} place={said(c.room, club.name)} onAgain={() => { setPicked(came.filter((x) => !x.booking && !x.asked).map((x) => x.who.id)); setCame(undefined); }} onClose={onClose} />;
   const text = wait ? "Join the waitlist" : "Book", only = people.length === 1;
   return (
-    <Sheet title={c.name} photo={c.name} onClose={onClose}>
+    <Sheet title={c.name} photo={c.picture} onClose={onClose}>
       <p className="m-when">{shortDay(c.date, zone)}, {span(c, zone)}</p>
       <dl className="m-facts">
         {c.room && <Fact name="Where">{c.room}</Fact>}
-        {c.coach && <Fact name="Coach">{c.coach}</Fact>}
+        {c.coach && !showsCoach(c) && <Fact name="Coach">{c.coach}</Fact>}
         <Fact name="Places">{places(c, zone) || "Started"}</Fact>
         {bookable && by.length > 0 && <Fact name="Covered by">{by.join(", ")}</Fact>}
-        {!c.coach && <Fact name="Length">{minutes(c)} minutes</Fact>}
+        {(!c.coach || showsCoach(c)) && <Fact name="Length">{minutes(c)} minutes</Fact>}
       </dl>
       {c.description && <p className="m-about">{c.description}</p>}
+      <CoachOf of={c} />
       {(bookable || rows.some((r) => r.has || r.asked)) && !(only && free.length) && (
         <><h3>Who’s going?</h3><ul className="m-who">{rows.filter((r) => bookable || r.has || r.asked).map((r) => <Chosen key={r.who.id} who={r.who} why={r.why} on={going.includes(r)} text={cover.isPending ? "\u00a0" : r.its?.by}
           end={r.has && <Button small aria-label={`Change the booking of ${r.who.name}`} onClick={() => setChange(r.has)}>Change</Button>}

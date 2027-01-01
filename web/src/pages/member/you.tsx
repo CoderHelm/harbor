@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import type { Schemas } from "../../api";
 import { date, money, phone } from "../../format";
 import { Failed } from "../../ui";
-import { dayAt, due, longDay, type Membership, useBalance, useChildren, useFamily, useMe, useMemberships, usePapers, useVisit } from "./data";
+import { dayAt, due, longDay, type Membership, useBalance, useChildren, useFamily, useLook, useMe, useMemberships, usePapers, useVisit } from "./data";
 import { both, Face, Photo, Row, Waits } from "./parts";
 import { everything, PayButton } from "./pay";
 import { Receipts } from "./receipts";
@@ -15,7 +15,7 @@ export function Pass({ m }: { m: Membership }) {
   const { people } = useFamily(), covered = people.filter((p) => m.covers.includes(p.name));
   return (
     <section className="m-pass">
-      <Photo name="" />
+      <Photo id={useLook()?.picture} />
       <p><b>{m.club}</b><span>{states[m.state]}</span></p>
       <div><div><h2>{m.plan}</h2><small>{m.state === "pending" ? `From ${date(m.starts_on)}` : `Since ${month(m.starts_on)}`}</small></div>{covered.length > 1 && <span className="m-faces">{covered.map((p) => <Face key={p.id} who={p} />)}</span>}</div>
     </section>

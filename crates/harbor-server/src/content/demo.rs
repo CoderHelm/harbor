@@ -257,8 +257,34 @@ pub async fn tidewater(app: &App) -> Result<()> {
     Box::pin(rules(&mut d)).await?;
     Box::pin(words(&mut d)).await?;
     Box::pin(under_way(&mut d)).await?;
+    members_see(&mut d).await?;
     tx.commit().await?;
     arrive(app).await?;
+    Ok(())
+}
+
+/// What members see of each activity, and on their first page. Photographs of rooms and of sport, and of no member.
+async fn members_see(d: &mut Demo<'_>) -> Result<()> {
+    for (activity, word) in [
+        ("Row 45", "rowers"),
+        ("Ride 45", "bikes"),
+        ("Strength Hour", "weights"),
+        ("Boxing Basics", "mats"),
+        ("Morning Flow", "studio"),
+        ("Slow Yoga", "yoga"),
+        ("Mat Pilates", "studio"),
+        ("Aqua Fit", "pool"),
+        ("Family Swim", "hall"),
+        ("Masters Swim", "water"),
+        ("Learn to Swim", "hall"),
+    ] {
+        sqlx::query("UPDATE bookings.activity SET member_image_id = $2 WHERE name = $1").bind(activity).bind(d.id(word)).execute(&mut *d.db).await?;
+    }
+    sqlx::query("INSERT INTO members.look (id, settings) VALUES ($1, $2) ON CONFLICT (club_id) DO NOTHING")
+        .bind(Uuid::now_v7())
+        .bind(json!({ "picture": d.id("hall"), "coaches": true }))
+        .execute(&mut *d.db)
+        .await?;
     Ok(())
 }
 

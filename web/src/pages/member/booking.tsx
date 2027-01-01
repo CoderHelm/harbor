@@ -5,6 +5,7 @@ import { useKept } from "../../kept";
 import { Button, Failed, LinkButton } from "../../ui";
 import { isAsked, useLeaving } from "./asked";
 import { keepDate } from "./calendar";
+import { CoachOf, showsCoach } from "./coach";
 import { type Booking, call, dayAt, inLine, renew, said, say, shortDay, span, until, useClubs, useFamily } from "./data";
 import { Fact, Sheet } from "./parts";
 import { moved } from "./week";
@@ -24,16 +25,17 @@ export function BookingSheet({ booking: b, cancel, onClose }: { booking: Booking
   const sum = late ? local(b.late_cost!).match(/costs (.*)\.$/)?.[1] : undefined;
   const rule = !late && b.state === "booked" && b.late_cost && b.free_until && `Free to cancel until ${until(b.free_until!, zone)}. ${local(b.late_cost)}`;
   return (
-    <Sheet title={sure ? `${word}?` : b.name} photo={sure ? undefined : b.name} onClose={onClose}>
+    <Sheet title={sure ? `${word}?` : b.name} photo={sure ? undefined : b.picture ?? null} onClose={onClose}>
       <p className="m-when">{sure ? `${b.name}, ${["Today", "Tomorrow"].includes(day) ? day.toLowerCase() : day}` : day}, {span(b, zone)}</p>
       {b.cancelled_by_club ? <p className="m-news">The club cancelled this class. Nothing is charged for it.</p> : moved(b) && <p className="m-news">{moved(b)}</p>}
       <dl className="m-facts">
         {people.length > 1 && <Fact name="For">{who?.you ? "You" : who?.name}</Fact>}
         {waiting && <Fact name="Place">{inLine(b)}</Fact>}
         {!sure && b.room && <Fact name="Where">{b.room}</Fact>}
-        {!sure && b.coach && <Fact name="Coach">{b.coach}</Fact>}
+        {!sure && b.coach && !showsCoach(b) && <Fact name="Coach">{b.coach}</Fact>}
         {!sure && club && <Fact name="Club">{club.name}</Fact>}
       </dl>
+      {!sure && <CoachOf of={b} />}
       {late && b.can_cancel && <p className="m-costs">It is late to cancel this class. {sum ? `It costs ${sum}.` : local(b.late_cost!)}</p>}
       <div className="m-foot">
         {leave.error && !isAsked(leave.error) && <Failed error={leave.error} />}

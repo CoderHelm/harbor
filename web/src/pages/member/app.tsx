@@ -9,14 +9,15 @@ import { Bills } from "./bills";
 import { Bookings } from "./bookings";
 import { Classes } from "./classes";
 import { Code } from "./code";
-import { useMe, useVisit } from "./data";
+import { useLook, useMe, useVisit } from "./data";
 import { Family } from "./family";
 import { Home } from "./home";
+import { dress } from "./look";
 import { Membership } from "./membership";
 import { Messages } from "./messages";
 import { NotYet } from "./not-yet";
 import { Papers, Signing } from "./papers";
-import { type Drawing, Drawn, Nothing, Small, Waits } from "./parts";
+import { type Drawing, Drawn, Mark, Nothing, Small, Waits } from "./parts";
 import { Details } from "./details";
 import { You } from "./you";
 import "./member.css";
@@ -30,7 +31,7 @@ const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
   // Beside the staff's page the main part is theirs. A page has one.
   const Main = phone ? "div" : "main";
-  const visit = useVisit(), me = useMe(), soon = Boolean(me.data?.not_yet), { pathname } = useLocation(), page = useRef<HTMLDivElement>(null), was = useRef(pathname);
+  const visit = useVisit(), look = useLook(), me = useMe(), soon = Boolean(me.data?.not_yet), { pathname } = useLocation(), page = useRef<HTMLDivElement>(null), was = useRef(pathname);
   useEffect(() => {
     if (phone) page.current?.scrollTo(0, 0); else window.scrollTo(0, 0);
     // Only once somebody has gone to another page.
@@ -48,11 +49,11 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
   const here = (to: string) => (pathname === to || (to === "/my/account" && under.some((u) => pathname === u || pathname.startsWith(`${u}/`))) ? "page" : undefined);
   return (
     <Small value={Boolean(phone)}>
-      <div className="my">
+      <div {...dress(look?.shades)}>
         {above}
         <div className="m-page" ref={page}>
           <header className="m-bar">
-            <Link to="/my" className="m-club"><span className="m-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0" /></svg></span><b>{visit.data?.club.name}</b></Link>
+            <Link to="/my" className="m-club"><Mark logo={look?.logo} /><b>{visit.data?.club.name}</b></Link>
             {!soon && <><nav aria-label="Pages">{tabs.filter((t) => t[2] !== "code").map(([to, name]) => <Link key={to} to={to} aria-current={here(to)}>{name}</Link>)}</nav>
             <LinkButton kind="main" small to="/my/code"><Drawn name="code" size={20} />Door code</LinkButton>
             <NavLink to="/my/messages" className="m-mail" aria-label="Messages"><Drawn name="mail" /></NavLink></>}

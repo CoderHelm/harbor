@@ -4,7 +4,7 @@ import { money, phone } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { Asked, useLeaving, useRequests } from "./asked";
 import { BookingSheet } from "./booking";
-import { type Booking, type ClubDay, due, hour, longDay, shortDay, span, starts, type Usual, useBalance, useBookings, useClubDay, useFamily, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
+import { type Booking, type ClubDay, due, hour, longDay, shortDay, span, starts, type Usual, useBalance, useBookings, useClubDay, useFamily, useLook, useNow, usePapers, useUsual, useVisit, wall, wallNow } from "./data";
 import { SignButton } from "./papers";
 import { Drawn, Part, Photo } from "./parts";
 import { everything, PayButton } from "./pay";
@@ -51,13 +51,13 @@ export function Home() {
 
 /** What is on next, whoever goes, and the code that opens the door to it. */
 function Next({ all, now, onOpen }: { all?: Booking[]; now: number; onOpen: (b: Booking) => void }) {
-  const { people } = useFamily(), leaving = useLeaving();
+  const { people } = useFamily(), leaving = useLeaving(), club = useLook()?.picture;
   if (!all) return <section className="m-hero m-wait" role="status"><span className="hidden">Loading</span></section>;
   // A place on the waitlist is not a class to go to yet.
   const b = all.find((x) => x.state === "booked" && !x.cancelled_by_club && Date.parse(x.ends_at) > now), who = people.find((p) => p.id === b?.person_id);
   return (
     <section className="m-hero" aria-label="On next">
-      <Photo name={b?.name ?? ""} />
+      <Photo id={b?.picture ?? club} />
       <div>
         {b ? (
           <>
@@ -113,7 +113,7 @@ function Usually() {
     <Part title="Classes you usually take" end={<Link className="m-more" to="/my/classes">All classes</Link>}>
       <ul className="m-again">
         {all.map((u) => (
-          <li key={u.class.id}><Photo name={u.class.name} late /><b>{u.class.name}</b><small>{when(u)}</small>{requests?.some((r) => r.class_id === u.class.id) ? <span className="m-tag m-checking">Checking</span> : <Button small aria-label={`${u.class.state === "open" ? "Book" : "Join the waitlist for"} ${u.class.name}, ${when(u)}`} onClick={() => setOpen(u)}>{u.class.state === "open" ? "Book" : "Waitlist"}</Button>}</li>
+          <li key={u.class.id}><Photo id={u.class.picture} /><b>{u.class.name}</b><small>{when(u)}</small>{requests?.some((r) => r.class_id === u.class.id) ? <span className="m-tag m-checking">Checking</span> : <Button small aria-label={`${u.class.state === "open" ? "Book" : "Join the waitlist for"} ${u.class.name}, ${when(u)}`} onClick={() => setOpen(u)}>{u.class.state === "open" ? "Book" : "Waitlist"}</Button>}</li>
         ))}
       </ul>
       {open && <ClassSheet c={all.find((u) => u.class.id === open.class.id)?.class ?? open.class} club={{ name: open.club, time_zone: open.time_zone }} onClose={() => setOpen(undefined)} />}

@@ -10957,6 +10957,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readMembersLook"];
+        put: operations["saveMembersLook"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/look/shades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tryMembersColor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/look/follow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["followMembersLook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/instructors/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readCoachCard"];
+        put: operations["saveCoachCard"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -13898,6 +13962,7 @@ export interface components {
             version: number;
             /** Format: int32 */
             width?: number | null;
+            shown_by: string[];
         };
         ContentInRelease: {
             /** Format: uuid */
@@ -18027,6 +18092,11 @@ export interface components {
              */
             state: string;
             time_zone: string;
+            /** Format: uuid */
+            picture?: string | null;
+            coach_text?: string | null;
+            /** Format: uuid */
+            coach_photo?: string | null;
         };
         /** @description A class, with the ages it is for and what a place in it can cost. */
         MemberClass: components["schemas"]["Class"] & {
@@ -18041,6 +18111,11 @@ export interface components {
             /** Format: int32 */
             min_age?: number | null;
             missed_cost?: string | null;
+            /** Format: uuid */
+            picture?: string | null;
+            coach_text?: string | null;
+            /** Format: uuid */
+            coach_photo?: string | null;
         };
         MemberClub: {
             /** Format: uuid */
@@ -27007,6 +27082,106 @@ export interface components {
         WorksAgain: {
             /** @description The paused billing runs that go on at once, of those that `listRunsToGoOn` names. The others wait until somebody lets them. */
             runs?: string[];
+        };
+        /** @description The color in light or in dark. */
+        MembersShade: {
+            button: string;
+            on_button: string;
+            over: string;
+            edge: string;
+            link: string;
+            tint: string;
+            fill: string;
+            on_fill: string;
+        };
+        MembersShades: {
+            light: components["schemas"]["MembersShade"];
+            dark: components["schemas"]["MembersShade"];
+            deep: string;
+            like_problem: boolean;
+            like_news: boolean;
+            people: number[];
+        };
+        MembersLook: {
+            color?: string | null;
+            shades?: null | components["schemas"]["MembersShades"];
+            /** Format: uuid */
+            logo?: string | null;
+            /** Format: uuid */
+            picture?: string | null;
+            coaches: boolean;
+        };
+        MyLook: {
+            shades?: null | components["schemas"]["MembersShades"];
+            /** Format: uuid */
+            logo?: string | null;
+            /** Format: uuid */
+            picture?: string | null;
+        };
+        ActivityPicture: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            group: string;
+            /** Format: uuid */
+            club_id?: string | null;
+            /** Format: uuid */
+            picture?: string | null;
+        };
+        MembersLookOf: {
+            own: boolean;
+            look: components["schemas"]["MembersLook"];
+            /** Format: int32 */
+            version: number;
+            activities: components["schemas"]["ActivityPicture"][];
+        };
+        ChosenLook: {
+            color?: string | null;
+            /** Format: uuid */
+            logo?: string | null;
+            /** Format: uuid */
+            picture?: string | null;
+            coaches?: boolean;
+        };
+        SaveMembersLook: {
+            /** Format: uuid */
+            club_id?: string | null;
+            look?: null | components["schemas"]["ChosenLook"];
+            pictures?: {
+                [key: string]: string | null;
+            };
+            /** Format: int32 */
+            version: number;
+        };
+        FollowMembersLook: {
+            /** Format: uuid */
+            club_id: string;
+            /** Format: int32 */
+            version: number;
+        };
+        CoachCard: {
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
+            text?: string | null;
+            has_photo: boolean;
+            adult?: boolean | null;
+            /** Format: date-time */
+            agreed_at?: string | null;
+            with_photo: boolean;
+            signs_in: boolean;
+            yours: boolean;
+            club_shows: boolean;
+            /** Format: int32 */
+            version: number;
+        };
+        SaveCoachCard: {
+            text?: string | null;
+            agrees?: boolean | null;
+            with_photo?: boolean;
+            adult?: boolean | null;
+            /** Format: int32 */
+            version: number;
         };
     };
     responses: never;
@@ -66499,6 +66674,140 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMembersLook: {
+        parameters: {
+            query?: {
+                club_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersLookOf"];
+                };
+            };
+        };
+    };
+    saveMembersLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveMembersLook"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersLookOf"];
+                };
+            };
+        };
+    };
+    tryMembersColor: {
+        parameters: {
+            query: {
+                color: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersShades"];
+                };
+            };
+        };
+    };
+    followMembersLook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowMembersLook"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembersLookOf"];
+                };
+            };
+        };
+    };
+    readCoachCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachCard"];
+                };
+            };
+        };
+    };
+    saveCoachCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveCoachCard"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoachCard"];
                 };
             };
         };
