@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, sure, type Schemas } from "../../api";
-import { count as number, date, dayOf, many } from "../../format";
+import { useClock } from "../../club";
+import { count as number, date, many } from "../../format";
 import { Area, Button, Choose, Dialog, Facts, Failed, List, Problem, Section, toast } from "../../ui";
 import { useCan, useDo, WhoCan, wrong, Wrong } from "./shared";
 
@@ -13,7 +14,7 @@ const harbor = (d: Days) => (d.billed_too === "closed" ? "Billed and paid here t
 
 /** Days that the files of another system call paid, while Harbor has not billed them or has billed them too. */
 export function SaidPaid({ club, importId }: { club?: string; importId?: string }) {
-  const [open, setOpen] = useState<Days>();
+  const [open, setOpen] = useState<Days>(), at = useClock();
   const q = useQuery({ queryKey: ["billing", "said-paid", club, importId], queryFn: () => ask(api.GET("/v1/billing/said-paid", { params: { query: { club_id: club || undefined, import_id: importId } } })) });
   // Whoever may load files may not have to do with bills.
   if (q.error && importId) return null;
@@ -26,7 +27,7 @@ export function SaidPaid({ club, importId }: { club?: string; importId?: string 
       <List label="Days that files call paid" first="Member" rows={days} id={(d) => d.id} name={(d) => d.person ?? d.payer ?? "A company"} sub={(d) => d.plan} open={setOpen} current={open?.id} columns={[
         { name: "In the files", phone: true, cell: (d) => <Problem>Paid up to {date(d.paid_to)}</Problem> },
         { name: "In Harbor", cell: harbor },
-        { name: "Said on", right: true, cell: (d) => date(dayOf(d.told_at)) },
+        { name: "Said on", right: true, cell: (d) => date(at.day(d.told_at, d.club_id)) },
       ]} />
       {count > days.length && <p className="quiet">The oldest {number(days.length)} of {number(count)}. The others come once these are answered.</p>}
       {open && <Who key={open.id} days={open} like={days.filter((d) => d.club_id === open.club_id && d.paid_to === open.paid_to && d.billed_too === open.billed_too && d.not_billed === open.not_billed)} onClose={() => setOpen(undefined)} />}
