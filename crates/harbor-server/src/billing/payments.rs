@@ -237,12 +237,7 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
     }
     match put_back::way(app, &ask.what).await? {
         Way::Leaves => {}
-        // There is nothing to ask about a page that nobody has the address of.
-        Way::Looks(why) if matches!(ask.what, What::PayPage(_)) => {
-            record(app.clone(), Heard { ask, said: Said::Unknown { why: why.into() } }).await?;
-            return Ok(());
-        }
-        Way::Looks(_) => ask.what = ask.what.only_find(),
+        // An earlier question may still arrive there, and then the payment stays open.
         Way::Stays(why) => {
             let said = if none_arrives(app, &ask).await? { Said::refused(why) } else { Said::Unknown { why: why.into() } };
             record(app.clone(), Heard { ask, said }).await?;

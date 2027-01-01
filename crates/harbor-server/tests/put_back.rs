@@ -297,3 +297,29 @@ async fn after_a_person_resumed_everything_goes_on_as_it_was(pool: PgPool) {
     hour(&w).await;
     assert_eq!((taken(&w).await, w.owes(0).await), (PRICE, 0));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_charge_without_an_answer_ends_once_and_is_not_made_while_it_waits(pool: PgPool) {
+    let w = owing(pool, 1).await;
+    three_days(&w).await;
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_lost'").execute(&w.pool).await.unwrap();
+    hour(&w).await;
+    assert_eq!((payments(&w).await, taken(&w).await), (2, 0));
+    // It was saved, and never reached the provider. The card would work now.
+    sqlx::query("UPDATE billing.payment_method SET token_ref = 'tok_good'").execute(&w.pool).await.unwrap();
+    sqlx::query("UPDATE billing.payment SET state = 'sent' WHERE id = $1").bind(w.last(0).await.0).execute(&w.pool).await.unwrap();
+    billing::put_back::restored(&program(&w.app).await).await.unwrap();
+    for _ in 0..3 {
+        billing::payments::loose_ends(&program(&w.app).await, w.club, None).await.unwrap();
+        hour(&w).await;
+    }
+    let asked = w.number("SELECT count(*) FROM billing.provider_ask WHERE $1 IS NOT NULL").await;
+    assert!((taken(&w).await, payments(&w).await) == (0, 2) && asked < 12, "{asked} questions");
+    assert_eq!(w.owes(0).await, PRICE);
+    goes_on(&w).await;
+    three_days(&w).await;
+    hour(&w).await;
+    billing::payments::loose_ends(&program(&w.app).await, w.club, None).await.unwrap();
+    assert!(taken(&w).await <= PRICE, "once at the most");
+    w.sound().await;
+}

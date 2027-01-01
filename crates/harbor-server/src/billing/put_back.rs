@@ -25,7 +25,6 @@ use crate::error::{Error, Problem, Result};
 
 pub const STOPPED: &str = "The database was restored to an earlier time, so Harbor does not charge this by itself. Nothing was taken.";
 pub const FOR_MEMBERS: &str = "The club can't take payments online at the moment. Nothing was charged.";
-const ASKED_BEFORE: &str = "The database was restored to an earlier time, so Harbor only asks what became of this and does not ask for it again.";
 const FIRST_RESUME: &str =
     "The database was put back to an earlier state. Compare the payments with your payment provider first, and then resume billing on the Billing page.";
 const ALARM: &str = "The database was put back to an earlier state, so Harbor charges nobody by itself. Open Billing, compare the payments with your payment provider, and then resume.";
@@ -129,8 +128,6 @@ pub(super) async fn found(app: &App, why: &'static str, asking: Option<Uuid>) ->
 /// Whether a question about money may leave now.
 pub(super) enum Way {
     Leaves,
-    /// It may have been asked before the restore, so it is only looked for.
-    Looks(&'static str),
     Stays(&'static str),
 }
 
@@ -161,12 +158,8 @@ pub(super) async fn way(app: &App, what: &What) -> Result<Way> {
         stopped = true;
         on_record::ask_beside(app, club, payment, true).await?;
     }
-    Ok(match (stopped, fresh) {
-        (false, _) => Way::Leaves,
-        (true, false) => Way::Looks(ASKED_BEFORE),
-        (true, true) if staff => Way::Leaves,
-        (true, true) => Way::Stays(STOPPED),
-    })
+    // What a person asked for a while ago is not sent again behind their back.
+    Ok(if !stopped || (staff && fresh) { Way::Leaves } else { Way::Stays(STOPPED) })
 }
 
 /// Whether whoever asks for this charge has to wait for a person to resume. Staff who take a payment themselves do not.
