@@ -114,7 +114,11 @@ pub async fn taken_back(tx: &mut PgConnection, file: &str, source: &str) -> Resu
         _ => return Ok(()),
     };
     // A freeze that is over costs nobody anything by staying. Without it Harbor would charge for days that are past.
-    let on = if file == "freezes" { " AND (t.ends_on IS NULL OR t.ends_on >= platform.today(m.club_id) OR NOT platform.billed_by_harbor(m.club_id, a.person_id))" } else { "" };
+    let on = if file == "freezes" {
+        " AND (t.ends_on IS NULL OR t.ends_on >= platform.today(m.club_id) OR NOT platform.billed_by_harbor(m.club_id, a.person_id))"
+    } else {
+        ""
+    };
     let sql = format!(
         "WITH gone AS (DELETE FROM {table} t USING platform.import_record r, memberships.membership m, billing.account a
            WHERE r.source = $1 AND r.file = $2 AND r.gone_at IS NOT NULL AND t.id = r.target_id AND m.id = t.membership_id AND a.id = m.account_id
