@@ -524,6 +524,38 @@ async fn the_fee_is_billed_by_hand_without_the_month(pool: PgPool) {
     decided_apart(pool, true).await;
 }
 
+/// The fee is billed for a month and the days are not. Files that call these days paid are asked about all the same.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_fee_that_was_billed_does_not_count_as_days_that_were(pool: PgPool) {
+    let w = world(app(pool), &["good"]).await;
+    let desk = Desk::open(&w).await;
+    let id = desk.sell(&w, today(), json!({})).await;
+    left_out(&w, id).await;
+    let (first, last) = month();
+    let address = format!("/v1/billing/unbilled/{id}/{first}/bill");
+    w.done("POST", &address, json!({ "amount_minor": FEE, "joining_fee": true })).await;
+    let settled: bool = sqlx::query_scalar("SELECT billing.settled_to($1) >= $2").bind(id).bind(today()).fetch_one(&w.pool).await.unwrap();
+    assert!(!settled, "only the fee is settled");
+
+    sqlx::query("INSERT INTO billing.said_paid (id, membership_id, source, paid_to) VALUES (gen_random_uuid(), $1, 'files', $2)")
+        .bind(id)
+        .bind(last)
+        .execute(&w.pool)
+        .await
+        .unwrap();
+    let days = w.get(&format!("/v1/billing/said-paid?club_id={}", w.club)).await["days"].clone();
+    assert_eq!((&days[0]["not_billed"], &days[0]["billed_too"], &days[0]["paid_to"]), (&json!(true), &json!(null), &json!(last)), "{days}");
+    let month = json!({ "amount_minor": rest(today()) });
+    let no = w.ask("POST", &address, month.clone()).await;
+    assert_eq!(no.status, StatusCode::CONFLICT, "{}", no.body);
+    assert_eq!(lines(&w, id).await, [("One Club, joining fee".to_string(), FEE)]);
+
+    let harbor = json!({ "ids": [days[0]["id"]], "harbor_is_right": true, "reason": "Joined here" });
+    w.done("POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), harbor).await;
+    w.done("POST", &address, month).await;
+    assert_eq!(lines(&w, id).await, [("One Club, joining fee".to_string(), FEE), ("One Club".to_string(), rest(today()))]);
+}
+
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn nothing_is_decided_twice(pool: PgPool) {
     let w = world(app(pool), &["good"]).await;
