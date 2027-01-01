@@ -590,6 +590,8 @@ pub(crate) struct NewItem {
     pub(crate) method_id: Option<Uuid>,
     pub(super) group_no: i32,
     memberships: Vec<Uuid>,
+    /// The ones that wait until somebody says what another system billed of a fixed amount.
+    in_part: Vec<Uuid>,
     pub(super) net_minor: i64,
     tax_minor: i64,
     pub(super) total_minor: i64,
@@ -642,6 +644,12 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let ways = Ways::read(db, club.id, &memberships.into_iter().collect::<Vec<_>>()).await?;
     let taken = if compare { Before::Nothing } else { Before::Bills(&corrections.fixes) };
     let (paying_now, paid_before) = (who_pays(db, club, &now, new, taken).await?, who_pays(db, club, &before, new, Before::Nothing).await?);
+    let asked: LeftOut = if compare {
+        LeftOut::new()
+    } else {
+        let days: Vec<&Owed> = now.iter().collect();
+        in_part::open(db, &days).await?.into_keys().map(|at| (days[at].membership_id, ("held", in_part::WAITS))).collect()
+    };
     let mut due = dues(&now, &paying_now, &books, &ways, club);
     for f in corrections.fixes {
         due.entry(ways.of(f.membership_id, f.account_id)).or_default().add(f);
@@ -650,6 +658,15 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
     let raised = if compare { slips::Found::default() } else { slips::raised(db, club, &now, &corrections.dearer, &noted, month_of(month).1).await? };
     for (account, f) in fees::with_payers(db, club, noted).await? {
         due.entry(ways.usual(account)).or_default().lines.push((Part::Fee, f.line(club)));
+    }
+    // What waits for an answer is named, and is in no sum.
+    let mut waits: HashMap<Key, Vec<Uuid>> = HashMap::new();
+    for (key, d) in &mut due {
+        let theirs: Vec<Uuid> = d.memberships.iter().copied().filter(|m| asked.contains_key(m)).collect();
+        if !theirs.is_empty() {
+            waits.insert(*key, theirs);
+            d.without(&asked);
+        }
     }
     let unclear: HashSet<Uuid> = corrections.unsettled.iter().map(|u| u.membership_id).collect();
     let mut was = dues(&before, &paid_before, &books, &ways, club);
@@ -703,6 +720,17 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
                 });
             }
             let Some(about) = n.last().or(b.last()) else { continue };
+            if asked.contains_key(m) {
+                let was: i64 = [Part::Plan, Part::Extra, Part::Joining, Part::Once].into_iter().map(|of| w.of(*m, of)).sum();
+                changes.push(BillChange {
+                    kind: "left_out".into(),
+                    membership_id: Some(*m),
+                    plan: about.plan.clone(),
+                    person: about.person.clone(),
+                    amount_minor: -was,
+                });
+                continue;
+            }
             for of in [Part::Plan, Part::Extra, Part::Joining, Part::Once] {
                 let (amount, was) = (d.of(*m, of), w.of(*m, of));
                 if amount == was {
@@ -728,7 +756,8 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             let plan = "Booking fees".into();
             changes.push(BillChange { kind: "booking_fee".into(), membership_id: None, plan, person: None, amount_minor: d.fees() - w.fees() });
         }
-        if d.memberships.is_empty() && d.lines.is_empty() && changes.is_empty() {
+        let in_part = waits.remove(&key).unwrap_or_default();
+        if d.memberships.is_empty() && d.lines.is_empty() && changes.is_empty() && in_part.is_empty() {
             continue;
         }
         let bills = priced.total() > 0;
@@ -759,6 +788,7 @@ pub(crate) async fn work_out(db: &mut PgConnection, club: &Club, month: NaiveDat
             method_id: p.method_id,
             group_no: groups.get(&key).copied().unwrap_or(0),
             memberships: d.memberships.clone(),
+            in_part,
             net_minor: priced.net,
             tax_minor: priced.tax,
             total_minor: priced.total(),
@@ -873,10 +903,10 @@ pub async fn preview(app: &App, id: Uuid) -> Result<()> {
     };
     for some in items.chunks(1000) {
         sqlx::query(
-            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, net_minor, tax_minor, total_minor, credit_minor, credit_used_minor, waits_minor, previous_minor, currency, how, lines, changes, odd, raised)
-             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), net_minor, tax_minor, total_minor, credit_minor, CASE WHEN $3 THEN credit_used_minor END, waits_minor, previous_minor, currency, how, lines, changes,
+            "INSERT INTO billing.run_item (id, run_id, account_id, method_id, group_no, memberships, in_part, net_minor, tax_minor, total_minor, credit_minor, credit_used_minor, waits_minor, previous_minor, currency, how, lines, changes, odd, raised)
+             SELECT id, $1, account_id, method_id, group_no, ARRAY(SELECT jsonb_array_elements_text(memberships)::uuid), ARRAY(SELECT jsonb_array_elements_text(in_part)::uuid), net_minor, tax_minor, total_minor, credit_minor, CASE WHEN $3 THEN credit_used_minor END, waits_minor, previous_minor, currency, how, lines, changes,
                ARRAY(SELECT jsonb_array_elements_text(odd)), raised
-             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, credit_used_minor bigint, waits_minor bigint, previous_minor bigint, currency text,
+             FROM jsonb_to_recordset($2) AS x(id uuid, account_id uuid, method_id uuid, group_no int, memberships jsonb, in_part jsonb, net_minor bigint, tax_minor bigint, total_minor bigint, credit_minor bigint, credit_used_minor bigint, waits_minor bigint, previous_minor bigint, currency text,
                how text, lines jsonb, changes jsonb, odd jsonb, raised jsonb)",
         )
         .bind(id)
@@ -1762,7 +1792,11 @@ const WAIT: &str = "LEFT JOIN LATERAL (SELECT array_agg(DISTINCT f.group_no) AS 
 const WAITS: &str = "coalesce(i.group_no = ANY(wait.groups) AND (i.state = 'held' OR i.state = 'new' AND r.state = 'ready'), false)";
 
 /// Whether item `i` is not billed in its run.
-static APART: LazyLock<String> = LazyLock::new(|| format!("(i.state IN ('held', 'gone') OR {WAITS})"));
+static APART: LazyLock<String> = LazyLock::new(|| format!("(i.state IN ('held', 'gone') OR {WAITS} OR i.state = 'new' AND {ONLY_IN_PART})"));
+
+/// Whether everything of item `i` waits until somebody says what another system billed of a fixed amount. It has no amount then, and is
+/// set aside when the run starts.
+pub(super) const ONLY_IN_PART: &str = "(cardinality(i.in_part) > 0 AND i.memberships = '{}' AND i.lines = '[]')";
 
 static ROWS: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -1774,7 +1808,7 @@ static ROWS: LazyLock<String> = LazyLock::new(|| {
   {WAIT}
   LEFT JOIN LATERAL (SELECT sum(i.total_minor) FILTER (WHERE NOT x.apart) AS total, CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.credit_used_minor) FILTER (WHERE NOT x.apart), 0) END AS used,
       CASE WHEN count(i.credit_used_minor) > 0 THEN coalesce(sum(i.total_minor - coalesce(i.credit_used_minor, 0)) FILTER (WHERE i.how IN ('card', 'bank') AND NOT x.apart), 0) END AS charged,
-      count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE i.total_minor > 0 AND x.apart) AS apart_payers, count(*) FILTER (WHERE i.total_minor <= 0) AS nothing
+      count(*) FILTER (WHERE i.total_minor > 0 AND NOT x.apart) AS payers, sum(i.total_minor) FILTER (WHERE x.apart) AS apart, count(*) FILTER (WHERE (i.total_minor > 0 OR {ONLY_IN_PART}) AND x.apart) AS apart_payers, count(*) FILTER (WHERE i.total_minor <= 0 AND NOT {ONLY_IN_PART}) AS nothing
     FROM billing.run_item i, LATERAL (SELECT {} AS apart) x WHERE i.run_id = r.id) t ON true
   CROSS JOIN LATERAL (SELECT CASE WHEN r.created_by ->> 'kind' = 'key' THEN r.created_by -> 'made_by' ELSE r.created_by END AS who) w",
         *APART
@@ -2112,6 +2146,14 @@ pub struct WaitsFor {
     pub payer: Option<String>,
 }
 
+/// A membership that is left out of a run until somebody answers.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct WaitsInPart {
+    pub membership_id: Uuid,
+    pub person: Option<String>,
+    pub plan: String,
+}
+
 #[derive(Serialize, FromRow, ToSchema)]
 pub struct RunItem {
     pub id: Uuid,
@@ -2146,9 +2188,10 @@ pub struct RunItem {
     pub waits_for: Vec<WaitsFor>,
     /// The day up to which files of another system say that this payer has paid, while they wait for that. `answerDaysSaidPaid` answers it.
     pub said_paid_to: Option<NaiveDate>,
-    /// Whether a membership of theirs waits because another system billed the first days of the month, while somebody pays a fixed
-    /// amount. `billRestOfMonth` answers it.
-    pub billed_in_part: bool,
+    /// Memberships that are not in any amount here, because another system billed the first days of the month while somebody pays a fixed
+    /// amount. They wait for an answer, and `billRestOfMonth` gives it.
+    #[sqlx(json)]
+    pub billed_in_part: Vec<WaitsInPart>,
     /// Prices that are far above what they were or what the plan costs.
     #[sqlx(json)]
     pub raised: Vec<RaisedPrice>,
@@ -2206,7 +2249,7 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         "FROM billing.run r {WAIT} JOIN billing.run_item i ON i.run_id = r.id JOIN billing.account a ON a.id = i.account_id WHERE r.id = $1 AND (coalesce($3::text, $4::text, $6::text) IS NULL OR NOT {apart}) AND ($2::text IS NULL OR i.state = $2) AND ($3::text IS NULL OR (i.how = $3 AND i.total_minor > coalesce(i.credit_used_minor, 0)) OR ($3 = 'credit' AND i.credit_used_minor > 0))
          AND ($4::text IS NULL OR i.changes @> jsonb_build_array(jsonb_build_object('kind', $4)) OR ($4 = 'none' AND i.changes = '[]')) AND ($5::text IS NULL OR $5 = ANY(i.odd) OR ($5 = 'any' AND i.odd <> '{{}}'))
          AND ($6::text IS NULL OR i.lines @> jsonb_build_array(jsonb_build_object('description', $6)) OR ($6 = 'Corrections' AND i.lines @> jsonb_build_array(jsonb_build_object('corrects', true)))) AND ($7::text IS NULL OR lower({PAYER}) LIKE $7)
-         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8))) AND ($9::bool IS NULL OR {WAITS} = $9)",
+         AND ($8::uuid IS NULL OR i.raised @> jsonb_build_array(jsonb_build_object('about_id', $8))) AND ($9::bool IS NULL OR ({WAITS} OR i.state IN ('new', 'held') AND {ONLY_IN_PART}) = $9)",
         apart = *APART
     );
     let page = format!(
@@ -2214,10 +2257,10 @@ pub async fn items(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
            (SELECT label FROM billing.payment_method WHERE id = i.method_id) AS method, i.lines, i.changes, i.odd,
            CASE WHEN {WAITS} THEN (SELECT coalesce(jsonb_agg(jsonb_build_object('id', w.id, 'payer', w.payer) ORDER BY w.id), '[]') FROM (SELECT f.id, {PAYER} AS payer FROM billing.run_item f JOIN billing.account a ON a.id = f.account_id
              WHERE f.run_id = i.run_id AND f.group_no = i.group_no AND (f.odd && '{{large,raised}}' AND f.confirmed_at IS NULL OR f.account_id IN (SELECT h.account_id FROM billing.held_by_question h))) w) ELSE '[]' END AS waits_for,
-           CASE WHEN {WAITS} THEN billing.said_paid_to(i.account_id) END AS said_paid_to, coalesce(i.note = '{in_part}', false) AS billed_in_part, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
+           CASE WHEN {WAITS} THEN billing.said_paid_to(i.account_id) END AS said_paid_to, (SELECT coalesce(jsonb_agg(jsonb_build_object('membership_id', m.id, 'person', p.first_name || ' ' || p.last_name, 'plan', n.name) ORDER BY m.id), '[]')
+             FROM memberships.membership m JOIN catalog.plan n ON n.id = m.plan_id JOIN billing.account h ON h.id = m.account_id LEFT JOIN people.person p ON p.id = h.person_id WHERE m.id = ANY(i.in_part)) AS billed_in_part, i.raised, i.confirmed_by ->> 'name' AS confirmed_by, i.confirmed_at, i.invoice_id,
            (SELECT prefix || lpad(number::text, 5, '0') FROM billing.invoice WHERE id = i.invoice_id) AS invoice, i.credit_note_id, (SELECT id FROM billing.payment WHERE run_item_id = i.id) AS payment_id, i.note
-         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11",
-        in_part = in_part::WAITS
+         {filter} ORDER BY i.total_minor DESC, payer, i.id LIMIT $10 OFFSET $11"
     );
     let items = sqlx::query_as(fixed(page))
         .bind(id)
