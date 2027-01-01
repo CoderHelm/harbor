@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, type Schemas } from "../../api";
-import { date, dayOf } from "../../format";
+import { useDay } from "../../club";
+import { date } from "../../format";
 import { useEverywhere, useMay } from "../../session";
 import { Area, Button, Dialog, Facts, Failed, Field, Loading, Problem, Section, TextButton, toast } from "../../ui";
 import { ChooseClub } from "../choose-club";
@@ -11,19 +12,19 @@ import { Language } from "./message-text";
 
 /** What a club decides before it writes to anyone, in the order it is needed. */
 export function ClubSending() {
-  const { club } = useOneClub();
+  const { club } = useOneClub(), day = useDay(club?.id);
   const rule = useQuery({ queryKey: ["message-rules", club?.id], enabled: Boolean(club), queryFn: () => ask(api.GET("/v1/message-rules", { params: { query: { club_id: club!.id } } })) });
   const [open, setOpen] = useState<"edit" | "begin" | "stop">();
   const close = () => setOpen(undefined), sets = useMay("settings.manage");
   const save = useChange((body: Schemas["MessageRule"], key) => ask(api.PUT("/v1/message-rules", { headers: key, body })), { fresh: ["message-rules", "messages"], done: () => { close(); toast("Saved."); } });
   const r = rule.data, short = (t: string) => t.slice(0, 5);
-  if (!club) return <ChooseClub>Each club decides from when and at what hours it writes to its members.</ChooseClub>;
+  if (!club) return <ChooseClub>Each club chooses when it starts sending messages, and at what hours.</ChooseClub>;
   if (rule.error) return <Section title="Sending"><Failed error={rule.error} again={() => rule.refetch()} /></Section>;
   if (!r) return <Section title="Sending"><Loading rows={5} /></Section>;
   return (
     <Section title={club.name} aside={sets && <TextButton onClick={() => setOpen("edit")}>Change</TextButton>}>
       <Facts rows={[
-        ["Messages to members", r.sends_from ? <>Sent since {date(dayOf(r.sends_from))} {sets && <TextButton onClick={() => setOpen("stop")}>Stop</TextButton>}</> : <>Nothing is sent yet {sets && <Button small onClick={() => setOpen("begin")}>Start</Button>}</>],
+        ["Messages to members", r.sends_from ? <>Sent since {date(day(r.sends_from))} {sets && <TextButton onClick={() => setOpen("stop")}>Stop</TextButton>}</> : <>Nothing is sent yet {sets && <Button small onClick={() => setOpen("begin")}>Start</Button>}</>],
         ["Address in the footer", r.postal ?? "Not added yet"], ["Phone", r.phone],
         ["Quiet hours", r.quiet_from === r.quiet_until ? "None" : `${sayTime(short(r.quiet_from))} to ${sayTime(short(r.quiet_until))}`],
         ["Daily limit", `${r.most_a_day} per person. The rest are combined into one message the next morning.`],
@@ -42,13 +43,13 @@ export function ClubSending() {
           </form>
         </Dialog>
       )}
-      {open === "begin" && <Sure title={`Start sending messages to the members of ${club.name}?`} does="Start" busy={save.busy} onDo={() => save.go({ ...r, sends_from: new Date().toISOString() })} onClose={close}><p>Every message that is switched on will be sent from now on. Nothing is sent for anything that has already happened. If another system still sends messages to these members, switch it off first.</p>{save.error && <Failed error={save.error} />}</Sure>}
+      {open === "begin" && <Sure title={`Start sending messages to the members of ${club.name}?`} does="Start" busy={save.busy} onDo={() => save.go({ ...r, sends_from: new Date().toISOString() })} onClose={close}><p>Every message that is turned on will be sent from now on. Nothing is sent for anything that has already happened. If another system still sends messages to these members, turn it off first.</p>{save.error && <Failed error={save.error} />}</Sure>}
       {open === "stop" && <Sure title={`Stop sending messages to the members of ${club.name}?`} does="Stop" busy={save.busy} onDo={() => save.go({ ...r, sends_from: undefined })} onClose={close}><p>Messages that are waiting will not be sent either.</p>{save.error && <Failed error={save.error} />}</Sure>}
     </Section>
   );
 }
 
-const pages: [string, string][] = [["account", "The member's account"], ["book", "Classes and bookings"], ["pay", "Paying a balance"], ["card", "Adding a way to pay"], ["website", "The club's website"]];
+const pages: [string, string][] = [["account", "The member's account"], ["book", "Classes and bookings"], ["pay", "Paying a balance"], ["card", "Adding a payment method"], ["website", "The club's website"]];
 export function Pages() {
   const setup = useQuery({ queryKey: ["message-setup"], queryFn: () => ask(api.GET("/v1/message-setup")) });
   const [editing, setEditing] = useState(false);
@@ -75,6 +76,7 @@ export function Pages() {
 
 const whys: Record<string, string> = { came_back: "A message bounced", complained: "They marked a message as spam", asked: "They texted STOP" };
 export function LeftAlone() {
+  const day = useDay();
   const all = useQuery({ queryKey: ["message-stops"], queryFn: () => ask(api.GET("/v1/message-stops")) });
   const [lifting, setLifting] = useState<Schemas["AddressStop"]>();
   const lift = useChange((how: string, key) => ask(api.POST("/v1/message-stops/{id}/lift", { params: { path: { id: lifting!.id } }, headers: key, body: { how } })), { fresh: ["message-stops"], done: () => { setLifting(undefined); toast("Messages to this address are on again."); } });
@@ -82,11 +84,11 @@ export function LeftAlone() {
   if (!all.data?.length) return null;
   return (
     <Section title="Blocked addresses">
-      <ul className="lines">{all.data.map((s) => <li key={s.id}><span><strong>{s.address}</strong><small>{[s.person, `${whys[s.why] ?? s.why} on ${date(dayOf(s.created_at))}`].filter(Boolean).join(". ")}</small>{s.said && <small>{s.said}</small>}</span>{s.why !== "asked" && <Button small onClick={() => setLifting(s)}>Unblock</Button>}</li>)}</ul>
+      <ul className="lines">{all.data.map((s) => <li key={s.id}><span><strong>{s.address}</strong><small>{[s.person, `${whys[s.why] ?? s.why} on ${date(day(s.created_at))}`].filter(Boolean).join(". ")}</small>{s.said && <small>{s.said}</small>}</span>{s.why !== "asked" && <Button small onClick={() => setLifting(s)}>Unblock</Button>}</li>)}</ul>
       {lifting && (
         <Dialog title={`Unblock ${lifting.address}?`} onClose={() => setLifting(undefined)}>
           <form onSubmit={(e) => { e.preventDefault(); lift.go(String(new FormData(e.currentTarget).get("how") ?? "")); }} noValidate>
-            <Field label="How do you know it works?" name="how" hint="Kept in the activity log" error={lift.wrong("how")} autoComplete="off" />
+            <Field label="How do you know this address works?" name="how" hint="Kept in the activity log" error={lift.wrong("how")} autoComplete="off" />
             {lift.error && !lift.wrong("how") && <Failed error={lift.error} />}
             <footer><Button onClick={() => setLifting(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={lift.busy}>Unblock</Button></footer>
           </form>
@@ -104,13 +106,13 @@ export function SenderDialog({ adapter: a, onClose }: { adapter: Schemas["Adapte
   const c = seen.data, waiting = look.busy || Boolean(c && !c.read_at);
   return (
     <Dialog title={`Is mail from ${a.name} trusted?`} onClose={onClose}>
-      <p>Mailboxes check these three records on the domain of {a.from} to decide whether to trust the email.</p>
+      <p>Email services check these three records on the domain of {a.from} to decide whether to trust your email.</p>
       {c?.found && <ul className="lines">{c.found.map((r) => <li key={r.name}><span><strong>{r.name}: {r.state === "good" ? states.good : <Problem>{states[r.state] ?? r.state}</Problem>}</strong><small>{r.says}</small></span></li>)}</ul>}
       {c?.read_at && <p className="quiet">Read {when(c.read_at)}.</p>}
       <form onSubmit={(e) => { e.preventDefault(); look.go(String(new FormData(e.currentTarget).get("key") ?? "").trim() || undefined); }} noValidate>
         <Field label="Name of the key" name="key" optional hint="The part before ._domainkey in the records your sender gave you" error={look.wrong("key_name")} autoComplete="off" />
         {look.error && !look.wrong("key_name") && <Failed error={look.error} />}
-        <footer><Button onClick={onClose}>Close</Button><Button type="submit" kind="main" busy={waiting}>{c ? "Look again" : "Look"}</Button></footer>
+        <footer><Button onClick={onClose}>Close</Button><Button type="submit" kind="main" busy={waiting}>{c ? "Check again" : "Check"}</Button></footer>
       </form>
     </Dialog>
   );

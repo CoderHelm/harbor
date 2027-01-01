@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "../../infra/build.mjs";
 import { ADDRESS, BUCKET, REGION } from "../../infra/lib/releases.mjs";
-import { costs, launchLink, newest, parameters, PRICE, wrong } from "../client/install.js";
+import { costs, launchLink, newest, parameters, PRICE, UNITS, wrong } from "../client/install.js";
 import { install, REGIONS } from "../pages/install.mjs";
 
 const page = install({ asset: (n) => `/assets/${n}`, code: (text) => `<pre><code>${text}</code></pre>` });
@@ -51,7 +51,7 @@ test("an answer that would stop the install is refused before AWS sees it", () =
   assert.deepEqual(Object.keys(wrong({ ...zone, host: "https://harbor.example.com/" })), ["host"]);
   assert.deepEqual(Object.keys(wrong({ ...certificate, certificate: certificate.certificate.replace("us-east-1", "eu-west-1") })), ["certificate"]);
   assert.deepEqual(Object.keys(wrong({ ...usual, stage: "Prod 1" })), ["stage"]);
-  assert.equal(parameters({ ...usual, region: "eu-west-1" }).Firewall, "off");
+  assert.equal(parameters({ ...usual, region: "eu-west-1" }).Firewall, "on");
   // What was typed for another answer does not go along.
   assert.deepEqual([parameters({ ...zone, address: "aws" }).Hostname, parameters({ ...zone, address: "certificate" }).HostedZone], ["", ""]);
 });
@@ -64,7 +64,15 @@ test("the cost is the one the docs work out", () => {
   assert.equal(costs(usual, after).total.toFixed(2), "56.00");
   assert.ok(page.includes('<span id="total">$59.70</span>'), "what is shown without a script");
   assert.equal(costs({ ...usual, size: "1", standby: "on" }, before).total.toFixed(2), "191.10");
-  assert.equal(costs({ ...usual, region: "eu-west-1" }, before).total.toFixed(2), "48.70");
+  assert.equal(costs({ ...usual, region: "eu-west-1" }, before).total.toFixed(2), "67.00");
+  assert.equal(costs({ ...usual, region: "sa-east-1" }, before).total.toFixed(2), "108.59");
+  // Every region on the page has a price, and the docs say the same one.
+  const dearer = REGIONS.map(([id]) => id).filter((id) => UNITS[id]), cheap = REGIONS.map(([id]) => id).filter((id) => !UNITS[id]);
+  assert.deepEqual([dearer.toSorted(), cheap], [Object.keys(UNITS).toSorted(), ["us-east-1", "us-east-2", "us-west-2"]]);
+  for (const id of [...dearer, ...cheap]) {
+    const row = docs.split("\n").find((l) => l.startsWith("| ") && l.includes(`\`${id}\``)), { total } = costs({ ...usual, region: id }, before), later = costs({ ...usual, region: id }, after).total;
+    assert.ok(row?.includes(`| $${(UNITS[id] ?? PRICE.unit).toFixed(2)} | $${Math.round(total)} | $${Math.round(later)} |`), `${id}: ${total} ${later} ${row}`);
+  }
 });
 
 test("only a version is taken from the list of releases, and nothing when it does not look like one", async () => {

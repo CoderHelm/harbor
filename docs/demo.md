@@ -74,7 +74,7 @@ This shows the same clubs to one invented member, who has a family membership at
 | Door code | Show the member's code for the door |
 | Family | See the children and what they have booked |
 | Membership | See the plan, freeze it or end it, with what that costs before it is saved |
-| Bills | See the bills, pay with an invented card and change the card on file |
+| Bills | See the bills, open one, pay it with an invented card and change the card on file |
 | Papers | Read and sign what is open, and download what was signed |
 | Messages | Read what the club wrote |
 

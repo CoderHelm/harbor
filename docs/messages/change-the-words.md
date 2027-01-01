@@ -17,7 +17,7 @@ Members get your own words from the moment you press **Publish**.
 5. Press **Send me a test** to get it in your own mailbox.
 6. Press **Publish**. **Save draft** keeps your work without sending it to anybody.
 
-Choose a club above the text to write one for that club alone. The others keep the text for every club.
+Choose a club above the text to write one for that club alone. The others keep the text for all clubs.
 
 Write one in a second language with **Language** above the text. Members get it when that language stands on their page, and colleagues when they chose it on their own account page.
 
@@ -31,7 +31,7 @@ Under **Versions** press **Use it again** beside the one you want, or **Go back 
 
 ## Switch a message off
 
-Press **Change** under **How it goes** and take the tick out of **Send it**. There you also choose how many days ahead a reminder goes.
+Press **Change** under **How it is sent** and untick **Send this message**. There you also choose how many days ahead a reminder goes.
 
 ## Wish people a happy birthday
 

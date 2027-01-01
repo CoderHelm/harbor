@@ -2,8 +2,9 @@ import { useState } from "react";
 import api, { ask, onceFor, type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { date } from "../../format";
+import { among } from "../../lists";
 import { everywhere, may, useSession } from "../../session";
-import { Button, Choose, DateField, Field, Now, Tick } from "../../ui";
+import { Button, Choose, DateField, Field, Now, PickerField, Tick } from "../../ui";
 import { addMonths } from "../../ui/dates";
 import { list, seen, useFamily } from "./data";
 import { Ask, useSave, wrongIn } from "./saving";
@@ -26,7 +27,7 @@ export function BlockDialog({ person, name, onClose }: { person: string; name: s
     <Ask title={`Block ${name}`} button="Block" save={save} ready={scope.length > 0 && (!ends || until !== null)} onClose={onClose} fields={["reason", "scope", "ends_on", "club_id"]}>
       <fieldset><legend>From</legend>{scopes.map(([code, word]) => <Tick key={code} label={word} checked={scope.includes(code)} onChange={(e) => setScope((s) => (e.target.checked ? [...s, code] : s.filter((x) => x !== code)))} />)}{wrong("scope") && <p className="wrong">{wrong("scope")}</p>}</fieldset>
       <Field label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} error={wrong("reason")} autoComplete="off" />
-      {clubs.length > 1 && <Choose label="Where" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
+      {clubs.length > 8 ? <PickerField label="Where" empty={all ? "All clubs" : "Choose"} find={among("clubs", clubs.map((c) => ({ id: c.id, name: c.name })))} value={club ? [club] : []} onChange={([to]) => setClub(to ?? (all ? "" : club))} error={wrong("club_id")} /> : clubs.length > 1 && <Choose label="Where" value={club} onChange={(e) => setClub(e.target.value)} error={wrong("club_id")}>{all && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>}
       <Tick label="Ends by itself" checked={ends} onChange={(e) => setEnds(e.target.checked)} />
       {ends && <DateField label="Last day" value={until} onChange={setUntil} from={today} min={today} quick={[1, 3, 6].map((n) => ({ name: n === 1 ? "1 month" : `${n} months`, day: addMonths(today, n) }))} error={wrong("ends_on")} />}
     </Ask>

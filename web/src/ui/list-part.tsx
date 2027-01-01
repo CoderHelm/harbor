@@ -33,7 +33,7 @@ export function ListPart<T extends { id: string }>({ list: name, title, noun, fi
         <span className="how-many" role="status">{list.ready ? `${count(all)} ${all === 1 ? noun[0] : noun[1]}` : "\u00a0"}</span>
         {(layout.layout.away.length > 0 || layout.changed) && <span className="right-tools"><span className="wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span></span>}
       </div>
-      {list.error ? <State error={list.error} again={list.again} /> : list.ready && !all ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => { setTyped(""); set("search", ""); }}>Clear search</Button>} /> : (
+      {list.error ? <State error={list.error} again={list.again} /> : list.ready && !all ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => { setTyped(""); set("search", ""); }}>Clear search</Button>} /> : (
         <div className="table-box" style={{ height: (list.ready ? here : SHOWN) * (phone ? 60 : heights[layout.layout.density]) + (phone ? 2 : 34) }}>
           <Table label={title} list={part} first={first} columns={layout.shown} layout={layout.layout} onLayout={layout.set} sort={sort} onSort={(s) => set("sort", s === usual ? "" : s)} to={to} />
         </div>

@@ -82,7 +82,7 @@ test("the desk counts its own drawer without hearing what should be in it", asyn
     await page.route("**/v1/desk/drawers?*", (r) => r.fulfill({ json: all ? [drawer(1), others[0], before, others[1]] : [drawer(1), before] }));
     await page.route("**/v1/desk/drawers/d1/count", (r) => {
       const { counted_minor, note } = r.request().postDataJSON() as { counted_minor: number; note?: string };
-      return note ? r.fulfill({ json: drawer(1, { ...closed, counted_minor, note }) }) : r.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", status: 422, field: "note", detail: "This is not what should be in the drawer. Count it once more. If it stays the same, write what happened." } });
+      return note ? r.fulfill({ json: drawer(1, { ...closed, counted_minor, note }) }) : r.fulfill({ status: 422, contentType: "application/problem+json", json: { type: "invalid", status: 422, field: "note", detail: "This doesn't match what should be in the drawer. Count it again. If you get the same total, write down what happened." } });
     });
   };
   await world(page, { role: "front-desk", at: "club-0-3" });
@@ -90,14 +90,14 @@ test("the desk counts its own drawer without hearing what should be in it", asyn
   await page.goto("/sales?show=drawers");
   await expect(page.getByRole("button", { name: "Count and close" })).toHaveCount(1);
   await expect(page.getByText("Mina Toure")).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Ways to pay" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Payment methods" })).toHaveCount(0);
   await expect(page.getByRole("table", { name: "Counted drawers" })).not.toContainText("Jo Ek");
   await shot(page, "drawers-front-desk");
   await page.getByRole("button", { name: "Count and close" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Total cash in the drawer").fill("350.60");
   await dialog.getByRole("button", { name: "Close drawer" }).click();
-  await expect(dialog.getByText("This is not what should be in the drawer.")).toBeVisible();
+  await expect(dialog.getByText("This doesn't match what should be in the drawer.")).toBeVisible();
   await expect(dialog).not.toContainText(/\d\.\d\d|short/i);
   await shot(page, "drawer-differs");
   await dialog.getByLabel("What happened").fill("Gave too much change");
@@ -248,7 +248,7 @@ test("the bar of the desk is one line on a phone, whatever the club is called an
 test("credit pays as far as it goes, and the rest is paid another way", async ({ page }) => {
   await desk(page, 3, ["ended"], 600);
   let sent: { payments: { method: string; amount_minor: number; payer_id?: string }[] } | undefined;
-  await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "conflict", title: "Conflict", status: 409, detail: "Only 4.00 USD of this credit can be spent now. Look at the member again." }) }); });
+  await page.route("**/v1/desk/sales", (route) => { sent = route.request().postDataJSON(); return route.fulfill({ status: 409, contentType: "application/problem+json", body: JSON.stringify({ type: "conflict", title: "Conflict", status: 409, detail: "Only 4.00 USD of this credit can be used now. Reload the member's page." }) }); });
   await page.getByRole("region", { name: "Checked in" }).getByRole("button").first().click();
   await page.getByRole("complementary", { name: "Sell" }).getByRole("button", { name: /^Recovery shake/ }).click();
   await page.getByRole("region", { name: "Basket" }).getByRole("button", { name: "Take $8.50" }).click();
@@ -262,7 +262,7 @@ test("credit pays as far as it goes, and the rest is paid another way", async ({
   await expect(take.getByRole("radio", { name: "Account credit" })).toHaveCount(0);
   await expect(take.getByRole("region", { name: "Paid so far" })).toContainText("$2.50");
   await take.getByRole("button", { name: "Take $2.50" }).click();
-  await expect(take).toContainText("Only 4.00 USD of this credit can be spent now");
+  await expect(take).toContainText("Only 4.00 USD of this credit can be used now");
   expect(sent!.payments.map((p) => [p.method, p.amount_minor])).toEqual([["credit", 600], ["cash", 250]]);
   expect([sent!.payments[0]!.payer_id, sent!.payments[1]!.payer_id]).toEqual([someone(0).id, undefined]);
 });
@@ -304,7 +304,7 @@ test("a gift card pays as far as it goes, and its code is not kept", async ({ pa
   await number.fill("K3MPW7RTAB2C7QKX");
   await expect(take).toContainText("Everything on the card ending in 7QKX is in this payment already.");
   await expect(take.getByRole("button", { name: "Take $2.50" })).toBeDisabled();
-  await expect(take.getByRole("button", { name: "Pay only a part this way" })).toHaveCount(0);
+  await expect(take.getByRole("button", { name: "Pay only part of it this way" })).toHaveCount(0);
   await everywhere(page, "desk-gift-card-parts");
   await take.getByRole("radio", { name: "Cash" }).check();
   left = 0;

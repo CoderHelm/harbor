@@ -3,6 +3,12 @@
 
 /** What AWS charges in us-east-1, as docs/costs.md works it out. The firewall has a new price from February 2027. */
 export const PRICE = { unit: 0.12, hours: 730, firewall: 11, firewallLater: 7.3, secrets: 0.8, alarms: 4.1 };
+/** A unit of the database for an hour where it costs more, from AWS's own price lists. Only in São Paulo do the alarms cost more too. */
+export const UNITS = {
+  "ca-central-1": 0.14, "eu-west-1": 0.14, "eu-west-2": 0.14, "eu-west-3": 0.14, "eu-central-1": 0.14, "eu-north-1": 0.14,
+  "ap-northeast-1": 0.15, "ap-south-1": 0.18, "ap-northeast-2": 0.2, "ap-southeast-1": 0.2, "ap-southeast-2": 0.2, "sa-east-1": 0.25,
+};
+const ALARMS = { "sa-east-1": 5.54 };
 const VERSION = /^v\d+\.\d+\.\d+$/;
 const HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ZONE = /^Z[A-Z0-9]{1,31}$/;
@@ -29,7 +35,7 @@ export function parameters(a) {
     HostedZone: a.address === "zone" ? a.zone : "",
     DomainCertificateArn: a.address === "certificate" ? a.certificate : "",
     AccountInNames: "off",
-    Firewall: a.region === FIRST ? "on" : "off",
+    Firewall: "on",
     DatabaseMin: a.size,
     Standby: a.standby,
     AutoUpdate: a.updates,
@@ -50,8 +56,8 @@ export function launchLink(a, releases, version) {
 /** The fixed parts of a month, in dollars. */
 export function costs(a, now = Date.now()) {
   const firewall = now < Date.UTC(2027, 1, 1) ? PRICE.firewall : PRICE.firewallLater;
-  const one = Number(a.size) * PRICE.unit * PRICE.hours;
-  const parts = [["Database", one], ...(a.standby === "on" ? [["Standby copy", one]] : []), ...(a.region === FIRST ? [["Firewall", firewall]] : []), ["Secrets", PRICE.secrets], ["Alarms", PRICE.alarms]];
+  const one = Number(a.size) * (UNITS[a.region] ?? PRICE.unit) * PRICE.hours;
+  const parts = [["Database", one], ...(a.standby === "on" ? [["Standby copy", one]] : []), ["Firewall", firewall], ["Secrets", PRICE.secrets], ["Alarms", ALARMS[a.region] ?? PRICE.alarms]];
   return { parts, total: parts.reduce((sum, [, n]) => sum + n, 0) };
 }
 
@@ -87,7 +93,7 @@ function start(form) {
       at(`${id}-wrong`).textContent = text;
       if (text) field.setAttribute("aria-invalid", "true"); else field.removeAttribute("aria-invalid");
     }
-    at("firewall").hidden = a.region === FIRST;
+    at("elsewhere").hidden = a.region === FIRST;
     at("parts").replaceChildren(...parts.map(([name, n]) => { const row = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = name; dd.textContent = dollars(n); row.append(dt, dd); return row; }));
     at("total").textContent = dollars(total);
     at("target").hidden = a.address !== "certificate";

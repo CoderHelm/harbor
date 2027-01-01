@@ -64,33 +64,41 @@ pub enum Cover {
     },
 }
 
-/// The membership or pack that covers a session, or nothing. A plan covers it only when it opens the club as the session begins, and
-/// the sentence says why the plan somebody has does not.
-pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<Cover>, Option<String>)> {
-    let Some(needs) = needs else { return Ok((Some(Cover::Open), None)) };
-    let date = s.on_date;
+/// The plan by which somebody is a member at the club of a session as it begins, or nothing. With `needs` it must cover that too.
+/// The sentence says why the plan somebody has does not open the club.
+pub async fn plan_for(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<String>, Option<String>)> {
     let plans: Vec<(String, Uuid, bool, String)> = sqlx::query_as(
         "SELECT p.name, p.id, m.club_id = $4, c.time_zone FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id JOIN catalog.plan p ON p.id = m.plan_id JOIN platform.club c ON c.id = $4
-         WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $3) AND m.state IN ('active', 'pending', 'frozen')
+         WHERE mp.person_id = $1 AND mp.starts_on <= $3 AND (mp.ends_on IS NULL OR mp.ends_on >= $3) AND m.state IN ('active', 'pending', 'frozen')
            AND m.starts_on <= $3 AND (m.ends_on IS NULL OR m.ends_on >= $3)
            -- a freeze counts on the date of the session and not on the day of booking
            AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND f.starts_on <= $3 AND (f.ends_on IS NULL OR f.ends_on >= $3))
-           AND (EXISTS (SELECT 1 FROM bookings.entitlement WHERE code = $2 AND every_plan)
+           AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM bookings.entitlement WHERE code = $2 AND every_plan)
              OR $2 = 'coaching' AND p.coaching)
          ORDER BY m.starts_on",
     )
     .bind(person)
     .bind(needs)
-    .bind(date)
+    .bind(s.on_date)
     .bind(s.club_id)
     .fetch_all(&mut *db)
     .await?;
     let mut closed = None;
     for (name, plan, own, zone) in plans {
         match plan_opens(db, &name, plan, own, time::local(time::zone(&zone)?, s.starts_at)).await? {
-            None => return Ok((Some(Cover::Membership(name)), None)),
+            None => return Ok((Some(name), None)),
             Some(why) => closed = closed.or(Some(why)),
         }
+    }
+    Ok((None, closed))
+}
+
+/// The membership or pack that covers a session, or nothing, and why the plan somebody has does not.
+pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: &Session) -> Result<(Option<Cover>, Option<String>)> {
+    let Some(needs) = needs else { return Ok((Some(Cover::Open), None)) };
+    let (plan, closed) = plan_for(db, person, Some(needs), s).await?;
+    if let Some(name) = plan {
+        return Ok((Some(Cover::Membership(name)), None));
     }
     // The pack that runs out first is used first.
     let pack: Option<(Uuid, String, i32)> = sqlx::query_as(
@@ -99,7 +107,7 @@ pub async fn cover(db: &mut PgConnection, person: Uuid, needs: Option<&str>, s: 
     )
     .bind(person)
     .bind(needs)
-    .bind(date)
+    .bind(s.on_date)
     .fetch_optional(db)
     .await?;
     Ok((pack.map(|(id, name, left)| Cover::Pack { id, name, left }), closed))
@@ -114,19 +122,6 @@ pub async fn take(db: &mut PgConnection, pack: Uuid) -> Result<bool> {
 pub async fn give_back(db: &mut PgConnection, pack: Uuid) -> Result<()> {
     sqlx::query("UPDATE bookings.pack SET used = used - 1 WHERE id = $1").bind(pack).execute(db).await?;
     Ok(())
-}
-
-pub async fn is_member(db: &mut PgConnection, person: Uuid, date: NaiveDate) -> Result<bool> {
-    let (is,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM memberships.membership_person mp JOIN memberships.membership m ON m.id = mp.membership_id
-           WHERE mp.person_id = $1 AND (mp.ends_on IS NULL OR mp.ends_on >= $2) AND m.state IN ('active', 'pending', 'frozen')
-             AND m.starts_on <= $2 AND (m.ends_on IS NULL OR m.ends_on >= $2))",
-    )
-    .bind(person)
-    .bind(date)
-    .fetch_one(db)
-    .await?;
-    Ok(is)
 }
 
 pub async fn has_document(db: &mut PgConnection, person: Uuid, name: &str, date: NaiveDate) -> Result<bool> {

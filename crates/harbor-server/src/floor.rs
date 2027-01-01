@@ -15,6 +15,7 @@ use crate::access::{Club, at_desk, facts, rule};
 use crate::app::App;
 use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
+use crate::check_in_screens::{self, NoPhoto};
 use crate::desk::{Guest, Loan, day_start, guests_of, photo_first, without_photo};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::machines::{self, NotWorking};
@@ -183,7 +184,8 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
             (w.reason, w.words) = (d.reason, d.words);
         }
     }
-    let came_in = sqlx::query_as(
+    let reminds = check_in_screens::of(&mut db, club.id).await?.no_photo != NoPhoto::Off;
+    let mut came_in: Vec<CameIn> = sqlx::query_as(
         "WITH today AS (SELECT e.*, coalesce(e.person_id, e.guest_pass_id) AS who FROM access.entry e WHERE e.club_id = $1 AND e.let_in AND e.happened_at >= $2
            AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)),
          last AS (SELECT DISTINCT ON (who) *, count(*) OVER (PARTITION BY who) AS times FROM today ORDER BY who, happened_at DESC, id DESC),
@@ -203,6 +205,7 @@ pub async fn floor(State(app): State<App>, caller: Caller, Query(q): Query<AtDes
     .bind(start)
     .fetch_all(&mut *db)
     .await?;
+    came_in.iter_mut().for_each(|c| c.photo_needed &= reminds);
     let in_today = sqlx::query_scalar(
         "SELECT count(DISTINCT coalesce(person_id, guest_pass_id)) FROM access.entry e WHERE club_id = $1 AND let_in AND happened_at >= $2
            AND NOT EXISTS (SELECT 1 FROM access.entry_undone u WHERE u.entry_id = e.id)",
@@ -282,7 +285,7 @@ pub async fn take(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
             let person = people::now(&mut *tx, person).await?;
             let found = line.iter().find(|w| w.person_id == person);
             if let Some(w) = found.filter(|w| !free(w) && !body.over) {
-                return Err(Error::conflict(format!("{} is with {}.", w.name, w.taken_by.as_deref().unwrap_or("another desk"))));
+                return Err(Error::conflict(format!("{} is already being helped by {}.", w.name, w.taken_by.as_deref().unwrap_or("another desk"))));
             }
             found
         }
@@ -343,7 +346,7 @@ pub async fn lend(State(app): State<App>, caller: Caller, headers: HeaderMap, bo
     caller.need_at("desk.use", body.club_id)?;
     let item = body.item.trim();
     if item.is_empty() || item.chars().count() > 80 {
-        return Err(Error::invalid("item", "Say what they take along, in up to 80 letters."));
+        return Err(Error::invalid("item", "Enter what they are borrowing, in up to 80 characters."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/desk/loans");
     let tx = &mut change.tx;
@@ -378,7 +381,7 @@ pub async fn take_loan_back(State(app): State<App>, caller: Caller, Path(id): Pa
     let (club, person, item, back) = loan.ok_or_else(|| Error::not_found("loan"))?;
     caller.need_of("desk.use", club, "loan")?;
     if back {
-        return Err(Error::conflict(format!("{item} was given back already.")));
+        return Err(Error::conflict(format!("{item} was already returned.")));
     }
     let actor = caller.actor();
     sqlx::query("UPDATE desk.loan SET returned_at = now(), returned_by = $2 WHERE id = $1").bind(id).bind(&actor).execute(&mut **tx).await?;

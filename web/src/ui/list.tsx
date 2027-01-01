@@ -32,7 +32,7 @@ export function List<T>({ label, rows, id, name, sub, to, open, current, first =
     // With a panel open beside the list, going to a row shows it.
     if (current !== undefined) next?.click();
   };
-  useKeys([{ key: "j", says: "Next row", run: () => step(1) }, { key: "k", says: "Row before", run: () => step(-1) }]);
+  useKeys([{ key: "j", says: "Next row", run: () => step(1) }, { key: "k", says: "Previous row", run: () => step(-1) }]);
   const at = (c: Column<T>) => [c.right && "right", c.phone && "phone", c.wraps && "wraps"].filter(Boolean).join(" ") || undefined;
   return (
     <>

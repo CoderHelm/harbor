@@ -9,29 +9,29 @@ also: webcam qr code barcode reader no scanner tablet phone ipad camera scan rea
 
 # Scan with a camera
 
-The camera reads one code, and the desk answers as if a scanner had sent it. Then the camera is off.
+The camera reads one code, just like a scanner. Then it turns off.
 
 1. Open **Front desk** and press the camera at the right of the search field.
-2. The first time, the browser asks whether Harbor may use the camera. Press **Allow**.
-3. Hold the code of the card or the phone into the picture, about a hand's width away.
+2. The first time, the browser asks whether Harbor can use the camera. Press **Allow**.
+3. Hold the card or phone up to the camera, about four inches away.
 
-The picture closes by itself, and the person or the item is there. Press the camera again for the next one.
+The camera closes automatically, and the person or item opens. Press the camera again for the next one.
 
-A tablet or a phone begins with the camera on its back. Press **Other camera** to change it. The button is there when the device has more than one.
+Tablets and phones use the back camera first. If the device has more than one camera, press **Other camera** to switch.
 
 ## What it reads
 
 | Code | Where you find it |
 | --- | --- |
 | QR | The code a member has on the phone, and guest passes |
-| Code 128 and Code 39 | Most cards of clubs |
+| Code 128 and Code 39 | Most membership cards |
 | EAN and UPC | The barcode on things you sell |
 
-Bars can stand or lie.
+Barcodes can be upright or sideways.
 
 ## What happens to the picture
 
-It is looked at on this device only. Harbor gets the code that was read and nothing else, and no picture is kept. The camera also goes off when you press **Cancel**, open another page, change to another tab or sign out.
+The picture stays on this device. Harbor only gets the code, and no picture is saved. The camera also goes off when you press **Cancel**, open another page, change to another tab or sign out.
 
 ## Troubleshooting
 
@@ -43,8 +43,8 @@ It is looked at on this device only. Harbor gets the code that was read and noth
 | This browser cannot use a camera | Open Harbor in another browser |
 | Another program is using the camera | Close it, such as a video call, and press **Try again** |
 | The camera works only when the address of Harbor begins with https | Open Harbor at its https address |
-| The picture is there, and nothing is read | Turn up the light of the phone, hold the code flat, and move it slowly away until it is sharp |
-| There is no camera beside the search | This browser cannot use a camera. Bring it up to date, or use another one |
+| The camera is on, but nothing is read | Turn up the phone's brightness, hold the code flat, and move it slowly away until it is in focus |
+| There is no camera beside the search | This browser cannot use a camera. Update it, or use another one |
 
 ## Next steps
 

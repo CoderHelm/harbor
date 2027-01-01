@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { Schemas } from "../../api";
 
 /** What a scan sounds like. Yes rises and is short, no is one soft low pair, and a code to scan once more is one dull click. */
 export type Sound = "yes" | "no" | "again";
@@ -26,23 +27,32 @@ async function awake() {
   return speaker;
 }
 
-export async function play(what: Sound) {
-  if (!soundOn()) return;
-  const asked = performance.now();
+/** The same notes, brighter and louder, for a loud hall. */
+const clear = { wave: "triangle", louder: 1.7, higher: 1.25 } as const;
+
+/** What the club of this page chose. */
+let chosen: Schemas["ScreenSounds"] = { yes: "soft", no: "soft", again: "soft" };
+export const chooseSounds = (sounds: typeof chosen) => { chosen = sounds; };
+
+/** `asked` is a press on "Play", which is heard although the sound of this computer is off. */
+export async function play(what: Sound, style = chosen[what], asked = false) {
+  if (style === "none" || (!soundOn() && !asked)) return;
+  const began = performance.now();
   try {
     const at = await awake();
-    if (performance.now() - asked > LATE) return;
+    if (performance.now() - began > LATE) return;
     // The answer of one person ends where that of the next begins.
     last?.disconnect();
     const out = (last = at.createGain());
     out.connect(at.destination);
     for (const [starts, hertz, lasts, wave] of notes[what]) {
       const note = at.createOscillator(), swell = at.createGain(), from = at.currentTime + starts;
-      note.type = wave;
-      note.frequency.value = hertz;
+      note.type = style === "clear" ? clear.wave : wave;
+      note.frequency.value = style === "clear" ? hertz * clear.higher : hertz;
+      const loudness = style === "clear" ? Math.min(1, loud[what] * clear.louder) : loud[what];
       swell.gain.setValueAtTime(0, from);
-      swell.gain.linearRampToValueAtTime(loud[what], from + 0.008);
-      swell.gain.setValueAtTime(loud[what], from + lasts - 0.02);
+      swell.gain.linearRampToValueAtTime(loudness, from + 0.008);
+      swell.gain.setValueAtTime(loudness, from + lasts - 0.02);
       swell.gain.linearRampToValueAtTime(0, from + lasts);
       note.connect(swell).connect(out);
       note.start(from);

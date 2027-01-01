@@ -25,6 +25,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
+use crate::billing::owed::{may_open, opened};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::error::{Error, Problem, Result, Sent};
 use crate::people;
@@ -591,6 +592,22 @@ pub(super) async fn work_out(db: &mut PgConnection, r: &Record, life: &Life, ask
                 return Err(Error::invalid("club_id", "It is already at this club."));
             }
             let there = terms::of(db, term.plan_id, *club_id).await?;
+            let fixed: Option<String> = sqlx::query_scalar(
+                "SELECT a.currency::text FROM billing.split s JOIN billing.account a ON a.id = s.account_id
+                 WHERE s.membership_id = $1 AND s.amount_minor IS NOT NULL AND a.currency <> $2 AND (s.ends_on IS NULL OR s.ends_on >= $3) LIMIT 1",
+            )
+            .bind(r.row.id)
+            .bind(&there.currency)
+            .bind(on)
+            .fetch_optional(&mut *db)
+            .await?;
+            if let Some(agreed) = fixed {
+                let text = format!(
+                    "Someone pays a fixed amount in {agreed} for this membership, and that club bills in {}. End their part first, and add it again after the move.",
+                    there.currency
+                );
+                return Err(Error::invalid("club_id", text));
+            }
             let keeps = price_minor.is_none() && !take_price && there.currency == *currency;
             // A price by hand is still for a plan that is sold there.
             let list = if keeps { None } else { Some(terms::price(db, term.plan_id, *club_id, holder, on, None).await?) };
@@ -875,6 +892,43 @@ pub(super) fn other_payer(r: &Record, life: &Life, on: NaiveDate, what: &What) -
     }
 }
 
+/// Who would be charged at the club a membership moves to, and has stored nothing there. A card is never taken along, since the payer
+/// allowed only the club they gave it to.
+async fn no_way_to_pay(db: &mut PgConnection, caller: &Caller, p: &Prepared) -> Result<Option<String>> {
+    let What::TransferClub { club_id, account_id, currency, .. } = &p.worked.what else { return Ok(None) };
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT p.first_name || ' ' || p.last_name, bool_or(x.own) FROM (
+           SELECT person_id, true AS own FROM billing.account WHERE id = $1
+           UNION ALL SELECT a.person_id, false FROM billing.split s JOIN billing.account a ON a.id = s.account_id WHERE s.membership_id = $2 AND (s.ends_on IS NULL OR s.ends_on >= $3)) x
+         JOIN people.person p ON p.id = x.person_id LEFT JOIN billing.account h ON h.person_id = p.id AND h.club_id = $4 AND h.currency = $5
+         WHERE coalesce(h.collect, 'charge') <> 'invoice'
+           AND NOT EXISTS (SELECT 1 FROM billing.payment_method m WHERE m.account_id = h.id AND m.is_default AND billing.usable(m, platform.today($4)))
+         GROUP BY p.id ORDER BY bool_or(x.own) DESC, lower(p.last_name), lower(p.first_name), p.id",
+    )
+    .bind(p.record.known(*account_id))
+    .bind(p.record.row.id)
+    .bind(p.worked.on)
+    .bind(club_id)
+    .bind(currency)
+    .fetch_all(&mut *db)
+    .await?;
+    // Who else pays is for those who may see the bills.
+    let sees = caller.need_at("accounts.read", p.record.row.club_id).is_ok();
+    let mut names: Vec<String> = rows.iter().filter(|r| r.1 || sees).map(|r| r.0.clone()).collect();
+    let others = rows.len() - names.len();
+    if others > 0 {
+        names.push(if others == 1 { "another payer".into() } else { format!("{others} other payers") });
+    }
+    let Some(last) = names.pop() else { return Ok(None) };
+    let club: String = sqlx::query_scalar("SELECT name FROM platform.club WHERE id = $1").bind(club_id).fetch_one(db).await?;
+    let mut who = if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) };
+    if let Some(first) = who.get(..1).map(str::to_uppercase) {
+        who.replace_range(..1, &first);
+    }
+    let (have, bills) = if rows.len() == 1 { ("has", "Their bill waits") } else { ("have", "Their bills wait") };
+    Ok(Some(format!("{who} {have} no way to pay at {club}. {bills} until they add one.")))
+}
+
 /// See exactly what a change would do. Nothing is saved.
 #[utoipa::path(post, path = "/v1/memberships/{id}/changes/preview", operation_id = "previewMembershipChange", tag = "Memberships", params(("id" = Uuid, Path)), request_body = NewChange,
     responses((status = 200, body = Effect), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -885,9 +939,10 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path(id): Path<Uuid
     let mut tx = app.pool.begin().await?;
     let p = prepare(&mut tx, &caller, "memberships.read", id, &body).await?;
     let ahead = (ahead::of(&mut tx, &p.record.known_as(&p.before.life)).await?, ahead::of(&mut tx, &p.record.known_as(&p.after.life)).await?);
+    let no_way_to_pay = no_way_to_pay(&mut tx, &caller, &p).await?;
     let second_person = exceptions::needs_two(&mut tx, p.record.row.club_id, p.record.today, p.worked.given, &p.record.row.currency).await?;
     let effect = effect::of(&p.record, &p.names, Some(&p.before), &p.after, &p.worked.what, p.worked.on, p.worked.says, ahead);
-    Ok(Json(Effect { second_person, plan_price: p.worked.price, ..effect }))
+    Ok(Json(Effect { second_person, plan_price: p.worked.price, no_way_to_pay, ..effect }))
 }
 
 /// Make or schedule a change. Freezing takes `memberships.sell`, any other change or a fee set by hand `memberships.write`, and `waive` also `memberships.except`. Needs `If-Match` with the version its preview gave. Only a person can.
@@ -981,6 +1036,9 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     .execute(&mut *tx)
     .await?;
     let version = rewrite(tx, r, &p.after, &[p.id]).await?;
+    if may_open(&p.before.life, &p.after.life, r.today) {
+        opened(tx, &r.known_as(&p.after.life)).await?;
+    }
     let (title, text) = describe(&p.worked.what, r, &p.names);
     let person = holder(r, &p.after.life);
     let mut after = facts(r, &p.after.life, on);
@@ -1141,6 +1199,9 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .execute(&mut **tx)
         .await?;
     let version = rewrite(tx, &r, &after, &[]).await?;
+    if may_open(&before.life, &after.life, r.today) {
+        opened(tx, &r.known_as(&after.life)).await?;
+    }
     let (title, text) = describe(&undone.details.0, &r, &names);
     let kind = undone.details.0.kind();
     let mut now = facts(&r, &after.life, undone.effective_on);

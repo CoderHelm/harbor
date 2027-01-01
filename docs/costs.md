@@ -36,6 +36,17 @@ It grows with use, up to `DatabaseMax`, and you pay for the hours it does. `Stan
 
 The $60 a month is $43.80 for the database at half a unit, $11.00 for the firewall, $0.80 for the secrets and $4.10 for the alarms. From February 2027 the firewall is $7.30, which makes $56.
 
+The price of the database depends on the region. In São Paulo, alarms cost more too.
+
+| Region | One unit per hour | Fixed parts per month | From February 2027 |
+| --- | --- | --- | --- |
+| `us-east-1`, `us-east-2`, `us-west-2` | $0.12 | $60 | $56 |
+| `ca-central-1`, `eu-west-1`, `eu-west-2`, `eu-west-3`, `eu-central-1`, `eu-north-1` | $0.14 | $67 | $63 |
+| `ap-northeast-1` | $0.15 | $71 | $67 |
+| `ap-south-1` | $0.18 | $82 | $78 |
+| `ap-northeast-2`, `ap-southeast-1`, `ap-southeast-2` | $0.20 | $89 | $85 |
+| `sa-east-1` | $0.25 | $109 | $105 |
+
 What the database stores, and the hours it runs at more than half a unit, come on top.
 
 Logs and stored files are billed by [CloudWatch](https://aws.amazon.com/cloudwatch/pricing/) and [S3](https://aws.amazon.com/s3/pricing/) by how much there is.
