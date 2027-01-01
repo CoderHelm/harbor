@@ -1,0 +1,71 @@
+/* What a member sees. The club's own color leads; the shared parts take it from here */
+.my {
+  --club: light-dark(#0b4a63, #8fc9dc); --on-club: light-dark(#fff, #06222d); --tint: light-dark(#eef4f6, #16262c);
+  --main: var(--club); --on-main: var(--on-club); --blue: var(--club); --control: 44px; --row: 12px; --radius: 10px;
+  min-height: 100dvh; font-size: .9375rem; line-height: 1.25rem;
+}
+.my .button { font-weight: 600; } .my img { display: block; object-fit: cover; }
+.my h1 { font-size: 1.375rem; line-height: 1.75rem; letter-spacing: -.018em; }
+.my .m-main { max-width: 1240px; margin: 0 auto; padding: 12px 16px calc(104px + env(safe-area-inset-bottom)); }
+.m-bar { display: flex; align-items: center; gap: 28px; height: 56px; padding: 0 16px; }
+.m-club { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 1rem; font-weight: 600; letter-spacing: -.01em; color: var(--ink); }
+.m-mark { flex: none; width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; background: var(--club); color: var(--on-club); }
+.m-bar nav { display: none; } .m-mail { margin-left: auto; display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; color: var(--ink); } .m-mail[aria-current] { color: var(--club); }
+.m-tabs { position: fixed; z-index: 5; inset: auto 0 0; display: grid; grid-template-columns: repeat(5, 1fr); padding: 8px 4px calc(10px + env(safe-area-inset-bottom)); background: var(--page); border-top: 1px solid var(--line); }
+.m-tabs a { display: grid; justify-items: center; gap: 4px; min-height: 44px; font-size: .8125rem; line-height: 1rem; font-weight: 500; color: var(--mute); } .m-tabs [aria-current] { color: var(--club); font-weight: 600; }
+
+.m-part { margin-top: 28px; } .m-part > header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.m-part > header .link { display: block; padding: 12px 0; margin: -12px 0; } .m-part h2 { font-size: .8125rem; line-height: 1rem; letter-spacing: 0; color: var(--mute); }
+.m-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 12px 0; text-align: left; border-bottom: 1px solid var(--line); } li:last-child > .m-row { border-bottom: 0; }
+.m-row .icon { color: var(--edge); } .m-what { flex: 1; min-width: 0; overflow-wrap: anywhere; } .m-what b { display: block; } button.m-row:hover b { color: var(--club); }
+.m-day { flex: none; width: 40px; text-align: center; } .m-day small { line-height: .9375rem; } .m-day b { font-size: 1.1875rem; line-height: 1.375rem; }
+.m-goes { flex: none; display: grid; justify-items: end; gap: 6px; max-width: 60%; } .m-goes small { text-align: right; } .m-money { flex: none; }
+.m-fact { display: flex; justify-content: space-between; gap: 24px; padding: 12px 0; border-bottom: 1px solid var(--line); } .m-fact:last-child { border-bottom: 0; } .m-fact dt { flex: none; color: var(--mute); } .m-fact dd { text-align: right; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
+.m-nothing { padding: 16px 0; color: var(--mute); }
+.m-waits { display: grid; gap: 1px; } .m-waits i { height: 63px; background: linear-gradient(var(--soft), var(--soft)) 0 14px / 55% 14px no-repeat, linear-gradient(var(--soft), var(--soft)) 0 36px / 34% 12px no-repeat; } .m-waits.tall { gap: 10px; padding-top: 12px; } .m-waits.tall i { height: 72px; border-radius: 10px; background: var(--soft); }
+
+/* Home */
+.m-shot { position: relative; margin: -12px -16px 0; height: 292px; overflow: hidden; background: #0b2a37; color: #fff; } .m-shot img { width: 100%; height: 100%; }
+.m-shot::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#0000 15%, #0009 60%, #000d); } .m-shot > div { position: absolute; z-index: 1; inset: auto 16px 16px; }
+.my .m-shot h2 { font-size: 1.875rem; line-height: 2.25rem; letter-spacing: -.025em; color: #fff; } .m-shot p { font-size: 1.0625rem; line-height: 1.5rem; font-weight: 600; } .m-shot small { font-size: .875rem; line-height: 1.25rem; color: #ffffffe0; }
+.m-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; } .m-two .button { height: 48px; justify-content: center; } .m-next.waits { height: 352px; margin: -12px -16px 0; background: var(--soft); }
+
+/* Classes */
+.m-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
+.m-week, .m-groups { display: flex; margin: 0 -16px; padding: 8px 12px; overflow-x: auto; scrollbar-width: none; } .m-week button { flex: 0 0 52px; display: grid; justify-items: center; gap: 3px; padding-bottom: 9px; position: relative; font-size: .8125rem; line-height: .9375rem; font-weight: 500; color: var(--mute); }
+.m-week b { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-size: 1.0625rem; } .m-week [aria-pressed="true"] b { background: var(--club); color: var(--on-club); } .m-week .has::after { content: ""; position: absolute; bottom: 0; width: 5px; height: 5px; border-radius: 50%; background: var(--club); }
+.m-groups { gap: 8px; padding: 4px 16px 12px; border-bottom: 1px solid var(--line); } .m-groups button { flex: none; height: 36px; padding: 0 13px; border: 1px solid var(--line); border-radius: 8px; font-size: .875rem; font-weight: 500; } .m-groups [aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.m-classes li { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); } .m-classes li:last-child { border-bottom: 0; }
+.m-classes li > :is(img, i) { grid-row: 1 / 3; width: 56px; height: 64px; border-radius: 8px; } .m-time { grid-column: 2; display: flex; gap: 8px; align-items: baseline; order: 1; } .m-classes li > :is(img, i) { grid-column: 1; }
+.m-class { grid-column: 2; text-align: left; order: 2; } .m-class b { display: block; font-size: 1rem; line-height: 1.375rem; } .m-class:hover b { color: var(--club); } .m-act { grid-column: 3; grid-row: 1 / 3; display: grid; justify-items: end; gap: 4px; } .m-act .button { height: 38px; min-width: 76px; justify-content: center; } .m-act .link { min-height: 38px; }
+.m-sheet-shot { width: 100%; height: 170px; border-radius: 10px; margin-bottom: 8px; } .m-about { margin-top: 12px; } .m-own { margin-top: 8px; } .m-own li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; }
+.m-who { border: 0; padding: 0; margin: 16px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; } .m-who legend { padding: 0 0 8px; font-weight: 600; color: var(--ink); } .m-who label { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 10px; font-weight: 500; cursor: pointer; } .m-who label:has(:checked) { border-color: var(--club); box-shadow: inset 0 0 0 1px var(--club); background: var(--tint); } .m-who input { accent-color: var(--club); width: 18px; height: 18px; margin: 0; }
+.m-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 20px; } .m-foot .button { justify-content: center; }
+.m-search { width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--edge); border-radius: 10px; background: none; } .m-clubs button { width: 100%; min-height: 48px; text-align: left; border-bottom: 1px solid var(--line); font-weight: 500; } .m-clubs button:hover { color: var(--club); }
+
+/* Door code. White behind it in the dark as well, or a reader does not see it */
+.m-code { max-width: 420px; margin: 0 auto; } .m-code img, .m-code .m-waits.tall i { width: 100%; height: auto; aspect-ratio: 1; margin-top: 12px; border-radius: 14px; background: #fff; object-fit: contain; } .m-code .m-waits.tall { padding: 0; } .m-code .m-waits.tall i { background: var(--soft); } .m-code p { display: grid; gap: 2px; margin-top: 20px; text-align: center; } .m-code b { font-size: 1.375rem; line-height: 1.75rem; }
+
+/* Bills and membership */
+.m-due { margin-top: 12px; padding: 18px; border-radius: 14px; background: var(--tint); } .m-due h2 { font-size: .9375rem; line-height: 1.25rem; letter-spacing: 0; } .m-sum { font-size: 2.125rem; line-height: 2.5rem; font-weight: 650; letter-spacing: -.03em; color: var(--ink); margin: 2px 0; } .m-due > .button { width: 100%; margin-top: 16px; height: 48px; justify-content: center; } .m-paid { margin-top: 8px; font-weight: 500; color: var(--ink); }
+.m-pass { position: relative; display: flex; flex-direction: column; height: 188px; margin-top: 12px; padding: 18px; border-radius: 14px; overflow: hidden; background: #062c3b; color: #fff; } .m-pass img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .34; } .m-pass > :not(img) { position: relative; } .m-pass p:first-of-type { font-weight: 600; } .my .m-pass h2 { margin-top: auto; font-size: 1.625rem; line-height: 2rem; color: #fff; } .m-ends { display: flex; justify-content: space-between; font-size: .8125rem; }
+.m-membership > .m-part { margin-top: 12px; } .m-membership + .m-membership { margin-top: 40px; } .m-days { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .m-days + p, .m-days ~ p { margin-top: 8px; } .m-note { margin-top: 8px; } .m-effect { margin-top: 20px; } .m-effect ul { margin-top: 6px; display: grid; gap: 6px; } .m-effect .m-waits i { height: 26px; background: linear-gradient(var(--soft), var(--soft)) 0 6px / 70% 14px no-repeat; } .m-letter { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.m-choice { max-width: 60%; min-height: 44px; padding: 0 36px 0 14px; border: 1px solid var(--edge); border-radius: 10px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: url("../../ui/down.svg") right 12px center no-repeat; }
+.my i:is(.m-sheet-shot, .m-classes i) { display: grid; place-items: center; border-radius: 8px; background: var(--soft); font-style: normal; font-size: .8125rem; font-weight: 500; color: var(--mute); overflow: hidden; } .my i.m-sheet-shot { height: 96px; font-size: 1rem; }
+.m-date { margin: 16px 0 4px; font-size: 1rem; line-height: 1.375rem; } .m-cards { grid-template-columns: 1fr; }
+.m-whose { flex: none; max-width: 34%; padding: 4px 10px; border-radius: 6px; background: var(--tint); color: var(--club); font-size: .8125rem; line-height: 1rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .m-whose.you { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--mute); }
+.m-child { margin-top: 20px; } .m-child + .m-child { margin-top: 44px; } .m-child > header { display: flex; align-items: center; gap: 14px; } .my .m-child > header h2 { font-size: 1.125rem; line-height: 1.5rem; } .m-child .m-part { margin-top: 18px; }
+.m-face { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--tint); color: var(--club); font-weight: 600; }
+.m-pages { margin-top: 12px; border-top: 1px solid var(--line); } .m-pages .m-row:hover b { color: var(--club); }
+.my .sign { margin: 0 auto; padding: 0 0 32px; }
+@media (max-width: 480px) { .m-foot .button { flex: 1 1 100%; height: 48px; } .m-foot .button.main { order: -1; } }
+/* On a wide window. The phone beside the staff's page stays a phone there */
+@media (min-width: 821px) { :root:not([data-beside]) {
+  .m-tabs { display: none; } .m-bar { height: 64px; padding: 0 max(32px, calc(50% - 588px)); border-bottom: 1px solid var(--line); } .m-bar nav { display: flex; gap: 26px; } .m-bar nav a { display: flex; align-items: center; height: 64px; font-weight: 500; color: var(--mute); } .m-bar nav svg { display: none; } .m-bar nav a:hover { color: var(--ink); } .m-bar nav [aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--club); }
+  .my .m-main { padding: 28px 32px 64px; } .my h1 { font-size: 1.5rem; line-height: 2rem; } .m-cols { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 0 56px; align-items: start; } .m-cols > :only-child { grid-column: 1; }
+  .m-next { position: relative; } .m-shot, .m-next.waits { margin: 0; height: 300px; border-radius: 14px; } /* No wider than the picture is sharp, also on a screen with two dots to the pixel */ .m-shot img { width: min(760px, 66%); margin-left: auto; } .m-shot::after { background: linear-gradient(90deg, #0b2a37 max(34%, 100% - 760px), #0b2a3799 calc(max(34%, 100% - 760px) + 140px), #0b2a3700 calc(max(34%, 100% - 760px) + 340px)); } .m-shot > div { inset: auto 28px 96px; } .my .m-shot h2 { font-size: 2.375rem; line-height: 2.75rem; } .m-shot p { font-size: 1.1875rem; line-height: 1.75rem; } .m-two { position: absolute; z-index: 2; left: 28px; bottom: 28px; margin: 0; grid-template-columns: 168px 168px; } .m-two .button { background: none; border: 1px solid #fff; color: #fff; } .m-two .button.main { background: #fff; color: #0b4a63; } .m-two :focus-visible { outline-color: #fff; }
+  .m-week, .m-groups { margin: 0; padding-inline: 0; } .m-week button { flex-basis: 64px; } .m-groups { flex-wrap: wrap; }
+  .m-classes li { grid-template-columns: 96px 84px minmax(0, 1fr) auto; column-gap: 20px; padding: 10px 0; } .m-classes li > * { grid-row: 1 !important; } .m-classes li > :is(img, i) { width: 96px; height: 64px; } .m-time { grid-column: 2; display: block; } .m-class { grid-column: 3; } .m-act { grid-column: 4; grid-auto-flow: column; align-items: center; gap: 16px; } .m-act small { order: -1; } .m-act > :not(small) { width: 92px; text-align: center; }
+  .m-due { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 24px; } .m-due > .button { width: auto; min-width: 180px; margin: 0; } .m-pass { height: 230px; padding: 24px; }
+} }
