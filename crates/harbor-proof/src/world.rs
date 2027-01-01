@@ -131,11 +131,13 @@ pub struct Member {
     pub paid_before: bool,
     /// They pay by the year, and a new one begins in March.
     pub yearly: bool,
+    /// The last day the old system has billed.
+    pub billed_through: &'static str,
 }
 
 impl Member {
     pub fn card() -> Self {
-        Self { method: "visa".into(), spare: false, elsewhere: false, paid_before: false, yearly: false }
+        Self { method: "visa".into(), spare: false, elsewhere: false, paid_before: false, yearly: false, billed_through: "2031-02-28" }
     }
 
     /// By a bank debit that is under way for days.
@@ -159,6 +161,11 @@ impl Member {
 
     pub fn by_the_year() -> Self {
         Self { yearly: true, ..Self::card() }
+    }
+
+    /// The old system has billed them half a year ahead.
+    pub fn billed_ahead() -> Self {
+        Self { billed_through: "2031-08-31", ..Self::card() }
     }
 
     pub fn who_paid_before(self) -> Self {
@@ -649,7 +656,7 @@ impl World {
             }
             people += &format!("P{n},Ada{n},Moss,1980-02-03\n");
             let (plan, began, price) = if m.yearly { ("L3", "2030-03-01", crate::files::money(YEAR)) } else { ("L1", "2030-08-01", "129.00".into()) };
-            memberships += &format!("M{n},{plan},C1,P{n},active,{began},2031-02-28,{price},USD\n");
+            memberships += &format!("M{n},{plan},C1,P{n},active,{began},{},{price},USD\n", m.billed_through);
             covered += &format!("MP{n},M{n},P{n}\n");
             if !m.method.is_empty() {
                 let kind = if m.method == "visa" { "card" } else { "bank" };
