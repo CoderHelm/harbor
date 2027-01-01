@@ -5233,6 +5233,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The classes of a club, from one day to another, both included. */
+        get: operations["listMyClasses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/classes/{id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** For the member and each child they may book for: what covers one class, or why it does not. Nobody else is in it. */
+        get: operations["readMyClassCover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/clubs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The clubs whose classes a member can look at. */
+        get: operations["listMyClubs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/clubs/{id}/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The hours and the address of a club today, as the club wrote them. Nothing stands for what it never wrote. */
+        get: operations["readMyClubToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/documents": {
         parameters: {
             query?: never;
@@ -5242,6 +5310,57 @@ export interface paths {
         };
         /** Documents that still have to be signed, for the member and the children they may sign for. */
         get: operations["listMyDocuments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/documents/signed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The papers that were signed, newest first. */
+        get: operations["listMySignedDocuments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/documents/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The PDF of a paper that was signed, as it was locked. */
+        get: operations["downloadMyDocument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/entry-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The member's own code for the door. It is good for a short while, so the page asks again before it ends. */
+        get: operations["readMyEntryCode"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5359,6 +5478,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the club wrote to the member, newest first. What would have gone is here as well where Harbor may send nothing. */
+        get: operations["listMyMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/payment-pages": {
         parameters: {
             query?: never;
@@ -5388,6 +5524,23 @@ export interface paths {
         };
         /** The member's own bills and receipts, newest first. */
         get: operations["listMyReceipts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/receipts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One bill, for the member who pays it. What staff wrote about it stays with staff: the reason of a credit note, and a note at a payment. */
+        get: operations["readMyReceipt"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5441,6 +5594,26 @@ export interface paths {
         put?: never;
         /** A link to Harbor's own page for signing. It works once and is only for this member. */
         post: operations["makeMySignLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/usual-classes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The classes the member usually takes: what they came to at least twice in ninety days on the same weekday at the same time.
+         *     Of each kind it is the one they came to most, with its next date in the two weeks ahead that can be booked.
+         */
+        get: operations["listMyUsualClasses"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10635,6 +10808,10 @@ export interface components {
             id: string;
             name: string;
         };
+        AreaHours: components["schemas"]["OpenFor"] & {
+            /** @description The part of the club they are for. Null for the whole club. */
+            area?: string | null;
+        };
         /** @description A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change. */
         Arrival: {
             /**
@@ -11810,6 +11987,19 @@ export interface components {
              */
             state: string;
         };
+        /** @description Whether somebody could have a place in a class, however full it is. */
+        ClassCover: {
+            /**
+             * @description What the place goes on, for a page to show.
+             * @example Family membership
+             */
+            by?: string | null;
+            covered: boolean;
+            /** Format: uuid */
+            person_id: string;
+            /** @description What stands in the way, and what to do about it. */
+            why?: string | null;
+        };
         /** @description One type of class at a club, and what comes along when Harbor takes it over. */
         ClassKind: {
             /** Format: uuid */
@@ -12073,6 +12263,18 @@ export interface components {
         ClubChange: {
             address?: string | null;
             name?: string | null;
+        };
+        /** @description What a club wrote about itself that counts on one day. */
+        ClubDay: {
+            /** @description Null when the club never wrote it. */
+            address?: string | null;
+            /** @description The whole club is closed all day. */
+            closed: boolean;
+            /** @description Earliest first, by the club's own clock. Empty when the club never wrote its hours. */
+            hours: components["schemas"]["AreaHours"][];
+            phone?: string | null;
+            /** @description Why it is closed, or has other hours than usual. */
+            why?: string | null;
         };
         /** @description What one club does differently. An empty value is the same as everywhere. */
         ClubDifference: {
@@ -16480,6 +16682,71 @@ export interface components {
             space?: string | null;
             weekdays: number[];
         };
+        /** @description One bill of the member. It is the receipt as well, once it is paid. */
+        MemberBill: {
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            currency: string;
+            /** Format: date */
+            date: string;
+            /** Format: date */
+            due_on: string;
+            /** Format: uuid */
+            id: string;
+            lines: components["schemas"]["MemberBillLine"][];
+            number: string;
+            /**
+             * Format: int64
+             * @description What is still to be paid.
+             */
+            open_minor: number;
+            /** @description Oldest first. */
+            put: components["schemas"]["MemberBillPart"][];
+            /**
+             * Format: int64
+             * @description The part of the total that is tax.
+             */
+            tax_minor: number;
+            /** @description The same for each rate. */
+            taxes: components["schemas"]["MemberBillTax"][];
+            time_zone: string;
+            /** Format: int64 */
+            total_minor: number;
+        };
+        /** @description What was billed on one line, with its tax. */
+        MemberBillLine: {
+            /** Format: int64 */
+            amount_minor: number;
+            detail?: string | null;
+            /** @description The first name of who it is for. */
+            person?: string | null;
+            what: string;
+        };
+        /** @description What was put against a bill. Below zero when it went back. */
+        MemberBillPart: {
+            /** Format: int64 */
+            amount_minor: number;
+            /** Format: date-time */
+            at: string;
+            /** @description How a payment was made: with a kind of card or account, or `cash`, `check` or `wire`. */
+            how?: string | null;
+            /** @description `payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note. */
+            kind: string;
+            /** @description The card or account on file it was paid with. */
+            label?: string | null;
+        };
+        /** @description One rate of tax on a bill. */
+        MemberBillTax: {
+            name: string;
+            /**
+             * Format: int32
+             * @description In millionths, so 88750 is 8.875%.
+             */
+            rate_ppm: number;
+            /** Format: int64 */
+            tax_minor: number;
+        };
         /** @description One person's place in a class. */
         MemberBooking: {
             can_cancel: boolean;
@@ -16528,8 +16795,73 @@ export interface components {
             state: string;
             time_zone: string;
         };
+        /** @description A class, with the ages it is for and what a place in it can cost. */
+        MemberClass: components["schemas"]["Class"] & {
+            /**
+             * Format: date-time
+             * @description Until when a place can be given up at no cost. Nothing when it never has one.
+             */
+            free_until?: string | null;
+            late_cost?: string | null;
+            /** Format: int32 */
+            max_age?: number | null;
+            /** Format: int32 */
+            min_age?: number | null;
+            missed_cost?: string | null;
+        };
+        MemberClub: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            time_zone: string;
+        };
+        MemberMessage: {
+            /** @description Null when it held a link that signs or pays. That link is only in the message itself. */
+            body?: string | null;
+            channel: string;
+            club?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            sent_at: string;
+            subject: string;
+        };
+        MemberMessages: {
+            messages: components["schemas"]["MemberMessage"][];
+            /**
+             * Format: uuid
+             * @description Send it as `after` for more. Null at the end.
+             */
+            next?: string | null;
+        };
         MemberPage: components["schemas"]["ListPlace"] & {
             rows: components["schemas"]["MemberRow"][];
+        };
+        /** @description A paper that was signed. */
+        MemberPaper: {
+            /** @description False when it was withdrawn and no longer counts. */
+            counts: boolean;
+            /**
+             * Format: date
+             * @description The last day it is good for. Null when it has none.
+             */
+            good_until?: string | null;
+            /** @description False for a paper that was signed before the club had Harbor. */
+            has_file: boolean;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description Who it is about.
+             */
+            person_id: string;
+            signed_by: string;
+            /**
+             * Format: date
+             * @description By the clock of the club.
+             */
+            signed_on: string;
+            title: string;
         };
         MemberRow: {
             /** Format: int32 */
@@ -16581,6 +16913,13 @@ export interface components {
             last_used_at?: string | null;
             /** Format: date-time */
             signed_in_at: string;
+        };
+        MemberTimetable: {
+            classes: components["schemas"]["MemberClass"][];
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
         };
         Membership: components["schemas"]["MembershipTerms"] & {
             freezes: components["schemas"]["Freeze"][];
@@ -17300,6 +17639,7 @@ export interface components {
             freeze?: components["schemas"]["MyFreeze"] | null;
             /** Format: uuid */
             id: string;
+            next_payment?: components["schemas"]["NextPayment"] | null;
             /** Format: int32 */
             notice_days?: number | null;
             /** @description Whether this member pays for it, and so may change it. */
@@ -18437,6 +18777,15 @@ export interface components {
             since?: string | null;
             /** @description The next delivery has to hold everything. */
             whole: boolean;
+        };
+        NextPayment: {
+            /** @description With tax, and with credit taken off. */
+            amount: components["schemas"]["Money"];
+            /**
+             * Format: date
+             * @description The first day it is for, at the club. A card can be charged on another day.
+             */
+            on: string;
         };
         /** @description A plan with members at a club, and no price and no draft for it. */
         NoPriceYet: {
@@ -24480,6 +24829,14 @@ export interface components {
             answer: {
                 [key: string]: unknown;
             };
+        };
+        /** @description A class the member came to again and again, and the next one of it they have not booked. */
+        UsualClass: {
+            class: components["schemas"]["MemberClass"];
+            club: string;
+            /** Format: uuid */
+            club_id: string;
+            time_zone: string;
         };
         Verdict: {
             /** @description What is wrong. Needed for `wrong`. */
@@ -43441,6 +43798,240 @@ export interface operations {
             };
         };
     };
+    listMyClasses: {
+        parameters: {
+            query: {
+                club_id: string;
+                /** @description Leave out for today. */
+                from?: string;
+                /** @description At most 30 days later. Leave out for a week. */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberTimetable"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value is not right. `field` says which one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyClassCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassCover"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMyClubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberClub"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyClubToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClubDay"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listMyDocuments: {
         parameters: {
             query?: never;
@@ -43457,6 +44048,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Paper"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMySignedDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberPaper"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadMyDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyEntryCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryCode"];
                 };
             };
             /** @description Nobody is signed in, or the key or token is not known */
@@ -43947,6 +44690,58 @@ export interface operations {
             };
         };
     };
+    listMyMessages: {
+        parameters: {
+            query?: {
+                /** @description 1 to 100. Leave out for 25. */
+                limit?: number;
+                /** @description The `next` of the page before. */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberMessages"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     makeMyPaymentPage: {
         parameters: {
             query?: never;
@@ -44059,6 +44854,64 @@ export interface operations {
             };
             /** @description Signed in, but not allowed to do this */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readMyReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberBill"];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There is none, or none that you may see */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -44222,6 +45075,53 @@ export interface operations {
             };
             /** @description There is none, or none that you may see */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests. `Retry-After` says how many seconds to wait */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMyUsualClasses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsualClass"][];
+                };
+            };
+            /** @description Nobody is signed in, or the key or token is not known */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Signed in, but not allowed to do this */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

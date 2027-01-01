@@ -28380,6 +28380,337 @@
         ]
       }
     },
+    "/v1/me/classes": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The classes of a club, from one day to another, both included.",
+        "operationId": "listMyClasses",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Leave out for today.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "At most 30 days later. Leave out for a week.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberTimetable"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/classes/{id}/cover": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "For the member and each child they may book for: what covers one class, or why it does not. Nobody else is in it.",
+        "operationId": "readMyClassCover",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClassCover"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/clubs": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The clubs whose classes a member can look at.",
+        "operationId": "listMyClubs",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberClub"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/clubs/{id}/today": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The hours and the address of a club today, as the club wrote them. Nothing stands for what it never wrote.",
+        "operationId": "readMyClubToday",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClubDay"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/documents": {
       "get": {
         "tags": [
@@ -28436,6 +28767,200 @@
           {
             "member": [
               "documents"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/documents/signed": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The papers that were signed, newest first.",
+        "operationId": "listMySignedDocuments",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberPaper"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "documents"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/documents/{id}/file": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The PDF of a paper that was signed, as it was locked.",
+        "operationId": "downloadMyDocument",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "documents"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/entry-code": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The member's own code for the door. It is good for a short while, so the page asks again before it ends.",
+        "operationId": "readMyEntryCode",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryCode"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "profile"
             ]
           }
         ]
@@ -29046,6 +29571,86 @@
         ]
       }
     },
+    "/v1/me/messages": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "What the club wrote to the member, newest first. What would have gone is here as well where Harbor may send nothing.",
+        "operationId": "listMyMessages",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 to 100. Leave out for 25.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "The `next` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberMessages"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "profile"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/me/payment-pages": {
       "post": {
         "tags": [
@@ -29197,6 +29802,85 @@
           },
           "403": {
             "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "billing"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/receipts/{id}": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "One bill, for the member who pays it. What staff wrote about it stays with staff: the reason of a credit note, and a note at a payment.",
+        "operationId": "readMyReceipt",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberBill"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -29428,6 +30112,65 @@
             "member": [
               "documents"
             ]
+          }
+        ]
+      }
+    },
+    "/v1/me/usual-classes": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The classes the member usually takes: what they came to at least twice in ninety days on the same weekday at the same time.\nOf each kind it is the one they came to most, with its next date in the two weeks ahead that can be booked.",
+        "operationId": "listMyUsualClasses",
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UsualClass"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": []
           }
         ]
       }
@@ -56925,6 +57668,25 @@
           }
         }
       },
+      "AreaHours": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/OpenFor"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "area": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The part of the club they are for. Null for the whole club."
+              }
+            }
+          }
+        ]
+      },
       "Arrival": {
         "type": "object",
         "description": "A membership that waits at a club that Harbor charges: a new one, or one whose price or terms the files change.",
@@ -60274,6 +61036,38 @@
           }
         }
       },
+      "ClassCover": {
+        "type": "object",
+        "description": "Whether somebody could have a place in a class, however full it is.",
+        "required": [
+          "person_id",
+          "covered"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the place goes on, for a page to show.",
+            "example": "Family membership"
+          },
+          "covered": {
+            "type": "boolean"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What stands in the way, and what to do about it."
+          }
+        }
+      },
       "ClassKind": {
         "type": "object",
         "description": "One type of class at a club, and what comes along when Harbor takes it over.",
@@ -60974,6 +61768,47 @@
           }
         },
         "additionalProperties": false
+      },
+      "ClubDay": {
+        "type": "object",
+        "description": "What a club wrote about itself that counts on one day.",
+        "required": [
+          "closed",
+          "hours"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when the club never wrote it."
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "The whole club is closed all day."
+          },
+          "hours": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AreaHours"
+            },
+            "description": "Earliest first, by the club's own clock. Empty when the club never wrote its hours."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is closed, or has other hours than usual."
+          }
+        }
       },
       "ClubDifference": {
         "type": "object",
@@ -73652,6 +74487,180 @@
           }
         }
       },
+      "MemberBill": {
+        "type": "object",
+        "description": "One bill of the member. It is the receipt as well, once it is paid.",
+        "required": [
+          "id",
+          "number",
+          "date",
+          "due_on",
+          "club_id",
+          "club",
+          "time_zone",
+          "currency",
+          "total_minor",
+          "tax_minor",
+          "taxes",
+          "open_minor",
+          "lines",
+          "put"
+        ],
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "due_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberBillLine"
+            }
+          },
+          "number": {
+            "type": "string"
+          },
+          "open_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What is still to be paid."
+          },
+          "put": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberBillPart"
+            },
+            "description": "Oldest first."
+          },
+          "tax_minor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The part of the total that is tax."
+          },
+          "taxes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberBillTax"
+            },
+            "description": "The same for each rate."
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "total_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MemberBillLine": {
+        "type": "object",
+        "description": "What was billed on one line, with its tax.",
+        "required": [
+          "what",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first name of who it is for."
+          },
+          "what": {
+            "type": "string"
+          }
+        }
+      },
+      "MemberBillPart": {
+        "type": "object",
+        "description": "What was put against a bill. Below zero when it went back.",
+        "required": [
+          "kind",
+          "at",
+          "amount_minor"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "how": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How a payment was made: with a kind of card or account, or `cash`, `check` or `wire`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`payment`, `credit`, `balance`, `gift_card`, `refund`, `dispute`, `to_credit`, `write_off`, or `taken_off` for a credit note."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The card or account on file it was paid with."
+          }
+        }
+      },
+      "MemberBillTax": {
+        "type": "object",
+        "description": "One rate of tax on a bill.",
+        "required": [
+          "name",
+          "rate_ppm",
+          "tax_minor"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "rate_ppm": {
+            "type": "integer",
+            "format": "int32",
+            "description": "In millionths, so 88750 is 8.875%."
+          },
+          "tax_minor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "MemberBooking": {
         "type": "object",
         "description": "One person's place in a class.",
@@ -73757,6 +74766,133 @@
           }
         }
       },
+      "MemberClass": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Class"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "free_until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "Until when a place can be given up at no cost. Nothing when it never has one."
+              },
+              "late_cost": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "max_age": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "min_age": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "missed_cost": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A class, with the ages it is for and what a place in it can cost."
+      },
+      "MemberClub": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "time_zone"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
+      "MemberMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "channel",
+          "subject",
+          "sent_at"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null when it held a link that signs or pays. That link is only in the message itself."
+          },
+          "channel": {
+            "type": "string"
+          },
+          "club": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "subject": {
+            "type": "string"
+          }
+        }
+      },
+      "MemberMessages": {
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberMessage"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Send it as `after` for more. Null at the end."
+          }
+        }
+      },
       "MemberPage": {
         "allOf": [
           {
@@ -73777,6 +74913,57 @@
             }
           }
         ]
+      },
+      "MemberPaper": {
+        "type": "object",
+        "description": "A paper that was signed.",
+        "required": [
+          "id",
+          "title",
+          "person_id",
+          "signed_on",
+          "signed_by",
+          "counts",
+          "has_file"
+        ],
+        "properties": {
+          "counts": {
+            "type": "boolean",
+            "description": "False when it was withdrawn and no longer counts."
+          },
+          "good_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day it is good for. Null when it has none."
+          },
+          "has_file": {
+            "type": "boolean",
+            "description": "False for a paper that was signed before the club had Harbor."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who it is about."
+          },
+          "signed_by": {
+            "type": "string"
+          },
+          "signed_on": {
+            "type": "string",
+            "format": "date",
+            "description": "By the clock of the club."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
       },
       "MemberRow": {
         "type": "object",
@@ -73906,6 +75093,30 @@
           "signed_in_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "MemberTimetable": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "classes"
+        ],
+        "properties": {
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberClass"
+            }
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -76040,6 +77251,17 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "next_payment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NextPayment",
+                "description": "The next bill there will be for it, as it stands today. Only for the member who pays. Null when nothing more is to come."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "notice_days": {
             "type": [
@@ -79193,6 +80415,24 @@
           "whole": {
             "type": "boolean",
             "description": "The next delivery has to hold everything."
+          }
+        }
+      },
+      "NextPayment": {
+        "type": "object",
+        "required": [
+          "on",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "With tax, and with credit taken off."
+          },
+          "on": {
+            "type": "string",
+            "format": "date",
+            "description": "The first day it is for, at the club. A card can be charged on another day."
           }
         }
       },
@@ -96491,6 +97731,31 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "UsualClass": {
+        "type": "object",
+        "description": "A class the member came to again and again, and the next one of it they have not booked.",
+        "required": [
+          "club_id",
+          "club",
+          "time_zone",
+          "class"
+        ],
+        "properties": {
+          "class": {
+            "$ref": "#/components/schemas/MemberClass"
+          },
+          "club": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "time_zone": {
+            "type": "string"
           }
         }
       },

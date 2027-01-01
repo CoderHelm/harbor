@@ -66,7 +66,7 @@ const PHOTOS: &[Photo] = &[
     Photo {
         word: "yoga",
         file: "yoga-room.jpg",
-        shows: "A bright yoga room with a wooden floor and a shelf of large balls",
+        shows: "A bright yoga room with a wooden floor, a wall of wooden slats and a plant",
         bytes: include_bytes!("photos/yoga.jpg"),
     },
     // Sergej Majboroda, CC0, https://polyhaven.com/a/wrestling_gym
