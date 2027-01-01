@@ -9,7 +9,7 @@ import { among, find } from "../../lists";
 import { type Session, useSession } from "../../session";
 import { Button, type Col, Dialog, Empty, Failed, Field, LinkButton, Loading, Page, PickerField, recent, Rows, Tick, toast, useFirstWrong, useLine } from "../../ui";
 import { canGive, Changes, type Role, RightsTable, useClubs, useRoles, useStaff, Yes } from "./parts";
-import { clubNames, grouped, right, why } from "./rights";
+import { clubNames, grouped, readsOf, right, type SeenWith, why, withReads } from "./rights";
 import { DirectoryTick, NeedsDirectory, saveDirectory, touched } from "./rule";
 
 const people = (r: Role) => `${many(r.people, "person", "people")}${r.groups ? ` and ${many(r.groups, "group")}` : ""}`;
@@ -44,7 +44,7 @@ function Offer({ role, answered }: { role: Role; answered?: () => void }) {
   const { offered: more, offered_away: less } = role;
   const answer = useKept(
     (permissions: string[], key) => sure(() => api.PUT("/v1/roles/{id}", { params: { path: { id: role.id }, header: { "If-Match": `"${role.version}"` } }, headers: key, body: { name: role.name, about: role.about, permissions } })),
-    async (_, permissions) => { for (const kind of ["session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); await client.invalidateQueries({ queryKey: ["roles"] }); answered?.(); toast(permissions === role.permissions ? `${role.name} stays as it is.` : less.length ? `${role.name} can no longer: ${less.map((p) => right(p)).join(", ")}.` : "Role saved."); },
+    async (now, permissions) => { for (const kind of ["session", "audit"]) client.invalidateQueries({ queryKey: [kind] }); await client.invalidateQueries({ queryKey: ["roles"] }); answered?.(); toast(permissions === role.permissions && !((now.permissions ?? []).length > permissions.length) ? `${role.name} stays as it is.` : less.length ? `${role.name} can no longer: ${less.map((p) => right(p)).join(", ")}.` : "Role saved."); },
   );
   const lacks = more.map((p) => right(p)).map((w) => (w.charAt(0).toLowerCase() + w.slice(1)).replace(" and ", " or ")).join(", ");
   const next = [...role.permissions.filter((p) => !less.includes(p)), ...more];
@@ -117,31 +117,46 @@ export function RolePage() {
   const role = id ? from : undefined;
   // Not the version: what is typed must outlast a save of which only one half went through.
   const key = `${id}-${from?.id}-${round}`;
-  if (role && (role.everything || !everywhere(session.data) || !canGive(session.data, role, roles.data.permissions))) return <Fixed role={role} every={roles.data.permissions} session={session.data} />;
-  return <Edit key={key} role={role} from={from} every={roles.data.permissions} session={session.data} answered={() => setRound(round + 1)} />;
+  if (role && (role.everything || !everywhere(session.data) || !canGive(session.data, role, roles.data.permissions))) return <Fixed role={role} every={roles.data.permissions} seen={roles.data.seen_with ?? []} session={session.data} />;
+  return <Edit key={key} role={role} from={from} every={roles.data.permissions} seen={roles.data.seen_with ?? []} session={session.data} answered={() => setRound(round + 1)} />;
 }
 
 const copy = (role: Role, session?: Session) => everywhere(session) && <LinkButton to={`/settings/roles/new?copy=${role.id}`}>Copy role</LinkButton>;
 
-function Fixed({ role, every, session }: { role: Role; every: string[]; session?: Session }) {
+/** A role from before can change things and not see them. Nothing is added to it until somebody saves it. */
+function Unseen({ role, seen, saves }: { role: Role; seen: SeenWith[]; saves?: boolean }) {
+  const lacks = [...new Set(role.permissions.flatMap((p) => readsOf(p, seen)))].filter((r) => !role.everything && !role.permissions.includes(r));
+  if (!lacks.length) return null;
+  return (
+    <div className="section" role="note">
+      <p>This role can change things it cannot see, so some pages and previews are refused.</p>
+      <ul>{lacks.map((r) => <li key={r}><strong>{right(r)}</strong> is missing. It is needed for: {role.permissions.filter((p) => readsOf(p, seen).includes(r)).map(right).join("; ")}.</li>)}</ul>
+      <p className="quiet">{saves ? "It is ticked below. Save the role to add it." : "It is added when somebody who can change this role saves it."}</p>
+    </div>
+  );
+}
+
+function Fixed({ role, every, seen, session }: { role: Role; every: string[]; seen: SeenWith[]; session?: Session }) {
   return (
     <Page title={role.name} about={role.about} actions={copy(role, session)}>
       <p>{role.everything ? "This role can do everything at every club, and Harbor always keeps it." : "You can see this role and not change it, because it can do more than you can or reaches every club."}</p>
+      <Unseen role={role} seen={seen} />
       <div className="narrow over-table"><NeedsDirectory key={role.version} role={role} may={setsDirectory(session, role, every)} /></div>
       <RightsTable every={every} chosen={role.everything ? every : role.permissions} />
     </Page>
   );
 }
 
-function Edit({ role, from, every, session, answered }: { role?: Role; from?: Role; every: string[]; session?: Session; answered: () => void }) {
+function Edit({ role, from, every, seen, session, answered }: { role?: Role; from?: Role; every: string[]; seen: SeenWith[]; session?: Session; answered: () => void }) {
   const go = useNavigate();
   const client = useQueryClient();
   const clubs = useClubs();
-  const start = { name: role ? role.name : from ? `${from.name} copy` : "", about: from?.about ?? "", permissions: from?.everything ? every : (from?.permissions ?? []) };
+  const had = role?.permissions ?? [];
+  const start = { name: role ? role.name : from ? `${from.name} copy` : "", about: from?.about ?? "", permissions: from?.everything ? every : withReads(from?.permissions ?? [], seen) };
   const [form, setForm] = useState(start);
   const [needs, setNeeds] = useState(from?.needs_directory ?? false);
   // What the server has. The rights and the directory are two changes, and the second is sent to what the first one made.
-  const [kept, setKept] = useState({ id: role?.id, version: role?.version ?? 0, form: role ? start : undefined, needs: role?.needs_directory ?? false });
+  const [kept, setKept] = useState({ id: role?.id, version: role?.version ?? 0, form: role ? { ...start, permissions: had } : undefined, needs: role?.needs_directory ?? false });
   const [removing, setRemoving] = useState(false);
   const [half, setHalf] = useState<string>();
   const settle = (said: string) => { for (const key of touched) client.invalidateQueries({ queryKey: [key] }); toast(said); go("/settings/roles"); };
@@ -182,6 +197,7 @@ function Edit({ role, from, every, session, answered }: { role?: Role; from?: Ro
   const submit = (e: FormEvent) => { e.preventDefault(); if (kept.id && !changed) go("/settings/roles"); else if (!save.isPending) save.mutate(); };
   return (
     <Page title={role ? role.name : "Add a role"} about={role && (holders ? `${holders} ${role.people + role.groups === 1 ? "has" : "have"} this role.` : "Nobody has this role.")} actions={role && <><Button kind="plain" onClick={() => { remove.reset(); setRemoving(true); }}>Delete role</Button>{copy(role, session)}</>}>
+      {role && <Unseen role={role} seen={seen} saves />}
       {role && asks(role) && <Offer role={role} answered={answered} />}
       <form className="one-role" noValidate ref={top} onSubmit={submit}>
         <div className="two">
@@ -190,9 +206,9 @@ function Edit({ role, from, every, session, answered }: { role?: Role; from?: Ro
         </div>
         {(role ? setsDirectory(session, role, every) : everywhere(session)) && <DirectoryTick role={role} on={needs} onChange={setNeeds} />}
         <div>
-          <RightsTable every={every} chosen={form.permissions} session={session} error={wrong("permissions")} onChange={(permissions) => setForm({ ...form, permissions })} />
+          <RightsTable every={every} chosen={form.permissions} seenWith={seen} session={session} error={wrong("permissions")} onChange={(permissions) => setForm({ ...form, permissions })} />
         </div>
-        {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, start.permissions)} loses={diff(start.permissions, form.permissions)} clubs={clubs.data ?? []} />}
+        {holders && <Changes name={`Everyone with ${role!.name}`} gains={diff(form.permissions, had)} loses={diff(had, form.permissions)} clubs={clubs.data ?? []} />}
         {half && <p className="problem">{half}</p>}
         {save.error && !wrong("name") && !wrong("about") && !wrong("permissions") && <Failed error={save.error} />}
         <div className="actions end"><LinkButton to="/settings/roles">Cancel</LinkButton><Button type="submit" kind="main" busy={save.isPending}>{kept.id ? "Save role" : "Add role"}</Button></div>
