@@ -150,7 +150,7 @@ fn words(
             (!one.was.is_empty()).then(|| format!("was {}", one.was.join(", "))),
             coach,
             one.cancelled.then(|| "cancelled".into()),
-            (one.data["waiting"] == true && !one.cancelled).then(|| "you are on the waitlist".into()),
+            (one.data["waiting"] == true && !one.cancelled).then(|| "on the waitlist".into()),
         ];
         Some(format!("- {}", parts.into_iter().flatten().collect::<Vec<_>>().join(", ")))
     };
@@ -165,8 +165,8 @@ fn words(
                 _ => format!("{name} {} has changed", when(l, None)),
             }
         }),
-        _ if all_cancelled => Some(format!("{} of your classes are cancelled", classes.len())),
-        _ => Some(format!("{} of your classes have changed", classes.len())),
+        _ if all_cancelled => Some(format!("{} classes are cancelled", classes.len())),
+        _ => Some(format!("{} classes have changed", classes.len())),
     };
     let mut reasons: Vec<&str> = lines.iter().flatten().filter(|s| s.cancelled).filter_map(|s| s.class.reason.as_deref()).collect();
     reasons.dedup();
