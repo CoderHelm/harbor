@@ -244,7 +244,8 @@ pub async fn send(app: &App, mut ask: Ask) -> Result<()> {
         }
         Way::Looks(_) => ask.what = ask.what.only_find(),
         Way::Stays(why) => {
-            record(app.clone(), Heard { ask, said: Said::refused(why) }).await?;
+            let said = if none_arrives(app, &ask).await? { Said::refused(why) } else { Said::Unknown { why: why.into() } };
+            record(app.clone(), Heard { ask, said }).await?;
             return Ok(());
         }
     }
