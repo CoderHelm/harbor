@@ -32,5 +32,5 @@ jobs:
         env:
           BREAKS: |
             a month before the one a person decided about is forgotten
-            the days of a bill by hand are kept without their tax
+            a month is forgotten when a run passes over it
           PROOF_PRODUCT: 964da4a078a04558fd62f80910fbeb96776e12b8
