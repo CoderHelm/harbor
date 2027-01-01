@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Link, useLocation } from "react-router";
 import api, { ask, sure as signedIn, type Schemas } from "../../api";
 import { moment } from "../../format";
 import { useMay } from "../../session";
-import { Button, Now, toast } from "../../ui";
+import { Button, LinkButton, Now, Tick, toast } from "../../ui";
+import { toLookUp } from "./lost";
 import { Sure, useCan, useDo, WhoCan } from "./shared";
 
 const needs = ["settings.manage", "billing.write"];
@@ -14,31 +16,39 @@ const why: Record<string, string> = {
   restored: "The database was restored to an earlier time",
 };
 
-export function usePutBack() {
+const useNow = () => {
   const enabled = useMay("billing.read");
-  return useQuery({ queryKey: ["billing", "put-back"], enabled, queryFn: () => ask(api.GET("/v1/billing/put-back")), refetchInterval: 60_000 }).data?.put_back;
-}
+  return useQuery({ queryKey: ["billing", "put-back"], enabled, queryFn: () => ask(api.GET("/v1/billing/put-back")), refetchInterval: 60_000 }).data;
+};
+export const usePutBack = () => useNow()?.put_back;
 
-const stretch = (of: Schemas["PutBack"]) => (of.knows_until ? `from ${moment(of.knows_until)} until now` : "until now");
-
-/** Above every billing page after a restore, until somebody resumes. */
+/** Above every billing page after a restore, until somebody resumes, and while payments from before it wait for an answer. */
 export function PutBack() {
-  const of = usePutBack();
-  return of ? <Paused of={of} /> : null;
+  const now = useNow(), here = useLocation().pathname === "/after-restore";
+  if (!now) return null;
+  if (now.put_back) return <Paused of={now.put_back} waiting={now.unanswered} here={here} />;
+  return now.unanswered && !here ? (
+    <Now problem title={`${toLookUp(now.unanswered)} to look up after the restore`} action={<LinkButton small to="/after-restore">Look at them</LinkButton>}>
+      <p>Harbor charges these payers nothing by itself until somebody says what became of each payment.</p>
+    </Now>
+  ) : null;
 }
 
-function Paused({ of }: { of: Schemas["PutBack"] }) {
-  const can = useCan(null), [sure, setSure] = useState(false);
-  const go = useDo((_: void, key) => signedIn(() => api.POST("/v1/billing/put-back/{id}/go-on", { headers: key, params: { path: { id: of.id } } })), () => { setSure(false); toast("Automatic charges resumed."); });
+function Paused({ of, waiting, here }: { of: Schemas["PutBack"]; waiting: number; here: boolean }) {
+  const can = useCan(null), [sure, setSure] = useState(false), [compared, setCompared] = useState(false);
+  const go = useDo((_: void, key) => signedIn(() => api.POST("/v1/billing/put-back/{id}/go-on", { headers: key, params: { path: { id: of.id }, query: { compared } } })), () => { setSure(false); toast("Automatic charges resumed."); });
+  const gap = of.compare && of.complete_from && `${of.knows_until ? `from ${moment(of.knows_until)}` : "up"} until ${moment(of.complete_from)}`;
   return (
-    <Now problem title="Automatic charges are paused" action={needs.every(can) && <Button kind="main" onClick={() => setSure(true)}>Resume</Button>}>
+    <Now problem title="Automatic charges are paused" action={needs.every(can) && of.complete && <Button kind="main" onClick={() => setSure(true)}>Resume</Button>}>
       <p>{why[of.why]}, so payments made since may be missing here. Billing runs, retries and payments by members wait. Staff can still take a payment.</p>
-      <p>{of.knows_until ? `The newest payment here is from ${moment(of.knows_until)}.` : "There is no payment here."} Compare the payments {stretch(of)} with your payment provider. Harbor has not asked the provider about them.</p>
+      <p>{of.knows_until ? `The newest payment from before the restore is from ${moment(of.knows_until)}.` : "There was no payment in it."} {of.trouble ? `${of.trouble} Nobody can resume until that works. Harbor tries again by itself.` : !of.complete ? "Harbor is finding out which payments were made since. This can take a few minutes." : gap ? `Harbor's own list does not cover payments ${gap}. Compare those with your payment provider.` : "Harbor has looked up the payments made since and recorded the ones that were paid."}</p>
+      {waiting > 0 && <p>{toLookUp(waiting)} {waiting === 1 ? "has" : "have"} no answer yet. {!here && <Link to="/after-restore" className="link">Look {waiting === 1 ? "it" : "them"} up</Link>}</p>}
       <WhoCan to="resume automatic charges" needs={needs} club={null} />
       {sure && (
         <Sure title="Resume automatic charges?" button="Resume" busy={go.isPending} error={go.error} onYes={() => go.mutate()} onClose={() => setSure(false)}>
-          <p>Compare the payments {stretch(of)} with your payment provider first. Record the ones that are missing here, or Harbor charges them again.</p>
-          <p>Automatic billing and open billing runs then continue at every club.</p>
+          {gap && <Tick label={`I compared the payments ${gap} with the payment provider`} checked={compared} onChange={(e) => setCompared(e.target.checked)} />}
+          {waiting > 0 && <p>{toLookUp(waiting)} {waiting === 1 ? "has" : "have"} no answer yet. Harbor charges {waiting === 1 ? "that payer" : "those payers"} nothing by itself until somebody gives one.</p>}
+          <p>Automatic billing and open billing runs continue at every club.</p>
         </Sure>
       )}
     </Now>

@@ -684,6 +684,26 @@ fn waits(pay: &Pay) -> bool {
     matches!(pay.state.as_str(), "sent" | "unknown" | "pending")
 }
 
+/// A number somebody copied from the provider. Refused when it cannot be one, or when Harbor knows it from another payment.
+pub(super) async fn of_no_other(tx: &mut PgConnection, id: Uuid, provider: Option<&str>, number: &str) -> Result<()> {
+    if number.is_empty() || number.len() > 100 || number.contains(char::is_whitespace) {
+        return Err(Error::invalid("provider_ref", "Copy the number of the payment from the provider."));
+    }
+    let of_another: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM billing.payment WHERE id <> $1 AND provider = $3 AND $2 IN (provider_ref, found_ref))
+           OR EXISTS (SELECT 1 FROM billing.old_payment WHERE provider = $3 AND payment_ref = $2)",
+    )
+    .bind(id)
+    .bind(number)
+    .bind(provider)
+    .fetch_one(tx)
+    .await?;
+    if of_another {
+        return Err(Error::invalid("provider_ref", "Harbor knows this number from another payment. Look again which one belongs to this."));
+    }
+    Ok(())
+}
+
 /// Say that a payment without an answer is there at the provider, with the provider's number for it. Harbor goes on waiting for the notice, keeps the payment on the list, and charges nothing else meanwhile. Without a number, take that back.
 #[utoipa::path(post, path = "/v1/payments/{id}/found", operation_id = "foundPaymentAtProvider", tag = "Billing", params(("id" = Uuid, Path)), request_body = FoundThere,
     responses((status = 200, body = Payment), (status = 409, body = Problem), (status = 422, body = Problem)))]
@@ -703,19 +723,9 @@ pub async fn found(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>,
         return Err(Error::conflict("The provider has said already what it took for this."));
     }
     let number = body.provider_ref.as_deref().map(str::trim);
-    if number.is_some_and(|n| n.is_empty() || n.len() > 100 || n.contains(char::is_whitespace)) {
-        return Err(Error::invalid("provider_ref", "Copy the number of the payment from the provider."));
-    }
-    let of_another: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM billing.payment o JOIN billing.payment p ON p.id = $1 AND o.provider = p.provider WHERE o.id <> p.id AND $2 IN (o.provider_ref, o.found_ref))
-           OR EXISTS (SELECT 1 FROM billing.old_payment o JOIN billing.payment p ON p.id = $1 AND o.provider = p.provider WHERE o.payment_ref = $2)",
-    )
-    .bind(id)
-    .bind(number)
-    .fetch_one(&mut *tx)
-    .await?;
-    if of_another {
-        return Err(Error::invalid("provider_ref", "Harbor knows this number from another payment. Look again which one belongs to this."));
+    if let Some(number) = number {
+        let provider: Option<String> = sqlx::query_scalar("SELECT provider FROM billing.payment WHERE id = $1").bind(id).fetch_one(&mut *tx).await?;
+        of_no_other(&mut tx, id, provider.as_deref(), number).await?;
     }
     if pay.found_ref.as_deref() != number {
         let look = number.map_or_else(

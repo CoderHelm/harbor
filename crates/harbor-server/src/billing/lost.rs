@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::invoices;
 use super::ledger::PAYER;
 use super::on_record::{self, Asked};
+use super::pay_links;
 use super::payments::{self, Heard, Taken};
 use super::provider::{self, Answer as Said, Found, Outcome, Since, What};
 use super::put_back::watched;
@@ -551,12 +552,13 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
             let Some(provider_ref) = body.provider_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) else {
                 return Err(Error::invalid("provider_ref", "Enter the payment's own number at the provider."));
             };
+            pay_links::of_no_other(tx, id, provider.as_deref(), provider_ref).await?;
             let (true, Some(at), Some(_)) = (asked, at, payer) else {
                 return Err(Error::conflict(
                     "The payer is not in this copy, so Harbor can't record the payment. Sort it out with them and choose that it was sorted out.",
                 ));
             };
-            let paid = Outcome::Paid { provider_ref: provider_ref.to_owned(), amount_minor, currency };
+            let paid = Outcome::Paid { provider_ref: provider_ref.to_owned(), amount_minor, currency: currency.clone() };
             if !book(&app, tx, id, at, paid).await? {
                 return Err(Error::conflict(
                     "Another payment of this payer is on its way, so this one can't be recorded yet. Try again when that one has ended.",
@@ -586,7 +588,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
         .execute(&mut **tx)
         .await?;
     let person: Option<Uuid> = sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(payer).fetch_optional(&mut **tx).await?.flatten();
-    let after = json!({ "answer": body.answer, "amount_minor": amount_minor, "reason": reason, "club_id": club });
+    let after = json!({ "answer": body.answer, "amount_minor": amount_minor, "currency": currency, "reason": reason, "club_id": club });
     audit(tx, &actor, "billing.lost_payment_answered", ("payment", id), person, None, Some(after)).await?;
     let clubs = caller.clubs("billing.write")?;
     let payments = page(tx, &clubs, None, None).await?;

@@ -49,12 +49,22 @@ A restored database doesn't know which payments were made after the backup. Harb
 | API keys | Can't take payments |
 | Answers from the payment provider | Are still recorded |
 
+Harbor then finds out which payments were made since the backup. Every payment it asks for is also written to the files bucket, where a database restore doesn't undo it, and kept there for 40 days. What happens next depends on the payment provider:
+
+| Provider | |
+| --- | --- |
+| Stripe | Harbor reads Stripe's own list of payments, from a day before the newest payment in the restored database. Payments that were paid are recorded again |
+| Adyen | Adyen has no way to look up a payment by Harbor's reference. Somebody looks it up in the Customer Area |
+
 To resume:
 
-1. Open **Billing**. The notice at the top gives the time of the newest payment in the restored database.
-2. At your payment provider, look up the payments from that time until now.
-3. Record the ones that are missing in Harbor. Harbor does not ask the provider for them, and would charge them again.
-4. Choose **Resume**. An administrator who has just signed in can do this, or somebody whose role may change settings and take payments at every club. Automatic billing and open billing runs continue where they were.
+1. Open **Billing**. The notice at the top says how far Harbor is. If a file can't be read or the provider doesn't answer, it says so, and Harbor tries again by itself.
+2. Open the payments that have no answer yet. Look each one up at the provider by its reference and say whether it was paid, was not taken or was sorted out another way. You can also do this after you resume.
+3. Choose **Resume**. An administrator who has just signed in can do this, or somebody whose role may change settings and take payments at every club. Automatic billing and open billing runs continue where they were.
+
+Until a payment has an answer, Harbor charges that payer nothing by itself, and they can't pay online. Everybody else is charged as usual.
+
+If you restored from a snapshot into a new install, the files of the old one are not there. At Adyen, and for the time before you updated to a version that keeps these files, compare the payments of the time the notice names yourself and confirm that when you resume. Payments by cash, check or wire that staff recorded after the backup are gone as well. Record them again.
 
 When someone pays on a payment page that was opened before the restore, Harbor records the payment as soon as the provider reports it. After installing under a new address, give the provider that address so its reports arrive. See [Stripe](payments/stripe.md) or [Adyen](payments/adyen.md).
 
