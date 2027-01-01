@@ -16481,6 +16481,8 @@ export interface components {
         /** @description One person's place in a class. */
         MemberBooking: {
             can_cancel: boolean;
+            /** @description The club cancelled the class. It stays among the upcoming ones until its day is over. */
+            cancelled_by_club?: boolean;
             /** Format: uuid */
             class_id: string;
             /** Format: uuid */
@@ -16505,6 +16507,11 @@ export interface components {
              * @example You lose the session.
              */
             late_cost?: string | null;
+            /**
+             * Format: date-time
+             * @description The start they booked, when the club has moved the class since.
+             */
+            moved_from?: string | null;
             /** @example Ride 45 */
             name: string;
             /** Format: uuid */
