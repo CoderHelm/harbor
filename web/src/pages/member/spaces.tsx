@@ -21,23 +21,32 @@ export const useSpaceBookings = () => useQuery({ queryKey: ["my", "space-booking
 const at = (local: string) => hour(`${local}:00Z`, "UTC");
 const plus = (local: string, minutes: number) => new Date(Date.parse(`${local}:00Z`) + minutes * 60_000).toISOString().slice(0, 16);
 
-/** The courts and fields a club lets its members book, and when they are free. */
+/** The courts and fields a club lets its members book, and when they are free. Which day it is there is only known with the club. */
 export function Spaces({ club: its }: { /** Leave out for the club of the member. */ club?: Club }) {
-  const visit = useVisit().data, club = its ?? visit?.club, zone = club?.time_zone ?? "UTC", today = dayAt(new Date(), zone);
+  const visit = useVisit(), club = its ?? visit.data?.club;
+  return (
+    <>
+      <header className="m-head"><h1 tabIndex={-1}>Courts and fields</h1><span className="quiet">{club?.name}</span></header>
+      {club ? <Days key={club.id} club={club} /> : visit.error ? <Failed error={visit.error} again={() => visit.refetch()} /> : <Waits rows={4} tall />}
+    </>
+  );
+}
+
+function Days({ club }: { club: Club }) {
+  const zone = club.time_zone, today = dayAt(new Date(), zone);
   const people = usePeople("book_for"), bookings = useSpaceBookings().data ?? [], names = useNames();
   const [chosen, setDay] = useState<string>(), [picked, setWho] = useState<string>(), [open, setOpen] = useState<{ space: Space; time: Time }>(), [own, setOwn] = useState<SpaceBooking>();
   const day = chosen && chosen > today ? chosen : today, who = people.find((p) => p.id === picked && !p.why) ?? people.find((p) => !p.why);
   const q = useQuery({
-    queryKey: ["my", "spaces", club?.id, day, who?.id], enabled: Boolean(club && who), refetchInterval: 60_000,
-    queryFn: () => call<Free>(`/spaces?club_id=${club!.id}&day=${day}&person_id=${who!.id}`), placeholderData: (before) => (before?.club_id === club?.id && before?.day === day ? before : undefined),
+    queryKey: ["my", "spaces", club.id, day, who?.id], enabled: Boolean(who), refetchInterval: 60_000,
+    queryFn: () => call<Free>(`/spaces?club_id=${club.id}&day=${day}&person_id=${who!.id}`), placeholderData: (before) => (before?.club_id === club.id && before?.day === day ? before : undefined),
   });
   const [last, setLast] = useState<string>();
   if (q.data?.last_day && q.data.last_day !== last) setLast(q.data.last_day);
   const days = Array.from({ length: 60 }, (_, n) => next(today, n)).filter((d) => d <= (last ?? next(today, 6)));
-  const mine = new Set(bookings.filter((b) => b.club_id === club?.id && b.state === "booked").map((b) => b.starts_local.slice(0, 10)));
+  const mine = new Set(bookings.filter((b) => b.club_id === club.id && b.state === "booked").map((b) => b.starts_local.slice(0, 10)));
   return (
     <>
-      <header className="m-head"><h1 tabIndex={-1}>Courts and fields</h1><span className="quiet">{club?.name}</span></header>
       {bookings.length > 0 && <Part title="Your bookings"><ul>{bookings.map((b) => <Row key={b.id} title={b.space} text={said(dayWord(b.starts_local.slice(0, 10), b.time_zone), at(b.starts_local), people.length > 1 && names.get(b.person_id), b.state === "cancelled_by_club" && "Cancelled by the club")} onOpen={() => setOwn(b)} />)}</ul></Part>}
       <div className="m-week" role="group" aria-label="Day">
         {days.map((d) => <button key={d} type="button" aria-pressed={d === day} onClick={() => setDay(d)} className={mine.has(d) ? "has" : undefined}><span>{weekday(d)}</span><b>{Number(d.slice(8))}</b>{mine.has(d) && <span className="hidden">, you have a booking</span>}</button>)}
@@ -54,7 +63,7 @@ export function Spaces({ club: its }: { /** Leave out for the club of the member
             </section>
           ))}</>}
       {own && <SpaceBookingSheet booking={own} onClose={() => setOwn(undefined)} />}
-      {open && club && who && <BookSheet key={open.space.id + open.time.starts_local} {...open} club={club} who={who} names={people.length > 1} onClose={() => setOpen(undefined)} />}
+      {open && who && <BookSheet key={open.space.id + open.time.starts_local} {...open} club={club} who={who} names={people.length > 1} onClose={() => setOpen(undefined)} />}
     </>
   );
 }
