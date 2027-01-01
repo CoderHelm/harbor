@@ -90,8 +90,8 @@ async function free(people = 1) {
   for (const c of all.filter((c) => c.state === "open" && c.places_left >= people && Date.parse(c.starts_at) > Date.now() + 26 * 3_600_000 && !has.some((b) => b.class_id === c.id))) {
     const can = (await ask<{ person_id: string; covered: boolean }[]>(`/classes/${c.id}/cover`)).filter((p) => p.covered).map((p) => p.person_id);
     if (can.length < people || !can.includes(me.id)) continue;
-    const time = new Date(c.starts_at).toLocaleTimeString("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\\s");
-    return { ...c, can, time, n: Math.round((Date.parse(c.date) - Date.parse(today)) / 86_400_000), line: new RegExp(`^${time.split("\\s")[0]} to .+M, ${c.name},`) };
+    const at = (when: string) => new Date(when).toLocaleTimeString("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).replace(/\s/g, "\\s"), time = at(c.starts_at);
+    return { ...c, can, time, n: Math.round((Date.parse(c.date) - Date.parse(today)) / 86_400_000), line: new RegExp(`^${time.split("\\s")[0]} to ${at(c.ends_at)}\\s*, ${c.name}\\s*,`) };
   }
   throw new Error(`no class this week is free for ${people}`);
 }
@@ -140,7 +140,7 @@ test("the week has a lane for everybody, for one alone as well as for six", asyn
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       // No time in a lane is cut.
-      expect(await page.locator(".m-chip > span").evaluateAll((all) => all.filter((x) => x.scrollWidth > x.clientWidth + 1 || x.getBoundingClientRect().right > x.parentElement!.getBoundingClientRect().right + 1).map((x) => x.textContent))).toEqual([]);
+      expect(await page.locator(".m-chip > span:not(.hidden)").evaluateAll((all) => all.filter((x) => x.scrollWidth > x.clientWidth + 1 || x.getBoundingClientRect().right > x.parentElement!.getBoundingClientRect().right + 1).map((x) => x.textContent))).toEqual([]);
     }
     await works(`week-${name}`);
     await page.unrouteAll({ behavior: "wait" });
@@ -184,7 +184,7 @@ test("late in the day the classes that are over make room for tomorrow", async (
     await go("/my/classes", "Classes");
     await loaded();
     await expect(begun()).toContainText("Started");
-    await expect(begun().getByRole("button", { name: /, (Book|Waitlist), / })).toHaveCount(0);
+    await expect(begun().getByRole("button", { name: /, (Book|Waitlist)\b/ })).toHaveCount(0);
     await expect(page.getByText("No more classes today.")).toHaveCount(0);
     // A minute after the last one ended: none of today is left, and tomorrow stands below it.
     await page.clock.setFixedTime(new Date(Date.parse(last) + 60_000));
@@ -262,7 +262,7 @@ test("a parent books for two, and reads who got in and who did not", async () =>
   await loaded();
   if (c.n > 6) await page.getByRole("group", { name: "Week" }).getByRole("button").nth(1).click();
   await loaded();
-  const open = () => page.locator(".m-week > section").nth(c.n % 7).getByRole("button", { name: new RegExp(`^${c.time}, ${c.name},`) }).first().click();
+  const open = () => page.locator(".m-week > section").nth(c.n % 7).getByRole("button", { name: new RegExp(`^${c.time}\\s*, ${c.name}\\s*,`) }).first().click();
   await open();
   await sheet.getByRole("checkbox", { name: new RegExp(child.first_name) }).check();
   // The place of the child goes to somebody else a moment before.
@@ -404,6 +404,7 @@ test("both sides stand next to each other, and each shows what is done on the ot
 
   // Staff cancel the class, and the phone hears of it by itself.
   await tab("Bookings").click();
+  await expect(phone.locator("button.m-booked").first()).toBeVisible();
   await loaded();
   const lines = phone.locator("button.m-booked"), before = await lines.count(), off = lines.filter({ hasText: "Cancelled by the club" }), gone = await off.count();
   await panel.getByRole("button", { name: "Cancel class" }).click();
@@ -464,7 +465,7 @@ test("five busy minutes on both sides ask for less than half of what one address
     await step(async () => { await page.locator("#main .desk-bar").getByRole("link", { name: "Overview" }).click(); await open("Calendar"); });
     await step(() => tab("Classes").click());
     await step(() => days.nth(n + 1).click());
-    await step(() => phone.getByRole("button", { name: /, (Book|Waitlist), / }).first().click());
+    await step(() => phone.getByRole("button", { name: /, (Book|Waitlist)\b/ }).first().click());
     await step(() => sheet.getByRole("button", { name: /^(Book|Join)/ }).last().click());
     await step(async () => { if (await sheet.isVisible()) await page.keyboard.press("Escape"); await tab("Home").click(); });
     await step(async () => { await open("Front desk"); await atDesk(); });

@@ -344,7 +344,7 @@ pub async fn usual(State(app): State<App>, me: Member) -> Result<Json<Vec<UsualC
     let mut db = app.pool.acquire().await?;
     let next: Vec<Uuid> = sqlx::query_scalar(
         "WITH came AS (
-           SELECT s.activity_id, s.club_id, extract(isodow FROM s.on_date) AS day, (s.starts_at AT TIME ZONE c.time_zone)::time AS at, count(*) AS times, max(s.starts_at) AS last
+           SELECT s.activity_id, s.club_id, extract(isodow FROM s.on_date) AS day, platform.local(s.starts_at, c.zone_moments, c.zone_offsets)::time AS at, count(*) AS times, max(s.starts_at) AS last
            FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id JOIN platform.club c ON c.id = s.club_id
            WHERE b.person_id = $1 AND b.state = 'attended' AND s.offering_id IS NULL AND s.starts_at > now() - interval '90 days' AND c.state = 'open' AND ($2::uuid[] IS NULL OR s.club_id = ANY($2))
            GROUP BY 1, 2, 3, 4 HAVING count(*) >= 2),
@@ -352,7 +352,7 @@ pub async fn usual(State(app): State<App>, me: Member) -> Result<Json<Vec<UsualC
          SELECT n.id FROM most m CROSS JOIN LATERAL (
            SELECT s.id FROM bookings.session s JOIN platform.club c ON c.id = s.club_id
            WHERE s.activity_id = m.activity_id AND s.club_id = m.club_id AND s.state = 'published' AND s.offering_id IS NULL AND s.starts_at > now() AND s.starts_at < now() + interval '14 days'
-             AND extract(isodow FROM s.on_date) = m.day AND (s.starts_at AT TIME ZONE c.time_zone)::time = m.at
+             AND extract(isodow FROM s.on_date) = m.day AND platform.local(s.starts_at, c.zone_moments, c.zone_offsets)::time = m.at
              AND NOT EXISTS (SELECT 1 FROM bookings.booking b WHERE b.session_id = s.id AND b.person_id = $1 AND b.state <> 'cancelled')
            ORDER BY s.starts_at LIMIT 1) n
          ORDER BY m.times DESC, m.last DESC",
