@@ -82,6 +82,8 @@ struct One {
     club_id: Uuid,
     account_id: Uuid,
     has_card: bool,
+    /// A member for long enough to have come to classes for weeks.
+    long: bool,
     /// What the member and a child could both have this week, in order. Nothing else is booked for them at those times.
     #[sqlx(skip)]
     together: Vec<Uuid>,
@@ -91,8 +93,8 @@ struct One {
 /// that works, nothing owed, a child with lessons, a paper to sign. A class that they and a child can both have comes first of all.
 async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
     let some: Vec<One> = sqlx::query_as(
-        "SELECT x.id, x.name, x.club_id, x.account_id, x.has_card FROM (
-           SELECT p.id, p.first_name || ' ' || p.last_name AS name, m.club_id, a.id AS account_id, m.commitment_ends_on,
+        "SELECT x.id, x.name, x.club_id, x.account_id, x.has_card, x.long FROM (
+           SELECT p.id, p.first_name || ' ' || p.last_name AS name, m.club_id, a.id AS account_id, m.commitment_ends_on, m.starts_on <= platform.today(m.club_id) - 35 AS long,
              EXISTS (SELECT 1 FROM billing.payment_method w WHERE w.account_id = a.id AND w.is_default AND w.ended_at IS NULL AND w.kind = 'card' AND w.provider = 'demo'
                AND w.token_ref !~ '_(declined|expired|stolen|silent|pending)$' AND (w.expires_on IS NULL OR w.expires_on > platform.today(m.club_id) + 40)) AS has_card,
              (SELECT coalesce(sum(l.amount_minor), 0) FROM billing.ledger_entry l WHERE l.account_id = a.id AND l.ledger_code = 'receivable') = 0 AS owes_nothing,
@@ -111,12 +113,12 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
              AND NOT EXISTS (SELECT 1 FROM billing.split h WHERE h.membership_id = m.id)
              AND NOT EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = p.id AND b.lifted_at IS NULL)
              AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= platform.today(m.club_id)))) x
-         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.on_it > 0 DESC, x.to_do DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 40",
+         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.on_it > 0 DESC, x.to_do DESC, x.long DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 40",
     )
     .bind(NOT_MOVED)
     .fetch_all(&mut *tx)
     .await?;
-    let mut first: Option<One> = None;
+    let mut best: Option<((bool, bool, bool), One)> = None;
     for mut one in some {
         let children: Vec<Uuid> =
             sqlx::query_scalar("SELECT r.to_person_id FROM people.relationship r WHERE r.from_person_id = $1 AND 'sign_for' = ANY(r.rights)")
@@ -126,14 +128,15 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
         let everybody: Vec<Uuid> = children.into_iter().chain([one.id]).collect();
         let waits = !papers::open(tx, one.id, &everybody).await?.is_empty();
         one.together = together(tx, &one).await?;
-        if waits && !one.together.is_empty() {
-            return Ok(Some(one));
+        let has = (!one.together.is_empty(), one.long, waits);
+        if best.as_ref().is_none_or(|(most, _)| has > *most) {
+            best = Some((has, one));
         }
-        if first.as_ref().is_none_or(|f| f.together.is_empty() && !one.together.is_empty()) {
-            first = Some(one);
+        if has == (true, true, true) {
+            break;
         }
     }
-    Ok(first)
+    Ok(best.map(|(_, one)| one))
 }
 
 /// The classes of the next days that have room for the member and a child of theirs, and that both may book.

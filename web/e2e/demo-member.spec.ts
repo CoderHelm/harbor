@@ -466,7 +466,13 @@ test("five busy minutes on both sides ask for less than half of what one address
     await step(() => tab("Classes").click());
     await step(() => days.nth(n + 1).click());
     await step(() => phone.getByRole("button", { name: /, (Book|Waitlist)\b/ }).first().click());
-    await step(() => sheet.getByRole("button", { name: /^(Book|Join)/ }).last().click());
+    // Where nobody of the family can go, the sheet says why, and has nothing to press.
+    await step(async () => {
+      const book = sheet.getByRole("button", { name: /^(Book|Join)/ }).last();
+      await expect(sheet).toBeVisible();
+      await loaded();
+      if (await book.isVisible()) await book.click();
+    });
     await step(async () => { if (await sheet.isVisible()) await page.keyboard.press("Escape"); await tab("Home").click(); });
     await step(async () => { await open("Front desk"); await atDesk(); });
     await step(() => tab("Door code").click());
