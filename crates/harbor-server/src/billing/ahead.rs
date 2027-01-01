@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::corrections::{self, first_day};
 use super::fees::{self, Which};
 use super::owed::{self, Owed, days, month_of};
-use super::runs::{Before, Part, Ways, books, dues, payers};
+use super::runs::{Before, Part, Ways, books, dues, payers_named};
 use super::{invoices, settings};
 use crate::error::Result;
 use crate::memberships::Known;
@@ -35,7 +35,7 @@ pub async fn of(db: &mut PgConnection, k: &Known) -> Result<Ahead> {
     let own = term.account_id;
     let next = owed::next(db, k, &club).await?;
     let mut fixes = corrections::of(db, &club, std::slice::from_ref(k)).await?.fixes;
-    let paying = payers(db, &club, next.as_ref().map_or(&[], |n| &n.1), Before::Bills(&fixes)).await?;
+    let paying = payers_named(db, &club, next.as_ref().map_or(&[], |n| &n.1), Before::Bills(&fixes)).await?;
     fixes.retain(|f| f.account_id == own && f.given.is_none());
     let corrected_minor = fixes.iter().map(|f| f.total()).sum();
     let mut noted = fees::open(db, club.id, Which { account: Some(own), ..Which::default() }).await?;

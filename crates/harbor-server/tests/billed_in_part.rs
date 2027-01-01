@@ -6,7 +6,7 @@ mod billing_help;
 mod common;
 
 use axum::http::StatusCode;
-use billing_help::{World, ago, change, club, days_in_month, end_of, membership, month, on, world};
+use billing_help::{World, ago, change, club, days_in_month, end_of, membership, month, on, send, world};
 use chrono::{Days, Months, NaiveDate};
 use common::{A_NEW_KEY, app, with_key, with_person};
 use harbor_core::membership::What;
@@ -244,13 +244,13 @@ async fn a_question_that_comes_after_the_preview_stops_the_bill_too(pool: PgPool
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn what_was_billed_there_counts_from_nothing_to_all_of_it(pool: PgPool) {
     let app = app(pool);
-    for (name, billed, left) in [("a", 0, PART), ("b", PART, 0), ("c", 1_613, 3_387)] {
+    for (name, before, left) in [("a", 0, PART), ("b", PART, 0), ("c", 1_613, 3_387)] {
         let w = club(app.clone(), name, &["good", "good"]).await;
         ten_days(&w).await;
-        let (rest, parts) = (after(10), [part(&w, 1, PART, billed)]);
+        let (rest, parts) = (after(10), [part(&w, 1, PART, before)]);
         assert_eq!(seen(&w, rest, &parts).await, [(w.accounts[1], left), (w.accounts[0], rest - left)]);
         w.done("POST", &address(&w, "rest").await, says(rest, &parts)).await;
-        assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - left, left), "{billed} was billed there");
+        assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - left, left), "{before} was billed there");
         billed(&w).await;
         assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - left, left + PRICE), "the other payer's own month comes with the run");
         assert_eq!((asked(&w).await.len(), listed(&w).await), (0, vec![]));

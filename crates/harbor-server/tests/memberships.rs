@@ -1034,6 +1034,7 @@ async fn an_increase_stops_once_its_lock_is_lost_and_another_goes_on(pool: PgPoo
             break;
         }
     }
+    l.is_done().await;
     l.each_once().await;
 }
 

@@ -78,7 +78,7 @@ test("the photo that was missing checks them in without a second press", async (
 test("whoever does not want a photo says so once, and staff check their ID", async ({ page }) => {
   const { sent } = await open(page);
   await scan(page, "10000001");
-  await press(page, "Doesn’t want a photo").click();
+  await press(page, "No photo, their choice").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("They can still come in. Check their ID at each visit instead.");
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
@@ -89,7 +89,7 @@ test("whoever does not want a photo says so once, and staff check their ID", asy
   // At the next visit nobody asks.
   await scan(page, "10000002");
   await expect(said(page)).toContainText("Checked in");
-  await expect(page.locator(".by-choice")).toContainText("No photo, by choice");
+  await expect(page.locator(".by-choice")).toContainText("Chose not to have a photo");
   await expect(page.locator(".by-choice")).toContainText("Check their ID");
   await expect(press(page, /^Skip for today/)).toHaveCount(0);
 });
@@ -106,21 +106,21 @@ test("a parent decides for a child, and a child who comes alone is not photograp
   await open(page);
   await scan(page, "10000004");
   await expect(press(page, /^Take a photo/)).toBeVisible();
-  await press(page, "Their parent doesn’t want a photo").click();
+  await press(page, "No photo, parent’s choice").click();
   await expect(page.getByRole("dialog")).toContainText("Ask for their birth date at each visit instead.");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await scan(page, "10000005");
   await expect(said(page)).toContainText("Ask a parent for a photo next time.");
-  await expect(press(page, "Their parent doesn’t want a photo")).toHaveCount(0);
+  await expect(press(page, "No photo, parent’s choice")).toHaveCount(0);
   await expect(page.locator(".answer").getByRole("button", { name: /^Take a photo|^Skip/ })).toHaveCount(0);
   await expect(press(page, /^Check in without a photo/)).toBeVisible();
   await press(page, "A parent is here").click();
-  await expect(press(page, "Their parent doesn’t want a photo")).toBeVisible();
+  await expect(press(page, "No photo, parent’s choice")).toBeVisible();
   await page.keyboard.press("Escape");
   // The birth date to compare stands there. Without one a parent is asked.
   await scan(page, "10000006");
-  await expect(page.locator(".by-choice")).toContainText(/Ask their birth date.*2017/);
+  await expect(page.locator(".by-choice")).toContainText(/No photo, parent’s choice.*Ask for their birth date.*2017/);
   await page.keyboard.press("Escape");
   await scan(page, "10000007");
   await expect(page.locator(".by-choice")).toContainText("Ask a parent");

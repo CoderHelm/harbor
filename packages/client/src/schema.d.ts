@@ -4748,7 +4748,10 @@ export interface paths {
         };
         /** An instructor's photo. */
         get: operations["readInstructorPhoto"];
-        /** Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. */
+        /**
+         * Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
+         *     only what it shows, not where or when it was taken.
+         */
         put: operations["setInstructorPhoto"];
         post?: never;
         delete?: never;
@@ -7850,7 +7853,10 @@ export interface paths {
         };
         /** A person's photo. */
         get: operations["readPhoto"];
-        /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
+        /**
+         * Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it
+         *     shows, not where or when it was taken.
+         */
         put: operations["setPhoto"];
         post?: never;
         delete?: never;
@@ -13868,6 +13874,8 @@ export interface components {
             lost: string[];
             /** @description Whether the terms have to be set aside to do this. */
             needs_waiver: boolean;
+            /** @description Who pays for it and has no way to pay at the club it moves to, and that their bill waits. */
+            no_way_to_pay?: string | null;
             /**
              * Format: date
              * @description The day it takes effect.
@@ -18715,6 +18723,8 @@ export interface components {
         };
         /** @description A program with everyone and everything in it. */
         OfferingDetail: components["schemas"]["Offering"] & {
+            /** @description Everyone who teaches a session or game still to come. */
+            coaches: components["schemas"]["ProgramCoach"][];
             enrolments: components["schemas"]["Enrolment"][];
             games: components["schemas"]["ClassSession"][];
             next_sessions: components["schemas"]["ClassSession"][];
@@ -20344,6 +20354,12 @@ export interface components {
             status: string;
             /** Format: int32 */
             version: number;
+        };
+        /** @description Someone who teaches in a program. */
+        ProgramCoach: {
+            /** Format: uuid */
+            instructor_id: string;
+            name: string;
         };
         ProgramPart: {
             /** Format: int32 */

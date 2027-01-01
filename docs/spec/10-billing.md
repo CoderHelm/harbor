@@ -60,6 +60,7 @@ Shared bills are set on the page **Who pays** of a membership, `/billing/share/{
 - A day that Harbor has billed keeps its payers. A part can begin, change or end only after it. When the terms change, the old part ends the day before and a new one begins. A part that was never billed can be taken away.
 - Whoever pays the rest is always counted last, whenever the others were added.
 - A payer from another club gets an account at the club of the membership, and is found only by somebody who may see both.
+- When a membership moves to another club, each part is billed by the new club, on the payer's own account there. The account is made with the first bill if there is none. No card or bank account is copied, because the permission a payer gave names one club. Without a way to pay there the bill stays open. Bills the old club made stay on the accounts they are on, with the money paid for them. A fixed amount is counted by payer, so it counts once for a month that two clubs bill. While a fixed amount in another currency still runs, the move is refused. An import lists such a row as refused and loads the rest, unless the files send that part again with the new currency beside its amount.
 - Each change is kept with the name of whoever made it, and what it was before.
 
 There is one list of companies. What their bills say and where they go is `PUT /v1/companies/{id}/billing`, and what they owe is `GET /v1/billing/companies`.

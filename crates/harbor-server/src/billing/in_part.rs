@@ -19,6 +19,7 @@ use super::ledger::PAYER;
 use super::missed::{self, BilledMonth, Held};
 use super::owed::{self, For, Owed, month_of};
 use super::payments::{NOT_OURS, PAID_THERE};
+use super::runs::payers_of;
 use super::said_paid::SAID_PAID;
 use super::settings::Club;
 use super::stops;
@@ -68,11 +69,12 @@ pub(super) async fn open(db: &mut PgConnection, owed: &[&Owed]) -> Result<BTreeM
     Ok(out)
 }
 
-/// What was said of the periods these memberships are billed for.
+/// What was said of the periods these memberships are billed for, by the person or company that pays.
 pub(super) async fn said(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<(Uuid, Uuid, NaiveDate, i64)>> {
     Ok(sqlx::query_as(
-        "SELECT DISTINCT ON (membership_id, account_id, period_start) membership_id, account_id, period_start, amount_minor FROM billing.billed_in_part
-         WHERE membership_id = ANY($1) ORDER BY membership_id, account_id, period_start, until DESC",
+        "SELECT DISTINCT ON (p.membership_id, w.payer, p.period_start) p.membership_id, w.payer, p.period_start, p.amount_minor
+         FROM billing.billed_in_part p JOIN billing.account a ON a.id = p.account_id CROSS JOIN LATERAL (SELECT coalesce(a.person_id, a.company_id, a.id) AS payer) w
+         WHERE p.membership_id = ANY($1) ORDER BY p.membership_id, w.payer, p.period_start, p.until DESC",
     )
     .bind(memberships)
     .fetch_all(db)
@@ -212,7 +214,7 @@ pub(super) async fn of_club(db: &mut PgConnection, club: &Club, listed: Vec<Rest
         });
     }
     let name = |b: &BilledInPart| b.person.as_ref().map(|p| p.to_lowercase());
-    out.sort_by(|a, b| (a.month, name(a), a.membership_id).cmp(&(b.month, name(b), b.membership_id)));
+    out.sort_by_key(|b| (b.month, name(b), b.membership_id));
     Ok(out)
 }
 
@@ -343,16 +345,24 @@ pub async fn preview(State(app): State<App>, caller: Caller, Path((id, month)): 
     let it = Box::pin(missed::held(&mut tx, &caller, id, month, false)).await?;
     missed::same(&it.club, &it.month, body.amount_minor)?;
     say(&mut tx, &it, &body.parts, "Preview", &caller.actor()).await?;
-    let mut pays: BTreeMap<Uuid, i64> = body.parts.iter().map(|p| (p.account_id, 0)).collect();
+    let mut pays: BTreeMap<Uuid, i64> = BTreeMap::new();
     for (account, minor) in missed::shared_out(&mut tx, &it).await? {
         *pays.entry(account).or_default() += minor;
     }
+    // A part can name the account of the club the membership came from, and the bill is for the one they have here.
+    let behind = payers_of(&mut tx, &pays.keys().copied().chain(body.parts.iter().map(|p| p.account_id)).collect::<Vec<_>>()).await?;
+    let fixed_ones: HashSet<Option<&Uuid>> = body.parts.iter().map(|p| behind.get(&p.account_id)).collect();
+    for p in &body.parts {
+        if !pays.keys().any(|a| behind.get(a) == behind.get(&p.account_id)) {
+            pays.insert(p.account_id, 0);
+        }
+    }
+    let fixed_ones: Vec<Uuid> = pays.keys().copied().filter(|a| fixed_ones.contains(&behind.get(a))).collect();
     let (accounts, minor): (Vec<Uuid>, Vec<i64>) = pays.into_iter().unzip();
     let sql = format!(
         "SELECT a.id AS account_id, {PAYER} AS payer, x.minor AS amount_minor FROM unnest($1::uuid[], $2::bigint[]) x(id, minor) JOIN billing.account a ON a.id = x.id
          ORDER BY a.id = ANY($3) DESC, a.id"
     );
-    let fixed_ones: Vec<Uuid> = body.parts.iter().map(|p| p.account_id).collect();
     let payers = sqlx::query_as(fixed(sql)).bind(accounts).bind(minor).bind(fixed_ones).fetch_all(&mut *tx).await?;
     tx.rollback().await?;
     Ok(Json(WhoPaysRest { payers, currency: it.club.currency }))

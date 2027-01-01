@@ -31,15 +31,18 @@ BEGIN
 END $$;
 
 -- Who pays a fixed amount from a day on, while nobody has said how much of it was billed elsewhere for the days of the period up to
--- another one. Whoever began to pay a part only after that day had no bill there.
+-- another one. Whoever began to pay a part only after that day had no bill there. A person or a company is the same payer with each of
+-- their accounts. A part in other money than the membership is not billed, so nobody asks about it.
 CREATE FUNCTION billing.not_said(membership uuid, period_start date, until date, day date) RETURNS TABLE (account_id uuid, of_minor bigint) LANGUAGE plpgsql STABLE AS $$
 #variable_conflict use_column
 BEGIN
-  RETURN QUERY SELECT s.account_id, s.amount_minor FROM billing.split s
+  RETURN QUERY SELECT s.account_id, s.amount_minor FROM billing.split s JOIN billing.account o ON o.id = s.account_id
+      JOIN memberships.membership m ON m.id = s.membership_id JOIN billing.account own ON own.id = m.account_id AND own.currency = o.currency
     WHERE s.membership_id = not_said.membership AND s.amount_minor > 0 AND s.starts_on <= not_said.day AND (s.ends_on IS NULL OR s.ends_on >= not_said.day)
-      AND EXISTS (SELECT 1 FROM billing.split b WHERE b.membership_id = s.membership_id AND b.account_id = s.account_id AND b.starts_on <= not_said.until)
-      AND NOT EXISTS (SELECT 1 FROM billing.billed_in_part p
-        WHERE p.membership_id = s.membership_id AND p.account_id = s.account_id AND p.period_start = not_said.period_start AND p.until >= not_said.until)
+      AND EXISTS (SELECT 1 FROM billing.split b JOIN billing.account a ON a.id = b.account_id
+        WHERE b.membership_id = s.membership_id AND (a.id = o.id OR a.person_id = o.person_id OR a.company_id = o.company_id) AND b.starts_on <= not_said.until)
+      AND NOT EXISTS (SELECT 1 FROM billing.billed_in_part p JOIN billing.account a ON a.id = p.account_id
+        WHERE p.membership_id = s.membership_id AND (a.id = o.id OR a.person_id = o.person_id OR a.company_id = o.company_id) AND p.period_start = not_said.period_start AND p.until >= not_said.until)
     ORDER BY s.created_at, s.id;
 END $$;
 
