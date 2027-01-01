@@ -163,7 +163,7 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
           </>
         )}
       </div>
-      {without && <p className="view-note" role="status">This view also asks for {without}. That part is left out, because your role or this list no longer has it.</p>}
+      {without && <p className="view-note" role="status">This view also uses {without}. That part is ignored, because your role or this list no longer includes it.</p>}
       <div className="table-box" ref={box}>
         {list.error && !list.ready ? <State error={list.error} again={list.again} />
           : list.ready && !total ? (narrowed ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => { setTyped(""); set({ where: meant, search: "" }); }}>Clear search and filters</Button>}>{scope.kind === "all" ? undefined : `Only ${scope.name} is searched.`}</State>
@@ -213,7 +213,7 @@ function TakeOut({ title, noun, asks, onClose }: { title: string; noun: [string,
   type Start = { rows: { count: number; exact: boolean }; clubs_left_out: number; columns_left_out?: string[] };
   const client = useQueryClient();
   const look = useQuery({ queryKey: ["list-exports", JSON.stringify(asks)], queryFn: () => read<Start>("/v1/list-exports", {}, { ...asks, dry_run: true }), staleTime: 0, retry: false }), its = look.data;
-  const start = useKept((_: void, key) => sure(() => api.POST("/v1/list-exports", { body: { ...asks, dry_run: false }, headers: key })), async () => { await lookAgain(client); toast("The file is being written. It comes under Running work at the top."); onClose(); });
+  const start = useKept((_: void, key) => sure(() => api.POST("/v1/list-exports", { body: { ...asks, dry_run: false }, headers: key })), async () => { await lookAgain(client); toast("Your file is being prepared. You'll find it under Running work at the top."); onClose(); });
   return (
     <Dialog title={`Export ${title.toLowerCase()}`} onClose={onClose}>
       <form className="form" onSubmit={(e) => { e.preventDefault(); if (its?.rows.count && !start.isPending) start.mutate(); }}>
@@ -233,7 +233,7 @@ function TakeOut({ title, noun, asks, onClose }: { title: string; noun: [string,
   );
 }
 
-const SHARE = "Share it with everybody who may see this list";
+const SHARE = "Share it with everyone who can see this list";
 
 function ChangeView({ list, view, shares, query: asks, onClose, onSaved }: { list: string; view: Saved; shares: boolean; /** What the list is asked for now, when that is no longer the view. */ query?: string; onClose: () => void; onSaved: () => void }) {
   const client = useQueryClient();
@@ -259,7 +259,7 @@ function RemoveView({ list, view, onClose, onDone }: { list: string; view: Saved
   const remove = useKept((_: void, key) => read(`/v1/views/${view.id}`, {}, {}, "DELETE", key), async () => { onDone(); onClose(); await client.invalidateQueries({ queryKey: ["views", list] }); });
   return (
     <Dialog title={`Remove ${view.name}?`} onClose={onClose}>
-      <p>{view.shared ? "It goes away for everybody who may see this list." : "Only you see this view."} The rows of the list stay as they are.</p>
+      <p>{view.shared ? "It will be removed for everyone who can see this list." : "Only you see this view."} Nothing in the list itself changes.</p>
       {remove.error && <p className="problem" role="alert">{remove.error.message}</p>}
       <footer><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={remove.isPending} onClick={() => remove.mutate()}>Remove</Button></footer>
     </Dialog>
