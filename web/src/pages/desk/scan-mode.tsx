@@ -1,11 +1,10 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useKeptEach } from "../../kept";
 import { Button, Icon, Loading, Tick, toast } from "../../ui";
-import { useScreens } from "../screens/use";
-import { dress, ScanFace, type Says } from "../screens/scan-face";
+import { Sign } from "./answer";
 import { hasCamera, useCamera } from "./camera";
 import { Clock, desksOf, POINT, pointsOf, useOneClub } from "./common";
 import { useDeskKeys } from "./keys";
@@ -28,7 +27,6 @@ const LOOK = 2_000;
 const soundOf = (said: Said): Sound => (said !== "none" && (said.answer === "yes" || said.answer === "again") ? said.answer : "no");
 /** Everybody around can read this screen, so whoever has to see the desk gets the same one, whatever it is about. */
 const lookOf = (said: Said) => (said !== "none" && said.answer !== "no" ? said.answer : "counter");
-const saysOf = (said: Said): Says => (said !== "none" && said.answer === "yes" ? { look: "yes", name: said.first_name, photo: said.photo ? `/v1/desk/screen/photos/${said.photo}` : undefined, missing: said.photo_missing } : { look: lookOf(said) === "again" ? "again" : "counter" });
 
 /** One answer to one scan, to be read from the other side of the hall. */
 export function ScanMode() {
@@ -67,7 +65,7 @@ function Start({ was, onStart, onClose }: { was?: Setup; onStart: (setup: Setup)
 
 function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange: () => void }) {
   const client = useQueryClient(), go = useNavigate();
-  const { screens, lengths, known } = useScreens(club.id);
+  const { data: rule } = useQuery({ queryKey: ["screen", club.id], staleTime: 300_000, queryFn: () => ask(api.GET("/v1/desk/screen", { params: { query: { club_id: club.id } } })) });
   /** What was scanned last and not read whole. When the same comes once more, it was. */
   const unread = useRef<string>(undefined);
   /** Every scan has a key of its own, also when the same card comes again, since what was true then may not be true now. */
@@ -89,8 +87,8 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
     stays: (said) => SHOWN[soundOf(said)],
     onShow: (said) => void play(soundOf(said)),
   });
-  useDeskKeys({ search: () => null, live: false, lengths, onScan: hear, onEscape: () => go("/desk") });
-  useSamples((what) => void demoCodes(club.id, what).then((codes) => { for (const c of codes) hear(c); }, () => undefined));
+  useDeskKeys({ search: () => null, live: false, lengths: rule?.card_lengths, onScan: hear, onEscape: () => go("/desk") });
+  useSamples((what) => void demoCodes(club.id, what).then((codes) => { for (const c of codes) hear(c); }, () => toast("The sample could not be read. Try again.")));
   useAwake();
 
   const said = now?.answer, refused = said !== undefined && said !== "none" && said.answer === "no" ? said : undefined;
@@ -103,13 +101,9 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
     return () => clearInterval(t);
   }, [entry, turn]);
 
-  // A change waits until nobody reads an answer.
-  const worn = useRef(screens);
-  if (!now) worn.current = screens;
   const look = !now ? "waiting" : said === undefined ? "heard" : lookOf(said);
   return (
-    <div className={`scan-mode ${look} ${dress(worn.current)}`}>
-      <i />
+    <div className={`scan-mode ${look}`}>
       <header className="scan-top">
         <Back />
         <h1 tabIndex={-1}>{club.name}</h1>
@@ -117,13 +111,32 @@ function Screen({ club, setup, onChange }: { club: Club; setup: Setup; onChange:
       </header>
       {/* Read out as one, and each answer anew. */}
       <div className="scan-says" role="status" aria-atomic="true" key={now?.id ?? 0}>
-        {!now ? known && <ScanFace says={{ look: "waiting" }} screens={worn.current} logo={worn.current.logo ? `/v1/desk/screen/logo?club_id=${club.id}&of=${worn.current.logo}` : undefined} />
+        {!now ? <strong>Scan your card or phone</strong>
           : said === undefined ? now.slow && <><strong>Checking</strong><p>One moment</p></>
-          : <ScanFace says={saysOf(said)} screens={worn.current} />}
+          : <Told said={said} />}
       </div>
       {setup.camera && <Eye hidden={now !== undefined} onRead={hear} />}
     </div>
   );
+}
+
+/** A person behind a desk. */
+const AtDesk = () => <svg className="at-counter" viewBox="0 0 56 56" overflow="visible" aria-hidden="true"><circle cx="28" cy="28" r="28" /><path d="M28 11a6 6 0 1 1 0 12a6 6 0 1 1 0-12M17 35c0-13 22-13 22 0zM10 38h36v5h-36z" /></svg>;
+
+function Told({ said }: { said: Said }) {
+  const [lost, setLost] = useState(false);
+  if (said !== "none" && said.answer === "yes") return (
+    <>
+      {said.photo && !lost ? <img className="scan-photo" src={`/v1/desk/screen/photos/${said.photo}`} alt="" onError={() => setLost(true)} /> : <Sign of="yes" />}
+      <div>
+        <strong>Welcome{said.first_name && <>, <b>{said.first_name}</b></>}</strong>
+        {said.photo && !lost && <Sign of="yes" />}
+        {said.photo_missing && <p>Please stop by the front desk for a photo</p>}
+      </div>
+    </>
+  );
+  if (said !== "none" && said.answer === "again") return <><Sign of="again" /><strong>Scan again</strong><p>Hold your card or phone up to the scanner again</p></>;
+  return <><AtDesk /><strong className="long">Please see the front desk</strong></>;
 }
 
 /** Crossed out when the next answer will not be heard: it was switched off, or the browser waits for a press or a scan. */
