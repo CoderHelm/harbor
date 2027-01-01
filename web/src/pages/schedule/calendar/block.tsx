@@ -1,5 +1,5 @@
 import { memo, type CSSProperties } from "react";
-import { clock, clockOf, endOf, type Session, startOf } from "../plan";
+import { clock, clockOf, edges, endOf, type Session, startOf } from "../plan";
 
 export type Kinds = Map<string, { name: string; color: number }>;
 
@@ -25,6 +25,7 @@ export function said(s: Session, kinds: Kinds) {
   return [
     s.name, `${clockOf(s.starts_local)} to ${clock(endOf(s) % 1440)}`, s.space ?? "No room", coachOf(s) || null, wrongWith(s), s.state === "planned" ? "Not published" : null,
     s.state === "cancelled" ? null : `${s.taken} of ${s.capacity} booked`, s.waiting ? `${s.waiting} waiting` : null, kinds.get(s.group_id)?.name,
+    ...(s.space && s.state !== "cancelled" ? edges(s, "this class") : []).map((e) => e.says),
   ].filter(Boolean).join(", ");
 }
 

@@ -11,6 +11,7 @@ pub mod holds;
 pub mod instructor_find;
 pub mod instructors;
 pub mod joining;
+pub mod minutes;
 pub mod online;
 pub mod outside;
 pub mod patterns;
@@ -66,6 +67,7 @@ fn setup_routes() -> OpenApiRouter<App> {
         .routes(routes!(setup::add_space))
         .routes(routes!(setup::change_space))
         .routes(routes!(floors::divide))
+        .routes(routes!(minutes::read))
         .routes(routes!(setup::add_rule))
         .routes(routes!(setup::change_rule))
         .routes(routes!(setup::add_qualification))

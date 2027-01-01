@@ -1,7 +1,7 @@
 import { type CSSProperties, memo, type ReactNode, useCallback, useMemo, useRef } from "react";
 import type { Schemas } from "../../api";
 import { type Held, useMove } from "./move";
-import { clock, clockOf, dayOf, endOf, heldBy, hourOf, hoursOf, elsewhere, lanes, localOf, minutesOf, type Elsewhere, type Place, plainClock, type RoomNames, type Session, startOf, type Timetable } from "./plan";
+import { clock, clockOf, dayOf, edges, endOf, heldBy, hourOf, hoursOf, elsewhere, lanes, localOf, minutesOf, type Elsewhere, type Place, plainClock, type RoomNames, type Session, startOf, type Timetable } from "./plan";
 
 /** One column: a day, and when the grid is about rooms or coaches, which one. */
 export type Column = { key: string; head: ReactNode; label: string; day: string; space?: string | null; coach?: string };
@@ -117,13 +117,20 @@ type BlocksProps = { sessions: Session[]; holds: Hold[]; others: Elsewhere[]; fr
 
 /** Kept apart, so that while something is dragged only the ghost is drawn again. */
 const Blocks = memo(function Blocks({ sessions, holds, others, from, grip, may, lifted, clashing, open, now, rooms, onOpen, onHold, onOther }: BlocksProps) {
-  const lane = useMemo(() => lanes([...sessions, ...holds, ...others] as (Session | Hold | Elsewhere)[], (x) => minutesOf(x.starts_local), (x) => minutesOf(x.starts_local) + x.minutes), [sessions, holds, others]);
+  const lane = useMemo(() => lanes([...sessions, ...holds, ...others] as (Session | Hold | Elsewhere)[], (x) => minutesOf(x.starts_local) - (rooms ? 0 : x.setup_minutes), (x) => minutesOf(x.starts_local) + x.minutes + (rooms ? 0 : x.turnover_minutes)), [sessions, holds, others, rooms]);
   const box = (x: Session | Hold | Elsewhere): CSSProperties => {
     const l = lane.get(x)!;
     return { top: px((minutesOf(x.starts_local) % 1440) - from * 60), height: px(x.minutes) - 2, left: `calc(${(100 * l.lane) / l.of}% + 2px)`, width: `calc(${100 / l.of}% - 4px)` };
   };
+  const around = (x: Session | Hold | Elsewhere, name: string) => (rooms ? [] : edges(x, name)).filter((e) => e.to > from * 60 && e.from < 1440).map((e) => {
+    const { left, width } = box(x), top = Math.max(0, px(e.from - from * 60));
+    return <i key={`${x.id} ${e.key}`} className="tt-around" title={e.says} style={{ left, width, top, height: px(Math.min(1440, e.to) - from * 60) - top }} />;
+  });
   return (
     <>
+      {holds.map((h) => around(h, h.title))}
+      {others.map((x) => around(x, x.name))}
+      {sessions.map((s) => s.state !== "cancelled" && around(s, s.name))}
       {holds.map((h) => (
         <button type="button" key={h.id} className="tt-hold" title={heldBy(h)} style={box(h)} onClick={() => onHold(h)}><b>{heldBy(h)}</b><span>{h.kind_name}</span></button>
       ))}

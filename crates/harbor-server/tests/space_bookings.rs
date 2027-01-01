@@ -118,6 +118,28 @@ async fn a_half_that_is_booked_keeps_the_whole_and_not_the_other_half(pool: PgPo
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_is_free_leaves_room_to_set_up_and_to_clear(pool: PgPool) {
+    let c = Courts::new(pool, json!({})).await;
+    let half = c.t.get("/v1/schedule/setup").await["spaces"].as_array().unwrap().iter().find(|s| s["name"] == "Half field A").unwrap().clone();
+    let body = json!({ "club_id": c.t.club, "kind": half["kind"], "name": "Half field A", "setup_minutes": 10, "clearing_minutes": 20 });
+    let saved = c.t.change("PUT", &format!("/v1/spaces/{}", c.halves[0]), &half["version"], body).await;
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    c.books(0, &c.halves[0], "18:00").await.unwrap();
+    let hold = c.t.get(&format!("/v1/schedule?club_id={}&from={}&to={}", c.t.club, today(), today() + Duration::days(4))).await["holds"][0].clone();
+    assert_eq!((&hold["setup_minutes"], &hold["turnover_minutes"]), (&json!(10), &json!(20)));
+    // It is kept from 17:50 to 19:20. The next one there needs 10 minutes more, and one before it 20.
+    assert_eq!((c.stay("Half field A", "19:30").await, c.stay("Half field A", "19:00").await), (vec![60, 90], vec![]));
+    assert_eq!((c.stay("Half field A", "16:30").await, c.stay("Half field A", "17:00").await), (vec![60], vec![]));
+    // The whole has no minutes of its own, but those of its half count.
+    assert_eq!((c.stay("Field 1", "19:00").await, c.stay("Field 1", "19:30").await, c.stay("Field 1", "16:30").await), (vec![], vec![60, 90], vec![60]));
+    assert_eq!(c.stay("Half field B", "18:00").await, [60, 90]);
+    // Somebody who asks all the same hears only that it is taken.
+    let no = c.books(1, &c.halves[0], "17:00").await.unwrap_err();
+    assert_eq!(no, (409, "That time has just been taken. Choose another.".into()));
+    c.books(1, &c.halves[0], "16:30").await.unwrap();
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn two_at_the_same_moment_get_one_booking(pool: PgPool) {
     let c = Courts::new(pool.clone(), json!({})).await;
     let start = |person: Uuid, space: String, clock: &str| {

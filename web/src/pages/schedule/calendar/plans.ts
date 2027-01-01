@@ -6,16 +6,16 @@ import { Failure, type Schemas } from "../../../api";
 export type Going = { s: Session; to: Place };
 
 /** The timetable as it is once all of them stand where they are to go. */
-export function onceDone(t: Timetable, going: Going[], names: Map<string, string>): Timetable {
+export function onceDone(t: Timetable, going: Going[], rooms: RoomNames, names: Map<string, string>): Timetable {
   const to = new Map(going.map((g) => [g.s.id, g.to]));
-  return { ...t, sessions: t.sessions.map((s) => { const p = to.get(s.id); return p ? { ...s, starts_local: localOf(p.start), minutes: p.minutes, space_id: p.space_id, staff: staffAt(s, p, names) } : s; }) };
+  return { ...t, sessions: t.sessions.map((s) => { const p = to.get(s.id); return p ? { ...s, starts_local: localOf(p.start), minutes: p.minutes, space_id: p.space_id, ...rooms.around(s, p.space_id), staff: staffAt(s, p, names) } : s; }) };
 }
 
 /** What stands in the way of each, once all of them stand where they are to go. */
 export function inTheWay(t: Timetable, going: Going[], rooms: RoomNames, names: Map<string, string>): Map<string, Clash> {
-  const after = onceDone(t, going, names), out = new Map<string, Clash>();
+  const after = onceDone(t, going, rooms, names), out = new Map<string, Clash>();
   for (const g of going) {
-    const hit = clash(after, { ...g.s, staff: staffAt(g.s, g.to, names) }, g.to, rooms);
+    const hit = clash(after, { ...g.s, ...rooms.around(g.s, g.to.space_id), staff: staffAt(g.s, g.to, names) }, g.to, rooms);
     if (hit) out.set(g.s.id, hit);
   }
   return out;
@@ -32,6 +32,9 @@ export function bodyOf(s: Session, to: Place): Schemas["SessionChange"] {
     ...(from.staff.join() !== to.staff.join() ? { staff: to.staff.map((id) => { const was = s.staff.find((x) => x.instructor_id === id); return { instructor_id: id, role: was?.role ?? "lead", reason: was?.reason ?? null }; }) } : {}),
   };
 }
+
+/** Back to where a class was, with the minutes it had there around it. */
+export const undoing = (now: Session, was: Session): Schemas["SessionChange"] => ({ ...bodyOf(now, placeOf(was)), ...(now.space_id !== was.space_id ? { setup_minutes: was.setup_minutes, turnover_minutes: was.turnover_minutes } : {}) });
 
 /** Everyone booked or waiting is told when a public class ahead changes its time, room or coach. */
 export const told = (s: Session, now: number) => (s.state === "published" && startOf(s) > now ? s.taken + s.waiting : 0);

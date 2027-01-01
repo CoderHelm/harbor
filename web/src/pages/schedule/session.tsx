@@ -9,7 +9,7 @@ import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, Pers
 import { ChangeForm } from "./class-form";
 import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
-import { dayOf, span } from "./plan";
+import { dayOf, edges, span } from "./plan";
 import { heardOf, TellCoaches } from "./tell";
 
 type Detail = Schemas["SessionDetail"];
@@ -31,7 +31,7 @@ export function SessionPanel({ id, own, guest, onClose }: { id: string; /** The 
     >
       <Facts rows={[
         ["Coach", s.staff.length ? <>{s.staff.map((x) => <span className="line" key={x.instructor_id}>{looks ? <Link className="link" to={`/coaches/${x.instructor_id}`}>{x.name}</Link> : x.name}{roles[x.role] && ` ${roles[x.role]}`}{x.cover_id && <small><Problem>Needs cover</Problem></small>}{x.reason && <small>No current qualification. {x.reason}</small>}</span>)}{writes && live && !over && s.staff.some((x) => !x.cover_id) && <TextButton onClick={() => setDoing("cover")}>Ask for cover</TextButton>}</> : live && s.needs_coach ? <><Problem>No coach</Problem>{writes && !over && <small><TextButton onClick={() => setDoing("change")}>Choose a coach</TextButton></small>}</> : null],
-        ["Room", s.space ?? "No room"],
+        ["Room", <>{s.space ?? "No room"}{live && s.space && edges(s, "this class").map((e) => <small key={e.key}>{e.says}.</small>)}</>],
         ["Status", s.state === "cancelled" ? <>Cancelled<small>{s.cancel_reason}</small></> : s.state === "planned" ? <>Planned<small>Only staff can see it.</small></> : "Published"],
         ["Free to cancel", live && s.state === "published" && !over && zone && `Until ${clubMoment(s.free_until, zone)}`],
         ["Note", s.note],

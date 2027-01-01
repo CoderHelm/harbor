@@ -117,7 +117,7 @@ export function Calendar() {
     const booked = new Set<string>(), by = new Map<string, Row>(), row = (key: string, name: string) => { let r = by.get(key); if (!r) by.set(key, r = { key, name, days: days.map(() => []) }); return r; }, sum = (r: Row) => r.days.reduce((n, d) => n + d.length, 0);
     if (v.by === "room") for (const r of rooms) {
       // What members booked in it stands with what is on in the rooms that touch it.
-      const own = holds.filter((h) => h.booking_id && h.space_id === r.id).map((h) => ({ id: h.id, room: heldBy(h), name: h.kind_name, starts_local: h.starts_local, minutes: h.minutes, hold: h }));
+      const own = holds.filter((h) => h.booking_id && h.space_id === r.id).map((h) => ({ id: h.id, room: heldBy(h), name: h.kind_name, starts_local: h.starts_local, minutes: h.minutes, setup_minutes: h.setup_minutes, turnover_minutes: h.turnover_minutes, hold: h }));
       const its = own.length ? [...own, ...(others.get(r.id) ?? [])] : others.get(r.id);
       if (own.length) booked.add(r.id);
       row(r.id, r.name).others = its && days.map((d) => its.filter((x) => dayOf(x.starts_local) === d));

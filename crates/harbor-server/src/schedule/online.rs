@@ -15,6 +15,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::minutes::{MOST, Stay};
 use super::{By, Site, begin, event, filled, holds, lock_schedule, rules, sessions, site, time, within};
 use crate::access::blocked;
 use crate::app::App;
@@ -86,11 +87,13 @@ struct Open {
     id: Uuid,
     name: String,
     kind: String,
+    setup_minutes: i32,
+    clearing_minutes: i32,
     #[sqlx(flatten)]
     online: Online,
 }
 
-const OPEN: &str = "SELECT s.id, s.name, k.name AS kind, o.members, o.from_minute, o.until_minute, o.every_minutes, o.lengths, o.days_ahead, o.most_ahead, o.most_a_day, o.cancel_minutes
+const OPEN: &str = "SELECT s.id, s.name, k.name AS kind, s.setup_minutes, s.clearing_minutes, o.members, o.from_minute, o.until_minute, o.every_minutes, o.lengths, o.days_ahead, o.most_ahead, o.most_a_day, o.cancel_minutes
    FROM spaces.online o JOIN bookings.space s ON s.id = o.space_id JOIN bookings.space_kind k ON k.code = s.kind WHERE o.members AND s.state = 'open'";
 
 // ------------------------------------------------------------------ what is free
@@ -133,8 +136,9 @@ pub struct FreeDay {
 
 type Span = (DateTime<Utc>, DateTime<Utc>);
 
-/// The times of one day at which something still fits. `taken` is everything on in this space and in those that touch it.
-fn free_times(site: &Site, o: &Online, day: NaiveDate, taken: &[Span], now: DateTime<Utc>) -> Vec<FreeTime> {
+/// The times of one day at which something still fits. `taken` is everything on in this space and in those that touch it, with the minutes around it.
+/// `around` is how long the space is kept free before a booking and after it. A member sees none of it, only the times that are left.
+fn free_times(site: &Site, o: &Online, (setup, clearing): (i32, i32), day: NaiveDate, taken: &[Span], now: DateTime<Utc>) -> Vec<FreeTime> {
     let midnight = day.and_hms_opt(0, 0, 0).unwrap_or_default();
     let ends_by = time::moment(site.zone, midnight + Duration::minutes(o.until_minute.into()));
     let mut out = Vec::new();
@@ -145,7 +149,9 @@ fn free_times(site: &Site, o: &Online, day: NaiveDate, taken: &[Span], now: Date
         if starts <= now || time::local(site.zone, starts) != wanted {
             continue;
         }
-        let next = taken.iter().filter(|(_, to)| *to > starts).map(|(from, _)| *from).min().unwrap_or(ends_by).min(ends_by);
+        let needed = starts - Duration::minutes(setup.into());
+        let next =
+            taken.iter().filter(|(_, to)| *to > needed).map(|(from, _)| *from - Duration::minutes(clearing.into())).min().unwrap_or(ends_by).min(ends_by);
         let lengths: Vec<i32> = o.lengths.iter().copied().filter(|n| starts + Duration::minutes((*n).into()) <= next).collect();
         if !lengths.is_empty() {
             let until = starts - Duration::minutes(o.cancel_minutes.into());
@@ -178,8 +184,8 @@ pub async fn free_day(db: &mut PgConnection, club: Uuid, on: Option<NaiveDate>, 
          JOIN bookings.space_use u ON u.space_id = t.id AND u.live AND u.during && tstzrange($2, $3)",
     )
     .bind(&ids)
-    .bind(from)
-    .bind(to)
+    .bind(from - Duration::minutes(MOST.into()))
+    .bind(to + Duration::minutes(MOST.into()))
     .fetch_all(&mut *db)
     .await?;
     let mut taken: HashMap<Uuid, Vec<Span>> = HashMap::new();
@@ -191,7 +197,11 @@ pub async fn free_day(db: &mut PgConnection, club: Uuid, on: Option<NaiveDate>, 
         .into_iter()
         .map(|s| {
             let opens = day.checked_sub_days(Days::new(s.online.days_ahead as u64)).filter(|d| *d > today);
-            let times = if opens.is_some() { vec![] } else { free_times(&site, &s.online, day, taken.get(&s.id).map_or(&[], Vec::as_slice), now) };
+            let times = if opens.is_some() {
+                vec![]
+            } else {
+                free_times(&site, &s.online, (s.setup_minutes, s.clearing_minutes), day, taken.get(&s.id).map_or(&[], Vec::as_slice), now)
+            };
             FreeSpace { id: s.id, name: s.name, kind: s.kind, opens_on: opens, times }
         })
         .collect();
@@ -303,7 +313,7 @@ pub async fn book(tx: &mut PgConnection, by: &By, me: Uuid, person: Uuid, body: 
     if !o.lengths.contains(&body.minutes) {
         return Err(Error::invalid("minutes", "Choose one of the lengths shown."));
     }
-    if !free_times(&site, o, day, &[], now).iter().any(|t| t.starts_local == time::write(site.zone, starts) && t.lengths.contains(&body.minutes)) {
+    if !free_times(&site, o, (0, 0), day, &[], now).iter().any(|t| t.starts_local == time::write(site.zone, starts) && t.lengths.contains(&body.minutes)) {
         return Err(Error::invalid("starts_local", "Choose one of the times shown."));
     }
     if let Some(why) = stopped(tx, &site, person, day).await? {
@@ -336,10 +346,11 @@ pub async fn book(tx: &mut PgConnection, by: &By, me: Uuid, person: Uuid, body: 
         return Err(Error::conflict(format!("You have {} ahead, which is the most here. Cancel one to book this.", many(ahead))));
     }
     // Asked here so that the refusal names nothing. The rule in the database has the last word.
-    if sessions::space_taken(tx, &site, space.id, starts, ends, Uuid::nil()).await?.is_some() {
+    let stay = Stay { starts, ends, setup: space.setup_minutes, turnover: space.clearing_minutes };
+    if sessions::space_taken(tx, &site, space.id, stay, Uuid::nil()).await?.is_some() {
         return Err(Error::conflict(TAKEN));
     }
-    let hold = holds::hold(tx, by, &site, space.id, KIND, TITLE, (starts, ends)).await?;
+    let hold = holds::hold(tx, by, &site, space.id, KIND, TITLE, (starts, ends), (None, None)).await?;
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO spaces.booking (id, hold_id, person_id, booked_by_id, cancel_until) VALUES ($1, $2, $3, $4, $5)")
         .bind(id)
@@ -525,10 +536,13 @@ mod tests {
         }
     }
     fn on(day: &str, taken: &[(&str, &str)]) -> Vec<(String, Vec<i32>)> {
+        with((0, 0), day, taken)
+    }
+    fn with(around: (i32, i32), day: &str, taken: &[(&str, &str)]) -> Vec<(String, Vec<i32>)> {
         let ny = site("America/New_York");
         let at = |t: &str| time::moment(ny.zone, time::read("t", &format!("{day}T{t}")).unwrap());
         let taken: Vec<Span> = taken.iter().map(|(a, b)| (at(a), at(b))).collect();
-        let times = free_times(&ny, &online(), day.parse().unwrap(), &taken, "2030-01-01T00:00:00Z".parse().unwrap());
+        let times = free_times(&ny, &online(), around, day.parse().unwrap(), &taken, "2030-01-01T00:00:00Z".parse().unwrap());
         times.into_iter().map(|t| (t.starts_local[11..].to_string(), t.lengths)).collect()
     }
 
@@ -538,6 +552,14 @@ mod tests {
         let want = [("00:00", vec![60, 90]), ("00:30", vec![60]), ("02:30", vec![60, 90]), ("03:00", vec![60])];
         assert_eq!(free, want.map(|(t, n)| (t.to_string(), n)));
         assert!(on("2030-06-10", &[("00:00", "04:00")]).is_empty());
+    }
+
+    #[test]
+    fn what_is_offered_leaves_room_to_set_up_and_to_clear() {
+        let free = with((15, 30), "2030-06-10", &[("02:00", "02:30")]);
+        // 60 minutes end at 01:00 or 01:30 and are cleared by 02:00. After it 02:30 is too soon to be set up.
+        let want = [("00:00", vec![60, 90]), ("00:30", vec![60]), ("03:00", vec![60])];
+        assert_eq!(free, want.map(|(t, n)| (t.to_string(), n)));
     }
 
     #[test]

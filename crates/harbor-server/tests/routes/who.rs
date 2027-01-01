@@ -466,6 +466,7 @@ pub const WHO: &[(&[&str], &[&str])] = &[
             "readSchedule",
             "listPatterns",
             "readScheduleSetup",
+            "readSpaceAhead",
             "listSeasons",
         ],
     ),

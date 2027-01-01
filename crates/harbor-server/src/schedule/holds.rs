@@ -10,6 +10,7 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use super::minutes::{self, Stay};
 use super::{By, Said, Site, begin, event, filled, lock_schedule, online, optional, sessions, site, time, within};
 use crate::app::App;
 use crate::auth::Caller;
@@ -26,6 +27,11 @@ pub struct NewHold {
     pub title: String,
     pub starts_local: String,
     pub minutes: i32,
+    /// Minutes to keep it free before and after. What the space asks for when these are left out, and none for `upkeep`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_minutes: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turnover_minutes: Option<i32>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -47,18 +53,24 @@ pub(super) async fn hold(
     kind: &str,
     title: &str,
     (starts, ends): (DateTime<Utc>, DateTime<Utc>),
+    around: (Option<i32>, Option<i32>),
 ) -> Result<Uuid> {
-    if let Some(why) = sessions::space_taken(tx, site, space, starts, ends, Uuid::nil()).await? {
+    minutes::allowed(around.0, around.1)?;
+    let usual = minutes::of_hold(tx, space, kind).await?;
+    let stay = Stay { starts, ends, setup: around.0.unwrap_or(usual.0), turnover: around.1.unwrap_or(usual.1) };
+    if let Some(why) = sessions::space_taken(tx, site, space, stay, Uuid::nil()).await? {
         return Err(why.refusal(by, site));
     }
     let id = Uuid::now_v7();
-    sqlx::query("INSERT INTO bookings.space_hold (id, space_id, kind, title, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5, $6)")
+    sqlx::query("INSERT INTO bookings.space_hold (id, space_id, kind, title, starts_at, ends_at, setup_minutes, turnover_minutes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(id)
         .bind(space)
         .bind(kind)
         .bind(title)
         .bind(starts)
         .bind(ends)
+        .bind(stay.setup)
+        .bind(stay.turnover)
         .execute(tx)
         .await
         .said()?;
@@ -81,7 +93,8 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     lock_schedule(tx, club).await?;
     let site = site(tx, club).await?;
     let starts = time::moment(site.zone, time::read("starts_local", &body.starts_local)?);
-    let id = hold(tx, &actor, &site, body.space_id, &body.kind, &title, (starts, starts + Duration::minutes(body.minutes.into()))).await?;
+    let span = (starts, starts + Duration::minutes(body.minutes.into()));
+    let id = hold(tx, &actor, &site, body.space_id, &body.kind, &title, span, (body.setup_minutes, body.turnover_minutes)).await?;
     audit(
         tx,
         &actor,
@@ -153,7 +166,8 @@ pub struct Rental {
 
 const RENTAL: &str = "SELECT r.id, r.space_id, s.name AS space, s.club_id, c.name AS club, r.person_id, p.first_name || ' ' || p.last_name AS person, r.purpose, r.people,
      to_char(r.starts_at AT TIME ZONE c.time_zone, 'YYYY-MM-DD\"T\"HH24:MI') AS starts_local, (extract(epoch FROM r.ends_at - r.starts_at) / 60)::int AS minutes, r.state, r.answer,
-     r.created_at, r.state = 'asked' AND EXISTS (SELECT 1 FROM bookings.space_use u WHERE u.live AND u.space_id = ANY (ARRAY(SELECT spaces.touching(r.space_id))) AND u.during && tstzrange(r.starts_at, r.ends_at)) AS taken
+     r.created_at, r.state = 'asked' AND EXISTS (SELECT 1 FROM bookings.space_use u WHERE u.live AND u.space_id = ANY (ARRAY(SELECT spaces.touching(r.space_id))) AND u.during &&
+       tstzrange(r.starts_at - make_interval(mins => s.setup_minutes), r.ends_at + make_interval(mins => s.clearing_minutes))) AS taken
    FROM bookings.rental_request r JOIN bookings.space s ON s.id = r.space_id JOIN platform.club c ON c.id = s.club_id JOIN people.person p ON p.id = r.person_id";
 
 async fn rental(db: &mut PgConnection, id: Uuid) -> Result<Rental> {
@@ -269,7 +283,7 @@ pub async fn answer_rental(State(app): State<App>, caller: Caller, Path(id): Pat
     let mut kept: Option<Uuid> = None;
     if body.state == "approved" {
         let site = site(tx, club).await?;
-        kept = Some(hold(tx, &actor, &site, r.space_id, "rental", &format!("{}, {}", r.purpose, r.person), (starts, ends)).await?);
+        kept = Some(hold(tx, &actor, &site, r.space_id, "rental", &format!("{}, {}", r.purpose, r.person), (starts, ends), (None, None)).await?);
     }
     sqlx::query("UPDATE bookings.rental_request SET state = $2, answer = $3, hold_id = $4, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
