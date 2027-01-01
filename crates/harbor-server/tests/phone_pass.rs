@@ -3,7 +3,7 @@
 
 mod common;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, SubsecRound, Utc};
 use common::Client;
 use common::desk::{Place, member, person, place};
 use harbor::connected::pass::{self, Holder};
@@ -253,7 +253,8 @@ async fn a_childs_code_ends_on_the_18th_birthday_in_the_club(pool: PgPool) {
     let mut kept = list(&p, &side).await;
     let begins: DateTime<Utc> = p.one("SELECT ((now() AT TIME ZONE 'Pacific/Kiritimati')::date)::timestamp AT TIME ZONE 'Pacific/Pago_Pago'").await;
     let until = kept.people.iter().find(|l| l.id == p.leo).unwrap().phones[0].until;
-    assert_eq!(until, begins.min(kept.good_until));
+    // The database keeps whole microseconds.
+    assert_eq!(until, begins.min(kept.good_until).trunc_subsecs(6));
     kept.good_until = begins + Duration::hours(1);
     let (before, after) = (until - Duration::seconds(5), until + Duration::seconds(5));
     assert_eq!(alone(&kept, &phone.code(childs, before), before), "ok");

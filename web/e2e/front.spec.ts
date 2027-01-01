@@ -62,7 +62,10 @@ async function fine(name: string) {
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect.soft(violations.map((v) => `${name} at ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
-    await page.screenshot({ path: `shots/front-${name}-${width}-${colorScheme}.png`, fullPage: !(await page.getByRole("dialog").count()) });
+    const whole = !(await page.getByRole("dialog").count());
+    // The head of the page stays in sight, so a whole page is drawn from its top.
+    if (whole) await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: `shots/front-${name}-${width}-${colorScheme}.png`, fullPage: whole });
   }
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1200, height: 860 });
