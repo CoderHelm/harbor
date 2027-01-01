@@ -15,6 +15,7 @@ use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use super::fees::hold_people;
+use super::in_part::{self, BilledInPart, Rest};
 use super::invoices::{self, Invoice, Line, New, hold, limit, reason};
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Whose, month_of};
@@ -190,15 +191,15 @@ const GIVEN_BACK: &str =
     "Harbor gave these days back before the club returned to its old system, and they are owed again. Bill them there. Then choose not to bill them here.";
 
 /// What a membership owes for one month and nobody was billed for. The fee on joining is by itself.
-struct Month {
+pub(super) struct Month {
     club_id: Uuid,
-    membership_id: Uuid,
-    month: NaiveDate,
+    pub(super) membership_id: Uuid,
+    pub(super) month: NaiveDate,
     joining_fee: bool,
     /// The run that left it out, while a run can still bill it.
     run_id: Option<Uuid>,
     /// Each with the row it waits in, once later days are billed.
-    owed: Vec<(Option<Uuid>, Owed)>,
+    pub(super) owed: Vec<(Option<Uuid>, Owed)>,
     /// Some of the days stand on a bill already and were given back, so no bill can have them again.
     billed_before: bool,
     /// What the same run left out of the months before. Once this month is settled, that run says nothing about them any more.
@@ -214,6 +215,12 @@ impl Month {
     fn amount(&self) -> i64 {
         self.owed.iter().map(|o| o.1.amount()).sum()
     }
+}
+
+/// The ones that wait until somebody says how much of a fixed amount was billed elsewhere.
+async fn in_part(db: &mut PgConnection, all: &[Month]) -> Result<HashSet<(Uuid, NaiveDate)>> {
+    let owed: Vec<&Owed> = all.iter().flat_map(|m| &m.owed).map(|o| &o.1).collect();
+    Ok(in_part::open(db, &owed).await?.into_keys().map(|at| (owed[at].membership_id, month_of(owed[at].from).0)).collect())
 }
 
 /// The oldest month first.
@@ -306,6 +313,9 @@ pub struct UnbilledMonths {
     /// How many there are. The oldest 500 are shown, or 5,000 of the month that was asked for.
     pub count: i64,
     pub months: Vec<UnbilledMonth>,
+    /// What another system billed in part while somebody pays a fixed amount of it, from the switch on and also when no run has met it
+    /// yet. `billRestOfMonth` takes the answer.
+    pub in_part: Vec<BilledInPart>,
     /// What each month comes to, also what is not shown.
     pub in_months: Vec<UnbilledIn>,
     /// Memberships from another system when neither a file nor the club says until when that system billed them, so nobody knows whether
@@ -357,6 +367,11 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Unbill
     let club = settings::as_it_is(&mut db, q.club_id).await?;
     let all = Box::pin(find(&mut db, Some(&[club.id]), None)).await?;
     let listed = days_of(&all);
+    let wait = self::in_part(&mut db, &all).await?;
+    let waits_too = all.iter().filter(|m| !m.joining_fee && wait.contains(&(m.membership_id, m.month)));
+    let waits_too =
+        waits_too.map(|m| Rest { club_id: m.club_id, membership_id: m.membership_id, month: m.month, owed: m.owed.iter().map(|o| o.1.clone()).collect() });
+    let in_part = in_part::of_club(&mut db, &club, waits_too.collect()).await?;
     let ended: HashMap<Uuid, NaiveDate> =
         sqlx::query_as("SELECT id, ends_on FROM memberships.membership WHERE id = ANY($1) AND ends_on < $2 AND state <> 'cancelled'")
             .bind(all.iter().map(|m| m.membership_id).collect::<Vec<_>>())
@@ -427,6 +442,8 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Unbill
             run_id: m.run_id,
             cannot_bill: if m.billed_before {
                 Some(GIVEN_BACK)
+            } else if !m.joining_fee && wait.contains(&(m.membership_id, m.month)) {
+                Some(in_part::ANSWER)
             } else {
                 payer.and_then(|p| if !p.ours { Some(NOT_OURS) } else { p.paid_there.then_some(if p.said_paid { SAID_PAID } else { PAID_THERE }) })
             }
@@ -436,18 +453,20 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<Unbill
         });
     }
     let not_known = not_known(&mut db, club.id, &listed).await?;
-    Ok(Json(UnbilledMonths { count, months, in_months, not_known }))
+    Ok(Json(UnbilledMonths { count, months, in_part, in_months, not_known }))
 }
 
-/// Looks up the month again and holds everybody it is about: the payers, the people, the membership. Also says whether anything
-/// else of the month still waits.
-async fn held(
-    tx: &mut PgConnection,
-    caller: &Caller,
-    membership: Uuid,
-    month: NaiveDate,
-    joining_fee: bool,
-) -> Result<(Club, Month, HashMap<Uuid, invoices::Payer>, bool)> {
+/// A month to decide about, with everybody it is about held.
+pub(super) struct Held {
+    pub club: Club,
+    pub month: Month,
+    payers: HashMap<Uuid, invoices::Payer>,
+    /// Whether anything else of the month still waits.
+    more: bool,
+}
+
+/// Looks up the month again and holds everybody it is about: the payers, the people, the membership.
+pub(super) async fn held(tx: &mut PgConnection, caller: &Caller, membership: Uuid, month: NaiveDate, joining_fee: bool) -> Result<Held> {
     let nothing = || Error::conflict("Nothing is left to decide for this month. It was billed since, or it costs nothing any more.");
     let may = |club| caller.need_of("billing.read", club, "membership").and_then(|()| caller.need_of("billing.write", club, "membership"));
     let club: Option<Uuid> = sqlx::query_scalar("SELECT club_id FROM memberships.membership WHERE id = $1").bind(membership).fetch_optional(&mut *tx).await?;
@@ -455,7 +474,17 @@ async fn held(
     let month = month_of(month).0;
     let one = async |tx: &mut PgConnection| -> Result<Option<(Month, bool)>> {
         let mut all = Box::pin(find(tx, None, Some(membership))).await?;
-        let Some(at) = all.iter().position(|m| m.month == month && m.joining_fee == joining_fee) else { return Ok(None) };
+        let Some(at) = all.iter().position(|m| m.month == month && m.joining_fee == joining_fee) else {
+            // No run has met the rest of a month that another system billed in part.
+            let rest = in_part::rests(tx, None, Some(membership)).await?.into_iter().find(|r| !joining_fee && r.month == month);
+            return Ok(rest.map(|r| {
+                let owed = r.owed.into_iter().map(|o| (None, o)).collect();
+                (
+                    Month { club_id: r.club_id, membership_id: membership, month, joining_fee, run_id: None, owed, billed_before: false, before: Vec::new() },
+                    !all.is_empty(),
+                )
+            }));
+        };
         let mut found = all.remove(at);
         let more = all.iter().any(|m| m.month == month);
         if !joining_fee {
@@ -485,7 +514,7 @@ async fn held(
     if now.club_id != club.id || self::who(tx, &club, &now).await?.iter().any(|a| !held.contains_key(a)) {
         return Err(Error::conflict("Somebody else is changing this right now. Try again."));
     }
-    Ok((club, now, held, more))
+    Ok(Held { club, month: now, payers: held, more })
 }
 
 /// Everybody who pays a part of it.
@@ -497,7 +526,7 @@ async fn who(tx: &mut PgConnection, club: &Club, m: &Month) -> Result<Vec<Uuid>>
     Ok(out)
 }
 
-fn same(club: &Club, m: &Month, told: i64) -> Result<()> {
+pub(super) fn same(club: &Club, m: &Month, told: i64) -> Result<()> {
     let now = m.amount();
     if now == told {
         return Ok(());
@@ -654,8 +683,22 @@ async fn bill_one(
     told: i64,
     part: Option<Part>,
 ) -> Result<(Vec<Uuid>, i32)> {
-    let (club, m, held, more) = Box::pin(self::held(tx, caller, id, month, joining_fee)).await?;
-    same(&club, &m, told)?;
+    let it = Box::pin(held(tx, caller, id, month, joining_fee)).await?;
+    same(&it.club, &it.month, told)?;
+    Box::pin(bill_held(tx, caller, it, told, part)).await
+}
+
+/// What each account pays of a month, as it would be billed.
+pub(super) async fn shared_out(tx: &mut PgConnection, it: &Held) -> Result<Vec<(Uuid, i64)>> {
+    let owed: Vec<Owed> = it.month.owed.iter().map(|o| o.1.clone()).collect();
+    let due = dues(&owed, &payers(tx, &it.club, &owed, Before::Bills(&[])).await?, &books(tx, it.club.id).await?, &Ways::default(), &it.club);
+    Ok(due.into_iter().map(|((account, _), d)| (account, d.net())).collect())
+}
+
+/// Bills what [`held`] found, once the amount was compared.
+pub(super) async fn bill_held(tx: &mut PgConnection, caller: &Caller, it: Held, told: i64, part: Option<Part>) -> Result<(Vec<Uuid>, i32)> {
+    let Held { club, month: m, payers: held, more } = it;
+    let id = m.membership_id;
     if m.billed_before {
         return Err(Error::conflict(GIVEN_BACK));
     }
@@ -665,6 +708,9 @@ async fn bill_one(
     let own = owed.first().map(|o| (o.account_id, o.person_id));
     let due = dues(&owed, &payers(tx, &club, &owed, Before::Bills(&[])).await?, &books(tx, club.id).await?, &Ways::default(), &club);
     let rates = settings::rates(tx, club.id, m.month).await?;
+    if !in_part::open(tx, &owed.iter().collect::<Vec<_>>()).await?.is_empty() {
+        return Err(Error::conflict(in_part::WAITS));
+    }
     // The database refuses these days as well, and says it less plainly.
     for account in held.keys() {
         if said_paid::until(tx, *account).await?.is_some() {
@@ -717,7 +763,7 @@ async fn let_one_go(
     part: Option<Part>,
 ) -> Result<(NaiveDate, i32)> {
     one_at_a_time(tx, caller).await?;
-    let (club, m, _, more) = Box::pin(held(tx, caller, id, month, joining_fee)).await?;
+    let Held { club, month: m, more, .. } = Box::pin(held(tx, caller, id, month, joining_fee)).await?;
     same(&club, &m, told)?;
     if !said_paid::asked_about(tx, m.days().as_slice()).await?.is_empty() {
         return Err(Error::conflict(said_paid::SAY_FIRST));
@@ -912,6 +958,7 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>, bil
     let asked: Vec<(Uuid, NaiveDate)> = open.iter().map(|m| (m.membership_id, m.month)).collect();
     let waits = slips::waits(db, club.id, &asked).await?;
     let in_question = said_paid::asked_about(db, &open.iter().filter_map(Month::days).collect::<Vec<_>>()).await?;
+    let in_part = if billing { in_part(db, &open).await? } else { HashSet::new() };
     // Many small amounts together are one large one.
     let all: i64 = open.iter().filter(|m| many.told(m)).map(Month::amount).sum();
     let too_much = if billing { None } else { limit(caller, &club, all + gone_today(db, caller, club.id).await?).err() };
@@ -943,6 +990,8 @@ async fn look_at(db: &mut PgConnection, caller: &Caller, choice: Choice<'_>, bil
             None
         } else if parts.iter().any(|m| m.billed_before) {
             Some(("given_back", GIVEN_BACK.into()))
+        } else if parts.iter().any(|m| !m.joining_fee && in_part.contains(&(id, m.month))) {
+            Some(("in_part", in_part::WAITS.into()))
         } else if payer.is_none_or(|p| !p.1) {
             Some(("not_ours", NOT_OURS.into()))
         } else if payer.is_some_and(|p| p.3) {
