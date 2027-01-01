@@ -3,7 +3,7 @@
 //! nobody but its payer. The other stories know one club, so what has to hold is counted here by itself: every bill is
 //! taken once, from the right card, in its own currency.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -576,6 +576,64 @@ impl Places {
             }
         }
         Ok(())
+    }
+
+    /// Bills a month at the second club, which collects through an account of its own at the provider. All that is taken for it has
+    /// to arrive in that account, and to be this much. Money in the account of the first club is with the wrong one.
+    pub async fn is_paid_to_the_second(&self, amount: i64) -> Result<()> {
+        let before = self.w.book().await?.charges.len();
+        self.bills(1).await?;
+        let book = self.w.book().await?;
+        let new = &book.charges[before..];
+        let astray: Vec<_> = new.iter().filter(|c| c.merchant != ELSEWHERE).collect();
+        ensure!(astray.is_empty(), "THE MONEY REACHED THE WRONG CLUB: the second club billed this, and it went to the account of the first: {astray:?}");
+        ensure!(book.not_held.is_empty(), "a card was to be charged through an account that does not know it: {:?}", book.not_held);
+        let taken: i64 = new.iter().filter(|c| c.state == State::Taken).map(|c| c.amount).sum();
+        ensure!(taken == amount, "the second club has {amount} to get from cards, and {taken} was taken: {new:?}");
+        Ok(())
+    }
+
+    /// The one bill of this amount that the second club made for a person, and the account it stands on.
+    pub async fn bill_of_the_second(&self, person: usize, amount: i64) -> Result<(String, String)> {
+        let sql = "SELECT i.id::text, i.account_id::text FROM billing.invoice i JOIN billing.account a ON a.id = i.account_id
+             WHERE i.club_id = $1::uuid AND a.person_id = $2::uuid AND i.kind = 'invoice' AND i.total_minor = $3";
+        let found: Vec<(String, String)> =
+            sqlx::query_as(sql).bind(&self.clubs[1]).bind(&self.w.told[person].person).bind(amount).fetch_all(&self.w.pool).await?;
+        let [one] = found.as_slice() else { bail!("the second club makes one bill of {amount} for person {person}, and there are {found:?}") };
+        Ok(one.clone())
+    }
+
+    /// All that was ever asked for one bill, or put on it later, came through the account of the second club. Gives what of it paid the bill.
+    pub async fn taken_for_the_second(&self, bill: &str) -> Result<i64> {
+        let sql = "SELECT p.id::text, coalesce(sum(s.amount_minor), 0)::bigint FROM billing.payment p
+             LEFT JOIN billing.settlement s ON s.source_id = p.id AND s.invoice_id = $1::uuid
+             WHERE p.invoice_id = $1::uuid OR s.invoice_id IS NOT NULL GROUP BY p.id";
+        let paid: HashMap<String, i64> = sqlx::query_as(sql).bind(bill).fetch_all(&self.w.pool).await?.into_iter().collect();
+        let book = self.w.book().await?;
+        ensure!(book.not_held.is_empty(), "THE WRONG CLUB ASKED: a card was to be charged through an account that does not know it: {:?}", book.not_held);
+        let charges: Vec<_> = book.charges.iter().filter(|c| paid.contains_key(&c.reference)).collect();
+        let astray: Vec<_> = charges.iter().filter(|c| c.merchant != ELSEWHERE).collect();
+        ensure!(astray.is_empty(), "THE MONEY REACHED THE WRONG CLUB: the second club billed this, and it went to the account of the first: {astray:?}");
+        Ok(charges.iter().filter(|c| c.state == State::Taken).map(|c| paid[&c.reference]).sum())
+    }
+
+    /// Somebody at the desk charges the stored card for one bill, on the account it stands on.
+    pub async fn staff_charge_a_bill(&self, (bill, account): &(String, String), amount: i64) -> Result<Reply> {
+        let what = json!({ "account_id": account, "amount_minor": amount, "how": "stored", "invoice_id": bill });
+        let said = self.w.post_as(FINANCE, "/v1/payments", what).await?;
+        self.w.deliver().await?;
+        Ok(said)
+    }
+
+    /// How much each club lists as owed by whoever has an account there, the first club first.
+    pub async fn is_listed_as_owing(&self, person: usize) -> Result<Vec<i64>> {
+        let mut owed = Vec::new();
+        for club in &self.clubs {
+            let debts = self.w.get(&format!("/v1/billing/debts?club_id={club}&limit=200")).await?;
+            let theirs = list(&debts["debts"]).iter().filter(|d| d["person_id"] == self.w.told[person].person.as_str());
+            owed.push(theirs.map(|d| number(d, "/open_minor")).sum());
+        }
+        Ok(owed)
     }
 
     /// Somebody at the desk charges what is owed for a month. Gives whether Harbor let them.
