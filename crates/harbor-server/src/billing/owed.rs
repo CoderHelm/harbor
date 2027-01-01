@@ -35,7 +35,7 @@ const NOBODY_SAID: &str = concat!(
 );
 
 /// Which of these are such memberships.
-pub(super) async fn nobody_said(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<Uuid>> {
+pub(crate) async fn nobody_said(db: &mut PgConnection, memberships: &[Uuid]) -> Result<Vec<Uuid>> {
     let sql = format!("SELECT m.id FROM memberships.membership m WHERE m.id = ANY($1) AND {NOBODY_SAID}");
     Ok(sqlx::query_scalar(crate::db::fixed(sql)).bind(memberships).fetch_all(db).await?)
 }

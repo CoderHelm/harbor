@@ -30,6 +30,9 @@ struct Stands {
     asks: bool,
     /// The last of the days that Harbor still has to bill as it is now.
     billed_first_to: Option<NaiveDate>,
+    /// Another system had it, and nothing in Harbor says until when that system billed it.
+    #[sqlx(skip)]
+    nobody_said: bool,
     today: NaiveDate,
     club_id: Uuid,
     club: String,
@@ -339,7 +342,7 @@ impl Listed {
                 json!({ "number": number, "id": id, "club_id": club, "payer": payer, "plan_id": plan })
             })
             .collect();
-        let all: Vec<Stands> = sqlx::query_as(
+        let mut all: Vec<Stands> = sqlx::query_as(
             "SELECT r.number, m.id, m.club_id, c.name AS club, platform.today(m.club_id) AS today, a.person_id AS payer_id, p.id AS plan_id, p.name AS plan, p.billing_cadence AS cadence,
                platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer) AS charged,
                platform.billed_by_harbor(m.club_id, a.person_id) AND platform.harbor_began(m.club_id, a.person_id) AS asks,
@@ -378,8 +381,13 @@ impl Listed {
         .bind(json!(told))
         .bind(batch)
         .bind(source)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await?;
+        let no_day: Vec<Uuid> = all.iter().filter(|s| s.asks && s.billed_through.is_none()).map(|s| s.id).collect();
+        if !no_day.is_empty() {
+            let nobody = crate::billing::owed::nobody_said(db, &no_day).await?;
+            all.iter_mut().for_each(|s| s.nobody_said = nobody.contains(&s.id));
+        }
         let plans: HashMap<Uuid, &String> = self.names.keys().filter(|k| k.0 == "plans").filter_map(|k| Some((links.find("plans", &k.1)?, &k.1))).collect();
         let mut out = Vec::new();
         for s in all {
@@ -553,9 +561,10 @@ impl Listed {
             ),
         ];
         d.differs = all.into_iter().filter(|c| c.1).map(|(what, _, before, now)| ArrivalChange { what: what.into(), before, now }).collect();
-        // A yes to another price is no answer about days that the files call paid.
+        // A yes to another price is no answer about days that the files call paid. Where nobody knows a last billed day, Harbor bills
+        // nothing, and the day of the files is the first one there is.
         let days = |c: &ArrivalChange| c.what == "billed_through";
-        if s.asks && d.billed_through > s.billed_through && d.differs.iter().any(days) && !d.differs.iter().all(days) {
+        if s.asks && !s.nobody_said && d.billed_through > s.billed_through && d.differs.iter().any(days) && !d.differs.iter().all(days) {
             d.also_paid = d.differs.extract_if(.., |c| days(c)).next();
             d.billed_here = s.billed_through;
         }
