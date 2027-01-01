@@ -1,10 +1,11 @@
 import createClient, { type Client } from "openapi-fetch";
 import { HarborError, problemIn } from "./errors.ts";
 import type { components, paths } from "./schema.d.ts";
-import { SignIn, type Store } from "./sign-in.ts";
+import { SignIn, type SignInOptions } from "./sign-in.ts";
 import { type Fetch, type Retry, steady } from "./steady.ts";
 
 export { HarborError, type Problem } from "./errors.ts";
+export type { Crypto, DeviceKey } from "./device.ts";
 export { SignIn, memory, type Store } from "./sign-in.ts";
 export type { Retry } from "./steady.ts";
 export type { components, paths } from "./schema.d.ts";
@@ -29,16 +30,8 @@ type Common = {
   fetch?: typeof fetch;
 };
 
-export type HarborOptions = Common & {
-  /** The app's publishable key, which begins with `hbp_`. */
-  key: string;
-  /** Where members come back to after signing in: one of the app's redirect addresses. */
-  redirect?: string;
-  /** What to ask a member for. Everything the app may ask for when left out. */
-  scopes?: string[];
-  /** Where to keep a member's sign-in. `localStorage` when left out. */
-  store?: Store;
-};
+export type HarborOptions = Common &
+  Omit<SignInOptions, "url" | "fetch">;
 
 export type Harbor = {
   readonly url: string;
@@ -69,26 +62,13 @@ export function createHarbor(options: HarborOptions): Harbor {
   const url = base(options.url);
   const signIn = new SignIn({ ...options, url });
   const plain = send(options);
+  // Inside the tries, since a proof is good for one of them only.
+  const mine = send({ ...options, fetch: (request) => signIn.send(request as Request, options.fetch ?? fetch) });
   const own: Fetch = async (request) => {
     const path = new URL(request.url).pathname;
+    if (path === "/v1/me" || path.startsWith("/v1/me/")) return mine(request);
     if (path.startsWith("/v1/public/")) request.headers.set("x-harbor-key", options.key);
-    if (path !== "/v1/me" && !path.startsWith("/v1/me/")) return plain(request);
-    const token = await signIn.token();
-    if (!token) throw new HarborError({ type: "signed_out", status: 401, detail: "Sign in first." });
-    const again = request.clone();
-    // The same key both times, so a change that did get through is not made again.
-    if (request.method !== "GET" && !request.headers.has("idempotency-key")) {
-      const key = crypto.randomUUID();
-      request.headers.set("idempotency-key", key);
-      again.headers.set("idempotency-key", key);
-    }
-    request.headers.set("authorization", `Bearer ${token}`);
-    const response = await plain(request);
-    if (response.status !== 401) return response;
-    const next = await signIn.token(token);
-    if (!next) return response;
-    again.headers.set("authorization", `Bearer ${next}`);
-    return plain(again);
+    return plain(request);
   };
   return { url, key: options.key, signIn, api: createClient<paths>({ baseUrl: url, fetch: own, credentials: "omit" }) };
 }

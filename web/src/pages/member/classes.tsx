@@ -110,7 +110,7 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
     setError(undefined);
     try {
       const b = await each(person, (key) => call<Booking>("/bookings", { class_id: c.id, person_id: person, or_wait: wait }, key));
-      say(b.state === "waiting" ? `${c.name}: ${String(inLine(b)).toLowerCase()}.` : `${c.name} is booked.`);
+      say(b.state === "waiting" ? `${c.name}: ${String(inLine(b)).replace(/^./, (l) => l.toLowerCase())}.` : `${c.name} is booked.`);
       onClose();
     } catch (e) {
       setError(e);

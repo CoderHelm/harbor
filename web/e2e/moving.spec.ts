@@ -426,6 +426,33 @@ test("the club switches once every check has passed or is skipped, and nobody is
   await expect(section("Final comparison before charging")(page).getByText(/^This list is from .*, before billing stopped there\. Bring a new one\./)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start charging in Harbor" })).toHaveCount(0);
   await fine("begin");
+
+  // The example has no pending payment, so the answers say so for three payers.
+  const one = /\/v1\/moves\/[0-9a-f-]+$/, payers = /\/turns\/[0-9a-f-]+\/payers$/;
+  await page.route(one, async (route) => {
+    const answer = await route.fetch(), json = await answer.json();
+    for (const t of json.turns) if (t.state === "switched" && t.what === "club" && !t.rehearsal) Object.assign(t, { confirmed_at: t.switched_at, confirmed_by: "Noor Hale" });
+    await route.fulfill({ response: answer, json });
+  });
+  await page.route(payers, async (route) => {
+    const answer = await route.fetch(), json = await answer.json();
+    json.forEach((p: object, i: number) => Object.assign(p, { held: i < 3, held_minor: i < 3 ? 8900 : 0, last_charge: i < 3 ? "open" : "settled", pays_by: "bank", until: i === 1 ? "2030-02-04" : null, reason: i === 1 ? "Collected on Friday" : null }));
+    await route.fulfill({ response: answer, json });
+  });
+  await page.reload();
+  await expect(page.getByText("3 payers are billed nothing yet")).toContainText("$267.00");
+  await fine("held");
+  await page.getByRole("button", { name: "Choose all 3" }).click();
+  await page.getByRole("button", { name: "Still pending" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Ends on")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Confirm as ended" }).click();
+  await expect(page.getByRole("dialog").getByText("that person pays twice")).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Confirm as ended" })).toBeDisabled();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.unroute(one);
+  await page.unroute(payers);
+  await page.reload();
   await view("After the switch");
   await expect(page.getByRole("table", { name: "Daily checks since the switch" }).getByRole("row")).toHaveCount(2);
   await fine("after", { high: 640 });

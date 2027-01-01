@@ -107,6 +107,8 @@ pub struct Effect {
     pub plan_price: Option<PlanPrice>,
     /// Who pays for it and has no way to pay at the club it moves to, and that their bill waits.
     pub no_way_to_pay: Option<String>,
+    /// Tell the member this first. The club's current system decides, and may charge for it.
+    pub current_system: Option<String>,
 }
 
 fn moment(life: &Life, on: NaiveDate) -> Moment {
@@ -224,5 +226,6 @@ pub(super) fn of(
         set_aside,
         plan_price: None,
         no_way_to_pay: None,
+        current_system: None,
     }
 }
