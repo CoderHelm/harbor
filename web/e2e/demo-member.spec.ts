@@ -1,14 +1,15 @@
-import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page, test } from "@playwright/test";
 import { problems } from "./readable";
 
 /** `harbor serve --demo`, as in demo.spec.ts. */
 const baseURL = process.env.HARBOR_DEMO_URL ?? "http://127.0.0.1:4617";
-let context: BrowserContext, page: Page;
+let context: BrowserContext, page: Page, phone: Locator;
 const trouble: string[] = [];
 
 test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } });
   page = await context.newPage();
+  phone = page.getByRole("complementary", { name: "The member's phone" });
   page.on("pageerror", (e) => trouble.push(e.message));
   page.on("console", (m) => { if (m.text().includes("Content Security Policy")) trouble.push(m.text()); });
 });
@@ -16,6 +17,7 @@ test.afterAll(async () => { await context.close(); expect(trouble).toEqual([]); 
 test.describe.configure({ mode: "serial", timeout: 180_000 });
 
 const bar = () => page.getByRole("region", { name: "About this demo" });
+const tab = (name: string) => phone.getByRole("navigation", { name: "Pages" }).getByRole("link", { name, exact: true });
 const side = (name: string) => bar().getByRole("button", { name, exact: true });
 const go = async (path: string, name: string) => { await page.goto(path); await expect(page.getByRole("heading", { level: 1, name })).toBeVisible(); };
 const loaded = async () => { await expect(page.locator(".loading, .m-waits, .m-next.waits")).toHaveCount(0); await page.waitForLoadState("networkidle"); };
@@ -36,6 +38,44 @@ async function works(name: string) {
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1440, height: 900 });
 }
+/** The staff's side and the phone on every screen that has room for both. */
+async function together(name: string) {
+  await loaded();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    for (const [width, height] of [[2560, 1300], [1728, 1000], [1280, 800], [1440, 900]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.screenshot({ path: `shots/side-${name}-${width}-${colorScheme}.png` });
+      expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(0);
+      expect.soft((await problems(page)).map((v) => `${width} ${colorScheme}: ${v}`)).toEqual([]);
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+}
+/** A page of the back office from its menu, which is folded beside the phone. Nothing is loaded again. */
+async function open(name: string) {
+  await page.getByRole("navigation", { name: "Menu" }).getByRole("button", { name, exact: true }).click();
+  await page.getByRole("link", { name, exact: true }).or(page.getByRole("menuitem", { name, exact: true })).first().click();
+}
+/** The front desk of the club. It asks once which one it stands at. */
+async function atDesk() {
+  const main = page.locator("#main"), which = main.getByRole("heading", { name: "Which club is this desk at?" }), desk = main.getByRole("heading", { name: "Front desk", exact: true });
+  await expect(which.or(desk)).toBeVisible();
+  if (await which.isVisible()) await main.getByRole("option", { name: "Tidewater Harbour" }).click();
+  await expect(desk).toBeVisible();
+}
+/** Once somebody stands at the desk, the sample card is under More. */
+async function scan() {
+  const main = page.locator("#main"), card = main.getByRole("button", { name: "Scan a sample card" });
+  if (await card.isVisible()) return await card.click();
+  await main.locator(".desk-bar").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Scan a sample card" }).click();
+}
+/** Whom the visitor is on the member's side. */
+const member = () => page.evaluate(async () => {
+  const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
+  return await (await fetch("/v1/demo/me", { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } })).json() as { id: string; first_name: string; last_name: string };
+});
 /** What is ahead for the member and the children, in the order the page shows it. */
 const theirs = () => page.evaluate(async () => {
   const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string };
@@ -71,6 +111,66 @@ test("every page of the member can be read on every screen", async () => {
   }
   await go("/my/nowhere", "Page not found");
   await keepsNothing();
+});
+
+test("late in the day the classes that are over make room for tomorrow", async () => {
+  // The club's own day, whatever the time is where this runs. Only what the page takes for now is changed, never the server.
+  const { zone, classes } = await page.evaluate(async () => {
+    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string; club: { id: string; time_zone: string } };
+    const read = await fetch(`/v1/demo/me/classes?club_id=${visit.club.id}`, { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } });
+    return { zone: visit.club.time_zone, classes: (await read.json() as { classes: { id: string; date: string; name: string; state: string; starts_at: string; ends_at: string }[] }).classes };
+  });
+  const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: zone });
+  const days = [...new Set(classes.map((c) => c.date))].sort(), today = days[0]!, ofToday = classes.filter((c) => c.date === today);
+  // A class the member has says so, and not that it has started.
+  const has = (await theirs()).map((b) => b.class_id), first = ofToday.find((c) => c.state !== "cancelled" && !has.includes(c.id))!;
+  const rows = () => page.locator(".m-classes li"), begun = () => rows().filter({ hasText: first.name }).first(), last = ofToday.map((c) => c.ends_at).sort().at(-1)!;
+  expect(day(new Date(first.starts_at))).toBe(today);
+  // A browser context of its own, with the same copy: a clock set on one page stands still on every page of its context, also in later stories.
+  const shared = page, apart = await context.browser()!.newContext({ baseURL, viewport: { width: 1440, height: 900 }, storageState: await context.storageState() });
+  page = await apart.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  // The copy is open until after the last class, or the page would take it for ended when this runs at night.
+  await page.route("**/v1/demo", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...await answer.json(), ends_at: new Date(Date.parse(last) + 3 * 3_600_000).toISOString() } });
+  });
+  try {
+    // In the middle of a class of today: it has started, and nobody can book it any more.
+    await page.clock.setFixedTime(new Date((Date.parse(first.starts_at) + Date.parse(first.ends_at)) / 2));
+    await go("/my/classes", "Classes");
+    await loaded();
+    await expect(begun()).toContainText("Started");
+    await expect(begun().getByRole("button", { name: /^(Book|Join)/ })).toHaveCount(0);
+    await expect(page.getByText("No more classes today.")).toHaveCount(0);
+    // A minute after the last one ended: none of today is left, and tomorrow stands below it.
+    await page.clock.setFixedTime(new Date(Date.parse(last) + 60_000));
+    await go("/my/classes", "Classes");
+    await loaded();
+    await expect(page.getByText("No more classes today.")).toBeVisible();
+    await expect(page.locator(".m-date")).toHaveText(["Today", "Tomorrow"]);
+    await expect(rows()).toHaveCount(classes.filter((c) => c.date === days[1]).length);
+    await expect(rows().getByText("Started", { exact: true })).toHaveCount(0);
+    await works("classes-late");
+  } finally {
+    await apart.close();
+    page = shared;
+  }
+});
+
+test("the days wait for the club, so that none is pressed by the wrong clock", async () => {
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route("**/v1/demo/me/clubs", async (route) => { await held; await route.continue(); }, { times: 1 });
+  await go("/my/classes", "Classes");
+  const strip = page.locator(".m-week"), days = page.getByRole("group", { name: "Day" }).getByRole("button");
+  await expect(strip).toBeVisible();
+  const before = (await strip.boundingBox())!;
+  await expect(days).toHaveCount(0);
+  answer();
+  await expect(days).toHaveCount(14);
+  expect((await strip.boundingBox())!.height).toBe(before.height);
+  await loaded();
 });
 
 test("a class booked as the member is on the staff's side, and cancelled there it is gone here", async () => {
@@ -135,14 +235,213 @@ test("a booking is given up, and what it costs is said first", async () => {
   await expect(lines).toHaveCount(before - 1);
 });
 
+test("both sides stand next to each other, and each shows what is done on the other", async () => {
+  await go("/my", "Home");
+  await side("Side by side").click();
+  await expect(page).toHaveURL("/schedule");
+  await expect(side("Side by side")).toHaveAttribute("aria-pressed", "true");
+  await expect(phone.getByRole("link", { name: "Door code" }).first()).toBeVisible();
+  await together("calendar");
+
+  // A place in a class on a day without one, to know which class it is.
+  await tab("Classes").click();
+  await loaded();
+  const days = phone.getByRole("group", { name: "Day" }).getByRole("button"), sheet = phone.getByRole("dialog");
+  const book = async () => {
+    const [answer] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/v1/demo/me/bookings")),
+      sheet.getByRole("button", { name: /^Book/ }).click(),
+    ]);
+    return answer.ok() ? await answer.json() as { class_id: string; name: string } : undefined;
+  };
+  let day = 0, made: { class_id: string; name: string } | undefined;
+  for (let n = 1; n < 14 && !made; n++) {
+    if (((await days.nth(n).getAttribute("class")) ?? "").includes("has")) continue;
+    await days.nth(n).click();
+    await loaded();
+    const first = phone.getByRole("button", { name: /^Book / }).first();
+    if (!(await first.isVisible())) continue;
+    await first.click();
+    made = await book();
+    day = n;
+    if (!made) await sheet.getByRole("button", { name: "Close" }).click();
+  }
+  expect(made).toBeDefined();
+  const { class_id, name } = made!;
+
+  // The class is open on the staff's side. No page is loaded again from here on.
+  await page.goto(`/schedule?class=${class_id}`);
+  const panel = page.getByRole("complementary", { name, exact: true }), taken = panel.getByText(/\d+ of \d+ booked/).first();
+  await expect(taken).toBeVisible();
+  const [had, of] = (await taken.textContent())!.match(/\d+/g)!.map(Number) as [number, number];
+  await page.evaluate(() => { (window as { same?: boolean }).same = true; });
+  await tab("Classes").click();
+  await days.nth(day).click();
+  await loaded();
+  await phone.getByRole("button", { name: "Booked", exact: true }).first().click();
+  await sheet.getByRole("button", { name: /^Cancel booking$/ }).click();
+  await sheet.getByRole("button", { name: /^Cancel booking$/ }).click();
+  await expect(panel).toContainText(`${had - 1} of ${of} booked`, { timeout: 10_000 });
+  await phone.getByRole("button", { name: new RegExp(`^Book ${name}`) }).first().click();
+
+  // A press on the other side, or a key, closes nothing there. Escape closes the dialog it belongs to, and that alone.
+  const [out, box] = [(await phone.boundingBox())!, (await sheet.boundingBox())!];
+  expect(box.x).toBeGreaterThanOrEqual(out.x);
+  expect(box.y + box.height).toBeLessThanOrEqual(out.y + out.height);
+  await together("book");
+  await page.mouse.click(500, 500);
+  await expect(sheet).toBeVisible();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await phone.getByRole("button", { name: new RegExp(`^Book ${name}`) }).first().click();
+  expect(await book()).toBeDefined();
+  await expect(panel).toContainText(`${had} of ${of} booked`, { timeout: 10_000 });
+
+  // Staff cancel the class, and the phone hears of it by itself.
+  await tab("Account").click();
+  await phone.getByRole("link", { name: /^Bookings/ }).click();
+  await loaded();
+  const lines = phone.locator("button.m-row"), before = await lines.count();
+  await panel.getByRole("button", { name: "Cancel class" }).click();
+  const dialog = page.getByRole("dialog"), reason = page.getByLabel("Reason");
+  await reason.fill("The coach is ill");
+  await page.mouse.click(out.x + out.width / 2, out.y + out.height / 2);
+  await expect(reason).toHaveValue("The coach is ill");
+  await expect(page.getByText("Leave without saving?")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("Leave without saving?")).toBeVisible();
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(reason).toHaveValue("The coach is ill");
+  await expect(phone.getByRole("heading", { name: "Your bookings" })).toHaveCount(1);
+  await dialog.getByRole("button", { name: "Cancel class" }).click();
+  await expect(panel).toContainText("The coach is ill");
+  await expect(lines).toHaveCount(before - 1, { timeout: 10_000 });
+  expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
+  await together("cancelled");
+
+  // A window without the room shows one side, and both again when it is wide.
+  await page.setViewportSize({ width: 1279, height: 800 });
+  await expect(phone).toHaveCount(0);
+  await expect(side("Side by side")).toBeHidden();
+  await expect(side("Run the club")).toHaveAttribute("aria-pressed", "true");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(phone.getByRole("heading", { name: "Your bookings" })).toBeVisible();
+  await keepsNothing();
+});
+
+test("the desk scans the door code of the phone beside it", async () => {
+  const me = await member();
+  await page.goto("/desk");
+  await atDesk();
+  await tab("Door code").click();
+  await expect(phone.getByRole("img", { name: /^A square code/ })).toBeVisible();
+  const heard = page.waitForResponse((r) => r.url().endsWith("/v1/desk/scan"));
+  await scan();
+  const answer = await (await heard).json() as { kind: string; card?: { person_id: string } };
+  expect([answer.kind, answer.card?.person_id]).toEqual(["person", me.id]);
+  await expect(page.locator("#main").getByRole("heading").filter({ hasText: me.last_name }).first()).toBeVisible();
+  await expect(phone.getByRole("img", { name: /^A square code/ })).toBeVisible();
+  await together("scan");
+});
+
+test("five busy minutes on both sides ask for less than half of what one address may", async () => {
+  test.setTimeout(400_000);
+  let asked = 0;
+  const counts = () => { asked++; };
+  page.on("request", counts);
+  const sheet = phone.getByRole("dialog");
+  const days = phone.getByRole("group", { name: "Day" }).getByRole("button");
+  let done = 0;
+  // Something every ten seconds. The changes are read again on the other side before the next.
+  const step = async (what: () => Promise<unknown>) => { const at = Date.now(); await what(); done++; await page.waitForTimeout(Math.max(0, 10_000 - (Date.now() - at))); };
+  const from = Date.now();
+  for (let n = 1; n <= 3; n++) {
+    await step(async () => { await page.locator("#main .desk-bar").getByRole("link", { name: "Overview" }).click(); await open("Calendar"); });
+    await step(() => tab("Classes").click());
+    await step(() => days.nth(n + 1).click());
+    await step(() => phone.getByRole("button", { name: /^(Book|Join waitlist for) / }).first().click());
+    await step(() => sheet.getByRole("button", { name: /^(Book|Join)/ }).last().click());
+    await step(async () => { if (await sheet.isVisible()) await sheet.getByRole("button", { name: "Close" }).click(); await tab("Home").click(); });
+    await step(async () => { await open("Front desk"); await atDesk(); });
+    await step(() => tab("Door code").click());
+    await step(scan);
+    await step(() => tab("Bills").click());
+  }
+  page.off("request", counts);
+  const took = Math.round((Date.now() - from) / 1000);
+  test.info().annotations.push({ type: "requests", description: `${asked} in ${took} seconds, ${done} things done` });
+  console.log(`requests: ${asked} in ${took} seconds, ${done} things done`);
+  expect(took).toBeGreaterThanOrEqual(300);
+  expect(asked).toBeLessThan(500);
+  await side("Member").click();
+  await expect(phone).toHaveCount(0);
+});
+
 test("a bill is paid with an invented card", async () => {
   await go("/my/bills", "Bills");
+  // The bill itself says what it is for, before and after it is paid.
+  const bill = page.getByRole("button", { name: /To pay/ }).first();
+  await bill.click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Bill \S/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Still to pay" })).toBeVisible();
+  await works("bill");
+  const address = new URL(page.url()).pathname;
+  await page.getByRole("link", { name: "All bills" }).click();
   await page.getByRole("button", { name: /^Pay / }).click();
   await works("pay");
-  await page.getByRole("radio", { name: "Mastercard ending 4444" }).check();
-  await page.getByRole("dialog").getByRole("button", { name: /^Pay / }).click();
-  await expect(page.getByText("Everything is paid.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const me = await member();
+  await side("Side by side").click();
+  await page.goto("/payments");
+  await tab("Bills").click();
+  await loaded();
+  const newest = page.locator("#main [data-row]").first(), name = `${me.first_name} ${me.last_name}`;
+  await expect(newest).not.toContainText(name);
+  let asked = 0;
+  const counts = () => { asked++; };
+  page.on("request", counts);
+  await phone.getByRole("button", { name: /^Pay / }).click();
+  await phone.getByRole("radio", { name: "Mastercard ending 4444" }).check();
+  await phone.getByRole("dialog").getByRole("button", { name: /^Pay / }).click();
+  await expect(phone.getByText("Everything is paid.")).toBeVisible();
+  // The staff's list was open all the time, and has it now.
+  await expect(newest).toContainText(name, { timeout: 10_000 });
+  await expect(newest).toContainText("Mastercard ending 4444");
+  await page.waitForTimeout(5_500);
+  await loaded();
+  test.info().annotations.push({ type: "requests", description: `${asked} for one payment on both sides, the later looks counted` });
+  console.log(`requests: ${asked} for one payment on both sides`);
+  page.off("request", counts);
+  await newest.getByRole("link", { name }).click();
+  await expect(page.getByText("Asked for by the member")).toBeVisible();
+  // Nothing of the list shows through the panel that lies over it.
+  expect(await page.locator("#beside > .panel").evaluate((panel) => {
+    const { left, right, top, bottom } = panel.getBoundingClientRect();
+    return Array.from({ length: 20 }, (_, n) => [left + ((right - left) * (n % 5 + 0.5)) / 5, top + ((bottom - top) * (n + 0.5)) / 20] as const).every(([x, y]) => panel.contains(document.elementFromPoint(x, y)));
+  })).toBe(true);
+  await page.screenshot({ path: "shots/side-payment-1440.png" });
+  await side("Member").click();
+  await expect(page).toHaveURL("/my/bills");
   await expect(page.getByRole("button", { name: "Change Mastercard ending 4444" })).toBeVisible();
+  await page.goto(address);
+  await expect(page.getByText(/^Paid on [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
+  await expect(page.getByText("Nothing to pay.")).toHaveCount(0);
+  await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
+  await works("receipt");
+});
+
+test("a membership shows no day before its club is known", async () => {
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route("**/v1/demo/me/clubs", async (route) => { await held; await route.continue(); }, { times: 1 });
+  await go("/my/membership", "Membership");
+  await expect(page.locator(".m-waits").first()).toBeVisible();
+  await expect(page.locator(".m-pass")).toHaveCount(0);
+  answer();
+  await expect(page.locator(".m-pass").first()).toBeVisible();
+  await loaded();
 });
 
 test("a freeze says what it does before it is saved", async () => {

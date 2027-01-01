@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, type ReactNode, useState } from "react";
 import { useParams } from "react-router";
 import api, { ask, sure, type Schemas } from "../../api";
-import { useToday } from "../../club";
-import { date, many, moment, money } from "../../format";
+import { useClock, useToday } from "../../club";
+import { date, many, money } from "../../format";
 import { Area, Button, Choose, type Col, DateField, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, MoneyField, Now, Page, Section, TextButton, Tick, toast, Views } from "../../ui";
 import { useSession } from "../../session";
 import { BillingDay, needs } from "./by-itself";
@@ -15,7 +15,7 @@ type All = Schemas["BillingSettings"];
 type Part = Schemas["SettingsPart"];
 type Shown = { all: All };
 
-const steps: Record<string, string> = { retry: "Try the card again", message: "Send a message", block: "Check first at the door", person: "Hand it to a person" };
+const steps: Record<string, string> = { retry: "Try the card again", message: "Send a message", block: "Ask at check-in", person: "Hand it to a person" };
 const kinds: Record<string, string> = { asset: "What the club holds", liability: "What the club owes", income: "Income", expense: "Costs", equity: "Brought over" };
 const percent = (ppm: number) => `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(ppm / 10_000)}%`;
 
@@ -98,6 +98,7 @@ function EditGeneral({ all, onClose }: Shown & { onClose: () => void }) {
 }
 
 function Providers({ all }: Shown) {
+  const at = useClock();
   const [editing, setEditing] = useState<Schemas["ProviderAccount"] | "new">(), sets = useCan(all.club_id)("settings.manage");
   const nameOf = (code: string) => all.provider_kinds.find((k) => k.code === code)?.name ?? code;
   const [again, setAgain] = useState(false);
@@ -110,7 +111,7 @@ function Providers({ all }: Shown) {
         <Fragment key={p.id}>
           {p.state === "on" && p.refused && (
             <Now problem title={`Nobody is charged through ${p.name ?? nameOf(p.provider)}`}>
-              <p>{p.refused.text} Since {moment(p.refused.since)}. What the provider said: {p.refused.said}</p>
+              <p>{p.refused.text} Since {at.moment(p.refused.since, all.club_id)}. What the provider said: {p.refused.said}</p>
               {p.refused.other_clubs.length > 0 && <p>The same key is used at {p.refused.other_clubs.slice(0, 5).join(", ")}{p.refused.other_clubs.length > 5 && ` and ${many(p.refused.other_clubs.length - 5, "other club")}`}.</p>}
               <p>Put the key right, and then say so here.</p>
               {bills && <p><Button onClick={() => setAgain(true)}>The provider accepts it again</Button></p>}
