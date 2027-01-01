@@ -577,10 +577,12 @@ async fn a_member_pays_freezes_leaves_and_signs(pool: PgPool) {
 async fn for_all(a: &mut Visitor, place: &App, places: i32) -> (Value, Vec<Value>) {
     let club = a.member().await.body["club"]["id"].as_str().unwrap().to_string();
     let days = a.get(&format!("/classes?club_id={club}")).await;
-    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c)) {
+    let has = a.get("/bookings?limit=100").await.to_string();
+    let me = a.get("").await["id"].clone();
+    for c in days["classes"].as_array().unwrap().iter().filter(|c| c["state"] == "open" && later(c) && !has.contains(c["id"].as_str().unwrap())) {
         let cover = a.get(&format!("/classes/{}/cover", c["id"].as_str().unwrap())).await;
         let free: Vec<Value> = cover.as_array().unwrap().iter().filter(|p| p["covered"] == true).map(|p| p["person_id"].clone()).collect();
-        if free.len() < 2 {
+        if free.len() < 2 || !free.contains(&me) {
             continue;
         }
         sqlx::query("UPDATE bookings.session SET capacity = taken + $2, waitlist_size = 0 WHERE id = $1")
@@ -591,7 +593,7 @@ async fn for_all(a: &mut Visitor, place: &App, places: i32) -> (Value, Vec<Value
             .unwrap();
         return (c.clone(), free);
     }
-    panic!("no class this week is for a parent and a child: {days:?}")
+    panic!("no class this week is for a parent and a child")
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

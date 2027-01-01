@@ -84,7 +84,7 @@ struct One {
     has_card: bool,
 }
 
-/// Whoever holds a membership and pays it alone, a parent before others, at the club with the most to do. The rest is a wish as well: a card
+/// Whoever holds a membership and pays it alone, a parent whose membership is for a child as well before others, at the club with the most to do. The rest is a wish as well: a card
 /// that works, nothing owed, a child with lessons, a paper to sign.
 async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
     let some: Vec<One> = sqlx::query_as(
@@ -94,10 +94,11 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
                AND w.token_ref !~ '_(declined|expired|stolen|silent|pending)$' AND (w.expires_on IS NULL OR w.expires_on > platform.today(m.club_id) + 40)) AS has_card,
              (SELECT coalesce(sum(l.amount_minor), 0) FROM billing.ledger_entry l WHERE l.account_id = a.id AND l.ledger_code = 'receivable') = 0 AS owes_nothing,
              (SELECT count(*) FROM bookings.session s WHERE s.club_id = m.club_id AND s.state = 'published' AND s.starts_at > now()) AS to_do,
-             k.children, k.lessons
+             k.children, k.lessons, k.on_it
            FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id JOIN people.person p ON p.id = a.person_id JOIN platform.club c ON c.id = m.club_id
            CROSS JOIN LATERAL (SELECT count(*) AS children, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM bookings.booking b JOIN bookings.session s ON s.id = b.session_id
-               WHERE b.person_id = y.id AND b.state = 'booked' AND s.starts_at > now())) AS lessons
+               WHERE b.person_id = y.id AND b.state = 'booked' AND s.starts_at > now())) AS lessons,
+               count(*) FILTER (WHERE EXISTS (SELECT 1 FROM memberships.membership_person o WHERE o.membership_id = m.id AND o.person_id = y.id AND o.ends_on IS NULL)) AS on_it
              FROM people.relationship r JOIN people.person y ON y.id = r.to_person_id WHERE r.from_person_id = p.id AND r.rights @> ARRAY['view', 'book_for', 'sign_for']
                AND y.status = 'active' AND NOT people.is_adult(y)) k
            WHERE m.state = 'active' AND m.ends_on IS NULL AND m.starts_on <= platform.today(m.club_id) AND p.status = 'active' AND people.is_adult(p) AND p.home_club_id = m.club_id
@@ -107,7 +108,7 @@ async fn pick(tx: &mut PgConnection) -> Result<Option<One>> {
              AND NOT EXISTS (SELECT 1 FROM billing.split h WHERE h.membership_id = m.id)
              AND NOT EXISTS (SELECT 1 FROM people.block b WHERE b.person_id = p.id AND b.lifted_at IS NULL)
              AND NOT EXISTS (SELECT 1 FROM memberships.membership_freeze f WHERE f.membership_id = m.id AND (f.ends_on IS NULL OR f.ends_on >= platform.today(m.club_id)))) x
-         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.to_do DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 12",
+         ORDER BY x.children BETWEEN 1 AND 3 DESC, x.on_it > 0 DESC, x.to_do DESC, x.owes_nothing DESC, x.has_card DESC, x.lessons > 0 DESC, x.commitment_ends_on NULLS FIRST, x.id LIMIT 12",
     )
     .bind(NOT_MOVED)
     .fetch_all(&mut *tx)

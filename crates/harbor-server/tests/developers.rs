@@ -1573,8 +1573,10 @@ fn the_demo_and_an_install_have_the_same_routes_for_a_member() {
     // A card in the demo is invented, and nobody signs in there or joins alone. In an install a card is typed on the provider's page.
     const ONLY_DEMO: [&str; 3] = ["/card", "/payments", "/{*rest}"];
     const ONLY_INSTALL: [&str; 4] = ["/memberships/quote", "/payment-pages", "/sessions", "/sessions/{id}"];
-    let install: BTreeSet<String> =
-        described().into_iter().filter_map(|r| r.path.strip_prefix("/v1/me").filter(|p| p.is_empty() || p.starts_with('/')).map(String::from)).collect();
+    let install: BTreeSet<String> = described()
+        .into_iter()
+        .filter_map(|r| r.path.strip_prefix("/v1/me").filter(|p| p.is_empty() || p.starts_with('/')).map(|p| p.replace(common::NOBODY, "{id}")))
+        .collect();
     let demo: BTreeSet<String> =
         include_str!("../src/hosted/member.rs").split(".route(\"/v1/demo/me").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect();
     assert!(demo.len() > 15, "{demo:?}");

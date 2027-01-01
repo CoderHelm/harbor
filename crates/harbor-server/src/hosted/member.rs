@@ -127,6 +127,7 @@ const PICTURES: &[(&str, &str)] = &[
     ("Slow Yoga", "yoga"),
     ("Mat Pilates", "studio"),
     ("Aqua Fit", "pool"),
+    ("Family Swim", "hall"),
     ("Masters Swim", "water"),
     ("Learn to Swim", "hall"),
 ];
