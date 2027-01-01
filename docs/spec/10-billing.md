@@ -49,9 +49,9 @@ Cash taken at a desk stays with its drawer. Once the drawer is counted, **Matchi
 An account belongs to one person or one company, at one club. A membership has one payer, and others can pay a part of it in one of two ways:
 
 - **An agreement with a company** pays a percentage of the plan for the people who qualify. It is set on the membership, with a first and a last day, and counts by the day.
-- **A shared bill** is for what an agreement cannot say: another person pays a percentage or whatever the others leave, or a person or a company pays a fixed amount of each bill. The one that holds on the first day of the bill counts for all of it.
+- **A shared bill** is for what an agreement cannot say: another person pays a percentage or whatever the others leave, or a person or a company pays a fixed amount a month. The one that holds on the first day of the bill counts for all of it.
 
-The database refuses both on the same day of a membership. Each payer gets an invoice of their own, and the parts always come to the whole. A fixed amount is taken from the plan and not from extras. The price of leaving early stays with the membership's own payer.
+The database refuses both on the same day of a membership. Each payer gets an invoice of their own, and the parts always come to the whole. A fixed amount is taken from the plan and not from extras. It counts once for a membership and month, or once a year for a plan paid by the year, however many bills that month or year comes in. A year and a month are two periods, also when they meet in one calendar month. With a fixed 50.00, someone who goes from paying by the month to paying by the year on the 10th leaves the other payer 50.00 for the days before and 50.00 for the year. When a year ends on January 15 and goes on by the month, the rest of January has its own 50.00. Only a year and a month that begin on the same day share one amount. A year that was billed whole stays one bill with one amount, also when a change of plan gives some of its days another price. A later bill takes what is left of it, and what was given back because days were corrected can be taken again. A credit note by a person or a debt written off gives none of it back: the amount stays taken for that month. The parts of a bill already made stay as they are while its days cost the same. When months that were billed one by one turn out to be part of a year, for example because a change of plan is undone, their bills stay as they are, the rest of the year takes nothing above the fixed amount, and the check after the run lists the membership under `fixed_above` until a person has put it right. The price of leaving early stays with the membership's own payer.
 
 Shared bills are set on the page **Who pays** of a membership, `/billing/share/{membership}`, or with `/v1/billing/splits`:
 
@@ -72,7 +72,7 @@ An account is charged at once, or is sent an invoice with a number of days to pa
 
 What a membership costs is worked out in one place, `harbor_core::membership`, from its prices, freezes, free days, extras and changes. The desk, the preview, the run and the check all ask it. `owed.rs` adds what was billed already.
 
-- A month is billed for its days. A year is billed whole when it begins, and something paid once on its first day. Part of a month is always counted by the day.
+- A month is billed for its days. A year is billed whole when it begins, and something paid once on its first day. Part of a month is always counted by the day. The price up to a day is rounded down to whole cents, and some days cost what it is at the last of them less what it was the day before the first. 31 of the 366 days of a year at 1,200.00 cost 101.63, and however a month or year is cut, its parts add up to the price.
 - The plan and each extra have their own billed days in `billed_days`, and the database refuses a day it has already.
 - Something owed once, such as the price of leaving early, has no days. Its record is the invoice line: `once_key` is `once:` and the id of the change that led to it, and no two lines can have the same one.
 - A fee for a late cancel or a no show is on the next bill of whoever pays for the membership the person came with, whatever month the class was in. Somebody without a membership gets a bill of their own, and a company never pays the fee of its staff. Its record is the invoice line too, with `booking:` and the id of the booking. The club chooses the income account and the tax.
@@ -203,7 +203,7 @@ A run that leaves a payer out does not lose the month. `GET /v1/billing/unbilled
 - **Somebody decides not to bill it**, with `POST /v1/billing/unbilled/{membership_id}/{month}/let-go` and a reason. Activity keeps the name and the reason. It cannot be taken back.
 - **It costs nothing any more**, for example because a freeze was entered afterwards.
 
-Both take a person, never a key, and more than the club's limit is let go only with `billing.refund`. The table `billing.missed_days` keeps each day once, and the database refuses a bill of a run for days that were settled there. A later change of the membership does not correct these days. Days that another system billed are never listed, and neither is a gap that may be one of its bills. Whoever another system charges now stays on the list and cannot be billed.
+Both take a person, never a key, and more than the club's limit is let go only with `billing.refund`. The table `billing.missed_days` keeps each day once. Only a day that was billed by hand, given back by a run and owed again when the club goes back is there twice: as billed, and as waiting for a person. The database refuses to mark the second one as billed, and the database refuses a bill of a run for days that were settled there. A bill by hand is corrected like one of a run when the membership changes later: the next run gives back what was paid for days after a last day that was moved earlier, and bills them again when it moves back. Days that were let go stay let go. Only the days that were on the bill, or that somebody let go, are settled. Whatever opens afterwards in a month whose run is over, such as days after a last day that moved later, is listed at once, also when the next run would still bill it. The first days of a new membership or extra are not listed while the member stays, because the next run bills them. Once it is known that the member leaves, or when the club goes back to its old system, they are. Going back also lists days that a run gave back and that are owed again, because no run comes to bill them. That includes the extras Harbor added, which the membership loses then. They are billed in the old system, and in Harbor a person chooses not to bill them. Days that another system billed are never listed, and neither is a gap that may be one of its bills. Whoever another system charges now stays on the list and cannot be billed.
 
 ### Days billed by the old system
 
@@ -349,7 +349,7 @@ A payment that is turned down opens a debt at once. Any other bill opens one aft
 | 0 | Message `payment_failed` |
 | 3, 7 | Try again |
 | 8 | Message `still_owed` |
-| 14 | Check first at the door |
+| 14 | Ask at check-in |
 | 21 | Hand it to a person |
 
 - Each step is taken once. That stays so when the steps are changed: a step that is moved, or taken out and put back, is still the same step, and whoever had it does not get it again.

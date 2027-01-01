@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type PointerEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import api, { ask, Failure, type Schemas } from "../../api";
 import { date, today } from "../../format";
@@ -30,30 +30,31 @@ function codeOfLink() {
 }
 
 /** For a member or a parent on a phone, with nobody to help: read, answer, sign, done. */
-export function Sign() {
+export function Sign({ handed, back }: { /** The code, where a page of a member hands it over. Then it is kept nowhere. */ handed?: string; /** The way back to that page. */ back?: ReactNode }) {
   const client = useQueryClient();
-  const [code] = useState(codeOfLink);
-  const [pass, setPass] = useState(() => sessionStorage.getItem(PASS) ?? "");
+  const [code] = useState(() => handed ?? codeOfLink());
+  const [pass, setPass] = useState(() => (handed ? "" : (sessionStorage.getItem(PASS) ?? "")));
   const header: Header = { "X-Harbor-Link": code, ...(pass && { "X-Harbor-Pass": pass }) };
-  const page = useQuery({ queryKey: ["sign", pass], enabled: Boolean(code), retry: 1, gcTime: 0, refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/sign", { params: { header } })) });
+  const page = useQuery({ queryKey: ["sign", code, pass], enabled: Boolean(code), retry: 1, gcTime: 0, refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/sign", { params: { header } })) });
   const p = page.data, next = p?.papers.find((x) => !x.document_id), at = next ? p!.papers.indexOf(next) : -1;
   useEffect(() => { document.title = p ? `Sign · ${p.club}` : "Sign"; }, [p]);
   const step = !p ? "" : p.asks_code ? "code" : p.electronic ? "agree" : `${at}`;
   useEffect(() => { window.scrollTo(0, 0); }, [step]);
   useLeaving(Boolean(p?.at_desk), Boolean(p?.finished));
-  const now = (page: Schemas["SignPage"]) => client.setQueryData(["sign", pass], page);
+  const now = (page: Schemas["SignPage"]) => client.setQueryData(["sign", code, pass], page);
   const gone = !code || (page.error instanceof Failure && page.error.status === 401);
+  const Box = handed ? "div" : "main";
   return (
-    <main className="sign">
-      <p className="sign-club">{p?.club ?? <Logo />}</p>
+    <Box className="sign">
+      {!handed && <p className="sign-club">{p?.club ?? <Logo />}</p>}
       {gone ? <><h1>This link has expired</h1><p>A link works once and expires after a few days. Ask the club for a new one.</p></>
         : page.error ? <Failed error={page.error} again={() => page.refetch()} />
           : !p ? <Loading rows={5} />
             : p.asks_code ? <Code page={p} header={header} onSent={now} onPass={(v) => { sessionStorage.setItem(PASS, v); setPass(v); }} />
             : p.electronic ? <Agree page={p} text={p.electronic} header={header} onAgreed={now} />
             : next ? <One key={next.person_id + next.template_version_id} paper={next} page={p} n={at + 1} header={header} onSigned={now} />
-              : <Done page={p} header={header} />}
-    </main>
+              : <Done page={p} header={header} back={back} />}
+    </Box>
   );
 }
 
@@ -99,7 +100,7 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       {page.papers.length > 1 && <p className="quiet">{n} of {page.papers.length}</p>}
       <h1 tabIndex={-1}>{paper.title}</h1>
       <p className="sign-for">{child ? `${page.signer}, you are signing this for ${paper.person}.` : `For ${paper.person}.`}</p>
-      {paper.newer_since && <p className="quiet">The club has a newer text since {date(paper.newer_since)}. You are signing the version on this page.</p>}
+      {paper.newer_since && <p className="quiet">The club has used a newer version since {date(paper.newer_since)}. You are signing the version on this page.</p>}
       <Words text={paper.body} heading="h2" />
       <form ref={form} onSubmit={submit} onChange={(e) => { if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
         {paper.questions.map((q) => <Ask key={q.key} q={q} error={wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
@@ -161,7 +162,7 @@ function Code({ page, header, onSent, onPass }: { page: Schemas["SignPage"]; hea
 function Agree({ page, text, header, onAgreed }: { page: Schemas["SignPage"]; text: string; header: Header; onAgreed: (page: Schemas["SignPage"]) => void }) {
   const [paper, setPaper] = useState(false);
   const agree = useChange((_: void) => ask(api.POST("/v1/sign/electronic", { params: { header }, body: { agreed: true, text } })), { done: onAgreed });
-  if (paper) return <><h1 tabIndex={-1}>Sign on paper</h1><p className="sign-for">Tell the front desk of {page.club}. They will print it for you to sign there. Nothing was signed here.</p><Button onClick={() => setPaper(false)}>Sign here instead</Button></>;
+  if (paper) return <><h1 tabIndex={-1}>Sign on paper</h1><p className="sign-for">Please tell the front desk at {page.club}. They will print it for you to sign. Nothing was signed here.</p><Button onClick={() => setPaper(false)}>Sign here instead</Button></>;
   return (
     <>
       <h1 tabIndex={-1}>Sign on this screen?</h1>
@@ -208,7 +209,7 @@ function Draw({ lines, onChange, onType }: { lines: Line[]; onChange: (lines: Li
   );
 }
 
-function Done({ page, header }: { page: Schemas["SignPage"]; header: Header }) {
+function Done({ page, header, back }: { page: Schemas["SignPage"]; header: Header; back?: ReactNode }) {
   const copy = useChange((paper: Paper) => ask(api.GET("/v1/sign/copies/{id}", { params: { path: { id: paper.document_id! }, header }, parseAs: "blob" })), { done: (file, paper) => save(file as unknown as Blob, `${paper.title} ${paper.person}.pdf`) });
   return (
     <>
@@ -217,6 +218,7 @@ function Done({ page, header }: { page: Schemas["SignPage"]; header: Header }) {
       <ul className="lines">{page.papers.map((x) => <li key={x.document_id}><span><strong>{x.title}</strong><small>{x.person}</small></span><Button small busy={copy.busy} onClick={() => copy.go(x)}>Save a copy</Button></li>)}</ul>
       {copy.error && <Failed error={copy.error} />}
       {page.at_desk && <LinkButton kind="main" to="/desk">Back to the front desk</LinkButton>}
+      {back}
     </>
   );
 }

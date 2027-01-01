@@ -4706,7 +4706,10 @@ export interface paths {
         };
         /** An instructor's photo. */
         get: operations["readInstructorPhoto"];
-        /** Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. */
+        /**
+         * Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
+         *     only what it shows, not where or when it was taken.
+         */
         put: operations["setInstructorPhoto"];
         post?: never;
         delete?: never;
@@ -7808,7 +7811,10 @@ export interface paths {
         };
         /** A person's photo. */
         get: operations["readPhoto"];
-        /** Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. */
+        /**
+         * Set a person's photo: a JPEG, PNG or WebP of up to 2 MB. Harbor writes the picture again and keeps only what it
+         *     shows, not where or when it was taken.
+         */
         put: operations["setPhoto"];
         post?: never;
         delete?: never;
@@ -11131,6 +11137,8 @@ export interface components {
             credit_minor: number;
             currency: string;
             debt?: components["schemas"]["Debt"] | null;
+            /** @description Parts of other people's memberships that this account was billed for and that have ended, the latest first. */
+            ended_splits: components["schemas"]["SplitRow"][];
             /** @description The latest first. */
             entries: components["schemas"]["AccountEntry"][];
             /** Format: uuid */
@@ -11528,6 +11536,9 @@ export interface components {
         Cancelling: {
             /** @description Told to everyone booked. */
             reason: string;
+            set?: components["schemas"]["SettleSet"] | null;
+            /** @description Tell whoever teaches it. The reason is not in that message. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
         };
         Candidate: {
             /** Format: uuid */
@@ -12246,7 +12257,7 @@ export interface components {
         CoachNews: {
             /** Format: uuid */
             id: string;
-            /** @description `cover_given`, `cover_lost` or `cover_taken`. */
+            /** @description `cover_given`, `cover_lost`, `cover_off`, `cover_taken`, `taught_moved` or `taught_cancelled`. */
             kind: string;
             /** Format: date-time */
             said_at: string;
@@ -13633,6 +13644,11 @@ export interface components {
         };
         DocumentRow: {
             club?: string | null;
+            /**
+             * Format: uuid
+             * @description Empty when it is for every club.
+             */
+            club_id?: string | null;
             /** Format: date-time */
             created_at: string;
             /** @description Checks that the file is the one that was signed. Empty when there is no file. */
@@ -14498,6 +14514,7 @@ export interface components {
         };
         FreezeOption: {
             fee?: components["schemas"]["Money"] | null;
+            fee_once: boolean;
             /** Format: date */
             first_day: string;
             /** Format: int32 */
@@ -15746,7 +15763,7 @@ export interface components {
             payers: number;
             /**
              * Format: uuid
-             * @description The run that left them out. Empty when later bills passed over the month, so that no run bills it any more.
+             * @description The run that left them out. Empty when no run waits for an answer about them.
              */
             run_id?: string | null;
         };
@@ -15782,7 +15799,8 @@ export interface components {
             plan: string;
             /**
              * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
-             *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. For billed days that cost something
+             *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a
+             *     fixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something
              *     else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
              *     them is disputed, was taken back or has no answer, `other_club` when the membership has moved, or `cost_changed`. The amount is then
              *     what is still owed, or below zero what is to be given back.
@@ -18296,7 +18314,8 @@ export interface components {
             person_id?: string | null;
             /**
              * Format: int32
-             * @description A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the
+             * @description A share in millionths, for a person, or a fixed amount a month, or a year for a
+             *     plan paid by the year. It counts once, however many bills that time comes in. 1000000 is whatever the
              *     others leave. A company that pays a share does so by an agreement.
              */
             share_ppm?: number | null;
@@ -18611,6 +18630,8 @@ export interface components {
             state?: string | null;
             /** Format: int32 */
             team_size?: number | null;
+            /** @description When you cancel: tell each coach in one message which classes are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
             /** @description `fixed` starts with everyone together. `rolling` can be joined at any time. */
             timing?: string | null;
             /** Format: int32 */
@@ -19251,6 +19272,11 @@ export interface components {
             publishes?: boolean | null;
             space_id?: string | null;
             staff?: components["schemas"]["Assign"][] | null;
+            /**
+             * @description Tell the coaches: who is new on it, who it is taken from, and who teaches it on new days, at a new time or in a new room. Each of them gets one message
+             *     about all its sessions. Nobody is told when it is left out.
+             */
+            tell_coaches?: boolean | null;
             weekdays?: number[] | null;
             /** Format: int32 */
             weeks_ahead?: number | null;
@@ -19264,6 +19290,8 @@ export interface components {
             last_day: string;
             /** @description Told to everyone booked after it. */
             reason: string;
+            /** @description Tell each coach in one message which sessions are cancelled. The reason is not in it. Nobody is told when it is left out. */
+            tell_coaches?: boolean | null;
         };
         /** @description What a change to a pattern did, or would do. */
         PatternResult: {
@@ -19547,7 +19575,7 @@ export interface components {
             account_id: string;
             /** Format: int64 */
             amount_minor: number;
-            /** @description `run`, `retry`, `staff`, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
+            /** @description `run`, `retry`, `staff`, `member` for one the member asked for, `installment`, `deposit`, `desk`, or `history` for one an old system took. */
             cause: string;
             /** Format: uuid */
             club_id: string;
@@ -22493,11 +22521,12 @@ export interface components {
             /** Format: int32 */
             minutes?: number | null;
             note?: string | null;
+            set?: components["schemas"]["SettleSet"] | null;
             space_id?: string | null;
             /** @description Everyone who teaches it from now on. */
             staff?: components["schemas"]["Assign"][] | null;
             starts_local?: string | null;
-            /** @description Tell a coach who is new on it, and whoever it is taken from. Nobody is told when it is left out. */
+            /** @description Tell the coaches: who is new on it, who it is taken from, and who teaches it at a new time or in a new room. Nobody is told when it is left out. */
             tell_coaches?: boolean | null;
             /** @description Whether everyone booked is told of a new time, room or instructor. They are when it is left out. */
             tell_members?: boolean | null;
@@ -24179,7 +24208,8 @@ export interface components {
             raised: components["schemas"]["RaisedPrice"][];
             /**
              * Format: uuid
-             * @description The run that left it out. Empty when later months were billed since, so that no run bills this one any more.
+             * @description The run that left it out. Empty when no run waits for an answer about it, because later months were billed since or the days opened
+             *     afterwards. The next run still bills it when it is at most one month back.
              */
             run_id?: string | null;
             /** Format: date */

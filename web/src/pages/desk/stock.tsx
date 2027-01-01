@@ -49,7 +49,7 @@ export function Stock() {
 function AddItem({ clubs, onClose }: { clubs: Club[]; onClose: () => void }) {
   const [id, setId] = useState(clubs.length === 1 ? clubs[0]!.id : ""), at = clubs.find((c) => c.id === id);
   if (at) return <ItemDialog club={at} onClose={onClose} />;
-  return <Dialog title="Add an item" onClose={onClose}><PickerField label="Club" empty="Choose a club" find={find("clubs")} value={[]} onChange={([to = ""]) => setId(to)} /><p className="hint">Another club can get it later, by moving some there.</p></Dialog>;
+  return <Dialog title="Add an item" onClose={onClose}><PickerField label="Club" empty="Choose a club" find={find("clubs")} value={[]} onChange={([to = ""]) => setId(to)} /><p className="hint">To sell it at another club later, move some stock there.</p></Dialog>;
 }
 
 /** Read again after each change, so its count is the one of now. */
@@ -75,7 +75,7 @@ function ItemPanel({ item: i, club, clubs, onClose }: { item: Item; club: Club; 
       )}
       {open === "edit" && <ItemDialog item={i} club={club} onClose={() => setOpen(undefined)} />}
       {open === "count" && <CountDialog item={i} club={club} clubs={clubs} onClose={() => setOpen(undefined)} />}
-      {open === "retire" && <Sure title={`Stop selling ${i.name}?`} does="Stop selling" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setOpen(undefined)}><p>It is removed from every club's desk. Old receipts still show it, and its barcode can be used for another item.</p>{retire.error && <Failed error={retire.error} />}</Sure>}
+      {open === "retire" && <Sure title={`Stop selling ${i.name}?`} does="Stop selling" busy={retire.busy} onDo={() => retire.go(null)} onClose={() => setOpen(undefined)}><p>It will be removed from every club's desk. Old receipts still show it, and you can use its barcode for another item.</p>{retire.error && <Failed error={retire.error} />}</Sure>}
     </Panel>
   );
 }
@@ -88,7 +88,7 @@ function CountDialog({ item: i, club, clubs, onClose }: { item: Item; club: Club
   const others = clubs.filter((c) => c.id !== club.id);
   const n = /^-?\d+$/.test(text.trim()) ? Number(text.trim()) : null;
   const after = n === null ? null : kind === "recount" ? n : kind === "delivery" || kind === "adjustment" ? i.on_hand + n : i.on_hand - n;
-  const ways: [string, string, string][] = [["delivery", "Delivery received", "How many were delivered"], ["recount", "Stock count", "How many there are"], ["write_off", "Damaged or expired", "How many"], ...(others.length ? [["transfer", "Moved to another club", "How many"] as [string, string, string]] : []), ["adjustment", "Something else", "How many to add, or a minus to take away"]];
+  const ways: [string, string, string][] = [["delivery", "Delivery received", "How many were delivered"], ["recount", "Stock count", "How many there are"], ["write_off", "Damaged or expired", "How many"], ...(others.length ? [["transfer", "Moved to another club", "How many"] as [string, string, string]] : []), ["adjustment", "Something else", "How many to add. Use a minus sign to take away"]];
   const move = useChange((quantity: number, key) => ask(api.POST("/v1/stock/{id}/movements", { params: { path: { id: i.id } }, headers: key, body: { club_id: club.id, kind, quantity, reason: reason.trim() || undefined, to_club_id: kind === "transfer" ? to : undefined } })), { fresh: ["stock", "list"], done: (now) => { toast(`${now.name}: ${now.on_hand} on hand.`); onClose(); } });
   return (
     <Dialog title={`Change the count of ${i.name}`} onClose={onClose}>

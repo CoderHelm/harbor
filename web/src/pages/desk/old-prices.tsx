@@ -17,8 +17,8 @@ export function OldPrices() {
   return (
     <>
       {all.data?.map((w) => (
-        <Now key={w.club_id} label={`Coming prices at ${w.club}`} title={`${many(w.count, "message")} about coming prices ${w.count === 1 ? "waits" : "wait"} for you`} action={<Button onClick={() => setOpen(w)}>Look at {w.count === 1 ? "it" : "them"}</Button>}>
-          <p>{!club && clubs.length > 1 && `${w.club}. `}Planned before members were sent messages about prices.</p>
+        <Now key={w.club_id} label={`Coming prices at ${w.club}`} title={`${many(w.count, "message")} about coming prices ${w.count === 1 ? "waits" : "wait"} for you`} action={<Button onClick={() => setOpen(w)}>Review {w.count === 1 ? "it" : "them"}</Button>}>
+          <p>{!club && clubs.length > 1 && `${w.club}. `}Planned before Harbor sent messages about price changes.</p>
         </Now>
       ))}
       {open && <Answer waiting={open} onClose={() => setOpen(undefined)} />}
@@ -31,10 +31,10 @@ function Answer({ waiting: w, onClose }: { waiting: Waiting; onClose: () => void
     fresh: ["waiting-prices", "messages", "message-rules"], done: (_, send) => { onClose(); toast(send ? "The messages are on their way." : "They will not be sent."); },
   });
   const later = w.count - w.at_once, one = w.count === 1;
-  const goes = !later ? `${one ? "It goes" : "They go"} out as soon as you say so.` : `${w.at_once ? `${many(w.at_once, "message")} ${w.at_once === 1 ? "goes" : "go"} out as soon as you say so, and the rest go` : one ? "It goes" : "They go"} ${many(w.price_days, "day")} before the price changes.`;
+  const goes = !later ? `${one ? "It goes" : "They go"} out as soon as you press Send.` : `${w.at_once ? `${many(w.at_once, "message")} ${w.at_once === 1 ? "goes" : "go"} out as soon as you press Send, and the rest go` : one ? "It goes" : "They go"} ${many(w.price_days, "day")} before the price changes.`;
   return (
     <Dialog title={`${many(w.count, "message")} about coming prices`} onClose={onClose} wide>
-      <p>{goes} If you do not send {one ? "it" : "them"}, Harbor never writes about {one ? "this price" : "these prices"}.</p>
+      <p>{goes} If you don't send {one ? "it" : "them"}, Harbor will not message members about {one ? "this price" : "these prices"}.</p>
       <List label="Coming prices" first="Member" rows={w.prices} id={(p) => p.membership_id} name={(p) => p.payer} columns={[
         { name: "Changes on", phone: true, cell: (p) => date(p.changes_on) },
         { name: "Price now", right: true, cell: (p) => money(p.now_minor, p.currency) },

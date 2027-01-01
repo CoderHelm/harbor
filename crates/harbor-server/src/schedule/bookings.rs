@@ -313,7 +313,7 @@ fn gone(s: &Session, b: &NewBooking) -> bool {
 }
 
 /// Refuses somebody who may not have a place, or for whom none is left. Answers what covers them, and why staff let them in.
-async fn may(tx: &mut PgConnection, by: &Caller, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
+async fn may(tx: &mut PgConnection, by: Option<&Caller>, s: &Session, b: &NewBooking) -> Result<(Option<Cover>, Option<String>)> {
     let reason = optional(&b.reason);
     if let Some(holder) = b.booked_by_id {
         if reason.is_some() {
@@ -333,8 +333,9 @@ async fn may(tx: &mut PgConnection, by: &Caller, s: &Session, b: &NewBooking) ->
     }
     let asked = ask(tx, s, b.person_id, true).await?;
     let stop: Vec<&Refusal> = asked.refusals.iter().filter(|r| !(r.staff_may && reason.is_some())).collect();
+    // Only staff give a reason, so nobody else gets past what stands in the way.
     if stop.is_empty() && asked.refusals.iter().any(|r| r.code == PLAN_CLOSED) {
-        by.person()?;
+        by.ok_or_else(Error::signed_out)?.person()?;
     }
     if !stop.is_empty() {
         let text = stop.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -356,7 +357,7 @@ async fn may(tx: &mut PgConnection, by: &Caller, s: &Session, b: &NewBooking) ->
 }
 
 /// Books a place, or joins the waitlist. The caller holds the session.
-async fn book(tx: &mut PgConnection, by: &Caller, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
+async fn book(tx: &mut PgConnection, by: Option<&Caller>, actor: &By, s: &Session, b: &NewBooking) -> Result<Uuid> {
     let (cover, reason) = may(tx, by, s, b).await?;
     let has_place = s.taken < s.capacity;
     let id = Uuid::now_v7();
@@ -383,6 +384,16 @@ async fn book(tx: &mut PgConnection, by: &Caller, actor: &By, s: &Session, b: &N
     Ok(id)
 }
 
+/// Books a place for somebody who asked for it themselves. What stands in the way comes back by its code, because its words
+/// are written for staff. The caller holds the session.
+pub(crate) async fn book_alone(tx: &mut PgConnection, actor: &By, s: &Session, b: &NewBooking) -> Result<std::result::Result<Uuid, Vec<Refusal>>> {
+    let refusals = ask(tx, s, b.person_id, true).await?.refusals;
+    if !refusals.is_empty() {
+        return Ok(Err(refusals));
+    }
+    book(tx, None, actor, s, b).await.map(Ok)
+}
+
 /// Book a place for a person.
 #[utoipa::path(post, path = "/v1/bookings", operation_id = "addBooking", tag = "Bookings", request_body = NewBooking,
     responses((status = 201, body = Place), (status = 403, body = Problem), (status = 409, description = "Full, or already booked", body = Problem), (status = 422, body = Problem)))]
@@ -401,14 +412,14 @@ pub async fn create(State(app): State<App>, caller: Caller, headers: HeaderMap, 
     // a place waits for the others.
     if gone(&now, &body) || taken(tx, &now, body.spot_id).await? {
         let now = sessions::changeable(tx, &actor, body.session_id).await?;
-        may(tx, &caller, &now, &body).await?;
+        may(tx, Some(&caller), &now, &body).await?;
         if now.taken < now.capacity {
             spot(tx, &now, body.spot_id).await?;
         }
     }
     not_long(tx).await?;
     let s = sessions::held(tx, &actor, body.session_id).await?;
-    let id = book(tx, &caller, &actor, &s, &body).await?;
+    let id = book(tx, Some(&caller), &actor, &s, &body).await?;
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;
@@ -514,6 +525,13 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     let session = place(tx, id).await?.session_id;
     caller.need_of("bookings.write", sessions::one(tx, session).await?.club_id, "booking")?;
     let s = sessions::held(tx, &actor, session).await?;
+    let after = give_up(tx, &actor, &s, id, optional(&body.waive)).await?;
+    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
+    change.finish(&app, answer).await
+}
+
+/// Cancels a booking and gives its place to whoever waits. The caller holds the session.
+pub(crate) async fn give_up(tx: &mut PgConnection, actor: &By, s: &Session, id: Uuid, waive: Option<String>) -> Result<Place> {
     let b = place(tx, id).await?;
     if b.state == "cancelled" {
         return Err(Error::conflict("This booking was already cancelled."));
@@ -526,7 +544,6 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     }
     let terms = rules::terms(tx, s.activity_id, s.club_id).await?;
     let late = b.state == "booked" && Utc::now() > terms.free_until(s.starts_at);
-    let waive = optional(&body.waive);
     let cost = if late && waive.is_none() { terms.late_cancel.as_str() } else { "none" };
     if cost != "lose_session" {
         refund(tx, id).await?;
@@ -540,16 +557,15 @@ pub async fn cancel(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>
     .bind(Some(cost).filter(|c| *c != "none"))
     .bind(terms.fee_minor.filter(|_| cost == "fee"))
     .bind(&waive)
-    .execute(&mut **tx)
+    .execute(&mut *tx)
     .await?;
     let after = place(tx, id).await?;
     let data = json!({ "session_id": s.id, "person_id": b.person_id, "late": late, "penalty": after.penalty, "fee_minor": after.fee_minor });
-    event(tx, &actor, "booking.cancelled", ("booking", id), after.version, data).await?;
+    event(tx, actor, "booking.cancelled", ("booking", id), after.version, data).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "late": late, "penalty": after.penalty, "reason": waive });
-    audit(tx, &actor, "booking.cancelled", ("booking", id), Some(b.person_id), None, Some(about)).await?;
-    promote(tx, &actor, s.id).await?;
-    let answer = Answer::new(StatusCode::OK, after.version, &after)?;
-    change.finish(&app, answer).await
+    audit(tx, actor, "booking.cancelled", ("booking", id), Some(b.person_id), None, Some(about)).await?;
+    promote(tx, actor, s.id).await?;
+    Ok(after)
 }
 
 /// Cancels everyone in a session the club called off. Nobody pays for that. Answers how many were told.
@@ -572,14 +588,16 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
 
 /// One event for each person booked or waiting.
 pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, data: Value) -> Result<()> {
-    let all: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(
-        "UPDATE bookings.booking SET version = version + 1, updated_at = now() WHERE session_id = $1 AND state IN ('booked', 'waiting') RETURNING id, person_id, version",
+    let all: Vec<(Uuid, Uuid, i32, bool)> = sqlx::query_as(
+        "UPDATE bookings.booking SET version = version + 1, updated_at = now() WHERE session_id = $1 AND state IN ('booked', 'waiting')
+         RETURNING id, person_id, version, state = 'waiting'",
     )
     .bind(session)
     .fetch_all(&mut *tx)
     .await?;
-    for (id, person, version) in all {
+    for (id, person, version, waiting) in all {
         let mut data = data.clone();
+        data["waiting"] = json!(waiting);
         data["session_id"] = json!(session);
         data["person_id"] = json!(person);
         event(tx, actor, kind, ("booking", id), version, data).await?;
@@ -951,7 +969,7 @@ pub async fn book_appointment(State(app): State<App>, caller: Caller, headers: H
     let session = sessions::make(tx, &actor, &site, &make).await?;
     let s = sessions::held(tx, &actor, session).await?;
     let ask = NewBooking { session_id: session, person_id: body.person_id, booked_by_id: body.booked_by_id, spot_id: None, or_wait: false, reason };
-    let id = book(tx, &caller, &actor, &s, &ask).await?;
+    let id = book(tx, Some(&caller), &actor, &s, &ask).await?;
     let made = place(tx, id).await?;
     let about = json!({ "name": s.name, "starts_local": s.starts_local, "state": made.state, "reason": made.reason });
     audit(tx, &actor, "booking.made", ("booking", id), Some(body.person_id), None, Some(about)).await?;

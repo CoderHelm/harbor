@@ -25,7 +25,8 @@ test("answers become a link that opens AWS with everything filled in, and nothin
   await expect(page.getByLabel("Hour", { exact: true })).toBeHidden();
   await page.getByText("By itself", { exact: true }).click();
   await page.getByLabel("Day", { exact: true }).selectOption("mon");
-  await expect(page.locator("#total")).toHaveText("$100.50");
+  // The firewall has a new price from February 2027.
+  await expect(page.locator("#total")).toHaveText(/^\$(103\.50|99\.80)$/);
   const link = await launch.getAttribute("href");
   for (const part of ["v1.2.3%2Fharbor.json", "stackName=harbor-prod", "param_Hostname=harbor.example.com", "param_HostedZone=Z0EXAMPLE", "param_Standby=on", "param_AutoUpdate=on", "param_UpdateDay=mon"]) expect(link).toContain(part);
   expect(asked.filter((url) => /example|Z0/i.test(url))).toEqual([]);
@@ -44,7 +45,7 @@ test("a wrong answer says what to do, and pressing the button leads to it", asyn
   await page.getByLabel("AWS region").selectOption("eu-west-1");
   await page.getByText("A domain in Route 53").click();
   await expect(page.getByText("Harbor can make the certificate only in us-east-1.")).toBeVisible();
-  await expect(page.getByText("installed without the firewall")).toBeVisible();
+  await expect(page.getByText("you need to create the certificate for your domain yourself")).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations.map((v) => v.id)).toEqual([]);
 });
 
