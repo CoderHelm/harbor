@@ -42,14 +42,14 @@ export function Rows<T extends { id: string }>({ name, label, rows: known, first
         <span className="right-tools"><span className="wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span></span>
       </div>
       {note && <p className="table-note">{note}</p>}
-      <div className="table-box">{known && !shown.length ? (rows.length ? <State title={`No ${noun[0]} fits`} action={<Button onClick={() => setTyped("")}>Clear search</Button>} /> : empty) : table}</div>
+      <div className="table-box">{known && !shown.length ? (rows.length ? <State title={`No ${noun[1]} match`} action={<Button onClick={() => setTyped("")}>Clear search</Button>} /> : empty) : table}</div>
       {open && panel(open, () => show())}
     </>
   );
   return (
     <div className="list-part">
       {search && rows.length > 10 && <div className="tool-row" role="search" aria-label={label}>{search}</div>}
-      {!shown.length ? empty ?? <p className="quiet">Nothing fits.</p> : <div className="table-box" style={{ height: shown.length * (phone ? 60 : heights[layout.layout.density]) + (phone ? 2 : 34) }}>{table}</div>}
+      {!shown.length ? empty ?? <p className="quiet">No matches.</p> : <div className="table-box" style={{ height: shown.length * (phone ? 60 : heights[layout.layout.density]) + (phone ? 2 : 34) }}>{table}</div>}
     </div>
   );
 }
