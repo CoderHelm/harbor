@@ -11,9 +11,9 @@ const plain = {
 type Settings = Omit<typeof plain, "logo"> & { logo: string | null };
 const club = clubs[1]!;
 
-async function settings(page: Page) {
+async function settings(page: Page, role: "administrator" | "regional-manager" = "administrator", at = `?club=${club.id}`) {
   const sent: { club_id: string | null; settings: Settings; version: number }[] = [], state = { own: false, settings: plain as Settings, refuses: false };
-  await world(page, { role: "administrator" });
+  await world(page, { role });
   await page.route(/\/v1\/access\/screens(\?.*)?$/, (r) => {
     if (r.request().method() === "GET") return r.fulfill({ json: { own: state.own, settings: state.settings, version: 1 } });
     const body = r.request().postDataJSON() as (typeof sent)[number];
@@ -23,7 +23,7 @@ async function settings(page: Page) {
     return r.fulfill({ json: { own: true, settings: body.settings, version: 2 } });
   });
   await page.route("**/v1/access/screens/follow", (r) => { [state.own, state.settings] = [false, plain]; return r.fulfill({ json: { own: false, settings: plain, version: 3 } }); });
-  await page.goto(`/settings/check-in-screens?club=${club.id}`);
+  await page.goto(`/settings/check-in-screens${at}`);
   await expect(page.getByLabel("Waiting").first()).toBeVisible();
   return { sent, state };
 }
@@ -54,6 +54,18 @@ test("what a club writes is seen at once, and saved for that club only", async (
   await expect(page.getByText("This club has its own settings.")).toBeVisible();
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ club_id: club.id, version: 1, settings: { words: { waiting: "Hold your <b>card</b> here" }, first_name: false, amount: false, photo: true } });
+});
+
+test("a manager sets the screens of their own clubs, and not those of all", async ({ page }) => {
+  const { sent } = await settings(page, "regional-manager", ""), whose = page.getByLabel("Settings for");
+  const theirs = (await whose.locator("option").allTextContents()).length;
+  expect(theirs).toBeGreaterThan(1);
+  expect(theirs).toBeLessThan(clubs.length);
+  await expect(whose.getByRole("option", { name: "All clubs" })).toHaveCount(0);
+  await page.getByLabel("Waiting").first().fill("Hold your card here");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("This club has its own settings.")).toBeVisible();
+  expect(sent[0]!.club_id).toBe(await whose.inputValue());
 });
 
 test("a word that does not do is said at its field, and a club can follow the others again", async ({ page }) => {

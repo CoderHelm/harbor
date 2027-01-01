@@ -2,7 +2,7 @@
 menu: Change the check-in screens
 description: Choose the words, colors, photos and sounds of the front desk and the scan screens, for all clubs or for one.
 order: 13
-who: Any role that can change settings, such as Administrator
+who: Any role that can manage doors and entry, such as Club manager
 also: customize logo color accent sound wording text language photo reminder welcome message entrance screen brand
 ---
 
@@ -11,7 +11,7 @@ also: customize logo color accent sound wording text language photo reminder wel
 What members see and hear when they check in follows your settings. The preview beside them shows each answer before you save.
 
 1. Open **Settings**, then **Check-in screens**.
-2. Under **Settings for**, leave **All clubs**, or choose one club.
+2. Under **Settings for**, leave **All clubs**, or choose one club. **All clubs** is there for roles that can change settings at every club.
 3. Change what you want. An empty field uses Harbor’s own words, which are shown in grey.
 4. In the preview, press each answer. Choose **Scan screen** or **Front desk** above it.
 5. Press **Save**.

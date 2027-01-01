@@ -3,9 +3,9 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import api, { ask, type Schemas } from "../../api";
 import { useClub } from "../../club";
-import { useEverywhere, useMay } from "../../session";
+import { useEverywhere, useMay, useSession } from "../../session";
 import { Button, Choose, Either, Failed, Field, Form, FormWait, Group, Line, Page, Segments, TextButton, Tick, toast } from "../../ui";
-import { useCan } from "../billing/shared";
+import { type Can, useCan } from "../billing/shared";
 import { image } from "../content/data";
 import { ImagePicker } from "../content/images";
 import { AnswerBand, type Look } from "../desk/answer";
@@ -21,16 +21,21 @@ type Of = Schemas["CheckInScreensOf"];
 const accents: [Screens["accent"], string][] = [["none", "None"], ["green", "Green"], ["teal", "Teal"], ["blue", "Blue"], ["violet", "Violet"], ["red", "Red"], ["orange", "Orange"]];
 const sounds = [["yes", "Checked in"], ["no", "See the front desk"], ["again", "Scan again"]] as const;
 
+/** Whoever sets the entry rules of a club sets its screens as well, and those of all clubs only whoever sets everything there. */
+const mayBe = (can: Can) => can("settings.manage") || can("access.manage");
+
 /** What the front desk and the scan screens say and show, for all clubs or for one. */
 export function CheckInScreens() {
-  const [query, setQuery] = useSearchParams(), { clubs } = useClub(), club = query.get("club") ?? "";
+  const [query, setQuery] = useSearchParams(), { clubs: all, id } = useClub(), held = useSession().data?.permissions, everywhere = useEverywhere("settings.manage");
+  const clubs = all.filter((c) => mayBe((p) => held?.[p] === null || Boolean(held?.[p]?.includes(c.id))));
+  const club = query.get("club") ?? (everywhere ? "" : (clubs.find((c) => c.id === id) ?? clubs[0])?.id ?? "");
   const q = useQuery({ queryKey: ["check-in-screens", club], refetchOnWindowFocus: false, queryFn: () => ask(api.GET("/v1/access/screens", { params: { query: { club_id: club || undefined } } })) });
   const about = "What members see and hear when they check in";
   return (
     <Page title="Check-in screens" about={about}>
-      {clubs.length > 1 && (
+      {(clubs.length > 1 || !everywhere) && (
         <div className="whose">
-          <Choose label="Settings for" value={club} onChange={(e) => setQuery(e.target.value ? { club: e.target.value } : {}, { replace: true })}><option value="">All clubs</option>{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
+          <Choose label="Settings for" value={club} onChange={(e) => setQuery(e.target.value ? { club: e.target.value } : {}, { replace: true })}>{everywhere && <option value="">All clubs</option>}{clubs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Choose>
           {q.data && club && <p>{q.data.own ? "This club has its own settings." : "This club uses the settings for all clubs. Saving a change here gives it its own."}</p>}
           {q.data && club && q.data.own && <Follow club={club} of={q.data} />}
         </div>
@@ -42,7 +47,7 @@ export function CheckInScreens() {
 }
 
 function Follow({ club, of }: { club: string; of: Of }) {
-  const [asking, setAsking] = useState(false), may = useCan(club)("settings.manage");
+  const [asking, setAsking] = useState(false), may = mayBe(useCan(club));
   const go = useChange((_: null, key) => ask(api.POST("/v1/access/screens/follow", { headers: key, body: { club_id: club, version: of.version } })), { fresh: ["check-in-screens", "screen"], done: () => { setAsking(false); toast("Saved."); } });
   if (!may) return null;
   return (
@@ -55,7 +60,7 @@ function Follow({ club, of }: { club: string; of: Of }) {
 
 function Edit({ of, club }: { of: Of; club: string }) {
   const [its, setIts] = useState(of.settings), [picking, setPicking] = useState(false);
-  const everywhere = useEverywhere("settings.manage"), here = useCan(club)("settings.manage"), may = club ? here : everywhere, pictures = useMay("content.read");
+  const everywhere = useEverywhere("settings.manage"), here = mayBe(useCan(club)), may = club ? here : everywhere, pictures = useMay("content.read");
   const save = useChange((_: null, key) => ask(api.PUT("/v1/access/screens", { headers: key, body: { club_id: club || undefined, version: of.version, settings: its } })), { fresh: ["check-in-screens", "screen"], done: () => toast("Saved. Open screens change within five minutes.") });
   const set = (part: Partial<Screens>) => setIts((was) => ({ ...was, ...part }));
   const word = (key: keyof Words, label: string, hint?: string) => (

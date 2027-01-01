@@ -104,16 +104,24 @@ async fn what_a_club_can_write(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn who_can_change_it(pool: PgPool) {
     let p = place(pool).await;
-    let here = with_person(&p.app, &["settings.manage"]).await;
+    // Whoever sets the entry rules of a club sets its screens, and never those of all clubs.
+    let doors = with_person(&p.app, &["access.manage"]).await;
+    assert_eq!(saves(&doors, None, 0, json!({})).await.status, 403);
+    let sets = with_person(&p.app, &["settings.manage"]).await;
     let one_club = "UPDATE platform.role_grant SET clubs = ARRAY[$1] WHERE role_id IN (SELECT id FROM platform.role WHERE name LIKE 'person-%')";
     sqlx::query(one_club).bind(p.club).execute(&p.app.pool).await.unwrap();
-    assert_eq!(saves(&here, Some(p.club), 0, json!({})).await.status, 200);
-    assert_eq!(saves(&here, None, 0, json!({})).await.status, 403);
-    assert_eq!(saves(&here, Some(p.other_club), 0, json!({})).await.status, 403);
+    for (version, here) in [(0, &doors), (1, &sets)] {
+        assert_eq!(saves(here, Some(p.club), version, json!({})).await.status, 200);
+        assert_eq!(saves(here, None, 0, json!({})).await.status, 403);
+        assert_eq!(saves(here, Some(p.other_club), 0, json!({})).await.status, 404);
+        assert_eq!(here.get(&format!("{PATH}?club_id={}", p.other_club)).await.status, 404);
+        let follow = json!({ "club_id": p.other_club, "version": 0 });
+        assert_eq!(here.send("POST", &format!("{PATH}/follow"), Some(follow)).await.status, 404);
+    }
     let desk = with_person(&p.app, &["desk.use"]).await;
-    assert_eq!(saves(&desk, Some(p.club), 1, json!({})).await.status, 403);
+    assert_eq!(saves(&desk, Some(p.club), 2, json!({})).await.status, 403);
     assert_eq!(desk.get(PATH).await.status, 403);
-    assert_eq!(saves(&p.by_key().await.staff, Some(p.club), 1, json!({})).await.status, 403);
+    assert_eq!(saves(&p.by_key().await.staff, Some(p.club), 2, json!({})).await.status, 403);
 }
 
 /// A club can show less on a scan screen, and nothing it sets shows more.

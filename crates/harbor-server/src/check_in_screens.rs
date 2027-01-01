@@ -234,13 +234,20 @@ async fn read_of(db: &mut PgConnection, club: Option<Uuid>) -> Result<CheckInScr
 #[utoipa::path(get, path = "/v1/access/screens", operation_id = "readCheckInScreens", tag = "Access", params(ScreensOf),
     responses((status = 200, body = CheckInScreensOf), (status = 404, body = Problem)))]
 pub async fn read(State(app): State<App>, caller: Caller, Query(q): Query<ScreensOf>) -> Result<Json<CheckInScreensOf>> {
-    caller.need_any(&["settings.manage"])?;
+    caller.need_any(&OF_A_CLUB)?;
     let mut db = app.pool.acquire().await?;
     if let Some(club) = q.club_id {
-        caller.need_at("settings.manage", club)?;
+        may_set(&caller, club)?;
         Club::read(&mut db, club).await?;
     }
     Ok(Json(read_of(&mut db, q.club_id).await?))
+}
+
+/// Whoever sets the entry rules of a club sets its screens as well. Those of all clubs are for `settings.manage` alone.
+const OF_A_CLUB: [&str; 2] = ["settings.manage", "access.manage"];
+
+fn may_set(caller: &Caller, club: Uuid) -> Result<()> {
+    caller.need_at(OF_A_CLUB[0], club).or_else(|_| caller.need_of(OF_A_CLUB[1], club, "club"))
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -256,11 +263,11 @@ pub struct SaveCheckInScreens {
 #[utoipa::path(put, path = "/v1/access/screens", operation_id = "saveCheckInScreens", tag = "Access", request_body = SaveCheckInScreens,
     responses((status = 200, body = CheckInScreensOf), (status = 412, body = Problem), (status = 422, body = Problem)))]
 pub async fn save(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<SaveCheckInScreens>) -> Result<Answer> {
-    caller.need_any(&["settings.manage"])?;
+    caller.need_any(&OF_A_CLUB)?;
     caller.person()?;
     let Json(body) = body?;
     match body.club_id {
-        Some(club) => caller.need_at("settings.manage", club)?,
+        Some(club) => may_set(&caller, club)?,
         None => caller.need("settings.manage")?,
     }
     let settings = body.settings.clone().checked()?;
@@ -292,10 +299,10 @@ pub struct FollowCheckInScreens {
 #[utoipa::path(post, path = "/v1/access/screens/follow", operation_id = "followCheckInScreens", tag = "Access", request_body = FollowCheckInScreens,
     responses((status = 200, body = CheckInScreensOf), (status = 412, body = Problem)))]
 pub async fn follow(State(app): State<App>, caller: Caller, headers: HeaderMap, body: Sent<FollowCheckInScreens>) -> Result<Answer> {
-    caller.need_any(&["settings.manage"])?;
+    caller.need_any(&OF_A_CLUB)?;
     caller.person()?;
     let Json(body) = body?;
-    caller.need_at("settings.manage", body.club_id)?;
+    may_set(&caller, body.club_id)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/access/screens/follow");
     let tx = &mut change.tx;
     Club::read(tx, body.club_id).await?;

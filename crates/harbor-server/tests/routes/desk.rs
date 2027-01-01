@@ -53,9 +53,9 @@ fn desk() -> Vec<Route> {
         ("addCard", person(May("desk.use", Its)), json!({ "value": "x" })),
         ("endCard", person(May("desk.use", Its)), json!({ "value": "x", "reason": "x" })),
         ("readEntryRules", May("access.manage", Named), at(NOBODY)),
-        ("readCheckInScreens", May("settings.manage", Named), at(NOBODY)),
-        ("saveCheckInScreens", person(May("settings.manage", Named)), json!({ "club_id": NOBODY, "settings": {}, "version": 0 })),
-        ("followCheckInScreens", person(May("settings.manage", Named)), json!({ "club_id": NOBODY, "version": 0 })),
+        ("readCheckInScreens", Any(&["settings.manage", "access.manage"]), at(NOBODY)),
+        ("saveCheckInScreens", person(Any(&["settings.manage", "access.manage"])), json!({ "club_id": NOBODY, "settings": {}, "version": 0 })),
+        ("followCheckInScreens", person(Any(&["settings.manage", "access.manage"])), json!({ "club_id": NOBODY, "version": 0 })),
         (
             "changeEntryRules",
             person(May("access.manage", Named)),
