@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import api, { ask, type Schemas } from "../../api";
+import api, { ask, onceFor, type Schemas } from "../../api";
 import { useClub, useDay } from "../../club";
 import { age, count, date, many } from "../../format";
 import { useEverywhere, useMay } from "../../session";
@@ -161,7 +161,7 @@ function NewRule({ onClose }: { onClose: () => void }) {
     const get = (n: string) => String(form.get(n) ?? "").trim() || undefined, whole = (n: string) => (get(n) ? Number(get(n)) : undefined);
     const some = (n: string) => { const one = get(n); return one ? [one] : []; }, activity = get("activity") ?? null;
     const rule = await ask(api.POST("/v1/signature-rules", { headers: key, body: { document_id: get("template_id") ?? "", club_ids: some("club_id"), plan_ids: some("plan_id"), activity, age_from: whole("age_from") ?? null, age_to: whole("age_to") ?? null, signer: get("signer") === "payer" ? "payer" : "member", expires_months: whole("renew_months") ?? null, each_version: form.has("each_version"), when: activity ? "booking" : form.has("stops_entry") ? "entry" : "joining" } }));
-    return ask(api.POST("/v1/signature-rules/{id}/publish", { params: { path: { id: rule.id }, header: { "If-Match": `"${rule.version}"` } } }));
+    return ask(api.POST("/v1/signature-rules/{id}/publish", { params: { path: { id: rule.id }, header: { "If-Match": `"${rule.version}"` } }, headers: onceFor(rule.id, rule.version) }));
   }, { fresh: ["requirements", "unsigned"], done: (rule) => { toast(rule.state === "live" ? "This signature is now required." : "Sent for approval."); onClose(); } });
   const fields = ["age_from", "age_to", "activity"];
   if (!texts.length) return <Dialog title="Require a signature" onClose={onClose}><p>Write and publish a waiver, contract or form first.</p></Dialog>;
