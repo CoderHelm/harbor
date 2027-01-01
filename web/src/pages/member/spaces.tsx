@@ -3,8 +3,8 @@ import { useState } from "react";
 import type { Schemas } from "../../api";
 import { length } from "../../format";
 import { useKept } from "../../kept";
-import { Button, Dialog, Failed, toast } from "../../ui";
-import { call, type Club, dayAt, dayWord, hour, next, renew, said, useNames, useVisit, weekday } from "./data";
+import { Button, Dialog, Failed } from "../../ui";
+import { call, type Club, dayAt, dayWord, hour, next, renew, say, said, useNames, useVisit, weekday } from "./data";
 import { Fact, Nothing, Part, Row, Waits } from "./parts";
 import { usePeople, Who } from "./who";
 import "./spaces.css";
@@ -72,7 +72,7 @@ function BookSheet({ space, time, club, who, names, onClose }: { space: Space; t
   const client = useQueryClient(), [long, setLong] = useState(time.lengths[0]!), day = time.starts_local.slice(0, 10), until = time.cancel_until_local;
   const book = useKept((_: void, key) => call<SpaceBooking>("/space-bookings", { space_id: space.id, starts_local: time.starts_local, minutes: long, person_id: who.id }, key), (b) => {
     void renew(client);
-    toast(`${b.space} is booked.`);
+    say(`${b.space} is booked.`);
     onClose();
   }, () => void renew(client));
   return (
@@ -96,7 +96,7 @@ export function SpaceBookingSheet({ booking: b, cancel, onClose }: { booking: Sp
   const client = useQueryClient(), names = useNames(), [sure, setSure] = useState(Boolean(cancel)), off = b.state === "cancelled_by_club";
   const leave = useKept((_: void, key) => call<SpaceBooking>(`/space-bookings/${b.id}`, undefined, key, "DELETE"), () => {
     void renew(client);
-    toast("Booking cancelled.");
+    say("Booking cancelled.");
     onClose();
   }, () => void renew(client));
   return (
