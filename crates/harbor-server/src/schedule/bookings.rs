@@ -22,6 +22,7 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit};
 use crate::db::{fixed, not_long};
 use crate::error::{Error, Problem, Result, Sent};
+use crate::messages::together;
 use crate::people;
 
 /// Someone's place in a session, or on its waitlist.
@@ -182,13 +183,19 @@ async fn ask(db: &mut PgConnection, s: &Session, person: Uuid, window: bool) -> 
     if let Some((what, at)) = clash {
         no("busy", true, format!("{name} is already booked into {what} at {at} that day."));
     }
-    let (cover, closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
-    if let (None, Some(why)) = (&cover, closed) {
+    let (cover, mut closed) = rules::cover(db, person, entitlement.as_deref(), s).await?;
+    let mut stranger = false;
+    // Whoever has a membership or pack that covers the class was asked already.
+    if terms.who == "members" && cover == Some(Cover::Open) {
+        let (plan, why) = rules::plan_for(db, person, None, s).await?;
+        (stranger, closed) = (plan.is_none(), why);
+    }
+    if let (true, Some(why)) = (stranger || cover.is_none(), closed) {
         no(PLAN_CLOSED, true, why);
     } else if cover.is_none() {
         no("not_covered", true, format!("{name} has no membership or pack that covers this on {}.", day(date)));
-    } else if terms.who == "members" && matches!(cover, Some(Cover::Open)) && !rules::is_member(db, person, date).await? {
-        no("members_only", true, format!("This is for members, and {name} has no membership on {}.", day(date)));
+    } else if stranger {
+        no("members_only", true, format!("This is for members, and {name} has no active membership on {}.", day(date)));
     }
     if window && terms.who == "staff" {
         no("staff_only", true, "Only staff can book this.".into());
@@ -581,32 +588,72 @@ pub async fn release(tx: &mut PgConnection, actor: &By, session: Uuid) -> Result
             .bind(session)
             .fetch_all(&mut *tx)
             .await?;
-    for (id, person, version) in &all {
+    for (id, ..) in &all {
         refund(tx, *id).await?;
-        sqlx::query("UPDATE bookings.booking SET state = 'cancelled', cancelled_at = now(), version = version + 1, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+    }
+    sqlx::query(
+        "UPDATE bookings.booking SET state = 'cancelled', called_off = true, cancelled_at = now(), version = version + 1, updated_at = now()
+         WHERE session_id = $1 AND state <> 'cancelled'",
+    )
+    .bind(session)
+    .execute(&mut *tx)
+    .await?;
+    for (id, person, version) in &all {
         event(tx, actor, "booking.cancelled", ("booking", *id), version + 1, json!({ "session_id": session, "person_id": person, "by_club": true })).await?;
     }
     Ok(all.len())
 }
 
-/// One event for each person booked or waiting.
+/// One event for each person booked or waiting. Of a class that moves again, each is told the start they booked, which a move before
+/// may have left, and no room: the one it had last was never at that start. Back at that start, they are told where it was last.
 pub async fn tell(tx: &mut PgConnection, actor: &By, session: Uuid, kind: &str, data: Value) -> Result<()> {
-    let all: Vec<(Uuid, Uuid, i32, bool)> = sqlx::query_as(
+    let all: Vec<(Uuid, Uuid, i32, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
         "UPDATE bookings.booking SET version = version + 1, updated_at = now() WHERE session_id = $1 AND state IN ('booked', 'waiting')
-         RETURNING id, person_id, version, state = 'waiting'",
+         RETURNING id, person_id, version, state = 'waiting', moved_from",
     )
     .bind(session)
     .fetch_all(&mut *tx)
     .await?;
-    for (id, person, version, waiting) in all {
+    let last = data["was"]["starts_at"].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok());
+    for (id, person, version, waiting, booked) in all {
         let mut data = data.clone();
+        if let Some(booked) = booked.filter(|b| last.is_some_and(|last| last != *b)) {
+            data["was"] = json!({ "starts_at": booked });
+        }
         data["waiting"] = json!(waiting);
         data["session_id"] = json!(session);
         data["person_id"] = json!(person);
         event(tx, actor, kind, ("booking", id), version, data).await?;
+    }
+    Ok(())
+}
+
+/// Keeps the start they booked, however often the class moves. Back at that start, nothing has changed for them.
+pub async fn moved(tx: &mut PgConnection, session: Uuid, was: DateTime<Utc>, now: DateTime<Utc>) -> Result<()> {
+    sqlx::query("UPDATE bookings.booking SET moved_from = nullif(coalesce(moved_from, $2), $3) WHERE session_id = $1 AND state IN ('booked', 'waiting')")
+        .bind(session)
+        .bind(was)
+        .bind(now)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Ends what was done to several classes at once: one event for each person, with all that happened to their bookings.
+/// `weekly` says that the classes are weeks of the same weekly classes.
+pub async fn tell_together(tx: &mut PgConnection, actor: &By, weekly: bool) -> Result<()> {
+    let Some(set) = actor.together.filter(|_| actor.tells && !actor.quiet) else { return Ok(()) };
+    let all: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
+        "SELECT (data ->> 'person_id')::uuid, array_agg(id ORDER BY id) FROM platform.outbox_event WHERE id > $1 AND data ->> 'together' = $2 AND type = ANY($3)
+           AND data -> 'tell' IS DISTINCT FROM 'false' GROUP BY 1 ORDER BY 1",
+    )
+    .bind(set)
+    .bind(set.to_string())
+    .bind(&together::HELD[..])
+    .fetch_all(&mut *tx)
+    .await?;
+    for (person, events) in all {
+        event(tx, actor, together::ENDED, ("person", person), 1, json!({ "events": events, "weekly": weekly })).await?;
     }
     Ok(())
 }

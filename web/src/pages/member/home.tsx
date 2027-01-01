@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { money } from "../../format";
+import { money, phone } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
-import { type Booking, dayAt, dayWord, hour, minutes, nth, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
+import { type Booking, changed, dayAt, dayWord, hour, inLine, minutes, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
 import { SignButton } from "./papers";
 import { everything, PayButton } from "./pay";
 import { Fact, Part, Row, Waits } from "./parts";
@@ -19,8 +19,8 @@ function Whose({ id, names }: { id: string; names: Map<string, string> }) {
 }
 
 export function BookingRow({ b, names, own, onOpen }: { b: Booking; names: Map<string, string>; /** The page says whose it is. */ own?: boolean; onOpen: () => void }) {
-  const wait = b.state === "waiting" && (b.in_line ? `${nth(b.in_line)} on the waitlist` : "On the waitlist");
-  return <Row lead={<Day day={dayAt(b.starts_at, b.time_zone)} />} title={b.name} text={said(hour(b.starts_at, b.time_zone), b.room, wait)} end={!own && names.size > 1 && <Whose id={b.person_id} names={names} />} onOpen={onOpen} />;
+  const news = changed(b);
+  return <Row lead={<Day day={dayAt(b.starts_at, b.time_zone)} />} title={b.name} text={<>{news && <strong className="m-news">{news}</strong>}{said((!news || b.cancelled_by_club) && hour(b.starts_at, b.time_zone), b.room, inLine(b))}</>} end={!own && names.size > 1 && <Whose id={b.person_id} names={names} />} onOpen={onOpen} />;
 }
 
 export function Home() {
@@ -40,7 +40,7 @@ export function Home() {
         <section className="m-next">
           <div className="m-shot">
             {picture && <img src={picture} alt="" />}
-            {first ? <div><h2>{when(first)}</h2><p>{first.name}</p><small>{said(first.room, first.coach, `${minutes(first)} min`, names.size > 1 && names.get(first.person_id))}</small></div>
+            {first ? <div><h2>{when(first)}</h2><p>{first.name}</p>{first.moved_from && <p className="m-news">{changed(first, true)}</p>}<small>{said(first.room, first.coach, `${minutes(first)} min`, names.size > 1 && names.get(first.person_id))}</small></div>
               : <div><h2>Nothing booked</h2><p>{visit?.club.name}</p></div>}
           </div>
           <div className="m-two">
@@ -69,7 +69,7 @@ export function Home() {
           <Part title="Your club">
             <dl>
               <Fact name="Club">{visit.club.name}</Fact>
-              {visit.club.phone && <Fact name="Phone"><a className="link" href={`tel:${visit.club.phone.replace(/[^+\d]/g, "")}`}>{visit.club.phone}</a></Fact>}
+              {visit.club.phone && <Fact name="Phone"><a className="link" href={`tel:${visit.club.phone.replace(/[^+\d]/g, "")}`}>{phone(visit.club.phone)}</a></Fact>}
             </dl>
           </Part>
         )}

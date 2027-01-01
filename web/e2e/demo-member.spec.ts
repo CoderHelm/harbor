@@ -105,58 +105,12 @@ test("a visitor starts as a member as easily as at the desk", async () => {
 });
 
 test("every page of the member can be read on every screen", async () => {
-  for (const [path, name] of [["/my/classes", "Classes"], ["/my/programs", "Programs"], ["/my/places", "Your places"], ["/my/bookings", "Your bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/account", "Account"]] as const) {
+  for (const [path, name] of [["/my/classes", "Classes"], ["/my/bookings", "Your bookings"], ["/my/code", "Door code"], ["/my/family", "Family"], ["/my/membership", "Membership"], ["/my/bills", "Bills"], ["/my/papers", "Papers"], ["/my/messages", "Messages"], ["/my/account", "Account"]] as const) {
     await go(path, name);
     await works(path.slice(4));
   }
   await go("/my/nowhere", "Page not found");
   await keepsNothing();
-});
-
-test("a program is bought for a child, its price seen first, and the bill is paid", async () => {
-  await go("/my/programs", "Programs");
-  await loaded();
-  const rows = page.locator("#main").getByRole("listitem").getByRole("button"), sheet = page.getByRole("dialog"), many = await rows.count();
-  expect(many).toBeGreaterThan(0);
-  const yes = sheet.getByRole("button", { name: /^(Take the place and pay|Choose the parts first)/ }), line = sheet.getByRole("button", { name: /^Join waitlist for/ });
-  let bought = "", waits = "";
-  for (let n = 0; n < many && !(bought && waits); n++) {
-    const name = (await rows.nth(n).locator("b").first().textContent())!;
-    await rows.nth(n).click();
-    await expect(sheet.getByText("Dates")).toBeVisible();
-    await loaded();
-    if (!bought && await yes.isVisible()) {
-      // A camp asks which weeks and which afternoon first.
-      for (const group of await sheet.getByRole("group").all()) if (!((await group.textContent()) ?? "").startsWith("Who is it for?")) await group.locator("input").first().check();
-      await expect(sheet.getByText("If you give up the place, the club decides what you get back.", { exact: false })).toBeVisible();
-      await expect(yes).toBeDisabled();
-      await sheet.getByLabel("I agree").check();
-      await expect(yes).toBeEnabled();
-      await works("program");
-      await yes.click();
-      await expect(sheet.getByText(/ (has|have) a place in /i)).toBeVisible();
-      await expect(sheet.getByText(/ paid\.$/)).toBeVisible();
-      await works("program-bought");
-      await sheet.getByRole("button", { name: "Done" }).click();
-      bought = name;
-    } else if (!waits && await line.isVisible()) {
-      await works("program-full");
-      await line.click();
-      await expect(sheet).toHaveCount(0);
-      waits = name;
-    } else await sheet.getByRole("button", { name: "Close" }).click();
-    await expect(sheet).toHaveCount(0);
-  }
-  expect(bought).not.toBe("");
-  await go("/my/places", "Your places");
-  await works("places-bought");
-  await expect(page.getByRole("listitem").filter({ hasText: bought }).getByRole("link", { name: /^Bill for/ })).toHaveText("Paid");
-  if (waits) {
-    await expect(page.getByText("Nothing is charged while you wait.")).toBeVisible();
-    await page.getByRole("button", { name: `Leave waitlist for ${waits}`, exact: false }).click();
-    await sheet.getByRole("button", { name: "Leave waitlist" }).click();
-    await expect(page.getByText("Nothing is charged while you wait.")).toHaveCount(0);
-  }
 });
 
 test("late in the day the classes that are over make room for tomorrow", async () => {
@@ -172,10 +126,15 @@ test("late in the day the classes that are over make room for tomorrow", async (
   const has = (await theirs()).map((b) => b.class_id), first = ofToday.find((c) => c.state !== "cancelled" && !has.includes(c.id))!;
   const rows = () => page.locator(".m-classes li"), begun = () => rows().filter({ hasText: first.name }).first(), last = ofToday.map((c) => c.ends_at).sort().at(-1)!;
   expect(day(new Date(first.starts_at))).toBe(today);
-  // A page of its own, so that no later story reads a clock that stands still.
-  const shared = page;
-  page = await context.newPage();
+  // A browser context of its own, with the same copy: a clock set on one page stands still on every page of its context, also in later stories.
+  const shared = page, apart = await context.browser()!.newContext({ baseURL, viewport: { width: 1440, height: 900 }, storageState: await context.storageState() });
+  page = await apart.newPage();
   page.on("pageerror", (e) => trouble.push(e.message));
+  // The copy is open until after the last class, or the page would take it for ended when this runs at night.
+  await page.route("**/v1/demo", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...await answer.json(), ends_at: new Date(Date.parse(last) + 3 * 3_600_000).toISOString() } });
+  });
   try {
     // In the middle of a class of today: it has started, and nobody can book it any more.
     await page.clock.setFixedTime(new Date((Date.parse(first.starts_at) + Date.parse(first.ends_at)) / 2));
@@ -194,7 +153,7 @@ test("late in the day the classes that are over make room for tomorrow", async (
     await expect(rows().getByText("Started", { exact: true })).toHaveCount(0);
     await works("classes-late");
   } finally {
-    await page.close();
+    await apart.close();
     page = shared;
   }
 });
@@ -276,6 +235,45 @@ test("a booking is given up, and what it costs is said first", async () => {
   await expect(lines).toHaveCount(before - 1);
 });
 
+test("a class the club moves or cancels says so to the member", async () => {
+  // The next one that is still ahead. Before it there may be one that has begun.
+  const its = (await theirs()).find((b) => b.state === "booked" && b.can_cancel)!;
+  const staff = async (what: "move" | "cancel") => {
+    await side("Run the club").click();
+    await expect(bar().getByRole("button", { name: /^Viewing as Administrator/ })).toBeVisible();
+    const said = await page.evaluate(async ([id, does]) => {
+      const path = `/v1/schedule/sessions/${id}`, now = await (await fetch(path)).json() as { version: number; starts_local: string };
+      const headers = { "content-type": "application/json", "x-harbor-request": "1", "idempotency-key": crypto.randomUUID(), "if-match": `"${now.version}"` };
+      // Half an hour later in no room and with nobody, so nothing else is in the way.
+      const later = new Date(Date.parse(`${now.starts_local}Z`) + 1_800_000).toISOString().slice(0, 16);
+      const answer = does === "move"
+        ? await fetch(path, { method: "PATCH", headers, body: JSON.stringify({ starts_local: later, space_id: "", staff: [] }) })
+        : await fetch(`${path}/cancel`, { method: "POST", headers, body: JSON.stringify({ reason: "Water in the room" }) });
+      return `${answer.status} ${answer.ok ? "" : await answer.text()}`;
+    }, [its.class_id, what] as const);
+    expect(said).toBe("200 ");
+    await side("Member").click();
+    await expect(page).toHaveURL("/my");
+    await loaded();
+  };
+  await staff("move");
+  await expect(page.getByText(/^New time.* it was .+$/).first()).toBeVisible();
+  await works("moved");
+  await staff("cancel");
+  await go("/my/bookings", "Your bookings");
+  await loaded();
+  const row = page.getByRole("listitem").filter({ hasText: "Cancelled by the club" }).filter({ hasText: its.name }).first();
+  await expect(row).toBeVisible();
+  await expect(page.getByText("Water in the room")).toHaveCount(0);
+  await works("called-off");
+  await row.getByRole("button").click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: /Cancel booking|Leave waitlist/ })).toHaveCount(0);
+  await works("called-off-open");
+  await page.getByRole("dialog").getByRole("link", { name: "Find another class" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Classes" })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("both sides stand next to each other, and each shows what is done on the other", async () => {
   await go("/my", "Home");
   await side("Side by side").click();
@@ -344,7 +342,7 @@ test("both sides stand next to each other, and each shows what is done on the ot
   await tab("Account").click();
   await phone.getByRole("link", { name: /^Bookings/ }).click();
   await loaded();
-  const lines = phone.locator("button.m-row"), before = await lines.count();
+  const lines = phone.locator("button.m-row"), before = await lines.count(), off = lines.filter({ hasText: "Cancelled by the club" }), gone = await off.count();
   await panel.getByRole("button", { name: "Cancel class" }).click();
   const dialog = page.getByRole("dialog"), reason = page.getByLabel("Reason");
   await reason.fill("The coach is ill");
@@ -358,7 +356,8 @@ test("both sides stand next to each other, and each shows what is done on the ot
   await expect(phone.getByRole("heading", { name: "Your bookings" })).toHaveCount(1);
   await dialog.getByRole("button", { name: "Cancel class" }).click();
   await expect(panel).toContainText("The coach is ill");
-  await expect(lines).toHaveCount(before - 1, { timeout: 10_000 });
+  await expect(off).toHaveCount(gone + 1, { timeout: 10_000 });
+  await expect(lines).toHaveCount(before);
   expect(await page.evaluate(() => (window as { same?: boolean }).same)).toBe(true);
   await together("cancelled");
 

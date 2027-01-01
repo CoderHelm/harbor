@@ -216,8 +216,8 @@ test("the front desk gets a place, ways to pay, a waiver and messages", async ()
   await expect(ada.getByRole("dialog")).toHaveCount(0);
   await opens("Payment methods", "Nothing can be paid at the desk yet: Tidewater North.");
   await ada.getByRole("link", { name: "Choose payment methods" }).click();
-  await ada.getByRole("button", { name: /^Switch on/ }).first().click();
-  await expect(ada.getByRole("button", { name: /^Switch off/ })).toHaveCount(1);
+  await ada.getByRole("button", { name: /^Turn on/ }).first().click();
+  await expect(ada.getByRole("button", { name: /^Turn off/ })).toHaveCount(1);
 
   await opens("Waivers and contracts", "There is nothing to sign yet.");
   await ada.getByRole("link", { name: "Write a text" }).click();

@@ -186,7 +186,7 @@ S2,M1,ben,,percent,,,25
 S3,M1,,quayside,rest,,,
 ```
 
-How a bill is shared: the rows that pay an amount or a percent come first, in the order of the file. A percent is taken of the whole bill before tax and rounded to the nearest cent, half a cent up. Nobody pays more than is left, so on a bill that is smaller than usual, such as a fee while frozen, a fixed amount takes what is there and the others pay nothing. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company that pays a percent next to nobody but `payer_person_id` has an agreement: its part is counted by the day and rounded down.
+How a bill is shared: the rows that pay an amount or a percent come first, in the order of the file. A percent is taken of the whole bill before tax and rounded to the nearest cent, half a cent up. Nobody pays more than is left, so on a bill that is smaller than usual, such as a fee while frozen, a fixed amount takes what is there and the others pay nothing. A fixed amount counts once for a month, or for a year of a plan paid by the year, however many bills Harbor makes for it. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company that pays a percent next to nobody but `payer_person_id` has an agreement: its part is counted by the day and rounded down.
 
 When the price changes on a day in `price_changes.csv`, the parts have to come to the new price too. In a free time nobody pays. A fixed amount is a part of the plan and is not taken again from extras. What is owed once, such as leaving early, stays with `payer_person_id`.
 
@@ -201,7 +201,7 @@ Once Harbor has billed a membership, no file changes who pays for it, so what so
 | `person_id` |  | The person who pays. Give this or `company_id` | An `id` in `people.csv` |
 | `company_id` |  | The company that pays | An `id` in `companies.csv` |
 | `pays` | Yes | `rest` is what the others leave. One row at most, for the whole time | One of `amount`, `percent`, `rest` |
-| `amount` |  | Of each bill before tax, with `amount` | Amount |
+| `amount` |  | For each month before tax, or each year of a plan paid by the year, with `amount` | Amount |
 | `currency` |  | The membership's currency, with `amount` | Three letters, such as `USD` |
 | `percent` |  | Of each bill, with `percent`, such as `33.3333` | Above 0 and up to 100, with at most 4 decimals |
 | `starts_on` |  | First day. The membership's when left empty | Date, `YYYY-MM-DD` |

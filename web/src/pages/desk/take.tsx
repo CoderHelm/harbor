@@ -27,7 +27,7 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
   /** There is more to pay after this. A way that gives nothing adds nothing. */
   const adds = due > 0 && due < left && !unread;
   const sum = (minor: number) => money(minor, club.currency);
-  const wrong = (field: string) => (field === "reference" && missing ? "Write this down first." : held ? undefined : sell.wrong(field));
+  const wrong = (field: string) => (field === "reference" && missing ? "Fill this in first." : held ? undefined : sell.wrong(field));
   // What was given so far lies on the counter and is written down nowhere yet.
   useEffect(() => {
     if (!held && !sell.busy) return;
@@ -53,8 +53,8 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
     const back = parts.filter((p) => !p.pay.payer_id && !p.pay.code);
     return (
       <Dialog key="stop" title="Stop this payment?" onClose={() => setStopping(false)}>
-        <p>Nothing has been sold or written down.</p>
-        {back.length > 0 && <><p>Give back what you were given.</p><ul className="lines">{back.map((p, n) => <li key={n}><span><strong>{p.name}</strong></span>{sum(p.pay.amount_minor)}</li>)}</ul></>}
+        <p>Nothing has been sold or saved yet.</p>
+        {back.length > 0 && <><p>Return what the customer gave you.</p><ul className="lines">{back.map((p, n) => <li key={n}><span><strong>{p.name}</strong></span>{sum(p.pay.amount_minor)}</li>)}</ul></>}
         <footer><Button onClick={onClose}>Stop</Button><Button kind="main" data-first onClick={() => setStopping(false)}>Go on</Button></footer>
       </Dialog>
     );
@@ -70,10 +70,10 @@ export function TakeDialog({ club, total, payers, sell, noDrawer, onDrawer, onTa
           </section>
         )}
         <WayFields its={its} club={club} due={due} onCard={onCard} wrong={wrong} />
-        {some && <MoneyField label="How much this way" currency={club.currency} value={some.amount} onChange={(amount) => setSome({ amount })} error={due <= most ? undefined : most < left ? its.gift ? `Only ${sum(most)} is left on this card.` : `Only ${sum(most)} of credit is left.` : `Only ${sum(left)} is left to pay.`} />}
+        {some && <MoneyField label="Amount to pay this way" currency={club.currency} value={some.amount} onChange={(amount) => setSome({ amount })} error={due <= most ? undefined : most < left ? its.gift ? `Only ${sum(most)} is left on this card.` : `Only ${sum(most)} in credit is left.` : `Only ${sum(left)} is left to pay.`} />}
         {short && given > 0 && !some ? <TextButton onClick={() => next(given)}>Pay the rest another way</TextButton>
-          : some ? <TextButton onClick={() => setSome(undefined)}>All of it this way</TextButton>
-          : its.ways.length > 0 && !unread && most > 0 && <TextButton onClick={() => setSome({ amount: null })}>Pay only a part this way</TextButton>}
+          : some ? <TextButton onClick={() => setSome(undefined)}>Pay it all this way</TextButton>
+          : its.ways.length > 0 && !unread && most > 0 && <TextButton onClick={() => setSome({ amount: null })}>Pay only part of it this way</TextButton>}
         {sell.error && (held || (!sell.wrong("reference") && !sell.wrong("code"))) && <Failed error={sell.error} />}
         {noDrawer && <TextButton onClick={onDrawer}>Open the drawer</TextButton>}
         <footer><Button onClick={close}>Cancel</Button><Button kind={adds ? "main" : "blue"} disabled={!method || due <= 0 || due > most || short} busy={sell.busy} onClick={() => next(due)}>{adds ? "Add" : "Take"} {sum(adds || due > left ? due : left)}</Button></footer>

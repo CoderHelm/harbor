@@ -45,7 +45,7 @@ The bill stays as it is. Nothing more on it is charged automatically and no remi
 ## Start a new season
 
 1. Press **Add a season**, and give its name, kind, and first and last day.
-2. If members can sign up before everyone else, enter when sign-up opens for them.
+2. If members can sign up before everyone else, enter when sign-up opens for them. Members are people with an active membership that is good at the club of the program.
 3. Add the programs, and to each one its weekly time.
 
 To run last season again, make the new season from it. Harbor copies the programs and shows you the result before it creates them.

@@ -163,7 +163,7 @@ async fn a_gift_card_that_does_not_fit_is_refused_with_the_reason(pool: PgPool) 
     let other = json!([{ "method": "gift_card", "amount_minor": 500, "gift_card_id": by_other.body["payments"][0]["gift_card_id"] }]);
     for sold in [&by_card.body, &by_check.body] {
         let no = s.returns(&refunds, sold, 1, other.clone()).await;
-        assert_eq!((no.status.as_u16(), &no.body["detail"]), (422, &json!("Only what was paid with a gift card goes back to it.")));
+        assert_eq!((no.status.as_u16(), &no.body["detail"]), (422, &json!("Only the part paid with a gift card can be refunded to it.")));
     }
     let no = s.returns(&refunds, &by_check.body, 1, json!([gift(&one, 500)])).await;
     assert_eq!(no.status, 422, "{}", no.body);

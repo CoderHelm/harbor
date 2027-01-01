@@ -69,7 +69,7 @@ test("the clubs are sorted by a number, found by a name and compared with a year
   await page.getByRole("searchbox", { name: "Search clubs" }).fill("chicago elm court");
   await expect(page.getByText("1 club", { exact: true })).toBeVisible();
   await page.getByRole("searchbox", { name: "Search clubs" }).fill("nowhere");
-  await expect(page.getByText("No club fits")).toBeVisible();
+  await expect(page.getByText("No clubs match")).toBeVisible();
 });
 
 test("one club has what waits under its numbers, and says when it was closed", async ({ page }) => {

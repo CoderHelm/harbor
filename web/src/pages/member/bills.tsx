@@ -18,7 +18,7 @@ function OnFile({ balance: b, many }: { balance: Balance; many: boolean }) {
 }
 
 export function Bills() {
-  const go = useNavigate(), balance = useBalance(), owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [], undecided = balance.data?.filter((b) => b.undecided_minor > 0) ?? [], has = balance.data?.filter((b) => b.owes_minor < 0) ?? [];
+  const go = useNavigate(), balance = useBalance(), owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [], has = balance.data?.filter((b) => b.owes_minor < 0) ?? [];
   const bills = useInfiniteQuery({
     queryKey: ["my", "bills"], initialPageParam: "", getNextPageParam: (p: Schemas["ReceiptPage"]) => p.next ?? undefined,
     queryFn: ({ pageParam }) => call<Schemas["ReceiptPage"]>(`/receipts?limit=20${pageParam && `&after=${pageParam}`}`),
@@ -29,8 +29,7 @@ export function Bills() {
       <h1 tabIndex={-1}>Bills</h1>
       {balance.error ? <Failed error={balance.error} again={() => balance.refetch()} /> : balance.isPending ? <Waits rows={1} tall />
         : owes.length ? owes.map((b) => <section key={b.club_id + b.currency} className="m-due"><div><h2>To pay</h2><p className="m-sum">{money(b.owes_minor, b.currency)}</p><p className="quiet">{b.club}</p></div><PayButton bill={everything(b)} main /></section>)
-          : undecided.length === 0 && <p className="m-paid">Everything is paid.</p>}
-      {undecided.map((b) => <p key={b.club_id + b.currency} className="m-paid">{money(b.undecided_minor, b.currency)} is for a place that ended. The club is still working out what you owe, and there is nothing to pay until then.</p>)}
+          : <p className="m-paid">Everything is paid.</p>}
       <div className="m-cols">
         <Part title="Bills and receipts" asked={bills} rows={5}>
           {listed.length ? <ul>{listed.map((r) => <Row key={r.id} onOpen={() => go(`/my/bills/${r.id}`)} title={r.what} text={[date(r.date), r.number, words[r.state]].filter(Boolean).join(", ")} end={<b className="m-money">{money(r.total.amount_minor, r.total.currency)}</b>} />)}</ul> : <Nothing>No bills yet.</Nothing>}

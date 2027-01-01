@@ -47,7 +47,7 @@ pub const LINKS: &[(&str, &str)] = &[
     ("account", "The member's account"),
     ("book", "Classes and bookings"),
     ("pay", "Paying a balance"),
-    ("card", "Adding a way to pay"),
+    ("card", "Adding a payment method"),
     ("website", "The club's website"),
     ("office", "Harbor, for staff"),
     ("cover", "The coach's own day in Harbor"),

@@ -22,10 +22,10 @@ export const isOver = (reason: string) => ["no_membership", "ended"].includes(re
 export const inColumn = (words: string) => inWords(words).replace(/\.$/, "");
 
 /** The one sentence under the answer. */
-export function longWhy(card: Schemas["DeskCard"], currency: string) {
+export function longWhy(card: Schemas["DeskCard"], currency: string, /** Says how much. */ amount = true) {
   const { reason, words } = card.decision;
   if (reason === "unsigned") return card.todos.filter((t) => t.code === "sign").map((t) => t.text).join(" ") || inWords(words);
   const debt = reason === "owes" && card.payers.find((p) => p.overdue_minor > 0);
-  if (debt) return `Payment overdue, ${money(debt.overdue_minor, currency)}${debt.overdue_since ? ` since ${soon(debt.overdue_since)}` : ""}.`;
+  if (debt) return `Payment overdue${amount ? `, ${money(debt.overdue_minor, currency)}` : ""}${debt.overdue_since ? ` since ${soon(debt.overdue_since)}` : ""}.`;
   return inWords(words);
 }

@@ -12,7 +12,7 @@ The person is in Harbor, has a plan, and you see what is still missing.
 
 1. On the **Front desk** press **New member**.
 2. Write the name, and a phone number or an email.
-3. Look under **Already here?**. If it is the same person, press **Open** so you don't create a duplicate. If someone has the same phone number or email, you see a note above the button, and the button says **Add as a second person**.
+3. Look under **Already in Harbor?**. If it is the same person, press **Open** so you don't create a duplicate. If someone has the same phone number or email, you see a note above the button, and the button says **Add as a second person**.
 4. Press **Add** and their name.
 5. Choose the plan and the first day. The best sellers come first, and you can search for the others. Below you see the first bill, line by line: the days, the tax and the total.
 6. Press **Start the membership**.

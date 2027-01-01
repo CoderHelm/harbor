@@ -90,10 +90,11 @@ type Thing = { say: string; to: string; more?: string; n: number };
 const n = (many: number, one: string, more: string) => `${count(many)} ${many === 1 ? one : more}`;
 
 /** What waits for somebody at a club. */
-function waiting(b: Pick<Schemas["Waits"], "needs_person" | "answer_soon" | "waits_long" | "decide" | "write_offs" | "unanswered" | "look" | "unmatched" | "stopped"> & { left_out: Schemas["LeftOutOfRun"][] }) {
+function waiting(b: Pick<Schemas["Waits"], "needs_person" | "answer_soon" | "waits_long" | "decide" | "write_offs" | "unanswered" | "look" | "unmatched" | "stopped"> & { left_out: Schemas["LeftOutOfRun"][]; no_last_day: number }) {
   const all: Thing[] = [
     { n: b.stopped, say: n(b.stopped, "billing run waits for a person", "billing runs wait for a person"), to: "/billing" },
     ...b.left_out.map((l) => ({ n: l.payers, say: `${n(l.payers, "payer was", "payers were")} not billed for ${monthName(l.month)}`, to: `/unbilled?month=${l.month}` })),
+    { n: b.no_last_day, say: n(b.no_last_day, "member has no last billed day", "members have no last billed day"), to: "/unbilled" },
     { n: b.answer_soon, say: `${n(b.answer_soon, "dispute", "disputes")} to answer within three days`, to: "/owed?filter=decide" },
     { n: b.waits_long, say: `${n(b.waits_long, "payer has", "payers have")} waited for more than a week, since the provider did not try to charge them`, to: "/owed?filter=decide" },
     { n: b.needs_person, say: n(b.needs_person, "payer needs a call", "payers need a call"), to: "/owed?filter=person" },

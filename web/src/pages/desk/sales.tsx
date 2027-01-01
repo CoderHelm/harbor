@@ -35,7 +35,7 @@ const all = (at: ReturnType<typeof useWhen>): Col<Row>[] => [
   { key: "reason", name: "Reason", width: 200, off: true, cell: (s) => s.reason },
 ];
 const views: View[] = [{ id: "all", name: "All" }, { id: "returns", name: "Returns", empty: "No returns yet", where: ["kind:any:return"], without: ["kind"], order: ["created_at", "person", "items", "reason"] }, { id: "payments", name: "Payments", where: ["kind:any:payment"], without: ["kind", "items"] }];
-const drawersTab = { name: "Cash drawers", to: "/sales?show=drawers" }, differsTab = { name: "Did not add up", to: "/sales?show=differs" }, waysTab = { name: "Ways to pay", to: "/sales?show=ways" };
+const drawersTab = { name: "Cash drawers", to: "/sales?show=drawers" }, differsTab = { name: "Did not add up", to: "/sales?show=differs" }, waysTab = { name: "Payment methods", to: "/sales?show=ways" };
 const without = (what: Record<string, string>, key: string) => Object.fromEntries(Object.entries(what).filter(([k]) => k !== key));
 
 /** What was sold, given back and paid at the desks. */
@@ -73,7 +73,7 @@ function Ways({ club }: { club: Club }) {
   return (
     <Section title={`At the desks of ${club.name}`}>
       {turn.error && <Failed error={turn.error} />}
-      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{m.switched_on ? "Switched on" : "Switched off"}</small></span><Button small busy={turn.busy} aria-label={`Switch ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Switch off" : "Switch on"}</Button></li>)}</ul>
+      <ul className="lines">{ways.data.map((m) => <li key={m.code}><span><strong>{m.name}</strong><small>{m.switched_on ? "Turned on" : "Turned off"}</small></span><Button small busy={turn.busy} aria-label={`Turn ${m.switched_on ? "off" : "on"} ${m.name}`} onClick={() => turn.go(m)}>{m.switched_on ? "Turn off" : "Turn on"}</Button></li>)}</ul>
     </Section>
   );
 }
@@ -88,7 +88,7 @@ function SalePanel({ id, club, onClose }: { id: string; club: Club; onClose: () 
       {sale.error ? <Failed error={sale.error} again={() => sale.refetch()} /> : !s || !h ? <Loading rows={3} /> : (
         <>
           <Sum lines={[...s.lines.map((l): [React.ReactNode, string] => [<>{l.quantity > 1 && `${l.quantity} `}{l.name}{l.list_minor != null && <small>Member price, usually {money(l.list_minor, h.currency)}</small>}{l.off_reason && <small>{money(l.off_minor, h.currency)} off. {l.off_reason}</small>}{l.returned > 0 && <small>{many(l.returned, "returned", "returned")}</small>}</>, money(l.unit_minor * l.quantity - l.off_minor, h.currency)]), ...(h.tax_minor ? [["Tax", money(h.tax_minor, h.currency)] as [string, string]] : [])]} total={[h.kind === "return" ? "Given back" : "Total", money(h.total_minor, h.currency)]} />
-          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Given back as" : "Paid with", s.payments.map((p, n) => <div key={n}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}{s.payments.length > 1 && `, ${money(p.amount_minor, h.currency)}`}</div>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
+          <Section title="Details"><Facts rows={[[h.kind === "return" ? "Refunded as" : "Paid with", s.payments.map((p, n) => <div key={n}>{p.name}{p.reference && ` ${p.reference}`}{p.payer && `, ${p.payer}`}{s.payments.length > 1 && `, ${money(p.amount_minor, h.currency)}`}</div>)], ["Member", h.person_id && <Link className="link" to={`/members/${h.person_id}`}>{h.person}</Link>], ["Reason", h.reason], ["By", h.by], ["Original sale", h.returns_id && <Link className="link" to={`/sales?own=1&search=${h.returns_number}&open=${h.returns_id}`}>Receipt {(h.returns_number!)}</Link>]]} /></Section>
         </>
       )}
       {returning && s && <Return sale={s} club={club} onClose={() => setReturning(false)} />}
@@ -102,7 +102,7 @@ function Differs({ club }: { club?: Club }) {
   const drawers = useQuery({ queryKey: ["drawers", club?.id, "differs"], queryFn: () => ask(api.GET("/v1/desk/drawers", { params: { query: { club_id: club?.id, differs: true } } })) });
   if (drawers.error) return <Failed error={drawers.error} again={() => drawers.refetch()} />;
   if (!drawers.data) return <Loading />;
-  if (!drawers.data.length) return <p className="quiet">Every drawer that was counted held what it should have.</p>;
+  if (!drawers.data.length) return <p className="quiet">Every drawer that was counted matched.</p>;
   return (
     <List label="Drawers that did not add up" first="Closed" rows={drawers.data} id={(d) => d.id} name={(d) => at(d.closed_at!, d.time_zone)} short={(d) => <>{[!club && d.club, d.point].filter(Boolean).join(", ")}{d.note && <><br />{d.note}</>}</>} columns={[
       ...(club ? [] : [{ name: "Club", cell: (d: Drawer) => d.club }]), { name: "Drawer", cell: (d) => d.point }, { name: "Opened by", cell: (d) => d.opened_by }, { name: "Counted by", cell: (d) => d.closed_by }, { name: "Reason", cell: (d) => d.note },

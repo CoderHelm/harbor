@@ -320,7 +320,7 @@ test("one person with two windows is two desks", async () => {
   // Loading one again frees its own person, and never the one the other desk is with.
   await other.reload();
   await expect.poll(held).toEqual([two[0]!.id]);
-  await expect(other.getByRole("region", { name: "At the desk" }).getByText(/^With /)).toBeVisible();
+  await expect(other.getByRole("region", { name: "At the desk" }).getByText(/ is helping$/)).toBeVisible();
   await expect(at(two[0]!, page)).toBeVisible();
   await other.close();
   await page.reload();
@@ -628,9 +628,9 @@ test("somebody another desk has is not taken by accident, and can be taken over"
     await route.fulfill({ response: answer, json: { ...body, waiting: body.waiting.map((w: { person_id: string }) => (w.person_id === first!.person_id ? { ...w, taken_by: "Priya Santoro", mine: false } : w)) } });
   });
   await page.reload();
-  await expect(line().getByText("With Priya")).toBeVisible();
+  await expect(line().getByText("Priya is helping")).toBeVisible();
   await line().getByRole("button", { name: new RegExp(first!.name) }).first().click();
-  await expect(page.getByText("With Priya Santoro.")).toBeVisible();
+  await expect(page.getByText("Priya Santoro is helping them.")).toBeVisible();
   const [taken] = await Promise.all([page.waitForRequest("**/v1/desk/waiting/take"), page.getByRole("button", { name: "Take over" }).click()]);
   expect(taken.postDataJSON()).toMatchObject({ person_id: first!.person_id, over: true });
   await page.unrouteAll({ behavior: "wait" });
@@ -659,15 +659,15 @@ test("one line says what does not work, and nothing is said while all is well", 
     return route.fulfill({ response: answer, json: { ...(await answer.json()), machines, not_working: wrong } });
   });
   await openDesk();
-  await expect(bar.getByText("Doors and machines work")).toBeAttached();
+  await expect(bar.getByText("Doors and machines are working")).toBeAttached();
   await expect(told).toBeEmpty();
   const last_seen_at = new Date(Date.now() - 600_000).toISOString();
   wrong = [{ machine_id: crypto.randomUUID(), name: "Door 2", why: "quiet", last_seen_at }];
-  await expect(told).toHaveText(/^Door 2 has not been heard since .*\d{1,2}:\d{2}.*\.$/, { timeout: 15_000 });
-  await expect(bar.getByText("Doors and machines work")).toHaveCount(0);
+  await expect(told).toHaveText(/^Door 2 has not responded since .*\d{1,2}:\d{2}.*\.$/, { timeout: 15_000 });
+  await expect(bar.getByText("Doors and machines are working")).toHaveCount(0);
   wrong = [...wrong, { machine_id: crypto.randomUUID(), name: "Pool door", why: "broken", last_seen_at }];
   await told.getByRole("button", { name: "1 more" }).click({ timeout: 15_000 });
-  await expect(page.getByRole("dialog").getByText("Pool door does not work.")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Pool door is not working.")).toBeVisible();
   await axe();
   await page.keyboard.press("Escape");
   await pictures("desk-not-working", page, large);
@@ -675,10 +675,10 @@ test("one line says what does not work, and nothing is said while all is well", 
   wrong = []; machines = 0;
   await expect(told).toBeEmpty({ timeout: 15_000 });
   lost = true;
-  await expect(told).toHaveText(/^Harbor has not answered since .+\.$/, { timeout: 40_000 });
+  await expect(told).toHaveText(/^No connection to Harbor since .+\.$/, { timeout: 40_000 });
   lost = false;
   await expect(told).toBeEmpty({ timeout: 20_000 });
-  await expect(bar.getByText("Doors and machines work")).toHaveCount(0);
+  await expect(bar.getByText("Doors and machines are working")).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
 });
 
@@ -808,7 +808,7 @@ test("something lent is given back", async () => {
   await page.getByRole("option", { name: new RegExp(nameOf(member)) }).first().click();
   const now = personAt(nameOf(member));
   await now.getByRole("button", { name: "Lend" }).click();
-  await page.getByRole("dialog").getByLabel("What they take along").fill("Lock 14");
+  await page.getByRole("dialog").getByLabel("Item").fill("Lock 14");
   await page.getByRole("dialog").getByRole("button", { name: "Lend" }).click();
   await expect(now.getByText("Lock 14")).toBeVisible();
   await now.getByRole("button", { name: "Give back" }).click();
@@ -821,7 +821,7 @@ test("a new member is asked for once, on one page, and is not taken for somebody
   const form = page.getByRole("article", { name: "New member" });
   await form.getByLabel("First name").fill(member.first_name);
   await form.getByLabel("Last name").fill(member.last_name);
-  const here = form.getByRole("region", { name: "Already here?" });
+  const here = form.getByRole("region", { name: "Already in Harbor?" });
   await expect(here.getByRole("button", { name: "Open" }).first()).toBeVisible();
   await axe();
   await pictures("desk-new-member", page, large);
@@ -879,7 +879,7 @@ test("a class is booked for whoever stands there, and the basket stays with one 
   if (await book.isVisible().catch(() => false)) {
     await book.click();
     const anyway = page.getByRole("dialog");
-    await expect(anyway.or(page.getByText(/is booked into/)).first()).toBeVisible();
+    await expect(anyway.or(page.getByText(/is booked for/)).first()).toBeVisible();
     if (await anyway.isVisible()) await anyway.getByRole("button", { name: /Close|Cancel/ }).last().click();
   }
   await digits("0850001000061");
@@ -929,13 +929,13 @@ test("scanned items are sold for cash, and one comes back", async () => {
   await dialog.getByLabel("How many of Swim goggles").selectOption("1");
   await dialog.getByLabel("Reason").fill("Too small");
   await pictures("sale-return");
-  await dialog.getByRole("button", { name: "Give back $26.13" }).click();
-  await expect(page.getByText("$26.13 given back.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Refund $26.13" }).click();
+  await expect(page.getByText("$26.13 refunded.")).toBeVisible();
   // The list and the panel say the same sum, and the return leads to its sale.
   const row = rows().filter({ hasText: "Return" }).first();
   await expect(row).toContainText("-$26.13");
   await row.click();
-  await expect(page.getByRole("complementary").getByText("Given back", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary").getByText("Refunded as", { exact: true })).toBeVisible();
   await pictures("sale-returned");
   await page.getByRole("complementary").getByRole("link", { name: /^Receipt \d+$/ }).click();
   await expect(page.getByRole("heading", { name: /^Sale \d+$/ })).toBeVisible();
@@ -982,8 +982,8 @@ test("things come back from the desk, the damaged one not to the shelf", async (
   await dialog.getByLabel("Reason", { exact: true }).fill("The strap broke");
   await axe();
   await pictures("desk-return");
-  await dialog.getByRole("button", { name: /^Give back / }).click();
-  await expect(page.getByText(/given back\.$/)).toBeVisible();
+  await dialog.getByRole("button", { name: /^Refund \$/ }).click();
+  await expect(page.getByText(/refunded\.$/)).toBeVisible();
   expect([await left("Swim goggles"), await left("Swim cap")]).toEqual([before[0]! + 1, before[1]!]);
 });
 
@@ -1043,7 +1043,7 @@ test("a sale whose answer is lost is asked for with its own key until Harbor say
     return route.continue();
   });
   await sellGoggles();
-  const unknown = page.getByRole("status").filter({ hasText: /^Harbor has not said yet whether the sale of \$26\.13/ });
+  const unknown = page.getByRole("status").filter({ hasText: /^Not confirmed yet: the sale of \$26\.13/ });
   await expect(unknown).toBeVisible();
   await expect(basketOn(page)).toHaveCount(0);
   await axe();
@@ -1145,7 +1145,7 @@ test("asking about a sale on account charges nobody", async () => {
   await paying.getByRole("button", { name: "Pay the rest another way" }).click();
   await paying.getByRole("radio", { name: "On account" }).check();
   await paying.getByRole("button", { name: "Take $6.13" }).click();
-  await expect(unsold.getByText("Give back any cash or check you were given, or sell it again.")).toBeVisible({ timeout: 20_000 });
+  await expect(unsold.getByText("Return any cash or check the customer gave you, or make the sale again.")).toBeVisible({ timeout: 20_000 });
   expect(sent.length, "it was not sent again by itself").toBe(3);
   expect(await sold()).toBe(1);
   await unsold.getByRole("button", { name: "Close" }).click();
@@ -1224,14 +1224,14 @@ test("a return whose answer is lost gives the money back once", async () => {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("How many of Swim goggles").selectOption("1");
   await dialog.getByLabel("Reason").fill("Too small");
-  await dialog.getByRole("button", { name: "Give back $26.13" }).click();
-  const unknown = page.getByRole("status").filter({ hasText: /^Harbor has not said yet whether the return of \$26\.13/ });
-  await expect(unknown.getByText("Do not give the money back a second time.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Refund $26.13" }).click();
+  const unknown = page.getByRole("status").filter({ hasText: /^Not confirmed yet: the return of \$26\.13/ });
+  await expect(unknown.getByText("Don't refund the money again.")).toBeVisible();
   await axe();
   await pictures("sale-return-unanswered");
   // The next page goes on asking.
   await page.goto("/sales");
-  await expect(page.getByRole("status").getByText("$26.13 given back")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("status").getByText("$26.13 refunded")).toBeVisible({ timeout: 30_000 });
   expect(new Set(keys).size).toBe(1);
   expect(await made(), "the sale and one return").toBe(2);
   const { lines } = await get<{ lines: { returned: number }[] }>(`/v1/desk/sales/${id}`);
@@ -1295,8 +1295,8 @@ test("a gift card pays what is on it, and gets that back when the things come ba
   await expect(paying.getByText(`Card ending in ${end}`)).toBeVisible();
   await axe();
   await pictures("sale-return-gift-card");
-  await paying.getByRole("button", { name: "Give back $26.13" }).click();
-  await expect(page.getByText("$26.13 given back").first()).toBeVisible();
+  await paying.getByRole("button", { name: "Refund $26.13" }).click();
+  await expect(page.getByText("$26.13 refunded").first()).toBeVisible();
   expect(await look()).toBe(1000);
   expect((await send("/v1/desk/pay-methods", { club_id: club, methods }, "PUT")).status()).toBe(200);
 });
@@ -1306,14 +1306,14 @@ test("whoever signs in next hears that a sale has no answer, and nothing more", 
   const sold = await newSales(), asked = changes();
   await openDesk();
   await sellGoggles();
-  await expect(page.getByRole("status").filter({ hasText: /^Harbor has not said yet/ })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Not confirmed yet/ })).toBeVisible();
   // Somebody else is signed in now.
   const session = await get<Record<string, unknown>>("/v1/session");
   await page.route("**/v1/session", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { ...session, id: "0190a000-0000-7000-8000-000000000001", name: "Ada Brandt" } }) : route.continue()));
   await page.reload();
-  const told = page.getByRole("status").filter({ hasText: /^A sale by whoever was signed in before, at .*, has no answer yet/ });
+  const told = page.getByRole("status").filter({ hasText: /^A sale by the last person signed in here, at .*, is not confirmed yet/ });
   await expect(told).toBeVisible({ timeout: 20_000 });
-  await expect(told.getByText("Look in Sales before you do it again.")).toBeVisible();
+  await expect(told.getByText("Check Sales before you try again.")).toBeVisible();
   await expect(told).not.toContainText("$");
   await axe();
   await pictures("desk-unanswered-other");
@@ -1575,7 +1575,7 @@ test("a drawer that does not add up asks what happened", async () => {
   // What should be in it is not said before the count, nor how much is missing.
   await expect(dialog).not.toContainText(/short|over|taken/i);
   await dialog.getByRole("button", { name: "Close drawer" }).click();
-  await expect(dialog.getByText("This is not what should be in the drawer.")).toBeVisible();
+  await expect(dialog.getByText("This doesn't match what should be in the drawer.")).toBeVisible();
   await expect(dialog).not.toContainText(/short|\d\.\d\d/i);
   await pictures("drawer-count");
   await dialog.getByLabel("What happened").fill("Banked at noon");
@@ -1936,7 +1936,7 @@ test("messages about prices planned before a club began to send wait for a perso
   await expect(page.locator(".loading")).toHaveCount(0);
   await axe();
   await pictures("old-prices");
-  await box.getByRole("button", { name: "Look at them" }).click();
+  await box.getByRole("button", { name: "Review them" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("table", { name: "Coming prices" })).toContainText("$99.00");
   await axe();

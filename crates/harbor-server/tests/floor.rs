@@ -92,7 +92,7 @@ async fn two_desks_never_take_the_same_person(pool: PgPool) {
     // One that another desk has is refused by name, and taken only when that is meant.
     let no = next(second, json!({ "person_id": una })).await;
     assert_eq!(no.status, 409, "{}", no.body);
-    assert!(no.body["detail"].as_str().unwrap().starts_with("Una Moss is with "), "{}", no.body);
+    assert!(no.body["detail"].as_str().unwrap().starts_with("Una Moss is already being helped by "), "{}", no.body);
     let seen = floor(&p, &desks[second]).await;
     assert_eq!((&seen["waiting"][0]["mine"], &seen["waiting"][1]["mine"]), (&json!(false), &json!(true)));
     assert!(seen["waiting"][0]["taken_by"].is_string());

@@ -261,7 +261,7 @@ function Clubs({ clubs, old, error, again, numbers, by, onBy, odd, open, onOpen,
         <span className="right-tools wide-only"><ColumnsButton columns={columns} layout={layout.layout} onLayout={layout.set} onReset={layout.reset} changed={layout.changed} /></span>
       </div>
       <div className="table-box">
-        {error ? <State error={error} again={again} /> : list.ready && !rows.length ? <State title="No club fits" action={<button type="button" className="button" onClick={() => setTyped("")}>Clear the search</button>} /> : (
+        {error ? <State error={error} again={again} /> : list.ready && !rows.length ? <State title="No clubs match" action={<button type="button" className="button" onClick={() => setTyped("")}>Clear the search</button>} /> : (
           <Table label="Clubs" list={list} first={{ name: "Club", width: 264, sort: "name", cell: (c) => c.name, also: (c) => (c.day_over ? undefined : "Day not over") }} columns={layout.shown} layout={layout.layout} onLayout={layout.set}
             sort={sort} onSort={(s) => setParams((p) => { p.set("sort", s); return p; }, { replace: true })} current={open} onOpen={(c) => onOpen(c.id)} to={(c) => `?open=${c.id}`} />
         )}
