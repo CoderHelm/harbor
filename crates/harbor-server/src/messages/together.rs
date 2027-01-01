@@ -92,11 +92,15 @@ pub async fn tell(tx: &mut PgConnection, e: &Happened) -> Result<usize> {
         clubs.entry(c.club_id).or_default().push(c);
     }
     let weekly = e.data["weekly"] == true;
+    // Where the club switched this message off, each change is told by its own.
+    let together = live.iter().any(|k| k.event == ENDED && kinds::find(&k.key).is_some());
     for (club, theirs) in clubs {
-        if let [only] = theirs.as_slice() {
-            if let Some((one, kind)) = several.get(&only.booking) {
+        if theirs.len() == 1 || !together {
+            for (one, kind) in theirs.iter().filter_map(|c| several.get(&c.booking)) {
                 made += Box::pin(prepare::one_event(tx, kind, one)).await?;
             }
+        }
+        if theirs.len() == 1 {
             continue;
         }
         let club = Club::read(&mut *tx, club).await?;
