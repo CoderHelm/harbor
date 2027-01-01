@@ -30,6 +30,7 @@ pub mod records;
 pub mod remind;
 pub mod setup;
 pub mod text;
+pub mod together;
 
 /// A way out of Harbor for messages.
 #[derive(Serialize, Deserialize, FromRow, ToSchema)]
