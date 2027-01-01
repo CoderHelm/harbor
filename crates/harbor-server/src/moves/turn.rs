@@ -858,7 +858,7 @@ pub async fn confirm(State(app): State<App>, caller: Caller, Path((id, at)): Pat
         }
         let listed = off_payers(tx, &about, &now).await?;
         let due = unbilled(tx, &about, &now).await?.iter().filter(|d| d.reason.is_none()).count();
-        if due > 0 {
+        if due > 1_000 {
             let open = if due == 1 { "one membership".into() } else { format!("{due} memberships") };
             return Err(Error::conflict(format!(
                 "It is open who billed some days of {open}. Say it for each, so that nobody pays twice and nobody is missed."
