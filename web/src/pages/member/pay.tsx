@@ -3,8 +3,9 @@ import { useState } from "react";
 import type { Schemas } from "../../api";
 import { money } from "../../format";
 import { useKeptEach } from "../../kept";
-import { Button, Dialog, Failed } from "../../ui";
+import { Button, Failed } from "../../ui";
 import { call, renew, say, useBalance } from "./data";
+import { Drawn, Sheet } from "./parts";
 
 /** What is paid: everything that is open at a club, or one bill by its id. `amount_minor` is what the member sees. The server takes nothing when it is another sum by now. */
 export type ToPay = { club_id: string; currency: string; amount_minor: number; invoice_id?: string };
@@ -30,14 +31,13 @@ function Cards({ title, legend, ways, act, then, onClose }: { title: string; leg
     }
   };
   return (
-    <Dialog title={title} onClose={onClose}>
+    <Sheet title={title} onClose={onClose}>
       <fieldset className="m-who m-cards"><legend>{legend}</legend>
-        {ways.map(([id, name]) => <label key={id}><input type="radio" name="card" checked={card === id} onChange={() => { setCard(id); setError(undefined); }} />{name}</label>)}
+        {ways.map(([id, name]) => <label key={id}><Drawn name="card" /><span className="m-what"><b>{name}</b></span><input type="radio" name="card" checked={card === id} onChange={() => { setCard(id); setError(undefined); }} /><i aria-hidden="true"><Drawn name="tick" size={16} /></i></label>)}
       </fieldset>
       <p className="quiet m-note">These cards are invented, and no money is taken.</p>
-      {error !== undefined && <Failed error={error} />}
-      <div className="m-foot"><Button kind="main" busy={busy} onClick={go}>{act}</Button></div>
-    </Dialog>
+      <div className="m-foot">{error !== undefined && <Failed error={error} />}<Button kind="main" busy={busy} onClick={go}>{act}</Button></div>
+    </Sheet>
   );
 }
 
@@ -64,7 +64,7 @@ export function CardSheet({ balance: b, onClose }: { balance: Schemas["Balance"]
   return <Cards title={b.pays_with ? "Change card" : "Add a card"} legend="Card on file" act="Use this card" ways={others(b.pays_with)} then={keep} onClose={onClose} />;
 }
 
-export function PayButton({ bill, main }: { bill: ToPay; main?: boolean }) {
+export function PayButton({ bill, small }: { bill: ToPay; small?: boolean }) {
   const [open, setOpen] = useState(false), sum = money(bill.amount_minor, bill.currency);
-  return <><Button kind={main ? "main" : undefined} aria-label={`Pay ${sum}`} onClick={() => setOpen(true)}>{main ? `Pay ${sum}` : "Pay"}</Button>{open && <PaySheet bill={bill} onClose={() => setOpen(false)} />}</>;
+  return <><Button kind="main" small={small} aria-label={`Pay ${sum}`} onClick={() => setOpen(true)}>Pay</Button>{open && <PaySheet bill={bill} onClose={() => setOpen(false)} />}</>;
 }

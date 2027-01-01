@@ -7,16 +7,16 @@ import { useKept } from "../../kept";
 import { LinkButton } from "../../ui";
 import { Sign } from "../desk/sign";
 import { call, renew, said, save, type Signed, useNames, usePapers, useSigned } from "./data";
-import { Goes, Nothing, Part, Row } from "./parts";
+import { Back, Goes, Nothing, Part, Row } from "./parts";
 
 type Page = Schemas["Page"];
 /** The code of the papers that are being signed. In memory only, so nothing of it is left in the browser. */
 let handed: string | undefined;
 
-export function SignButton({ paper }: { paper: Schemas["Paper"] }) {
+export function SignButton({ paper, main }: { paper: Schemas["Paper"]; main?: boolean }) {
   const go = useNavigate();
   const link = useKept((_: void, key) => call<Page>("/sign-links", { person_id: paper.person_id }, key), (page) => { handed = page.url.split("#")[1]; void go("/my/sign"); });
-  return <Goes busy={link.isPending} error={link.error} go={() => link.mutate()} label={`Sign: ${paper.title}`}>Sign</Goes>;
+  return <Goes busy={link.isPending} error={link.error} go={() => link.mutate()} label={`Sign: ${paper.title}`} main={main}>Sign</Goes>;
 }
 
 /** The same page for signing that a link in an email opens, inside the member's own pages. */
@@ -35,18 +35,21 @@ export function Papers() {
   const signed = useSigned(), papers = usePapers(), names = useNames();
   return (
     <>
+      <Back />
       <h1 tabIndex={-1}>Papers</h1>
+      <div className="m-halves">
       <Part title="To sign" asked={papers}>
-        {papers.data?.length ? <ul>{papers.data.map((p) => <Row key={p.id + p.person_id} title={p.title} text={`For ${names.get(p.person_id) ?? "you"}`} end={<SignButton paper={p} />} />)}</ul> : <Nothing>Everything is signed.</Nothing>}
+        {papers.data?.length ? <ul className="m-list">{papers.data.map((p) => <Row key={p.id + p.person_id} title={p.title} text={`For ${names.get(p.person_id) ?? "you"}`} end={<SignButton paper={p} main />} />)}</ul> : <Nothing>Everything is signed.</Nothing>}
       </Part>
       <Part title="Signed" asked={signed} rows={3}>
         {signed.data?.length ? (
-          <ul>{signed.data.map((p) => (
+          <ul className="m-list">{signed.data.map((p) => (
             <Row key={p.id} title={p.title} end={p.has_file ? <ReadButton paper={p} /> : <span className="quiet">Signed on paper</span>}
               text={said(`For ${names.get(p.person_id) ?? "you"}`, `signed ${date(p.signed_on)} by ${p.signed_by}`, p.counts ? p.good_until && `good until ${date(p.good_until)}` : "no longer counts")} />
           ))}</ul>
         ) : <Nothing>Nothing signed yet.</Nothing>}
       </Part>
+      </div>
     </>
   );
 }
