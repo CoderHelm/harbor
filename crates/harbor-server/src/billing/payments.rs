@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use chrono::{DateTime, Days, NaiveDate, Utc};
+use chrono::{DateTime, Days, NaiveDate, SubsecRound, Utc};
 use futures_util::future::BoxFuture;
 use harbor_core::paying::{Cause, Next, cause};
 use harbor_core::zone::Zone;
@@ -2397,7 +2397,7 @@ pub(crate) fn told_by_payout<'a>(tx: &'a mut PgConnection, account: Uuid, about:
 
 /// `at` is when it happened, by the provider's clock.
 async fn act_on(tx: &mut PgConnection, account: Uuid, about: &About, at: Option<DateTime<Utc>>) -> Result<&'static str> {
-    let same = same_place(tx, account).await?;
+    let (same, at) = (same_place(tx, account).await?, at.map(as_kept));
     match about {
         About::Charge { reference, provider_ref, outcome } => {
             // Only a payment made through this same account, so one club cannot speak for another.
@@ -3247,6 +3247,11 @@ async fn both_ways(tx: &mut PgConnection, payment: Uuid) -> Result<Option<&'stat
     })
 }
 
+/// A time as the database gives it back, or one moment would count as later than itself.
+fn as_kept(at: DateTime<Utc>) -> DateTime<Utc> {
+    at.trunc_subsecs(6)
+}
+
 /// What a payer has when news of a stored card comes.
 #[derive(Default, sqlx::FromRow)]
 struct There {
@@ -3301,6 +3306,7 @@ async fn stored(
     .fetch_optional(&mut *tx)
     .await?;
     let Some((account, state, provider)) = row else { return Ok("not_ours") };
+    let at = at.map(as_kept);
     if state == "done" {
         return Ok("not_needed");
     }

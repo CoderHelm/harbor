@@ -2952,11 +2952,12 @@ async fn an_old_not_collected_after_a_newer_collected_changes_nothing(pool: PgPo
 }
 
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
-async fn a_not_collected_without_a_time_is_for_a_person(pool: PgPool) {
+async fn a_not_collected_of_the_same_moment_is_for_a_person(pool: PgPool) {
     let b = bucket(pool).await;
     let (payment, psp) = b.paid().await;
-    b.notice(item("CAPTURE", "C1", &psp, &payment.to_string(), OWED, true, json!({}))).await;
-    b.notice(item("CAPTURE_FAILED", "C2", &psp, &payment.to_string(), OWED, true, json!({ "eventDate": "" }))).await;
+    let same = json!({ "eventDate": "2027-01-04T10:00:00.123456789+01:00" });
+    b.notice(item("CAPTURE", "C1", &psp, &payment.to_string(), OWED, true, same.clone())).await;
+    b.notice(item("CAPTURE_FAILED", "C2", &psp, &payment.to_string(), OWED, true, same)).await;
     assert_eq!(b.disputes().await.len(), 1);
     let look = b.look(payment).await.unwrap();
     assert!(look.contains("can't tell which of the two came last"), "{look}");
