@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::fees::hold_people;
 use super::invoices::{hold, reason};
 use super::ledger::PAYER;
-use super::owed::{Before, billed_before};
+use super::owed::{Before, billed_before, brought_with_a_price};
 use super::payments::{PAID_THERE, paid_there};
 use super::{by_itself, harbor, slips, stops};
 use crate::app::{App, Job};
@@ -24,6 +24,8 @@ use crate::auth::Caller;
 use crate::change::{Answer, audit, begin_change, event};
 use crate::db::{fixed, one_moment};
 use crate::error::{Error, Problem, Result, Sent};
+
+const BROUGHT: &str = brought_with_a_price!();
 
 /// Why such a payer is not billed. The day stands beside it.
 pub const SAID_PAID: &str = "The files of the other system say that this is paid already. Say whether they are right before Harbor charges.";
@@ -96,12 +98,12 @@ pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said:
     .await?;
     let new: Vec<(Uuid, NaiveDate, i32, Uuid)> = sqlx::query_as(
         "WITH told AS MATERIALIZED (
-           SELECT m.id, m.club_id, a.person_id, f.day, billing.settled_to(m.id) AS settled_to, m.ends_on, m.state,
+           SELECT m.id, m.club_id, a.person_id, f.day, billing.settled_to(m.id) AS settled_to, m.ends_on, m.state = 'ended' AND (m.ends_on IS NULL OR m.void_from IS NOT NULL) AS done,
              (SELECT max(s.paid_to) FROM billing.said_paid s WHERE s.membership_id = m.id AND s.answered_at IS NOT NULL AND s.paid_to < f.day) AS after
            FROM unnest($2::uuid[], $3::date[]) f(id, day) JOIN memberships.membership m ON m.id = f.id JOIN billing.account a ON a.id = m.account_id WHERE f.day IS NOT NULL),
          asks AS MATERIALIZED (
            SELECT t.id, t.club_id, t.person_id, t.day, t.after FROM told t
-           WHERE t.settled_to < t.day AND t.state <> 'ended' AND (t.ends_on IS NULL OR t.ends_on > t.settled_to)
+           WHERE t.settled_to < t.day AND NOT t.done AND (t.ends_on IS NULL OR t.ends_on > t.settled_to)
                AND EXISTS (SELECT 1 FROM memberships.membership_price_line l WHERE l.membership_id = t.id AND l.amount_minor > 0 AND (l.ends_on IS NULL OR l.ends_on > t.settled_to))
              OR billing.billed_too(t.id, t.after, t.day) IS NOT NULL)
          INSERT INTO billing.said_paid AS s (id, membership_id, source, paid_to, after, batch_id)
@@ -315,14 +317,19 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
         source: String,
         paid_to: NaiveDate,
         first_day: NaiveDate,
+        /// Since when Harbor bills it. Days from then on can be on no bill and on no list.
+        since: NaiveDate,
         ahead: bool,
         too: Option<String>,
         person_id: Option<Uuid>,
         name: Option<String>,
     }
     let sql = format!(
-        "SELECT q.id, q.membership_id, q.source, q.paid_to, CASE WHEN q.settled_to >= m.starts_on THEN q.settled_to + 1 ELSE m.starts_on END AS first_day, q.ahead, q.too, a.person_id, {PAYER} AS name
-         FROM billing.days_in_question q JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id WHERE q.id = ANY($1) ORDER BY q.membership_id, q.id"
+        "SELECT q.id, q.membership_id, q.source, q.paid_to, CASE WHEN q.settled_to >= m.starts_on THEN q.settled_to + 1 ELSE m.starts_on END AS first_day,
+           CASE WHEN h.first IS NULL THEN q.paid_to + 1 ELSE greatest(m.starts_on, s.after + 1, coalesce(h.there_until + 1, CASE WHEN {BROUGHT} THEN h.first END)) END AS since, q.ahead, q.too, a.person_id, {PAYER} AS name
+         FROM billing.days_in_question q JOIN billing.said_paid s ON s.id = q.id JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id
+           CROSS JOIN LATERAL (SELECT min(first_day) AS first, max(there_until) AS there_until FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') h
+         WHERE q.id = ANY($1) ORDER BY q.membership_id, q.id"
     );
     let asked: Vec<Asked> = sqlx::query_as(fixed(sql)).bind(&ids).fetch_all(&mut **tx).await?;
     if asked.len() != ids.len() {
@@ -343,12 +350,14 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
             .bind(why)
             .execute(&mut **tx)
             .await?;
-        // Only what is still open is closed: later months may be billed already, and two systems may both have said it.
-        if !body.harbor_is_right && a.ahead && a.first_day <= a.paid_to {
+        // Only what is still open is closed: later months may be billed already, and two systems may both have said it. A day that
+        // nobody has noticed yet counts as well, or it would be listed as not billed later on.
+        let from = if a.ahead { a.first_day.min(a.since) } else { a.since };
+        if !body.harbor_is_right && from <= a.paid_to {
             let open: Vec<(NaiveDate, NaiveDate)> =
                 sqlx::query_as("SELECT lower(d), upper(d) - 1 FROM unnest(datemultirange(daterange($2, $3, '[]')) - billing.settled_days($1)) d ORDER BY 1")
                     .bind(a.membership_id)
-                    .bind(a.first_day)
+                    .bind(from)
                     .bind(a.paid_to)
                     .fetch_all(&mut **tx)
                     .await?;
@@ -357,7 +366,7 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
             }
         }
         let done = if body.harbor_is_right { "membership.days_not_paid" } else { "membership.days_paid_elsewhere" };
-        let about = json!({ "club_id": club, "source": a.source, "from": a.first_day, "to": a.paid_to, "with_id": a.id, "reason": why });
+        let about = json!({ "club_id": club, "source": a.source, "from": if a.ahead { a.first_day } else { a.since.min(a.paid_to) }, "to": a.paid_to, "with_id": a.id, "reason": why });
         audit(tx, &actor, done, ("membership", a.membership_id), a.person_id, None, Some(about)).await?;
         let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(a.membership_id).fetch_one(&mut **tx).await?;
         event(tx, &actor, done, ("membership", a.membership_id), version, json!({ "club_id": club, "to": a.paid_to })).await?;
