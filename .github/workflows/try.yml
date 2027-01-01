@@ -2,7 +2,7 @@ name: A file that is being written
 
 on:
   push:
-    branches: [try-first-months]
+    branches: [try-first-move]
 
 permissions:
   contents: read
@@ -27,12 +27,15 @@ jobs:
       - run: cargo test --locked -p harbor-proof --lib
         if: ${{ !cancelled() }}
 
-  server_new:
-    name: server_new
+  club:
+    name: ${{ matrix.path }}_club
     needs: itself
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [server, aws]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,90 +43,19 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: stories-server
+          shared-key: stories-${{ matrix.path }}
           save-if: false
       - name: Build Harbor, and stop here if it does not build
-        run: cargo build --locked -p harbor-server --bin harbor
+        run: cargo build --locked -p harbor-server ${{ matrix.path == 'aws' && '--features aws' || '' }} --bin harbor
       - run: |
-          PROOF_PARTS=months_missed crates/harbor-proof/run.sh small_amounts_that_one_person || red=1
-          PROOF_PARTS=months_missed crates/harbor-proof/run.sh a_month_between_two_bills || red=1
-          PROOF_PARTS=months_missed crates/harbor-proof/run.sh a_month_that_was_let_go || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh harbor_collects_the_part_of_the_other || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh staff_charge_the_part_of_the_other || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh the_second_club_lists_the_part || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh whoever_pays_a_part_pays_it || red=1
+          PROOF_PARTS=places crates/harbor-proof/run.sh whoever_has_no_card_at_the_new || red=1
           exit "${red:-0}"
         env:
-          PROOF_PATH: server
+          PROOF_PATH: ${{ matrix.path }}
+          PROOF_PLACES: "12"
           PROOF_LIMIT: "3000"
-
-  server_old:
-    name: server_old
-    needs: server_new
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: stories-server
-          save-if: false
-      - name: Build Harbor, and stop here if it does not build
-        run: cargo build --locked -p harbor-server --bin harbor
-      - run: |
-          PROOF_PARTS="left_out settled_days open_again shared_parts" crates/harbor-proof/run.sh || red=1
-          exit "${red:-0}"
-        env:
-          PROOF_PATH: server
-          PROOF_LIMIT: "3000"
-
-  aws_new:
-    name: aws_new
-    needs: server_old
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: stories-aws
-          save-if: false
-      - name: Build Harbor, and stop here if it does not build
-        run: cargo build --locked -p harbor-server --features aws --bin harbor
-      - run: |
-          PROOF_PARTS=months_missed crates/harbor-proof/run.sh small_amounts_that_one_person || red=1
-          PROOF_PARTS=months_missed crates/harbor-proof/run.sh a_month_between_two_bills || red=1
-          PROOF_PARTS=months_missed crates/harbor-proof/run.sh a_month_that_was_let_go || red=1
-          PROOF_PARTS=unbilled crates/harbor-proof/run.sh || red=1
-          exit "${red:-0}"
-        env:
-          PROOF_PATH: aws
-          PROOF_LIMIT: "3000"
-
-  aws_old:
-    name: aws_old
-    needs: aws_new
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: stories-aws
-          save-if: false
-      - name: Build Harbor, and stop here if it does not build
-        run: cargo build --locked -p harbor-server --features aws --bin harbor
-      - run: |
-          PROOF_PARTS="left_out settled_days open_again shared_parts" crates/harbor-proof/run.sh || red=1
-          exit "${red:-0}"
-        env:
-          PROOF_PATH: aws
-          PROOF_LIMIT: "3000"
+          PROOF_SHOW: "1"

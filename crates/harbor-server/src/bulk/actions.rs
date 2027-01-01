@@ -5,7 +5,7 @@
 //!    transaction it is given, and writes one line of activity for each row, with `part_of` and `count`.
 //! 2. Add an entry to `ACTIONS`: what it asks of the caller, the activity it writes, and whether it needs a sign in of the last
 //!    ten minutes.
-//! 3. Give the activity its words in web/src/pages/activity.tsx or billing/words.ts, and test it in tests/bulk.rs.
+//! 3. Give the activity its words in web/src/pages/activity.tsx, and test it in tests/bulk.rs.
 //!
 //! Both are asked in parts, each time with the rights of that moment. `act` only gets rows that `look` has let through.
 
@@ -15,7 +15,6 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::Caller;
-use crate::billing::missed;
 use crate::error::{Error, Result};
 
 /// The key of the reason for a row that is already as it would be made. Work that comes to one counts it as done.
@@ -74,38 +73,16 @@ pub struct Action {
     pub act: Act,
 }
 
-pub static ACTIONS: &[Action] = &[
-    Action {
-        name: "club-hours.day",
-        title: "Hours on one day",
-        list: "club-hours",
-        rights: &["content.write", "content.publish"],
-        logged: "content.published",
-        fresh: false,
-        look: |db, caller, choice| Box::pin(crate::content::one_day::look(db, caller, choice)),
-        act: |tx, caller, choice, part| Box::pin(crate::content::one_day::act(tx, caller, choice, part)),
-    },
-    Action {
-        name: "unbilled.bill",
-        title: "Billing a month that was left out",
-        list: "unbilled",
-        rights: &["billing.read", "billing.write"],
-        logged: "membership.month_billed",
-        fresh: true,
-        look: |db, caller, choice| Box::pin(missed::look_to_bill(db, caller, choice)),
-        act: |tx, caller, choice, part| Box::pin(missed::bill_many(tx, caller, choice, part)),
-    },
-    Action {
-        name: "unbilled.let-go",
-        title: "Not billing a month",
-        list: "unbilled",
-        rights: &["billing.read", "billing.write"],
-        logged: "membership.month_not_billed",
-        fresh: true,
-        look: |db, caller, choice| Box::pin(missed::look_to_let_go(db, caller, choice)),
-        act: |tx, caller, choice, part| Box::pin(missed::let_many_go(tx, caller, choice, part)),
-    },
-];
+pub static ACTIONS: &[Action] = &[Action {
+    name: "club-hours.day",
+    title: "Hours on one day",
+    list: "club-hours",
+    rights: &["content.write", "content.publish"],
+    logged: "content.published",
+    fresh: false,
+    look: |db, caller, choice| Box::pin(crate::content::one_day::look(db, caller, choice)),
+    act: |tx, caller, choice, part| Box::pin(crate::content::one_day::act(tx, caller, choice, part)),
+}];
 
 pub fn action(name: &str) -> Result<&'static Action> {
     ACTIONS.iter().find(|a| a.name == name).ok_or_else(|| Error::not_found("action"))
@@ -131,11 +108,11 @@ mod tests {
 
     #[test]
     fn every_action_says_what_it_needs_and_what_it_writes_down() {
-        let words = concat!(include_str!("../../../../web/src/pages/activity.tsx"), include_str!("../../../../web/src/pages/billing/words.ts"));
+        let words = include_str!("../../../../web/src/pages/activity.tsx");
         for a in ACTIONS {
             assert_eq!(ACTIONS.iter().filter(|b| b.name == a.name).count(), 1, "{} is there twice", a.name);
             assert!(!a.rights.is_empty() && a.rights.iter().all(|r| PERMISSIONS.contains(r)), "{} needs a permission there is", a.name);
-            assert!(words.contains(&format!("\"{}\"", a.logged)), "{} has no words for {} in activity.tsx or billing/words.ts", a.name, a.logged);
+            assert!(words.contains(&format!("\"{}\"", a.logged)), "{} has no words for {} in activity.tsx", a.name, a.logged);
             // What a key can never be given is done by somebody who proved lately who they are.
             assert!(a.fresh || !a.rights.iter().any(|r| NEVER_FOR_A_KEY.contains(r)), "{} needs a new sign in", a.name);
             assert!(!a.title.is_empty() && !a.list.is_empty() && a.name.contains('.'), "{}", a.name);
