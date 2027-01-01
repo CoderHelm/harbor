@@ -9,9 +9,9 @@ also: offline connection door controller turnstile not working check in scan car
 
 You see at once whether everything is in order, and the visit is written down.
 
-1. Open **Front desk**. The first time, type the name of the club this desk is in. This computer keeps it.
+1. Open **Front desk**. The first time, type the name of the club this desk is in. This computer remembers it.
 2. Scan the card, or the code on the phone. You do not have to click anywhere first, and a scan works at any moment. Without a scanner, [use the camera](scan-with-a-camera.md).
-3. Without a card, type a few letters of the name, a phone number or an email, and press Enter. Whoever came in today stands first, then the members of this club. The photo, the birth date and the plan tell two people with one name apart.
+3. Without a card, type a few letters of the name, a phone number or an email, and press Enter. People who checked in today come first, then the members of this club. Use the photo, birth date and plan to tell two people with the same name apart.
 4. Read the word at the top, and compare the face with the photo beside it. A green check means all is well. An amber pause is something to settle first, and with a grey bar a manager helps. A guest can read the screen too, so it stays short and friendly.
 
 ![Somebody was found by name: the photo beside a green check and Ready to check in, the name and the plan below, the button Check in, with who waits and who checked in at the left](../images/desk-wide-light.webp)
@@ -27,7 +27,7 @@ You see at once whether everything is in order, and the visit is written down.
 
 The class somebody is booked into today stands beside the reason. When the answer takes longer, the desk says **Checking** until it is there.
 
-Whoever is booked into a class comes in for it from 30 minutes before it begins until it ends, whatever the hours of their plan, also with a pack and no plan. A bill that is overdue, a paper to sign or a block still stops them, and the wait list holds no place.
+Anyone booked into a class can check in from 30 minutes before it starts until it ends, whatever their plan's hours are, even with only a pack and no plan. An overdue bill, a document to sign or a block still stops them. Being on the wait list is not a booking.
 
 To make an exception, press **Check in anyway** and choose the reason. Your name stays with it. It takes the right to make exceptions. Without it the desk says **Please ask a manager**.
 
@@ -37,19 +37,21 @@ Under the classes stand the **Recent check-ins** of this person: when, through w
 
 Two short rising notes mean checked in, a soft low pair means look at the screen, and one dull click means scan again. The loudspeaker in the bar switches the sound off and on, on a phone it is under **More**. This computer keeps it.
 
+When somebody is refused at a door or at a [screen at the entrance](scan-mode.md), the desk makes the sound of a no too, unless another desk already sees to them.
+
 ## Leave the front desk
 
-The arrow at the top left leads to the page it names, such as **Overview**. If something is in the basket, Harbor asks first. Without a page outside the desk, there is no arrow.
+The arrow at the top left takes you back to the page it names, such as **Overview**. If there is something in the basket, Harbor asks first.
 
 ## When there is a line
 
-Whoever has something to settle stands at the left under **At the desk**, the longest wait first. Press **Next in line**, or Enter, for the next one. When many wait, they stand together by reason. Once the member has paid or signed, the line says **Can check in**.
+Whoever has something to settle stands at the left under **At the desk**, with whoever came last on top. Press **Next in line**, or Enter, for the one who has waited longest. When many wait, they stand together by reason. Once the member has paid or signed, the line says **Can check in**.
 
-With two desks in one club, the other desk sees **With** and your first name beside the person you are seeing to, and gets somebody else. **Take over** is there for when a colleague is called away.
+With two desks in one club, the other desk sees your first name and **is helping** next to the person you are helping, and gets the next one. Use **Take over** when a colleague is called away.
 
 ## Work with the keyboard
 
-Every button on the card of a person names its key. `Esc` always goes back to the search.
+Every button on a person's card shows its key. `Esc` always goes back to the search.
 
 | Key | What it does |
 | --- | --- |
@@ -88,46 +90,46 @@ Faces change. When the photo of a child is older than a year, or that of an adul
 
 ## Do more for the person at the desk
 
-Press **More** on their card. Everything opens over the desk, and closing it brings you back to the person.
+Press **More** on their card. Everything opens on top of the desk. Close it to go back to the person.
 
 | Choose | What it does |
 | --- | --- |
 | **Add a file** | Adds a PDF or a photo of up to 4 MB to their papers |
 | **Change plan** | Moves them to [another plan](../memberships/change.md) |
-| **Add free days** | Gives them days without paying |
+| **Add free days** | Adds days without charge |
 | **End the membership** | Ends it by [the terms](../memberships/end.md) |
 
-You see what your role allows. The last three need a role that can change memberships, and they change the memberships of this club.
+You only see what your role allows. The last three need a role that can change memberships, and only apply to memberships at this club.
 
 ## What can go wrong
 
 | What you see | What to do |
 | --- | --- |
 | 8 of 1,204. Keep typing. | Many people match. Add letters, or use the phone number. |
-| There is no birth date | Your role may not look at members. The photo and the plan still tell them apart. |
+| There is no birth date | Your role can't see member details. Use the photo and the plan to tell people apart. |
 | **Scan again** | The card didn't scan completely, or the code has expired. Scan the card again, slowly, or ask the member to open the app again. |
 | **Card not recognized** | Type the name, open the person and press **Link to** and their name. |
-| There is no sound | Look at the loudspeaker in the bar, then at the volume of the computer. A browser is silent until a key or a button was pressed on the page. |
+| There is no sound | Check the speaker button in the bar, then the computer's volume. The browser stays silent until you press a key or a button on the page. |
 | The wrong person was checked in | Open them under **Checked in** and press **Undo**. It works for ten minutes. |
-| **Can’t check in**, because of a block | The desk cannot get past a block. Somebody who may edit members [lifts it](../members/block.md). |
+| **Can’t check in**, because of a block | The desk can't override a block. Someone who can edit members [removes it](../members/block.md). |
 
 ## When a door or a machine does not work
 
-A line under the search says it, such as **Pool door controller has not been heard since 8:14 AM**. With several, it names the first, and the button beside it lists the rest. A small check mark beside the clock says that every machine of this club works. A club without machines sees neither.
+You see a line under the search, such as **Pool door controller has not responded since 8:14 AM**. If there are several, it names the first, and the button next to it lists the rest. A small check mark next to the clock means every machine at this club works.
 
 | The line says | What to do |
 | --- | --- |
-| It has not been heard since | Nothing came from the machine for five minutes. Look at its power and its network. |
-| It does not work | The machine is there, but this door or scanner does not answer it. Look at its cable. |
-| Harbor has not answered since | This computer cannot reach Harbor. Look at its network. The page goes on by itself once Harbor answers. |
+| It has not responded since | Harbor has not heard from the machine for five minutes. Check its power and network. |
+| It is not working | The machine is online, but this door or scanner does not respond. Check its cable. |
+| No connection to Harbor since | This computer can't reach Harbor. Check its network connection. The page continues automatically once it is back. |
 
-A scanner that is plugged into this computer types like a keyboard, so no line can say whether it works. Scan a card to see.
+A scanner plugged into this computer works like a keyboard, so Harbor can't tell whether it works. Scan a card to test it.
 
-## When cards are often not read
+## When cards often fail to scan
 
-**Check-ins** lists everyone who checked in or was not checked in, with the reason. Filter it by day, answer, reason and the way they checked in, and with one club chosen also by door. With clubs in several time zones in sight, each time is the time at that club, with its zone beside it. **Card readers** shows for each desk and door how many scans of the last 7 days did not arrive whole. A scanner that fails more than once in fifty scans stands there in red. Clean its glass, and look at its cable or battery.
+**Check-ins** lists everyone who checked in or was not checked in, with the reason. Filter it by day, answer, reason and the way they checked in, and with one club chosen also by door. With clubs in several time zones in sight, each time is the time at that club, with its zone beside it. **Card readers** shows for each desk and door how many scans of the last 7 days were incomplete. A scanner that fails more than once in fifty scans is shown in red. Clean its glass, and check its cable or battery.
 
-Harbor's own codes say where they begin and how long they are. For the cards you already have, somebody who may change access opens **Settings**, **Access and doors**, presses **Change** and writes how many **letters and digits a card** has, such as 8. Harbor then waits for a slow scanner, and knows at the first scan whether nobody has a card or it was not read. Without it, a number that nobody has is asked for twice.
+Harbor's own codes contain their length. For the cards you already have, someone who can change access opens **Settings**, **Access and doors**, presses **Change** and writes how many **letters and digits a card** has, such as 8. Harbor then waits for a slow scanner, and knows at the first scan whether nobody has a card or it was not read. Without it, a number that nobody has is asked for twice.
 
 ## Next
 
