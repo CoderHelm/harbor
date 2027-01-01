@@ -5,7 +5,7 @@ import api, { ask, Failure, sure, type Schemas } from "../../api";
 import { choose, useDay, useOnly, useZone } from "../../club";
 import { count, date, local, many, momentIn, money, month, soonIn } from "../../format";
 import { Button, Choose, Dialog, Empty, Facts, Failed, Field, LinkButton, List, Loading, Menu, More, Now, Page, Problem, Search, Section, SidePanel, Sum, TextButton, toast } from "../../ui";
-import { feeWords, SettleFee, settles } from "./account";
+import { Credit, feeWords, SettleFee, settles } from "./account";
 import { billsItself, NotByItself, PriceQuestion, PriceQuestions, Reasons } from "./by-itself";
 import { Comparisons } from "./compare";
 import { runWord } from "./runs";
@@ -37,7 +37,7 @@ const asks = (i: Item) => {
 const oddWords = (all: string[]) => all.map((o, n) => { const text = odd[o] ?? o; return n ? text[0]!.toLowerCase() + text.slice(1) : text; }).join(", ");
 const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, not charged yet", charging: "Being charged", paid: "Paid", pending: "On its way", declined: "Refused", unknown: "No answer yet", billed: "Invoice sent", nothing: "Nothing to pay", held: "Held back", gone: "Nothing owed any more" };
 const bad = ["declined", "unknown", "held"];
-const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
+const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", fixed_above: "Billed more than their fixed amount", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
 const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
 const settled: Record<string, string> = { paid: "Paid", written_off: "Written off", on_its_way: "On its way", invoiced: "Sent an invoice" };
 
@@ -204,7 +204,7 @@ function Check({ run: r }: { run: Run }) {
       {c.listed.length > 0 && (
         <Section title="To look at">
           <List label="To look at" rows={c.listed.slice(0, 100)} id={(l) => l.membership_id} name={(l) => l.payer ?? "Unknown"} sub={(l) => l.plan} to={(l) => (l.person_id ? `/members/${l.person_id}/payments` : "/owed")} columns={[
-            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{l.note && <small>{l.note}</small>}{l.days > 0 && (!l.note || l.in_the_way.length > 0) && <small>{many(l.days, "day")} of the month</small>}{l.in_the_way.map((p) => p.person_id && <Link key={p.person_id} to={`/members/${p.person_id}/payments`}>{p.name}</Link>)}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}</> },
+            { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{l.note && <small>{l.note}</small>}{l.days > 0 && (!l.note || l.in_the_way.length > 0) && <small>{many(l.days, "day")} of the month</small>}{l.in_the_way.map((p) => p.person_id && <Link key={p.person_id} to={`/members/${p.person_id}/payments`}>{p.name}</Link>)}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}{l.reason === "fixed_above" && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Give credit</TextButton>}</> },
             { name: "Amount", right: true, cell: (l) => (l.amount_minor ? money(l.amount_minor, r.currency) : null) },
           ]} />
           {c.listed.some((l) => ["not_billed", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="part quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
@@ -236,7 +236,8 @@ function Check({ run: r }: { run: Run }) {
         </Section>
       )}
       {waiving && <SettleFee fee={waiving} club={r.club_id} currency={r.currency} onClose={() => setWaiving(undefined)} />}
-      {asking && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
+      {asking?.credit_id && <WhatFor row={asking} currency={r.currency} onClose={() => setAsking(undefined)} />}
+      {asking?.reason === "fixed_above" && <GiveBack row={asking} onClose={() => setAsking(undefined)} />}
     </>
   );
 }
@@ -264,6 +265,13 @@ function Names({ title, about, rows, what, cell }: { title: string; about?: stri
       {rows.length > 100 && <p className="quiet">The first 100 of {count(rows.length)}.</p>}
     </Section>
   );
+}
+
+/** Credit for whoever was billed more than their part, who can be a company. */
+function GiveBack({ row: l, onClose }: { row: Schemas["LeftOver"]; onClose: () => void }) {
+  const q = useQuery({ queryKey: ["billing", "account", l.account_id], queryFn: () => ask(api.GET("/v1/billing/accounts/{id}", { params: { path: { id: l.account_id } } })) });
+  if (q.data) return <Credit account={q.data} for={l.membership_id} onClose={onClose} />;
+  return <Dialog title="Give credit" onClose={onClose}>{q.error ? <Failed error={q.error} again={() => q.refetch()} /> : <Loading rows={3} />}</Dialog>;
 }
 
 /** A credit from before may have paid for the same days already. Only a person knows. */

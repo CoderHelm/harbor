@@ -100,7 +100,7 @@ function One({ paper, page, n, header, onSigned }: { paper: Paper; page: Schemas
       {page.papers.length > 1 && <p className="quiet">{n} of {page.papers.length}</p>}
       <h1 tabIndex={-1}>{paper.title}</h1>
       <p className="sign-for">{child ? `${page.signer}, you are signing this for ${paper.person}.` : `For ${paper.person}.`}</p>
-      {paper.newer_since && <p className="quiet">The club has a newer text since {date(paper.newer_since)}. You are signing the version on this page.</p>}
+      {paper.newer_since && <p className="quiet">The club has used a newer version since {date(paper.newer_since)}. You are signing the version on this page.</p>}
       <Words text={paper.body} heading="h2" />
       <form ref={form} onSubmit={submit} onChange={(e) => { if (Object.keys(gaps).length) setGaps(missing(e.currentTarget)); if (sign.error) sign.clear(); }} noValidate>
         {paper.questions.map((q) => <Ask key={q.key} q={q} error={wrong(q.key) ?? sign.wrong(`answers.${q.key}`)} />)}
@@ -162,7 +162,7 @@ function Code({ page, header, onSent, onPass }: { page: Schemas["SignPage"]; hea
 function Agree({ page, text, header, onAgreed }: { page: Schemas["SignPage"]; text: string; header: Header; onAgreed: (page: Schemas["SignPage"]) => void }) {
   const [paper, setPaper] = useState(false);
   const agree = useChange((_: void) => ask(api.POST("/v1/sign/electronic", { params: { header }, body: { agreed: true, text } })), { done: onAgreed });
-  if (paper) return <><h1 tabIndex={-1}>Sign on paper</h1><p className="sign-for">Tell the front desk of {page.club}. They will print it for you to sign there. Nothing was signed here.</p><Button onClick={() => setPaper(false)}>Sign here instead</Button></>;
+  if (paper) return <><h1 tabIndex={-1}>Sign on paper</h1><p className="sign-for">Please tell the front desk at {page.club}. They will print it for you to sign. Nothing was signed here.</p><Button onClick={() => setPaper(false)}>Sign here instead</Button></>;
   return (
     <>
       <h1 tabIndex={-1}>Sign on this screen?</h1>

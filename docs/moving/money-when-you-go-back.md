@@ -34,6 +34,7 @@ If a part was paid to Harbor since, the rest stays with Harbor.
 ## Corrections and fees
 
 - If the last billing run lists a payer under **Corrected with the next run**, settle it by hand, because that run does not come.
+- Open **Billing**, then **Months not billed**. Bill what is listed there in your old system. Then choose not to bill it in Harbor, and give that as the reason.
 - A fee for leaving early says whether Harbor has billed it. If nobody has, bill it in your old system.
 
 ## Next steps

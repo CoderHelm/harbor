@@ -1063,6 +1063,8 @@ async fn whoever_harbor_set_aside_is_among_the_months_not_billed_until_a_person_
             (Some(PRICE * 10), Some(PRICE * 10 * months), how == "nobody"),
             "{how}: {theirs}"
         );
+        let asks = w.get(&format!("/v1/billing/runs/{id}/items?odd=raised")).await["items"].clone();
+        assert_eq!((asks.as_array().unwrap().len(), &asks[0]["account_id"]), (1, &json!(w.accounts[0])), "{how}: the price is asked about again");
         w.sound().await;
     }
 }

@@ -21,7 +21,7 @@ export function Webhooks() {
       {all.error ? <Failed error={all.error} again={() => all.refetch()} /> : !all.data ? <Loading /> : !all.data.length ? <Empty title="No addresses yet">Harbor sends the events you choose to each address, signs every request, and retries until it gets an answer.</Empty> : (
         <List label="Webhooks" rows={all.data} id={(e) => e.id} name={(e) => e.name} sub={(e) => e.url} to={(e) => `/webhooks/${e.id}`} columns={[
           { name: "Events", cell: eventsOf }, { name: "Last delivered", cell: (e) => (e.last_delivered_at ? ago(e.last_delivered_at) : <span className="quiet">Never</span>) },
-          { name: "Last 7 days", right: true, phone: true, cell: (e) => (e.switched_off_at ? "Switched off" : <>{count(e.delivered_7_days)} delivered{e.failed_7_days > 0 && <small><Problem>{count(e.failed_7_days)} failed</Problem></small>}</>) },
+          { name: "Last 7 days", right: true, phone: true, cell: (e) => (e.switched_off_at ? "Turned off" : <>{count(e.delivered_7_days)} delivered{e.failed_7_days > 0 && <small><Problem>{count(e.failed_7_days)} failed</Problem></small>}</>) },
         ]} />
       )}
       {adding && <EndpointDialog onClose={() => setAdding(false)} />}
@@ -49,7 +49,7 @@ function EndpointDialog({ endpoint: e, onClose }: { endpoint?: Endpoint; onClose
         <Field label="Name" name="name" defaultValue={e?.name} hint="Such as Accounting" error={save.wrong("name")} autoComplete="off" />
         <Field label="Address" name="url" type="url" defaultValue={e?.url} hint="Starts with https://" error={save.wrong("url")} autoComplete="off" />
         <div><Tick label="Send every event" checked={all} onChange={(x) => setAll(x.target.checked)} />{!all && <fieldset className="event-list"><legend className="hidden">Events</legend>{events.map((t) => <Tick key={t} name="events" value={t} defaultChecked={e?.events.includes(t)} label={<>{eventWords(t)} <code className="quiet">{t}</code></>} />)}</fieldset>}{save.wrong("events") && <p className="wrong">{save.wrong("events")}</p>}</div>
-        {e && <Tick label="Switched on" name="on" defaultChecked={!e.switched_off_at} />}
+        {e && <Tick label="Turned on" name="on" defaultChecked={!e.switched_off_at} />}
         {save.error && !["name", "url", "events"].some(save.wrong) && <Failed error={save.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={save.busy}>{e ? "Save changes" : "Add address"}</Button></footer>
       </form>
@@ -83,7 +83,7 @@ export function Webhook() {
     <Page title={e.name} about={e.url} actions={<><Button onClick={() => setOpen("edit")}>Edit</Button><Button kind="main" busy={test.busy} disabled={Boolean(e.switched_off_at)} onClick={() => test.go(null)}>Send a test</Button></>}>
       {test.error && <Failed error={test.error} />}
       <Section title="Settings" aside={<TextButton onClick={() => setOpen("secret")}>Change the secret</TextButton>}>
-        <Facts rows={[["Status", e.switched_off_at ? `Switched off since ${moment(e.switched_off_at)}` : "On"], ["Events", e.events.length ? e.events.map((t) => <span key={t} className="line">{eventWords(t)}</span>) : "Everything"], ["Secret", e.old_secret_until && `The old one works until ${moment(e.old_secret_until)}`]]} />
+        <Facts rows={[["Status", e.switched_off_at ? `Turned off since ${moment(e.switched_off_at)}` : "On"], ["Events", e.events.length ? e.events.map((t) => <span key={t} className="line">{eventWords(t)}</span>) : "Everything"], ["Secret", e.old_secret_until && `The old one works until ${moment(e.old_secret_until)}`]]} />
       </Section>
       <Section title="Deliveries">
         <Views label="Deliveries" items={[{ to: at(""), name: "All", on: !show }, { to: at("failed"), name: "Failed", on: show === "failed" }, { to: at("waiting"), name: "Waiting", waits: { count: e.waiting, words: "waiting" }, on: show === "waiting" }]} />
@@ -95,7 +95,7 @@ export function Webhook() {
       </Section>
       {one && <DeliveryPanel key={one} id={one} off={Boolean(e.switched_off_at)} onAgain={go} onClose={() => go()} />}
       {open === "edit" && <EndpointDialog endpoint={e} onClose={() => setOpen(undefined)} />}
-      {open === "secret" && <Sure title="Change the secret?" does="Change it" busy={rotate.busy} onDo={() => rotate.go(e.version)} onClose={() => setOpen(undefined)}><p>Both secrets work for 24 hours, so nothing is missed while you update the other side.</p>{rotate.error && <Failed error={rotate.error} />}</Sure>}
+      {open === "secret" && <Sure title="Change the secret?" does="Change it" busy={rotate.busy} onDo={() => rotate.go(e.version)} onClose={() => setOpen(undefined)}><p>Both secrets work for 24 hours, so nothing is missed while you update your other software.</p>{rotate.error && <Failed error={rotate.error} />}</Sure>}
       {secret && <SecretDialog secret={secret.secret ?? undefined} onClose={() => setSecret(undefined)} />}
     </Page>
   );

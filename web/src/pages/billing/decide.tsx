@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import api, { ask, sure, type Schemas } from "../../api";
-import { date, dayOf, many, moment, money } from "../../format";
+import { useClock } from "../../club";
+import { clockIn, date, many, money, sameClock, zoneName } from "../../format";
 import { Area, Button, Choose, DateField, Dialog, Facts, Failed, List, Loading, Problem, Section, Tick, toast } from "../../ui";
 import { PaymentPanel } from "./payment";
 import { SaidPaid } from "./said-paid";
@@ -26,16 +27,26 @@ const cause = (f: PaymentFailure) => kindOff(f) ? "The club's account at the pro
 const why = (f: PaymentFailure) => cause(f) !== happened(f) && !(f.cause === "disputed" && !f.said && ["dispute", "inquiry", "fraud_report", "incoming"].includes(f.kind)) && cause(f);
 const noDay = "Last day not reported by the provider";
 /** The provider should have said by now how the dispute ended. */
-const silent = (f: PaymentFailure) => {
-  const day = date(dayOf(f.no_end_since!)), begins = { ended: `The time to answer ended on ${day} and`, answered: `Answered on ${day}, and` }[f.no_end!] ?? `Open since ${day}, and`;
+const silent = (f: PaymentFailure, at: ReturnType<typeof useClock>) => {
+  const day = date(at.day(f.no_end_since!, f.club_id)), begins = { ended: `The time to answer ended on ${day} and`, answered: `Answered on ${day}, and` }[f.no_end!] ?? `Open since ${day}, and`;
   return `${begins} the provider has not said how it ended.`;
 };
 const due = (f: PaymentFailure) => Boolean(f.collects_until) && new Date(f.collects_until!) <= new Date();
 const unplaced: Record<string, string> = { not_ours: "Nobody here made it", several: "Fits more than one payer", other_club: "Belongs to another club", unknown: "Harbor does not know what this means", waiting: "Harbor never heard of this payment" };
 
+/** The last day to answer a dispute, by the clock of the club. The zone is named to whoever has another clock, because a day off can lose the dispute. */
+function AnswerBy({ of: f, hour, short }: { of: PaymentFailure; hour?: boolean; short?: boolean }) {
+  const at = useClock();
+  if (!f.answer_by) return f.to_answer && <Problem>{noDay}</Problem>;
+  const zone = at.zone(f.answer_by, f.club_id), away = !sameClock(f.answer_by, zone) && zoneName(f.answer_by, zone);
+  if (hour) return <Problem>{at.moment(f.answer_by, f.club_id)}{away && ` ${away}`}</Problem>;
+  if (short) return <Problem>answer by {date(at.day(f.answer_by, f.club_id))}{away && `, ${clockIn(f.answer_by, zone)} ${away}`}</Problem>;
+  return <><Problem>{date(at.day(f.answer_by, f.club_id))}</Problem>{away && <small>{clockIn(f.answer_by, zone)} {away}</small>}</>;
+}
+
 /** Payments where Harbor does nothing more by itself, the soonest deadline first. */
 export function ToDecide({ club }: { club?: string }) {
-  const [open, setOpen] = useState<string>();
+  const [open, setOpen] = useState<string>(), at = useClock();
   const q = useQuery({ queryKey: ["billing", "failures", club], queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { club_id: club || undefined, held: true } } })) });
   const strange = useQuery({ queryKey: ["billing", "notices", club], queryFn: () => ask(api.GET("/v1/billing/notices", { params: { query: { club_id: club || undefined } } })) });
   const there = useQuery({ queryKey: ["billing", "paid-there", club], queryFn: () => ask(api.GET("/v1/billing/paid-there", { params: { query: { club_id: club || undefined } } })) });
@@ -46,10 +57,10 @@ export function ToDecide({ club }: { club?: string }) {
   return (
     <>
       {!q.data.length ? <p className="quiet">No payment waits for a decision.</p> : (
-        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f)}</Problem> : <>{happened(f)}{f.answer_by ? <>, <Problem>answer by {date(dayOf(f.answer_by))}</Problem></> : f.to_answer && <>. <Problem>{noDay}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
-          { name: "What happened", wraps: true, cell: (f) => <>{happened(f)}<small>{f.no_end ? <Problem>{silent(f)}</Problem> : f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(dayOf(f.collects_until))}` : why(f)}</small></> },
-          { name: "Answer by", cell: (f) => f.no_end ? null : f.answer_by ? <Problem>{date(dayOf(f.answer_by))}</Problem> : f.to_answer && <Problem>{noDay}</Problem> },
-          { name: "Since", right: true, cell: (f) => <>{date(dayOf(f.happened_at))}{f.waits_long && <small><Problem>Over a week</Problem></small>}</> },
+        <List label="Payments to decide on" first="Payer" rows={q.data} id={(f) => f.payment_id} name={(f) => f.payer ?? "Unknown"} sub={(f) => f.method} short={(f) => f.no_end ? <Problem>{silent(f, at)}</Problem> : <>{happened(f)}{f.answer_by ? <>, <AnswerBy of={f} short /></> : f.to_answer && <>. <Problem>{noDay}</Problem></>}</>} open={(f) => setOpen(f.payment_id)} current={open} columns={[
+          { name: "What happened", wraps: true, cell: (f) => <>{happened(f)}<small>{f.no_end ? <Problem>{silent(f, at)}</Problem> : f.missing_since ? <Problem>It can still arrive</Problem> : due(f) ? <Problem>The time is over, ask the provider</Problem> : f.collects_until ? `It still can until ${date(at.day(f.collects_until, f.club_id))}` : why(f)}</small></> },
+          { name: "Answer by", cell: (f) => !f.no_end && <AnswerBy of={f} /> },
+          { name: "Since", right: true, cell: (f) => <>{date(at.day(f.happened_at, f.club_id))}{f.waits_long && <small><Problem>Over a week</Problem></small>}</> },
           { name: "Amount", right: true, phone: true, cell: (f) => money(f.amount_minor, f.currency) },
         ]} />
       )}
@@ -57,7 +68,7 @@ export function ToDecide({ club }: { club?: string }) {
         <Section title="Harbor may not see what the old system charges">
           <List label="Harbor may not see what the old system charges" first="Club" rows={unseen.data} id={(u) => u.id} name={(u) => u.club} sub={(u) => [u.covers === "people" ? u.group ?? "The next people who move first" : "The whole club", u.size != null && (u.covers === "people" ? many(u.size, "person", "people") : many(u.size, "payer"))].filter(Boolean).join(", ")} open={setSettling} current={settling?.id} columns={[
             { name: "What to do", phone: true, wraps: true, cell: (u) => <Problem>{u.said}</Problem> },
-            { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{moment(u.created_at)}</small></> },
+            { name: "Taken on by", cell: (u) => <>{u.accepted_by}<small>{at.moment(u.created_at, u.club_id)}</small></> },
           ]} />
         </Section>
       )}
@@ -67,7 +78,7 @@ export function ToDecide({ club }: { club?: string }) {
           <p className="quiet">The old system charged these people although Harbor charges them now. Harbor charges them nothing by itself until you say what it was for, or it is given back.</p>
           <List label="Charged by the old system too" first="Payer" rows={there.data} id={(p) => p.id} name={(p) => p.payer || [...new Set(p.fits.map((f) => f.payer))].filter(Boolean).join(" or ") || "A company"} sub={(p) => p.fits.length ? `May be for ${[...p.fits.map((f) => f.club), ...(p.fits_elsewhere ? ["another club"] : [])].join(" or ")}` : p.payment_ref} open={setAbout} current={about?.id} columns={[
             { name: "Harbor", cell: (p) => p.harbor_payment_id ? <Problem>Charged {money(p.harbor_amount_minor ?? 0, p.currency)}</Problem> : p.fits.some((f) => f.harbor_payment_id) ? <Problem>Charged at one of them</Problem> : "Waits" },
-            { name: "Taken", right: true, cell: (p) => date(dayOf(p.taken_at)) },
+            { name: "Taken", right: true, cell: (p) => date(at.day(p.taken_at, p.club_id ?? p.fits[0]?.club_id)) },
             { name: "Amount", right: true, phone: true, cell: (p) => money(p.amount_minor, p.currency) },
           ]} />
         </Section>
@@ -76,7 +87,7 @@ export function ToDecide({ club }: { club?: string }) {
         <Section title="News from the provider that fits nobody">
           <p className="quiet">Harbor changed nothing because of these. Look the reference up at your payment provider.</p>
           <List label="News that fits nobody" first="Reference" rows={strange.data} id={(n) => `${n.provider_account_id}${n.notice_id}`} name={(n) => n.provider_ref ?? n.payer_ref ?? n.kind} sub={(n) => unplaced[n.why] ?? n.why} columns={[
-            { name: "What", cell: (n) => n.kind }, { name: "Came", right: true, phone: true, cell: (n) => date(dayOf(n.received_at)) },
+            { name: "What", cell: (n) => n.kind }, { name: "Came", right: true, phone: true, cell: (n) => date(at.day(n.received_at, n.club_id)) },
           ]} />
         </Section>
       )}
@@ -89,13 +100,13 @@ export function ToDecide({ club }: { club?: string }) {
 
 /** The old system is off for good, so nobody has to compare any more. */
 function Settled({ unseen: u, onClose }: { unseen: Unseen; onClose: () => void }) {
-  const [reason, setReason] = useState(""), decides = useCan(u.club_id)("billing.refund");
+  const [reason, setReason] = useState(""), at = useClock(), decides = useCan(u.club_id)("billing.refund");
   const does = useDo((_: void, key) => sure(() => api.POST("/v1/switch-exceptions/{id}/settle", { params: { path: { id: u.id } }, headers: key, body: { reason } })), () => { toast("Settled."); onClose(); });
   return (
     <Dialog title={`Is this settled at ${u.club}?`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); if (!does.isPending && reason.trim()) does.mutate(); }}>
         <p>{u.said}</p>
-        <Facts rows={[["Taken on by", `${u.accepted_by ?? "Unknown"}, ${moment(u.created_at)}`], ["Reason then", u.note]]} />
+        <Facts rows={[["Taken on by", `${u.accepted_by ?? "Unknown"}, ${at.moment(u.created_at, u.club_id)}`], ["Reason then", u.note]]} />
         {decides ? <>
           <Area label="How you know that the old system charges nobody any more" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={wrong(does.error, "reason")} />
           <Wrong error={does.error} fields={["reason"]} />
@@ -161,7 +172,7 @@ type Action = "allow" | "collected" | "not_collected" | "again" | "ask_for_card"
 
 /** Why a payment did not work, and what a person can decide about it. */
 export function Decision({ payment }: { payment: string }) {
-  const [asking, setAsking] = useState<Action>();
+  const [asking, setAsking] = useState<Action>(), at = useClock();
   const q = useQuery({ queryKey: ["billing", "failures", "of", payment], queryFn: () => ask(api.GET("/v1/billing/failures", { params: { query: { payment_id: payment } } })) });
   const f = q.data?.[0], can = useCan(f?.club_id ?? "");
   if (q.error) return <Failed error={q.error} again={() => q.refetch()} />;
@@ -170,8 +181,8 @@ export function Decision({ payment }: { payment: string }) {
   return (
     <div className="part">
       <h3>{f.held ? "Waits for a decision" : "What went wrong"}</h3>
-      {f.no_end && <Problem>{silent(f)} Look there and say how it ended.</Problem>}
-      <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && why(f)], ["Answer by", f.no_end ? null : f.answer_by ? <Problem>{moment(f.answer_by)}</Problem> : f.to_answer && <Problem>{noDay}</Problem>], ["Missing since", f.missing_since && moment(f.missing_since)], [due(f) ? "Could be collected until" : "Can still be collected until", !f.missing_since && f.collects_until && moment(f.collects_until)], ["What to tell them", f.to_say]]} />
+      {f.no_end && <Problem>{silent(f, at)} Look there and say how it ended.</Problem>}
+      <Facts rows={[["What happened", happened(f)], ["Why", !f.collects_until && why(f)], ["Answer by", !f.no_end && (f.answer_by || f.to_answer) && <AnswerBy of={f} hour />], ["Missing since", f.missing_since && at.moment(f.missing_since, f.club_id)], [due(f) ? "Could be collected until" : "Can still be collected until", !f.missing_since && f.collects_until && at.moment(f.collects_until, f.club_id)], ["What to tell them", f.to_say]]} />
       {f.held && f.kind === "refused" && <p className="quiet settles">The bank was never asked. {!kindOff(f) && "Usually the stored card is gone at the provider, and a new one settles it. "}Nothing is sent to the payer until you decide.</p>}
       {f.held && decides && <p className="actions">{f.no_end ? <><Button small onClick={() => setAsking("won")}>The club won</Button><Button small onClick={() => setAsking("lost")}>The club lost</Button></> : f.collects_until ? <><Button small onClick={() => setAsking("collected")}>It was collected</Button><Button small onClick={() => setAsking("not_collected")}>It was not collected</Button></> : f.kind === "refused" ? <><Button small onClick={() => setAsking("ask_for_card")}>Ask for another card</Button><Button small onClick={() => setAsking("again")}>Try again</Button></> : <Button small onClick={() => setAsking("allow")}>Allow charging again</Button>}</p>}
       {f.held && <WhoCan to="decide about this" needs={["billing.refund"]} club={f.club_id} />}

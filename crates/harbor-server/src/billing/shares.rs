@@ -15,10 +15,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::accounts::{self, BillingAccount, account_for, seen};
+use super::corrections;
 use super::elsewhere;
 use super::ledger::PAYER;
 use super::owed::{self, For, Owed, Since};
-use super::runs::{Ways, books, dues, payers};
+use super::runs::{Before, Ways, books, dues, payers};
 use super::settings::{self, Club};
 use crate::app::App;
 use crate::auth::Caller;
@@ -137,7 +138,8 @@ pub struct NewSplit {
     /// Who pays the part: one of these.
     pub person_id: Option<Uuid>,
     pub company_id: Option<Uuid>,
-    /// A share in millionths, for a person, or a fixed amount for each bill. 1000000 is whatever the
+    /// A share in millionths, for a person, or a fixed amount a month, or a year for a
+    /// plan paid by the year. It counts once, however many bills that time comes in. 1000000 is whatever the
     /// others leave. A company that pays a share does so by an agreement.
     pub share_ppm: Option<i32>,
     pub amount_minor: Option<i64>,
@@ -506,7 +508,8 @@ async fn parts(db: &mut PgConnection, membership: Uuid) -> Result<Vec<SharePart>
 async fn bills(db: &mut PgConnection, k: &Known, club: &Club) -> Result<Vec<NextBill>> {
     let months = owed::coming(db, k, club, Since::AnySystem, 25).await?;
     let all: Vec<Owed> = months.iter().flat_map(|m| m.1.iter().cloned()).collect();
-    let (payers, books) = (payers(db, club, &all).await?, books(db, club.id).await?);
+    let fixes = corrections::of(db, club, std::slice::from_ref(k)).await?.fixes;
+    let (payers, books) = (payers(db, club, &all, Before::Bills(&fixes)).await?, books(db, club.id).await?);
     let mut out = Vec::new();
     let mut last: Vec<(Uuid, i64)> = Vec::new();
     for (month, owed) in &months {
