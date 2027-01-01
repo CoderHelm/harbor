@@ -63,7 +63,7 @@ pub async fn hold(tx: &mut PgConnection, club: Uuid, currency: &str, ids: &[Uuid
         .fetch_all(tx)
         .await?;
     if found.len() != ids.len() {
-        return Err(Error::conflict("Some of this money from the desk is in another deposit already, or was given back. Load the list again."));
+        return Err(Error::conflict("Some of this money is already in another deposit, or was refunded. Reload the list."));
     }
     Ok(found.iter().map(|m| m.amount_minor).sum())
 }
@@ -102,9 +102,9 @@ pub async fn hand_out(tx: &mut PgConnection, payment: Uuid, refund: Uuid, amount
     .await?;
     let [drawer] = open[..] else {
         return Err(Error::conflict(if gone {
-            "This was cash, and it goes back out of a drawer. Open one drawer at this club, and only one, and try again.".to_string()
+            "This was paid in cash, so the refund comes from a cash drawer. Open one drawer at this club, and only one, then try again.".to_string()
         } else {
-            format!("This was cash, and it goes back out of the drawer at {name}. Open that drawer first.")
+            format!("This was paid in cash, so the refund comes from the drawer at {name}. Open that drawer first.")
         }));
     };
     sqlx::query("INSERT INTO desk.drawer_refund (refund_id, drawer_id, amount_minor) VALUES ($1, $2, $3)")

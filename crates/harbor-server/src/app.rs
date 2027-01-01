@@ -30,8 +30,8 @@ use crate::reader::outside::{self, Outside};
 use crate::sign_in_rule;
 use crate::signin::{self, Install};
 use crate::{
-    access, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, scan_screen, seal, signing, stock, stock_find, texts,
-    webhooks,
+    access, check_in_screens, desk, documents, entry_find, floor, keeping, machines, messages, routing, sale_find, sales, scan_screen, seal, signing, stock,
+    stock_find, texts, webhooks,
 };
 use crate::{
     adults, billing, blocks, bulk, change, club_find, club_page, club_sets, companies, company_find, content, events, export, family, imports, jobs, keys,
@@ -315,7 +315,13 @@ impl App {
                 billing::runs::preview(self, id).await?;
                 billing::by_itself::worked_out(self, id).await
             }),
-            Job::Bill(id) => Box::pin(async move { self.or_later(job, billing::runs::bill(self, id, deadline).await?).await }),
+            Job::Bill(id) => Box::pin(async move {
+                let through = billing::runs::bill(self, id, deadline).await?;
+                if through {
+                    billing::missed::look_after(self, id).await;
+                }
+                self.or_later(job, through).await
+            }),
             Job::Heard(id) => Box::pin(async move { self.or_later(job, billing::payments::heard_file(self, id, deadline).await?).await }),
             Job::Prove(id) => Box::pin(async move { self.or_later(job, moving_payments::proving::go_on(self, id, deadline).await?).await }),
             Job::Schedule => Box::pin(self.keep_schedule(deadline)),
@@ -337,6 +343,7 @@ impl App {
     async fn daily(&self, deadline: Option<Instant>) -> Result<()> {
         let billing = async {
             billing::daily(self).await;
+            billing::nightly(self).await;
             Ok::<_, Error>(())
         };
         // A server with many teams has no shorter clock for what others are waited for.
@@ -896,7 +903,10 @@ fn ledger_routes() -> OpenApiRouter<App> {
 fn desk_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(desk::scan))
+        .routes(routes!(check_in_screens::read, check_in_screens::save))
+        .routes(routes!(check_in_screens::follow))
         .routes(routes!(scan_screen::setup))
+        .routes(routes!(scan_screen::logo))
         .routes(routes!(scan_screen::scan))
         .routes(routes!(scan_screen::since))
         .routes(routes!(scan_screen::photo))

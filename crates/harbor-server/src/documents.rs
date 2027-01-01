@@ -249,7 +249,7 @@ pub async fn add_template(State(app): State<App>, caller: Caller, headers: Heade
     caller.need("documents.write")?;
     let Json(body) = body?;
     if body.name.trim().is_empty() {
-        return Err(Error::invalid("name", "Give it a name staff will know."));
+        return Err(Error::invalid("name", "Enter a name your staff will recognize."));
     }
     check(&body.kind, &body.text)?;
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/document-templates");
@@ -796,7 +796,7 @@ async fn same(app: &App, id: Uuid, key: &str, print: &str) -> Result<Vec<u8>> {
     let bytes = stored(app, id, key).await?.ok_or_else(|| Error::not_found("file"))?;
     if hex::encode(Sha256::digest(&bytes)) != print {
         tracing::error!(file = %id, "a file does not match its fingerprint");
-        return Err(Error::conflict("This file is not the one that was filed. Tell the person who manages Harbor before anyone relies on it."));
+        return Err(Error::conflict("This file is not the original one. Tell the person who manages Harbor before anyone relies on it."));
     }
     Ok(bytes)
 }

@@ -546,6 +546,11 @@ pub async fn undecided(db: &mut PgConnection, account: Uuid) -> Result<i64> {
     .await?)
 }
 
+/// Whether what happens to the money of this bill is still to be decided.
+pub async fn is_undecided(db: &mut PgConnection, invoice: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT billing.place_waits($1)").bind(invoice).fetch_one(db).await?)
+}
+
 /// Whether a charge that nobody pressed for would take money for a place that ended and is not decided.
 pub async fn charge_waits(db: &mut PgConnection, account: Uuid, want: &payments::Want<'_>) -> Result<bool> {
     Ok(sqlx::query_scalar("SELECT billing.charge_waits($1, $2, $3, $4)")

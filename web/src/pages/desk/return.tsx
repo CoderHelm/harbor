@@ -32,7 +32,7 @@ export function Return({ sale, club, onClose, onBack, onDone }: { sale: Schemas[
   const elsewhere = other || still > 0;
   const payments = !total ? [] : elsewhere ? its.payment(total) ?? [] : same.map(({ p, part }) => ({ method: p.method, amount_minor: part, payer_id: p.payer_id ?? undefined, ...(p.gift_card_id ? { gift_card_id: p.gift_card_id } : { reference: p.reference ?? undefined }) }));
   const give = useChange(async (_: null, key) => sendReturn({ key, by, club: club.id, total, change: 0, of: sale.id, receipt: sale.number, back: { point_id: (await client.ensureQueryData(pointsOf(club.id)).catch(() => undefined))?.find((p) => p.kind === "desk")?.id, reason: reason.trim(), lines: Object.entries(back).filter(([, n]) => n > 0).map(([line_id, quantity]) => ({ line_id, quantity, to_shelf: !broken[line_id] })), payments } }), {
-    fresh: ["sales", "list", "stock", "drawers", "person"], done: (made) => { if (made) toast(`${money(total, currency)} given back.`); onDone?.(); onClose(); },
+    fresh: ["sales", "list", "stock", "drawers", "person"], done: (made) => { if (made) toast(`${money(total, currency)} refunded.`); onDone?.(); onClose(); },
   });
   return (
     <Dialog title={`Return from receipt ${sale.number}`} onClose={onClose}>
@@ -44,12 +44,12 @@ export function Return({ sale, club, onClose, onBack, onDone }: { sale: Schemas[
             </li>
           ))}
         </ul>
-        {!sale.lines.some((l) => l.returned < l.quantity) && <p>Everything on this receipt has come back already.</p>}
+        {!sale.lines.some((l) => l.returned < l.quantity) && <p>Everything on this receipt has already been returned.</p>}
         <Area label="Reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} error={give.wrong("reason")} />
-        {total > 0 && !elsewhere && <section className="effect"><h3>Given back the way it was paid</h3><ul className="lines">{same.map(({ p, part }, n) => <li key={n}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.gift_card_id ? `Card ending in ${p.reference}` : p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
-        {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only someone who may refund can give it back another way than it was paid.{!still && <> <TextButton onClick={() => setOther(false)}>The way it was paid</TextButton></>}</p></>}
+        {total > 0 && !elsewhere && <section className="effect"><h3>Refunded the way it was paid</h3><ul className="lines">{same.map(({ p, part }, n) => <li key={n}><span><strong>{p.name}</strong>{(p.reference || p.payer) && <small>{[p.gift_card_id ? `Card ending in ${p.reference}` : p.reference, p.payer].filter(Boolean).join(", ")}</small>}</span>{money(part, currency)}</li>)}</ul><TextButton onClick={() => setOther(true)}>Refund another way</TextButton></section>}
+        {total > 0 && elsewhere && <><WayFields its={its} club={club} due={total} back wrong={give.wrong} /><p className="hint">Only someone who can issue refunds can refund it another way.{!still && <> <TextButton onClick={() => setOther(false)}>Refund the way it was paid</TextButton></>}</p></>}
         {give.error && !give.wrong("reason") && !give.wrong("reference") && <Failed error={give.error} />}
-        <footer>{onBack ? <Button onClick={onBack}>Another receipt</Button> : <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="blue" disabled={!total} busy={give.busy}>Give back {money(total, currency)}</Button></footer>
+        <footer>{onBack ? <Button onClick={onBack}>Another receipt</Button> : <Button onClick={onClose}>Cancel</Button>}<Button type="submit" kind="blue" disabled={!total} busy={give.busy}>Refund {money(total, currency)}</Button></footer>
       </form>
     </Dialog>
   );
@@ -68,12 +68,12 @@ export function ReturnFrom({ club, person, onClose, onDone }: { club: Club; pers
       <Field label="Receipt" type="search" value={text} onChange={(e) => setText(e.target.value)} hint="Receipt number, member or item" autoComplete="off" spellCheck={false} />
       {found.error ? <Failed error={found.error} again={() => found.refetch()} /> : !rows ? <Loading rows={3} /> : (
         <section aria-label="Receipts" className="receipts">
-          <h3>{search ? "Found" : person ? `Bought by ${person.name}` : "Sold last"}</h3>
-          {rows.length ? <ul className="lines">{rows.map((s) => <li key={s.id}><span><strong>{s.items.join(", ")}{s.lines > s.items.length && ` and ${s.lines - s.items.length} more`}</strong><small>{[`Receipt ${s.number}`, at(s.created_at, s.time_zone), !of && s.person].filter(Boolean).join(", ")}</small></span><span>{money(s.amount_minor, s.currency)}</span><Button small busy={chosen === s.id && sale.isFetching} aria-label={`Choose receipt ${s.number}`} onClick={() => setChosen(s.id)}>Choose</Button></li>)}</ul> : <p>No receipt by that.</p>}
+          <h3>{search ? "Found" : person ? `Bought by ${person.name}` : "Recent sales"}</h3>
+          {rows.length ? <ul className="lines">{rows.map((s) => <li key={s.id}><span><strong>{s.items.join(", ")}{s.lines > s.items.length && ` and ${s.lines - s.items.length} more`}</strong><small>{[`Receipt ${s.number}`, at(s.created_at, s.time_zone), !of && s.person].filter(Boolean).join(", ")}</small></span><span>{money(s.amount_minor, s.currency)}</span><Button small busy={chosen === s.id && sale.isFetching} aria-label={`Choose receipt ${s.number}`} onClick={() => setChosen(s.id)}>Choose</Button></li>)}</ul> : <p>No receipts match.</p>}
         </section>
       )}
       {Boolean(sale.error) && <Failed error={sale.error} />}
-      <p className="hint">{refunds ? <>A payment by card is refunded where it was taken, on the member's page. {person && <LinkButton small to={`/members/${person.id}/payments`}>Open payments of {person.name}</LinkButton>}</> : "A payment by card is refunded by somebody who can issue refunds, on the member's page."}</p>
+      <p className="hint">{refunds ? <>Refund card payments on the member's page. {person && <LinkButton small to={`/members/${person.id}/payments`}>Open payments of {person.name}</LinkButton>}</> : "Card payments are refunded on the member's page, by someone who can issue refunds."}</p>
     </Dialog>
   );
 }

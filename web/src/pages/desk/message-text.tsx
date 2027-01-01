@@ -58,13 +58,13 @@ function How({ kind: k }: { kind: Schemas["MessageKind"] }) {
   const everywhere = useEverywhere("messages.send");
   const save = useChange((form: FormData, key) => ask(api.PUT("/v1/message-kinds/{kind}", { params: { path: { kind: k.kind } }, headers: key, body: { switched_on: form.has("on"), email: form.has("email"), sms: form.has("sms"), any_hour: form.has("any_hour"), ahead: k.ahead == null ? undefined : Number(form.get("ahead")) || undefined, version: k.version } })), { fresh: ["message-kinds", "message-text"], done: () => { setOpen(false); toast("Saved."); } });
   if (k.kind === "footer" || k.kind === "gathered") return null;
-  const says = [k.switched_on ? `Sent by ${howOf(k).toLowerCase()}` : "Switched off", k.switched_on && k.ahead != null && `${k.ahead} ${k.ahead_unit} ahead`, k.switched_on && (k.any_hour ? "at any time" : "outside quiet hours"), k.news && "only to people who agreed to get news"].filter(Boolean).join(", ");
+  const says = [k.switched_on ? `Sent by ${howOf(k).toLowerCase()}` : "Turned off", k.switched_on && k.ahead != null && `${k.ahead} ${k.ahead_unit} ahead`, k.switched_on && (k.any_hour ? "at any time" : "outside quiet hours"), k.news && "only to people who agreed to get news"].filter(Boolean).join(", ");
   return (
     <p className="says-how">{says}. {everywhere && <TextButton onClick={() => setOpen(true)}>Change</TextButton>}
       {open && (
-        <Dialog title="How it goes" onClose={() => setOpen(false)}>
+        <Dialog title="How it is sent" onClose={() => setOpen(false)}>
           <form onSubmit={(e) => { e.preventDefault(); save.go(new FormData(e.currentTarget)); }} noValidate>
-            <Tick label="Send it" name="on" defaultChecked={k.switched_on} />
+            <Tick label="Send this message" name="on" defaultChecked={k.switched_on} />
             <Tick label="By email" name="email" defaultChecked={k.email} />
             {!k.to_staff && <Tick label="By text message, to people who agreed to get texts" name="sms" defaultChecked={k.sms} />}
             <Tick label="During quiet hours too" name="any_hour" defaultChecked={k.any_hour} />
@@ -142,7 +142,7 @@ function Write({ data: d, scope }: { data: Loaded; scope: Scope }) {
           {text.blocks.map((b, n) => (
             <fieldset key={n} className="piece">
               <legend>{blockWords[b.type]}</legend>
-              <Menu label={`Move or take out ${blockWords[b.type].toLowerCase()} ${n + 1}`} words="Move" look="link" items={[...(n > 0 ? [{ name: "Up", do: () => move(n, n - 1) }] : []), ...(n < text.blocks.length - 1 ? [{ name: "Down", do: () => move(n, n + 1) }] : []), { name: "Remove", line: true, do: () => drop(n) }]} />
+              <Menu label={`Move or remove ${blockWords[b.type].toLowerCase()} ${n + 1}`} words="Move" look="link" items={[...(n > 0 ? [{ name: "Up", do: () => move(n, n - 1) }] : []), ...(n < text.blocks.length - 1 ? [{ name: "Down", do: () => move(n, n + 1) }] : []), { name: "Remove", line: true, do: () => drop(n) }]} />
               {b.type === "text" ? <Area label={`Text ${n + 1}`} rows={Math.min(14, Math.max(3, b.text.split("\n").length + Math.floor(b.text.length / 70)))} value={b.text} onChange={(e) => set(n, { ...b, text: e.target.value })} error={wrong(`blocks.${n}`)} />
                 : b.type === "button" ? <div className="two"><Field label="Button text" type="text" value={b.text} onChange={(e) => set(n, { ...b, text: e.target.value })} error={wrong(`blocks.${n}`)} autoComplete="off" /><Choose label="Opens" value={b.link} onChange={(e) => set(n, { ...b, link: e.target.value })} hint={d.links.find((l) => l.name === b.link)?.known === false ? "Hidden until this page is set under Setup" : undefined}>{d.links.map((l) => <option key={l.name} value={l.name}>{l.label}</option>)}</Choose></div>
                   : b.type === "details" ? (

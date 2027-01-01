@@ -63,7 +63,7 @@ export function Signers({ rows }: { rows: Schemas["Signer"][] }) {
       {on && (
         <Dialog title={`How do you know that ${on.name} can sign?`} onClose={() => setOn(undefined)}>
           <form onSubmit={(e) => { e.preventDefault(); note.go(new FormData(e.currentTarget)); }} noValidate>
-            <Field label="What you saw" name="how" defaultValue={on.proof ?? ""} hint="Such as Birth certificate seen at the desk. Do not write down any document numbers." error={note.wrong("how")} autoComplete="off" />
+            <Field label="What you saw" name="how" defaultValue={on.proof ?? ""} hint="For example, saw birth certificate at the desk. Don't enter any document numbers." error={note.wrong("how")} autoComplete="off" />
             {note.error && !note.wrong("how") && <Failed error={note.error} />}
             <footer><Button onClick={() => setOn(undefined)}>Cancel</Button><Button type="submit" kind="main" busy={note.busy}>Save</Button></footer>
           </form>
@@ -120,7 +120,7 @@ export function Keeping({ person: p, hold, forget: asked }: { person: Person; ho
           </form>
         </Dialog>
       )}
-      {open === "agree" && <Sure title={`Delete the papers of ${p.first_name}?`} does="Approve and delete" busy={agree.busy} onDo={() => agree.go()} onClose={() => setOpen(undefined)}><p>Signed papers and files past their time are deleted now and cannot be restored. The history shows that they existed, not what was in them.</p>{agree.error && <Failed error={agree.error} />}</Sure>}
+      {open === "agree" && <Sure title={`Delete the papers of ${p.first_name}?`} does="Approve and delete" busy={agree.busy} onDo={() => agree.go()} onClose={() => setOpen(undefined)}><p>Signed papers and files that no longer have to be kept are deleted now and cannot be restored. The history shows that they existed, but not what was in them.</p>{agree.error && <Failed error={agree.error} />}</Sure>}
       {told && (
         <Dialog title={!told.goes ? "Nothing can be deleted yet" : told.request.approved_at ? `${told.goes} deleted` : `${told.goes} can be deleted`} onClose={() => setTold(undefined)}>
           {!told.request.approved_at && <p>Ask someone else on your team to open this page and approve.</p>}
@@ -162,7 +162,7 @@ export function SigningRules({ club }: { club: { id: string; name: string } }) {
             <Tick label={<Told says="Staff can copy a link and share it" more="The signed paper shows who shared it" />} name="links_by_hand" defaultChecked={r.links_by_hand} />
             <Tick label={<Told says="Require a code with every link" more="Harbor emails a six digit code to the signer, so a forwarded link does not work on its own" />} name="asks_code" defaultChecked={r.asks_code} />
             <Tick label={<Told says="Guardians can sign only after you check their proof" more="Staff record what they saw" />} name="needs_proof" defaultChecked={r.needs_proof} />
-            <DateField label="Let people in without their papers until" optional name="lets_in_until" start={r.lets_in_until} from={today} hint="For a club that has just moved to Harbor. Until then, people are only reminded" error={change.wrong("lets_in_until")} />
+            <DateField label="Let people check in without signed papers until" optional name="lets_in_until" start={r.lets_in_until} from={today} hint="For a club that just moved to Harbor. Until that day, people are only reminded" error={change.wrong("lets_in_until")} />
             <Words error={change.wrong("electronic")} start={r.electronic ?? ""} />
             {change.error && !change.wrong("electronic") && <Failed error={change.error} />}
             <footer><Button onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" kind="main" busy={change.busy}>Save</Button></footer>

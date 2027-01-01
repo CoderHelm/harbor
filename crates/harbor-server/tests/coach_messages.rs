@@ -629,3 +629,39 @@ async fn a_cancelled_program_is_one_message_to_each_of_its_coaches(pool: PgPool)
     assert_eq!(who(&now), [("taught_cancelled", "coach0@example.com")]);
     assert_eq!(now[0].3, format!("Cancelled: Learn to row every {day} at 5:00 PM from {date}"));
 }
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_program_names_every_coach_it_still_has_however_far_ahead(pool: PgPool) {
+    let t = Town::new(pool).await;
+    let on = |n: i64| today() + Duration::days(n);
+    let season = t
+        .made("/v1/seasons", json!({ "club_id": t.club, "kind": "term", "state": "published", "name": "Winter", "starts_on": today(), "ends_on": on(60) }))
+        .await;
+    let p =
+        t.made("/v1/programs", json!({ "season_id": id(&season), "activity_id": t.class, "name": "Learn to row", "capacity": 8, "state": "published" })).await;
+    let mut days: Vec<u32> = [3, 4].iter().map(|n| on(*n).weekday().number_from_monday()).collect();
+    days.sort_unstable();
+    let weekly = json!({ "activity_id": t.class, "club_id": t.club, "offering_id": id(&p), "weekdays": days, "at_time": "17:00", "minutes": 45, "capacity": 8,
+        "starts_on": on(3), "ends_on": on(58), "weeks_ahead": 20, "publishes": true, "staff": by(&t.coaches[0]) });
+    t.made("/v1/schedule/patterns", weekly).await;
+    let path = format!("/v1/programs/{}", id(&p));
+    let coaches = async || -> Vec<String> {
+        t.get(&path).await["coaches"].as_array().unwrap().iter().map(|c| c["instructor_id"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(coaches().await, [t.coaches[0].clone()]);
+
+    let all = t.get(&format!("/v1/schedule?club_id={}&from={}&to={}", t.club, on(50), on(59))).await["sessions"].clone();
+    let last = all.as_array().unwrap().last().unwrap().clone();
+    staffed(&t, &last, by(&t.coaches[1]), json!({})).await;
+    let shown = t.get(&path).await["next_sessions"].clone();
+    let shown = shown.as_array().unwrap();
+    assert!(shown.len() == 12 && shown.iter().all(|s| id(s) != id(&last)), "the last one is beyond those listed");
+    let mut now = coaches().await;
+    now.sort();
+    let mut both = t.coaches[..2].to_vec();
+    both.sort();
+    assert_eq!(now, both);
+
+    t.made(&format!("/v1/schedule/sessions/{}/cancel", id(&last)), json!({ "reason": "Low season" })).await;
+    assert_eq!(coaches().await, [t.coaches[0].clone()], "who has nothing left is not named");
+}
