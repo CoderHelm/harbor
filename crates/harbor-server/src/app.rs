@@ -795,6 +795,8 @@ fn billing_routes() -> OpenApiRouter<App> {
         .routes(routes!(billing::missed::list))
         .routes(routes!(billing::missed::bill))
         .routes(routes!(billing::missed::let_go))
+        .routes(routes!(billing::in_part::preview))
+        .routes(routes!(billing::in_part::bill))
         .routes(routes!(billing::compare::list, billing::compare::create).layer(DefaultBodyLimit::max(billing::compare::MAX_BYTES)))
         .routes(routes!(billing::failures::list))
         .routes(routes!(billing::failures::unplaced))
