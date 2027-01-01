@@ -1,8 +1,17 @@
 import { count } from "../../format";
 import { Tick } from "../../ui";
+import type { Instructor } from "./data";
+import type { Session } from "./plan";
 
 /** Who hears of a change, by name, who does not, and whether others are asked whose names only Harbor knows. */
 export type Heard = { told: string[]; not: string[]; asked?: boolean };
+/** Those of a class, or new on it, by whether Harbor can reach them. */
+export function heardOf(who: { instructor_id: string; name?: string }[], coaches: Instructor[]): Heard {
+  const all = [...new Map(who.map((x) => [x.instructor_id, { name: coaches.find((c) => c.id === x.instructor_id)?.name ?? x.name ?? "The coach", signs: Boolean(coaches.find((c) => c.id === x.instructor_id)?.staff_user_id) }])).values()];
+  return { told: all.filter((x) => x.signs).map((x) => x.name), not: all.filter((x) => !x.signs).map((x) => x.name) };
+}
+/** Whether a change to a class is looked at before it is saved: people are in it, or a coach counts on it. */
+export const counted = (s: Session) => s.state === "published" && (s.taken + s.waiting > 0 || s.staff.length > 0);
 const list = new Intl.ListFormat(undefined, { type: "conjunction" });
 const named = (names: string[]) => (names.length > 3 ? `${count(names.length)} coaches` : list.format(names));
 

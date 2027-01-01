@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { useLocation } from "react-router";
 import api, { read, sure } from "../api";
 import { count, many, rough } from "../format";
 import { lookAgain } from "../jobs";
@@ -19,7 +19,7 @@ import { Page, ViewLine } from "./page";
 import { Panel } from "./panel";
 import { type Action, Menu, Pop } from "./pop";
 import { Bone, Slow, State } from "./states";
-import { useTyped } from "./typed";
+import { useAsked, useTyped } from "./typed";
 import { type Col, ColumnsButton, howMany, nobody, type Selected, Table, useLayout } from "./table";
 import { toast } from "./toast";
 
@@ -69,7 +69,7 @@ type Its<T> = {
  * All of what is asked stands in the address, so back works and a link shows somebody else the same.
  */
 export function ListPage<T extends { id: string }>({ list: name, title, noun, first, columns, fields, views, tabs, sort: usual, to, hint, actions, bulk: wanted, more = [], panel, elsewhere, menu, empty, always: held = [], kinds, about, besides, ahead, jump, adds }: Its<T>) {
-  const [params, setParams] = useSearchParams(), { pathname } = useLocation();
+  const [params, setParams] = useAsked(), { pathname } = useLocation();
   const scope = useScope(), layout = useLayout(name, columns);
   useByRegion();
   // Asked only of a server that says it has them, and views only for a list it keeps them of.
@@ -84,11 +84,14 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
     return [{ id: v.id, name: v.name, kinds: its, where: q.getAll("where").filter((w) => w !== its), sort: q.get("sort") ?? undefined, search: q.get("search") ?? undefined, later: true, note: v.shared && !v.mine ? "Shared" : "Saved" }];
   })];
   // Once something is changed the address says all of it, and the view is only where it began. A link that asks the same as a view is that view.
-  const own = params.has("own"), linked = own && !params.has("view") ? params.getAll("where").join() : "";
-  const view = all.find((v) => (linked ? v.where?.join() === linked : v.id === params.get("view"))) ?? views[0]!;
-  const where = own ? params.getAll("where") : view.where ?? [], search = (own ? params.get("search") : view.search) ?? "", sort = params.get("sort") ?? view.sort ?? usual;
+  const asksFor = (p: URLSearchParams) => {
+    const own = p.has("own"), linked = own && !p.has("view") ? p.getAll("where").join() : "";
+    const view = all.find((v) => (linked ? v.where?.join() === linked : v.id === p.get("view"))) ?? views[0]!;
+    return { own, view, where: own ? p.getAll("where") : view.where ?? [], search: (own ? p.get("search") : view.search) ?? "", sort: p.get("sort") ?? view.sort ?? usual };
+  };
+  const { own, view, where, search, sort } = asksFor(params);
   const set = (next: { where?: string[]; search?: string; sort?: string }) => setParams((p) => {
-    const now = { where, search, sort, ...next };
+    const now = { ...asksFor(p), ...next };
     p.set("own", "1");
     p.delete("where");
     for (const w of now.where) p.append("where", w);
@@ -170,9 +173,9 @@ export function ListPage<T extends { id: string }>({ list: name, title, noun, fi
       </div>
       {openId && panel && (beside ?? elsewhere) && <Guard turn={openId} broken={(again) => <Panel title={PART_NOT_SHOWN} onClose={() => show()}><PartBroken again={again} /></Panel>}><Beside draw={() => (beside ? panel(beside, () => show()) : elsewhere?.(openId, () => show()))} /></Guard>}
       {taking && <TakeOut title={title} noun={noun} asks={{ list: name, ...question, columns: ["name", ...shown.map((c) => c.key)], format: "csv" }} onClose={() => setTaking(false)} />}
-      {changing === "name" && its && <ChangeView list={name} view={its} shares={shares} query={own ? query(search, keeps, sort) : undefined} onClose={() => setChanging(undefined)} onSaved={() => setParams(new URLSearchParams({ view: its.id }))} />}
-      {changing === "remove" && its && <RemoveView list={name} view={its} onClose={() => setChanging(undefined)} onDone={() => setParams(new URLSearchParams())} />}
-      {saving && <SaveView list={name} shares={shares} query={query(search, keeps, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(new URLSearchParams({ view: id }))} />}
+      {changing === "name" && its && <ChangeView list={name} view={its} shares={shares} query={own ? query(search, keeps, sort) : undefined} onClose={() => setChanging(undefined)} onSaved={() => setParams(() => new URLSearchParams({ view: its.id }))} />}
+      {changing === "remove" && its && <RemoveView list={name} view={its} onClose={() => setChanging(undefined)} onDone={() => setParams(() => new URLSearchParams())} />}
+      {saving && <SaveView list={name} shares={shares} query={query(search, keeps, sort)} onClose={() => setSaving(false)} onSaved={(id) => setParams(() => new URLSearchParams({ view: id }))} />}
     </Page>
   );
 }
