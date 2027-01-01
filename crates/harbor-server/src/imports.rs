@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
+use crate::billing::owed::opened_by_import;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
 use crate::db::{Held, fixed};
 use crate::error::{Error, Problem, Result, Sent};
@@ -434,6 +435,33 @@ struct Around {
     open: Open,
     whole: bool,
     listed: Listed,
+    parts: NewParts,
+}
+
+/// Memberships whose shared bill is written anew by the files, by their numbers.
+struct NewParts {
+    /// The files have a list of who shares, and it is the whole one.
+    all: bool,
+    shared: HashSet<String>,
+    /// With a fixed amount in a currency that the row names.
+    named: HashSet<(String, String)>,
+}
+
+impl NewParts {
+    fn read(checked: &Checked, whole: bool) -> Self {
+        let rows = rows_of(checked, "membership_payers");
+        let of = |r: &Row| r.text("membership_id").map(str::to_string);
+        Self {
+            all: whole && checked.files.iter().any(|f| f.spec.name == "membership_payers" && f.total > 0),
+            shared: rows.iter().filter_map(of).collect(),
+            named: rows.iter().filter_map(|r| Some((of(r)?, r.text("currency")?.to_string()))).collect(),
+        }
+    }
+
+    /// Whether what Harbor holds of a membership in another currency goes away with this load.
+    fn replace(&self, membership: &str, currency: &str) -> bool {
+        if self.shared.contains(membership) { self.named.contains(&(membership.into(), currency.into())) } else { self.all }
+    }
 }
 
 /// What a load has to leave alone. The parts of a bill go with their membership, and what belongs to a
@@ -1156,6 +1184,34 @@ async fn load_chunk(
             true
         });
     }
+    if w.spec.name == "memberships" {
+        // A fixed amount is in the currency it was agreed on in, and is never read as the same number in another.
+        let there: Vec<Uuid> = ready.iter().filter(|(what, _)| !matches!(what, Fate::New)).map(|r| r.1.target).collect();
+        let fixed: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT s.membership_id, a.currency::text FROM billing.split s JOIN billing.account a ON a.id = s.account_id JOIN memberships.membership m ON m.id = s.membership_id
+             WHERE s.membership_id = ANY($1) AND s.amount_minor IS NOT NULL AND (s.ends_on IS NULL OR s.ends_on >= platform.today(m.club_id))",
+        )
+        .bind(there)
+        .fetch_all(&mut *db)
+        .await?;
+        let theirs = |r: &Ready| fixed.iter().find(|(m, currency)| *m == r.target && Some(currency.as_str()) != r.values["currency"].as_str());
+        let other: Vec<Uuid> = ready.iter().filter(|(_, r)| theirs(r).is_some()).map(|(_, r)| r.target).collect();
+        let stay = if other.is_empty() { HashSet::new() } else { touched(db, w.source, &other, overwrite).await? };
+        ready.retain(|(_, r)| {
+            let Some((_, agreed)) = theirs(r) else { return true };
+            let says = r.values["currency"].as_str().unwrap_or_default();
+            if around.parts.replace(&r.row.id, says) && !stay.contains(&r.target) {
+                return true;
+            }
+            let message = if stay.contains(&r.target) {
+                format!("Someone pays a fixed amount in {agreed} for this membership, and this row is in {says}. End their part in Harbor first.")
+            } else {
+                format!("Someone pays a fixed amount in {agreed} for this membership, and this row is in {says}. Send their part too, with its amount in {says} and the currency beside it.")
+            };
+            refused.push(Refused { line: r.row.line, id: r.row.id.clone(), column: Some("currency"), message, kind: None });
+            false
+        });
+    }
     if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
@@ -1204,6 +1260,7 @@ async fn load_chunk(
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
+            open_days(&mut together, w.spec.name, &ready).await?;
             together.commit().await?;
             vec![true; ready.len()]
         }
@@ -1215,6 +1272,7 @@ async fn load_chunk(
                 let mut alone = db.begin().await?;
                 match w.write(&mut alone, one).await {
                     Ok(()) => {
+                        open_days(&mut alone, w.spec.name, one).await?;
                         alone.commit().await?;
                         written.push(true);
                     }
@@ -1235,6 +1293,16 @@ async fn load_chunk(
     keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
     entered(db, &arrived).await?;
     Ok((refused, told))
+}
+
+/// Days these rows leave open in months whose run is over are listed at once.
+async fn open_days(db: &mut PgConnection, file: &str, ready: &[Ready<'_>]) -> Result<()> {
+    let ids: Vec<Uuid> = match file {
+        "memberships" => ready.iter().map(|r| r.target).collect(),
+        "freezes" | "price_changes" => ready.iter().filter_map(|r| r.values["membership_id"].as_str()?.parse().ok()).collect(),
+        _ => return Ok(()),
+    };
+    opened_by_import(db, &ids).await
 }
 
 fn is_own(row: &Row) -> bool {
@@ -1673,7 +1741,7 @@ async fn around(db: &mut PgConnection, batch: Uuid, checked: &Checked, links: &m
     let mut listed = Listed::read(db, checked).await?;
     listed.whole = whole;
     listed.leave_out(checked, &mut stands.reach, links);
-    Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, listed })
+    Ok(Around { stands, open: Open::read(db, &checked.source).await?, whole, listed, parts: NewParts::read(checked, whole) })
 }
 
 /// Every load takes this to write, and a preview of the month waits for it.
@@ -2611,7 +2679,7 @@ pub async fn preview_folder(app: &App, folder: &Folder, overwrite: bool) -> Resu
     let mut listed = Listed::read(&mut db, &checked).await?;
     listed.whole = true;
     listed.leave_out(&checked, &mut stands.reach, &mut links);
-    let around = Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, listed };
+    let around = Around { stands, open: Open::read(&mut db, &checked.source).await?, whole: true, listed, parts: NewParts::read(&checked, true) };
     let (counts, _) = Box::pin(preview(&mut db, &checked, overwrite, &around, &links)).await?;
     Ok((checked, counts))
 }

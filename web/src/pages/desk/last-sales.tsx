@@ -35,8 +35,8 @@ export function LastSales({ clubs, quiet, onShow, onBack }: {
     <>
       {others.map((s) => (
         <div key={idOf(s)} className="desk-sold unsold" role="status">
-          <strong>{"of" in s ? "A return" : "A sale"} by whoever was signed in before, at {clockOf(s, at(s)!)}, has no answer yet</strong>
-          <p>Look in Sales before you do it again.</p>
+          <strong>{"of" in s ? "A return" : "A sale"} by the last person signed in here, at {clockOf(s, at(s)!)}, is not confirmed yet</strong>
+          <p>Check Sales before you try again.</p>
           <footer><TextButton onClick={() => setRead([...read, idOf(s)])}>Close</TextButton></footer>
         </div>
       ))}
@@ -51,21 +51,21 @@ function Last({ sent: s, club, quiet, onBack }: { sent: Sent; club: Club; quiet?
   const sum = (minor: number) => money(minor, club.currency), at = clockOf(s, club), back = "of" in s, what = `the ${back ? "return" : "sale"} of ${sum(s.total)} at ${at}`;
   if (s.sale) return quiet ? null : (
     <div className="desk-sold" role="status">
-      <strong>{back ? `${sum(s.total)} given back` : s.change > 0 ? `Change ${sum(s.change)}` : `Sold for ${sum(s.total)}`}</strong><small>Receipt {s.sale.number}, {back ? "return" : "sale"} of {at}</small>
+      <strong>{back ? `${sum(s.total)} refunded` : s.change > 0 ? `Change ${sum(s.change)}` : `Sold for ${sum(s.total)}`}</strong><small>Receipt {s.sale.number}, {back ? "return" : "sale"} of {at}</small>
     </div>
   );
   if (s.no) return (
     <div className="desk-sold unsold" role="alert">
       <strong>T{what.slice(1)} was not {back ? "saved" : "made"}</strong>
       <p>{s.no}</p>
-      <p>{back ? `Nothing on receipt ${s.receipt} has changed. Start the return again.` : handedOver(s) ? "Give back what you were given, or sell it again." : s.body.payments.length > 1 ? "Give back any cash or check you were given, or sell it again." : "Sell it again if they still want it."}</p>
+      <p>{back ? `Nothing on receipt ${s.receipt} has changed. Start the return again.` : handedOver(s) ? "Return what the customer gave you, or make the sale again." : s.body.payments.length > 1 ? "Return any cash or check the customer gave you, or make the sale again." : "If they still want it, make the sale again."}</p>
       <footer>{!back && !quiet && onBack && <TextButton onClick={() => { onBack(s); forget(s); }}>Put it back in the basket</TextButton>}<TextButton onClick={() => forget(s)}>Close</TextButton></footer>
     </div>
   );
   return (
     <div className="desk-sold unsold" role="status">
-      <strong>Harbor has not said yet whether {what} was {back ? "saved" : "made"}</strong>
-      {tooOld(s) ? <><p>Look for it in Sales before you do it again.</p><footer><TextButton onClick={() => forget(s)}>Close</TextButton></footer></> : <p>It is asked again until it answers. {back ? "Do not give the money back a second time." : "Do not sell it again."}{s.change > 0 && ` The change is ${sum(s.change)}.`}</p>}
+      <strong>Not confirmed yet: {what}</strong>
+      {tooOld(s) ? <><p>Check Sales before you try again.</p><footer><TextButton onClick={() => forget(s)}>Close</TextButton></footer></> : <p>Harbor keeps checking until it knows. {back ? "Don't refund the money again." : "Don't make the sale again."}{s.change > 0 && ` The change is ${sum(s.change)}.`}</p>}
     </div>
   );
 }
