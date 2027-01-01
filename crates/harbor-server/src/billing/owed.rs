@@ -1047,23 +1047,35 @@ struct Asked {
 /// after the last day another system billed or on the day Harbor began to charge, whichever is the latest. An extra was sold by Harbor,
 /// so what another system billed says nothing about it.
 pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, listed: &HashMap<Uuid, Vec<Billed>>) -> Result<Vec<Overlooked>> {
-    let runs: (Option<NaiveDate>, Option<NaiveDate>) =
-        sqlx::query_as("SELECT min(period_start), max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
-            .bind(club)
-            .fetch_one(&mut *db)
-            .await?;
-    let (Some(first), Some(newest)) = runs else { return Ok(Vec::new()) };
+    let newest: Option<NaiveDate> = sqlx::query_scalar("SELECT max(period_start) FROM billing.run WHERE club_id = $1 AND kind = 'bill' AND state = 'done'")
+        .bind(club)
+        .fetch_one(&mut *db)
+        .await?;
     // The next run still looks at the month of the newest one.
-    let (floor, last) = (floor_of(first), newest - Days::new(1));
+    let Some(last) = newest.map(|n| n - Days::new(1)) else { return Ok(Vec::new()) };
     // Nearly every membership has all its days on record, and only the others are worked out.
     const BROUGHT: &str = brought_with_a_price!();
+    let only = match whose {
+        Whose::Known(only) => only.map(|id| vec![id]),
+        // Hardly anybody is one of them, and a page asks, so nobody else is looked at.
+        Whose::NotKnown => {
+            let harbors = "SELECT 1 FROM billing.billed_days d WHERE d.membership_id = m.id AND d.addon_id IS NULL AND d.billed_by = 'harbor'";
+            let sql = format!(
+                "SELECT m.id FROM memberships.membership m WHERE {AT_CLUB} AND {BROUGHT} AND NOT EXISTS ({harbors} AND d.there_until IS NOT NULL)
+                   AND (m.billed_through IS NULL OR EXISTS ({harbors}))"
+            );
+            Some(sqlx::query_scalar(crate::db::fixed(sql)).bind(club).fetch_all(&mut *db).await?)
+        }
+    };
+    if only.as_ref().is_some_and(|ids: &Vec<Uuid>| ids.is_empty()) {
+        return Ok(Vec::new());
+    }
     let sql = format!(
         "SELECT m.id, b.first, b.there_until, {BROUGHT} AS brought FROM memberships.membership m
            CROSS JOIN LATERAL (SELECT min(first_day) AS first, CASE WHEN count(*) = 0 THEN m.billed_through ELSE max(there_until) END AS there_until
              FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') b
-           CROSS JOIN LATERAL (SELECT greatest(m.starts_on, $2) AS from_day, greatest(m.starts_on, b.there_until + 1, $2) AS plan_from, least(m.ends_on, $3) AS to_day) x
-         WHERE {AT_CLUB} AND ($4::uuid IS NULL OR m.id = $4) AND x.from_day <= x.to_day AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
-           AND (NOT $5 OR b.there_until IS NULL)
+           CROSS JOIN LATERAL (SELECT m.starts_on AS from_day, greatest(m.starts_on, b.there_until + 1) AS plan_from, least(m.ends_on, $2) AS to_day) x
+         WHERE {AT_CLUB} AND ($3::uuid[] IS NULL OR m.id = ANY($3)) AND x.from_day <= x.to_day AND NOT (m.state = 'ended' AND m.ends_on IS NULL)
            AND (EXISTS (SELECT 1 FROM memberships.membership_addon a
                  CROSS JOIN LATERAL (SELECT greatest(a.starts_on, x.from_day) AS from_day, least(a.ends_on, x.to_day, CASE WHEN a.cadence = 'once' THEN a.starts_on END) AS to_day) y
                WHERE a.membership_id = m.id AND y.from_day <= y.to_day
@@ -1074,9 +1086,7 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
                   UNION ALL SELECT first_day, last_day FROM billing.missed_days WHERE membership_id = m.id AND addon_id IS NULL AND change_id IS NULL) d), '{{}}') @> daterange(x.plan_from, x.to_day, '[]'))
          ORDER BY m.id"
     );
-    let only = if let Whose::Known(only) = whose { only } else { None };
-    let rows: Vec<Asked> =
-        sqlx::query_as(crate::db::fixed(sql)).bind(club).bind(floor).bind(last).bind(only).bind(whose == Whose::NotKnown).fetch_all(&mut *db).await?;
+    let rows: Vec<Asked> = sqlx::query_as(crate::db::fixed(sql)).bind(club).bind(last).bind(only).fetch_all(&mut *db).await?;
     let mut out = Vec::new();
     for some in rows.chunks(500) {
         let asked: HashMap<Uuid, &Asked> = some.iter().map(|a| (a.id, a)).collect();
@@ -1128,7 +1138,6 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
             for p in unbilled(life, life.starts_on.max(ours), last, 1, &closed) {
                 let term = life.term_on(p.from);
                 if term.club_id == club
-                    && p.from >= floor
                     && (whose != Whose::NotKnown || p.addon_id.is_none())
                     && charged.contains(&term.account_id)
                     && p.lines.iter().any(|l| l.amount_minor + l.company_minor != 0)
