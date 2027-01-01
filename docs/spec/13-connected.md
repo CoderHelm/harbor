@@ -60,11 +60,11 @@ The person who asked waits up to eight seconds. After that they are told that it
 
 **The activity log names the person who asked,** a member of staff or a member, with a line for the request and one for the result: `cancel_membership.asked`, then `cancel_membership.done`, `.refused` with the words, or `.not_known`. The same goes for every action but a visit, which has the entry log.
 
-**Needs attention** lists every request without a confirmed result, and every refusal that the person who asked has not seen yet. A refusal stays there until staff have informed them.
+**Needs attention** lists every request without a confirmed result, and every refusal that the person who asked has not seen yet. It stands at the top of the page, and only when something is in it. A refusal stays there until staff have informed them.
 
 **A cancelled membership that the other system refuses** is not cancelled in Harbor either, and it stays under **Needs attention** until it has a last day there, because its charges go on. Somebody ends it in the other system. Harbor checks every day and removes the entry by itself. The entry has the days it has waited and the next charge, as far as the other system says so. When the member stays after all, a person records that. The club cannot switch before.
 
-No system says beforehand whether Harbor's user may end memberships. The settings of the connection say that it is not known until the first time, and after a refusal that each has to be ended there by hand.
+No system says beforehand whether Harbor's user may end memberships. The settings of the connection say that Harbor only learns it when it first tries, and after a refusal that each has to be ended there by hand.
 
 | `type` of the refusal | Meaning |
 | --- | --- |

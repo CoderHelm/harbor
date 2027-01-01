@@ -51,7 +51,7 @@ pub async fn may_end(db: &mut PgConnection, club: Uuid, about: &acting::About) -
         _ if !there => None,
         Some(true) => None,
         Some(false) => Some("Harbor has no right to end memberships there. Each one has to be ended there by hand, and stays on the list until it is."),
-        None => Some("Whether Harbor may end memberships there is not known until the first time."),
+        None => Some("Harbor only learns whether it may end memberships there when it first tries."),
     })
 }
 

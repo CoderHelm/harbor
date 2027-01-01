@@ -50,6 +50,7 @@ export function InFront({ move: m }: { move: Move }) {
         {!ran && noId.length > 0 && <p><Problem>{noId.length === 1 ? `${noId[0]!.name} has` : `${noId.length} doors and desks have`} no ID from {f.system}.</Problem></p>}
         {!ran && f.copy_old && <p><Problem>The last update is older than the limit you set.</Problem></p>}
       </Now>
+      <Requests club={club} />
       {!ran && f.in_the_way.length > 0 && <Section title="Before you can switch"><List label="Before you can switch" first="Open item" rows={f.in_the_way} id={(w) => `${w.what} ${w.detail}`} name={(w) => w.what} sub={(w) => local(w.detail)} columns={[]} /></Section>}
       <Section title={ran ? "System of record" : "Connected data"} aside={!ran && <TextButton onClick={() => setChoosing(true)}>Change</TextButton>}>
         <List label={ran ? "System of record" : "Connected data"} first="Data" rows={f.areas} id={(a) => a.area} name={(a) => a.name} sub={(a) => a.why_not} columns={[{ name: "Status", phone: true, right: true, cell: (a) => states(a.state, f.system) }]} />
@@ -65,8 +66,7 @@ export function InFront({ move: m }: { move: Move }) {
           <List label="Visits not sent" first="Reason" rows={f.visits_not_sent} id={(v) => v.why} name={(v) => notSent(v.why, f.system)} sub={(v) => `Since ${moment(v.since, club)}`} columns={[{ name: "Visits", phone: true, right: true, cell: (v) => count(v.count) }]} />
         </Section>
       )}
-      {!ran && <Section title="Limitations">{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}
-      <Requests club={club} />
+      {!ran && f.unknown.length > 0 && <Section title="Limitations">{f.unknown.map((u) => <p key={u}>{u}</p>)}</Section>}
       <Compared club={club} system={f.system} />
       {choosing && <Choose club={club} front={f} onClose={() => setChoosing(false)} />}
     </>
@@ -120,9 +120,10 @@ function Requests({ club }: { club: string }) {
   const told = useDo((id: string, key) => ask(api.POST("/v1/requests/{id}/told", { params: { path: { id } }, headers: key })));
   const [done, setDone] = useState(false);
   const settle = useDo((note: string, key) => ask(api.POST("/v1/requests/{id}/settle", { params: { path: { id: about!.id } }, headers: key, body: { done, note } })), () => setAbout(undefined));
+  if (!q.error && !q.data?.length) return null;
   return (
     <Section title="Needs attention">
-      {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : !q.data.length ? <p className="quiet">Nothing needs attention.</p> : (
+      {!q.data ? <Failed error={q.error} again={() => q.refetch()} /> : (
         <List label="Needs attention" first="Request" rows={q.data} id={(r) => r.id} name={(r) => <>{asked[r.what] ?? r.what}{r.person && `, ${r.person}`}</>} sub={(r) => (r.to_end_there ? stillThere(r) : r.by_hand ?? r.detail)} columns={[
           { name: "Requested", cell: (r) => <>{ago(r.asked_at)}<small>{r.asked_by}</small></> },
           { name: "Status", phone: true, right: true, cell: (r) => (r.to_end_there ? <Problem>Not ended yet</Problem> : r.state === "refused" ? <Problem>Not done</Problem> : r.state === "done" ? "Completed" : "Checking") },
@@ -140,6 +141,9 @@ function Requests({ club }: { club: string }) {
   );
 }
 
+const same = (agreed: number, compared: number) =>
+  compared === 1 ? `Harbor's rules gave ${agreed ? "the same" : "a different"} result for the 1 booking or fee compared so far.` : `Harbor's rules gave the same result for ${count(agreed)} of ${count(compared)} bookings and fees.`;
+
 /** Where Harbor's own rules gave a different result. */
 function Compared({ club, system }: { club: string; system: string }) {
   const q = useQuery({ queryKey: ["move", "compared", club], queryFn: () => ask(api.GET("/v1/clubs/{id}/front/compared", { params: { path: { id: club } } })) });
@@ -149,7 +153,7 @@ function Compared({ club, system }: { club: string; system: string }) {
     <Section title="Rule comparison">
       {q.error ? <Failed error={q.error} again={() => q.refetch()} /> : !q.data ? <Loading rows={2} /> : (
         <>
-          <p>{q.data.compared ? `Harbor's rules gave the same result for ${count(q.data.agreed)} of ${count(q.data.compared)} bookings and fees.` : "No bookings compared yet."} Doors and membership prices are not compared.</p>
+          <p>{q.data.compared ? same(q.data.agreed, q.data.compared) : "No bookings compared yet."} Doors and membership prices are not compared.</p>
           {q.data.cost_not_said > 0 && <p><Problem>For {many(q.data.cost_not_said, "late cancel or missed class", "late cancels and missed classes")} {system} did not report the fee.</Problem> Harbor would have charged {money(q.data.cost_not_said_minor, q.data.currency)}. Check some of them there before you switch.</p>}
           {q.data.open.length > 0 && (
             <List label="Rule comparison" first="Booking" rows={q.data.open} id={(d) => d.id} name={(d) => d.person ?? "Name not known"} sub={(d) => ago(d.asked_at)} columns={[

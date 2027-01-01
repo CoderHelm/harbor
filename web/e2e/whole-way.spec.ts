@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { portrait } from "./portrait";
 import { harbor, link, needsTheInventedApp } from "./sign-in";
 
 // One club from its key to the switch and back. The system it comes from is invented, and runs beside Harbor.
@@ -71,7 +72,7 @@ async function picture(name: string) {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 /** With a photo the desk checks them in at once. */
-const face = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+let face: Buffer;
 const photograph = async (person: string) => expect((await page.request.put(`/v1/people/${ids[person]}/photo`, { headers: { ...headers(), "content-type": "image/png" }, data: face })).status()).toBe(204);
 const signIn = async () => {
   await page.goto(link());
@@ -86,6 +87,7 @@ async function shown(value: string) {
 test.describe.configure({ mode: "serial" });
 test.setTimeout(150_000);
 test.beforeAll(async ({ browser }) => {
+  face = await portrait(browser);
   arrive(files());
   system = spawn(other, { stdio: ["ignore", "pipe", "inherit"] });
   there = await new Promise<string>((ready, no) => { system.stdout!.once("data", (d) => ready(String(d).trim())); system.once("error", no); });

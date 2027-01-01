@@ -307,7 +307,7 @@ async fn a_membership_harbor_may_not_end_there_stays_on_the_list_until_it_has_en
         let front = harbor::connected::setting::front(&mut c.f.pool.acquire().await.unwrap(), c.f.club).await.unwrap();
         front.unknown.join(" ")
     };
-    assert!(limits().await.contains("Whether Harbor may end memberships there is not known until the first time."));
+    assert!(limits().await.contains("Harbor only learns whether it may end memberships there when it first tries."));
     let (no, last) = may_not_end(&c).await;
     assert_eq!((no.status.as_u16(), &no.body["type"]), (409, &json!("no_right_there")), "{}", no.body);
     assert!(limits().await.contains("Harbor has no right to end memberships there."));

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { portrait } from "./portrait";
 import { harbor, link } from "./sign-in";
 
 // A club works in Harbor while an invented system still decides, and switches in the middle of what people do.
@@ -40,7 +41,7 @@ async function tell(path: string, method: "POST" | "PUT", body?: unknown) {
 const inside = async () => (await (await fetch(`${there}/clubs/${club}/system`)).json()).system as { bookings: Record<string, { person: string; state: string }>; payments: { person: string; amount_minor: number }[] };
 const book = (person: string) => post("/v1/bookings", { session_id: session, person_id: ids[person], or_wait: true });
 /** With a photo the desk checks them in at once. */
-const face = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+let face: Buffer;
 const photograph = async (person: string) => expect((await page.request.put(`/v1/people/${ids[person]}/photo`, { headers: { ...headers(), "content-type": "image/png" }, data: face })).status()).toBe(204);
 /** Everybody in the other system, with a membership for all but these. */
 const theirs = (without: string[] = []) => ({
@@ -62,6 +63,7 @@ async function fine(name: string) {
     expect.soft(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${name} moves sideways at ${width}`).toBeLessThanOrEqual(0);
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect.soft(violations.map((v) => `${name} at ${width}: ${v.id} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    expect.soft(await page.locator(".views .here").evaluateAll((all) => all.filter((x) => { const r = x.getBoundingClientRect(); return r.left < 0 || r.right > window.innerWidth; }).length), `${name}: the open tab is in sight at ${width}`).toBe(0);
     const whole = !(await page.getByRole("dialog").count());
     // The head of the page stays in sight, so a whole page is drawn from its top.
     if (whole) await page.evaluate(() => window.scrollTo(0, 0));
@@ -74,6 +76,7 @@ async function fine(name: string) {
 test.describe.configure({ mode: "serial" });
 test.setTimeout(150_000);
 test.beforeAll(async ({ browser }) => {
+  face = await portrait(browser);
   const folder = mkdtempSync(join(tmpdir(), "harbor-east-"));
   for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
   execFileSync(harbor, ["import", "run", folder]);
@@ -184,7 +187,7 @@ test("an answer that got lost is looked up, and nobody books twice", async () =>
   await expect(needs.getByRole("row", { name: /Omar Reed/ })).toContainText("Checking");
   await fine("checking");
   expect((await book("L2")).status()).not.toBe(201);
-  await expect(page.getByText("Nothing needs attention.")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("heading", { name: "Needs attention" })).toHaveCount(0, { timeout: 60_000 });
   expect(Object.values((await inside()).bookings).filter((b) => b.person === "L2")).toHaveLength(1);
 });
 

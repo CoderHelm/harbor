@@ -45,7 +45,7 @@ export function useLine(line: RefObject<HTMLElement | null>) {
       el.toggleAttribute("data-after", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
     };
     const show = () => {
-      const tab = el.querySelector("[aria-current]")?.getBoundingClientRect(), box = el.getBoundingClientRect(), room = 32;
+      const tab = el.querySelector("[aria-current], .here")?.getBoundingClientRect(), box = el.getBoundingClientRect(), room = 32;
       if (tab && el.scrollWidth > el.clientWidth) el.scrollLeft += Math.max(0, tab.right + room - box.right) || Math.min(0, tab.left - room - box.left);
       edges();
     };
