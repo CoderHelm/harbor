@@ -1,0 +1,57 @@
+name: Chosen tests
+
+on:
+  push:
+    branches: ["try-*"]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgres://harbor:harbor@127.0.0.1:5432/harbor
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: harbor
+          POSTGRES_PASSWORD: harbor
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U harbor" --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The largest things on the machine that Rust does not need.
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc && df -h /
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked -p harbor-server --test rules --test joining_fee --test by_itself --test memberships --test unbilled_months --no-run
+      - name: On other days
+        timeout-minutes: 90
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq faketime postgresql-common > /dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null && sudo apt-get install -y -qq postgresql-16 > /dev/null
+          L=$(find /usr/lib -name libfaketime.so.1 | head -1); B=/usr/lib/postgresql/16/bin; test -n "$L" && test -x $B/initdb
+          export FAKETIME_DONT_FAKE_MONOTONIC=1 NO_FAKE_STAT=1 DATABASE_URL=postgres://harbor@127.0.0.1:5433/postgres
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="env LD_PRELOAD=$L"
+          red=0
+          for at in "2027-01-31 20:00" "2027-02-28 20:00" "2027-03-01 04:58" "2027-03-01 20:00"; do
+            export FAKETIME="+$(( $(date -u -d "$at" +%s) - $(date +%s) ))"
+            d=$(mktemp -d); $B/initdb -D $d/db -U harbor -A trust > /dev/null
+            env LD_PRELOAD=$L $B/pg_ctl -D $d/db -o "-p 5433 -k $d" -w -l $d/log start > /dev/null
+            echo "ON $at, the database says $($B/psql $DATABASE_URL -Atc 'select now()')"
+            cargo test --locked -p harbor-server --no-fail-fast --test rules --test joining_fee --test by_itself --test memberships --test unbilled_months 2>&1 | tee one.log | grep -E "^test result|FAILED|panicked|left:|right:" || true
+            grep -q "test result: ok" one.log && ! grep -q "test result: FAILED" one.log || red=1
+            $B/pg_ctl -D $d/db -m immediate stop > /dev/null; rm -rf $d
+          done
+          exit $red
+      - if: always()
+        run: df -h /
