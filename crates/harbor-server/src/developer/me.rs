@@ -320,7 +320,7 @@ pub struct BookingPage {
     pub next: Option<Uuid>,
 }
 
-fn size(limit: Option<i64>) -> usize {
+pub(super) fn size(limit: Option<i64>) -> usize {
     limit.unwrap_or(25).clamp(1, 100) as usize
 }
 

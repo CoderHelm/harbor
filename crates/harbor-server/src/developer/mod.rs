@@ -2,6 +2,8 @@
 //! their own sign-in, and nothing that staff can do. See docs/spec/11-developers.md.
 
 pub mod apps;
+pub mod bills;
+pub mod classes;
 pub mod demo;
 pub mod describe;
 pub mod door;
@@ -10,9 +12,11 @@ pub mod limits;
 pub mod mail;
 pub mod me;
 pub mod memberships;
+pub mod mine;
 pub mod oauth;
 pub mod open;
 mod page;
+pub mod papers;
 pub mod parts;
 pub mod public;
 pub mod sample;
@@ -39,14 +43,24 @@ pub fn routes(api: OpenApiRouter<App>) -> OpenApiRouter<App> {
         .routes(routes!(oauth::revoke))
         .routes(routes!(me::read, me::update))
         .routes(routes!(me::household))
+        .routes(routes!(mine::entry_code))
+        .routes(routes!(mine::messages))
         .routes(routes!(me::sessions))
         .routes(routes!(me::end_session))
+        .routes(routes!(classes::clubs))
+        .routes(routes!(classes::club_day))
+        .routes(routes!(classes::list))
+        .routes(routes!(classes::cover))
+        .routes(routes!(classes::usual))
         .routes(routes!(me::bookings, me::book))
         .routes(routes!(me::cancel_booking))
         .routes(routes!(me::documents))
+        .routes(routes!(papers::signed))
+        .routes(routes!(papers::file))
         .routes(routes!(me::sign_link))
         .routes(routes!(me::balance))
         .routes(routes!(me::receipts))
+        .routes(routes!(bills::bill))
         .routes(routes!(me::payment_page))
         .routes(routes!(memberships::list, memberships::join))
         .routes(routes!(memberships::quote))
