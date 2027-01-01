@@ -506,3 +506,84 @@ async fn a_file_does_not_move_a_part_that_harbor_billed(pool: PgPool) {
     let listed = stays(&app, before).await;
     assert!(!listed.iter().any(|l| l.starts_with("memberships ")), "what Harbor billed is passed over, and not refused: {listed:?}");
 }
+
+/// What an import did, in words.
+async fn said(pool: &PgPool, batch: Uuid) -> String {
+    let counts: serde_json::Value = sqlx::query_scalar("SELECT counts FROM platform.import_batch WHERE id = $1").bind(batch).fetch_one(pool).await.unwrap();
+    let of: Vec<String> = counts
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            format!(
+                "{}: new {} changed {} same {} kept {} held {} refused {} waiting {}",
+                c["file"],
+                c["created"],
+                c["updated"],
+                c["same"],
+                c["kept"],
+                c["held"],
+                c["refused"],
+                c["waiting"].as_array().map_or(0, Vec::len)
+            )
+        })
+        .collect();
+    format!("{of:#?}\nnot loaded {:#?}", left_out(pool, batch).await)
+}
+
+async fn runs_said(pool: &PgPool) -> String {
+    let who: Vec<String> =
+        sqlx::query_scalar("SELECT c.name || ' ' || area || ' ' || runner FROM platform.run_by r JOIN platform.club c ON c.id = r.club_id ORDER BY 1")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let items: Vec<String> = sqlx::query_scalar("SELECT concat_ws(' ', c.name, r.period_start, r.state, i.state, i.note) FROM billing.run r JOIN platform.club c ON c.id = r.club_id LEFT JOIN billing.run_item i ON i.run_id = r.id ORDER BY 1").fetch_all(pool).await.unwrap();
+    let at: Option<String> = sqlx::query_scalar("SELECT concat_ws(' ', c.name, m.state, m.billed_through, 'version', m.version) FROM memberships.membership m JOIN platform.club c ON c.id = m.club_id JOIN platform.import_record i ON i.target_id = m.id AND i.file = 'memberships' AND i.source_key = 'M1'").fetch_optional(pool).await.unwrap();
+    format!("who runs what {who:#?}\nruns {items:#?}\nM1 is at {at:?}")
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn why_the_move_was_not_billed(pool: PgPool) {
+    let app = app(pool.clone());
+    let first = sent(&app, BEFORE).await;
+    let second = sent(&app, Sent { ada: ("CB", "129.00", "USD"), ..BEFORE }).await;
+    let found = billed_by_b(app).await;
+    panic!("FIRST {}\nSECOND {}\nBILLED {found:?}\n{}", said(&pool, first).await, said(&pool, second).await, runs_said(&pool).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn why_the_new_currency_was_not_billed(pool: PgPool) {
+    let app = app(pool.clone());
+    let before = Sent { b_is_in: "EUR", ..BEFORE };
+    sent(&app, before).await;
+    let second = sent(&app, Sent { ada: ("CB", "119.00", "EUR"), part: Some("40.00,EUR"), ..before }).await;
+    panic!("SECOND {}\n{}", said(&pool, second).await, runs_said(&pool).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn why_the_part_without_a_currency_is_gone(pool: PgPool) {
+    let app = app(pool.clone());
+    let first = sent(&app, Sent { part: Some("50.00,"), ..BEFORE }).await;
+    panic!("FIRST {}", said(&pool, first).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn why_what_harbor_billed_is_not_listed(pool: PgPool) {
+    let app = app(pool.clone());
+    let before = Sent { b_is_in: "EUR", ..BEFORE };
+    sent(&app, before).await;
+    billed_by(app.clone(), named(&pool, "clubs", "CA").await).await;
+    let second = sent(&app, Sent { ada: ("CB", "119.00", "EUR"), part: Some("40.00,EUR"), ..before }).await;
+    panic!("SECOND {}\n{}", said(&pool, second).await, runs_said(&pool).await);
+}
+
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn why_the_preview_was_invalid(pool: PgPool) {
+    let app = app(pool);
+    let (mut here, there) = (world(app.clone(), &["good", "good"]).await, club(app, "b", &["good"]).await);
+    let id = membership(&here, 0).await;
+    sees_memberships(&mut here).await;
+    let wish = json!({ "reason": "Moved house", "change": { "kind": "transfer_club", "club_id": there.club } });
+    let said = here.ask("POST", &format!("/v1/memberships/{id}/changes/preview"), wish).await;
+    panic!("PREVIEW {} {}", said.status, said.body);
+}
