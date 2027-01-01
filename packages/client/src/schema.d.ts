@@ -17877,6 +17877,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             last_name: string;
+            /**
+             * @description No club of this member has switched to Harbor yet, so nothing can be booked, changed or paid here. They keep using what
+             *     they use today.
+             */
+            not_yet: boolean;
             phone?: string | null;
             preferred_name?: string | null;
             /** @description What this sign-in was given. */
@@ -18966,6 +18971,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             /**
+             * @description The class or the plan, as the member knows it.
+             * @example Morning Flow
+             */
+            name?: string | null;
+            /**
              * Format: uuid
              * @description Who it is for.
              */
@@ -18975,8 +18985,15 @@ export interface components {
              * @description The booking or the membership it is about. A new booking has this id once it is done.
              */
             result_id: string;
+            /**
+             * Format: date-time
+             * @description When that class starts, and the clock of its club.
+             */
+            starts_at?: string | null;
             /** @description `checking`, then `done` or `refused`. */
             state: string;
+            /** @example America/New_York */
+            time_zone?: string | null;
             /**
              * @description Where to ask for the result.
              * @example /v1/me/requests/0190a000-0000-7000-8000-000000000000
