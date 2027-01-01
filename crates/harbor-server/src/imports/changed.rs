@@ -24,6 +24,8 @@ struct Stands {
     charged: bool,
     /// Harbor charges it now, and asks about days that files call paid.
     asks: bool,
+    /// The last of the days that Harbor still has to bill as it is now.
+    billed_first_to: Option<NaiveDate>,
     today: NaiveDate,
     club_id: Uuid,
     club: String,
@@ -207,6 +209,13 @@ impl Listed {
             d.person,
             in_words(&d.differs)
         );
+        if let Some(day) = d.billed_first_to {
+            message = format!(
+                "This changes what Harbor charges for {}: {}. Somebody said that the days up to {day} are billed at the price Harbor has now. Send the files again once they are billed, and say yes to it then.",
+                d.person,
+                in_words(&d.differs)
+            );
+        }
         if let Some(days) = &d.also_paid {
             message += &format!(" The files also call it paid up to {}. That is asked on its own.", days.now);
         }
@@ -220,6 +229,9 @@ impl Listed {
     /// A person said yes to exactly this. What was written of it since no longer differs. The last billed day counts only where the yes
     /// is about it.
     fn agreed_to(&self, d: &Arrival) -> bool {
+        if d.billed_first_to.is_some() {
+            return false;
+        }
         let days = d.differs.iter().any(|c| c.what == "billed_through");
         let shown = |was: &Arrival| d.since(was).iter().all(|c| !days && c.what == "billed_through") && d.differs.iter().all(|c| was.differs.contains(c));
         // The prices for a time that came with a new membership were shown with it.
@@ -265,6 +277,7 @@ impl Listed {
             "SELECT r.number, m.id, m.club_id, c.name AS club, platform.today(m.club_id) AS today, a.person_id AS payer_id, p.id AS plan_id, p.name AS plan, p.billing_cadence AS cadence,
                platform.billed_by_harbor(m.club_id, a.person_id) OR r.club_id IS NOT NULL AND platform.billed_by_harbor(r.club_id, r.payer) AS charged,
                platform.billed_by_harbor(m.club_id, a.person_id) AND platform.harbor_began(m.club_id, a.person_id) AS asks,
+               billing.at_old_prices_to(m.id) AS billed_first_to,
                (SELECT first_name || ' ' || last_name FROM people.person WHERE id = a.person_id) AS payer,
                (SELECT string_agg(h.first_name || ' ' || h.last_name, ', ' ORDER BY h.id) FROM memberships.membership_person o JOIN people.person h ON h.id = o.person_id
                  WHERE o.membership_id = m.id AND (o.ends_on IS NULL OR o.ends_on >= platform.today(m.club_id))) AS people,
@@ -408,6 +421,9 @@ impl Listed {
         if s.asks && d.billed_through > s.billed_through && d.differs.iter().any(days) && !d.differs.iter().all(days) {
             d.also_paid = d.differs.extract_if(.., |c| days(c)).next();
             d.billed_here = s.billed_through;
+        }
+        if s.asks && !d.differs.iter().all(days) {
+            d.billed_first_to = s.billed_first_to;
         }
         Ok(d)
     }

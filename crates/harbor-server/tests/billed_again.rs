@@ -1541,10 +1541,20 @@ async fn the_days_first(pool: PgPool, harbor_is_right: bool) {
         let no = answer(&w, &who, &days, true).await;
         assert!(no.status == StatusCode::CONFLICT && no.body.to_string().contains("the price was 129.00 USD and is 139.00 USD now"), "{}", no.body);
         assert_eq!(in_question(&w).await.len(), 1);
-        let ids: Vec<&Value> = days.iter().map(|d| &d["id"]).collect();
-        let body = json!({ "ids": ids, "harbor_is_right": true, "as_harbor_has_it": true, "reason": "Asked the other system" });
-        let r = send(&who, "POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), body, None).await;
+        assert_eq!((&days[0]["prices_minor"], &days[0]["first_day"], &days[0]["currency"]), (&json!([MONTH]), &json!(next().0), &json!("USD")), "{days:?}");
+        let other = at_the_price(&w, &who, &days, DEARER).await;
+        assert!(other.status == StatusCode::CONFLICT && other.body.to_string().contains("not what you saw"), "{}", other.body);
+        assert_eq!(at_the_price(&w, &with_key(&w.app, ALL).await, &days, MONTH).await.status, StatusCode::FORBIDDEN);
+        assert_eq!(in_question(&w).await.len(), 1);
+        let r = at_the_price(&w, &who, &days, MONTH).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        let told: Value =
+            sqlx::query_scalar("SELECT after FROM platform.audit_log WHERE action = 'membership.days_not_paid'").fetch_one(&w.pool).await.unwrap();
+        assert_eq!(
+            (&told["amount_minor"], &told["currency"], &told["from"], &told["to"]),
+            (&json!(MONTH), &json!("USD"), &json!(next().0), &json!(next().1)),
+            "{told}"
+        );
     } else {
         assert_eq!(answer(&w, &who, &days, false).await.status, StatusCode::OK);
     }
@@ -1564,6 +1574,54 @@ async fn the_days_first(pool: PgPool, harbor_is_right: bool) {
     assert_eq!((again(&w, &who, &there).await.len(), in_question(&w).await.len()), (0, 0));
     w.sound().await;
     assert_eq!(w.provider_took().await, taken, "the new price is for later months");
+}
+
+async fn at_the_price(w: &World, who: &Client, days: &[Value], price: i64) -> common::Reply {
+    let ids: Vec<&Value> = days.iter().map(|d| &d["id"]).collect();
+    let body = json!({ "ids": ids, "harbor_is_right": true, "at_prices_minor": [price], "reason": "Asked the other system" });
+    send(who, "POST", &format!("/v1/clubs/{}/billing/said-paid", w.club), body, None).await
+}
+
+/// Somebody lets Harbor bill the days at the old price, and the yes to the new one comes before the bill. It starts after those days.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_yes_to_the_price_starts_after_the_days_billed_at_the_old_one(pool: PgPool) {
+    let (w, who, there) = dearer_and_paid_ahead(pool).await;
+    again(&w, &who, &there).await;
+    assert_eq!(at_the_price(&w, &who, &in_question(&w).await, MONTH).await.status, StatusCode::OK);
+    let (id, _) = sent(&w, &who, &there).await;
+    let waits = asked(&yes_to_all(&w, &who, id).await);
+    assert_eq!((waits.len(), &waits[0]["billed_first_to"]), (1, &json!(next().1)), "{waits:?}");
+    put_in(&w, &who, id).await;
+    assert_eq!((price(&w).await, in_question(&w).await.len()), (MONTH, 0));
+    bills_next(&w).await;
+    assert_eq!(w.provider_took().await, 4 * MONTH, "both at the old price");
+
+    let (id, _) = sent(&w, &who, &there).await;
+    assert_eq!(asked(&yes_to_all(&w, &who, id).await).len(), 0);
+    put_in(&w, &who, id).await;
+    assert_eq!(price(&w).await, DEARER);
+    // Another look at the same month finds nothing more to bill, and the month after has the new price.
+    let run = w.looked_at(next().0, false).await;
+    let items = w.get(&format!("/v1/billing/runs/{run}/items")).await;
+    assert!(items["items"].as_array().unwrap().iter().all(|i| i["account_id"] != json!(w.accounts[0])), "{items}");
+    let after: i64 =
+        sqlx::query_scalar("SELECT p.amount_minor FROM memberships.membership m CROSS JOIN LATERAL memberships.price_on(m.id, $2) p WHERE m.account_id = $1")
+            .bind(w.accounts[0])
+            .bind(next().1 + Days::new(1))
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    assert_eq!((after, w.provider_took().await), (DEARER, 4 * MONTH));
+    let billed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.account_id = $1 AND d.first_day = $2",
+    )
+    .bind(w.accounts[0])
+    .bind(next().0)
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(billed, 1);
+    w.sound().await;
 }
 
 macro_rules! two_questions { ($($name:ident $order:ident, $harbor:expr;)*) => { $(

@@ -70,6 +70,8 @@ pub(super) async fn let_go_on(tx: &mut PgConnection, run: Uuid, notes: &[&str], 
     Ok(sqlx::query(fixed(sql)).bind(run).bind(notes).bind(note).bind(WAITS.as_slice()).execute(tx).await?.rows_affected())
 }
 
+const FIRST_DAY: &str = "CASE WHEN q.settled_to >= m.starts_on THEN q.settled_to + 1 ELSE m.starts_on END";
+
 /// So many are shown, and answered at once. How many there are is told as well.
 const SHOWN: i64 = 500;
 
@@ -288,6 +290,11 @@ pub struct DaysSaidPaid {
     pub not_billed: bool,
     /// Harbor billed some of these days too, so they may be paid twice: `open` while its bill is not paid, and `closed` after that.
     pub billed_too: Option<String>,
+    /// The first day that Harbor would bill, when it has not billed them.
+    pub first_day: Option<NaiveDate>,
+    /// What these days cost as Harbor has the membership now, each price once, the first one first. Only where something else changes too.
+    pub prices_minor: Vec<i64>,
+    pub currency: String,
     /// What else the files change of this membership, while nobody has said yes to it on the import. An answer about the days is no yes to it.
     #[sqlx(json)]
     pub differs: Vec<ArrivalChange>,
@@ -324,7 +331,9 @@ pub async fn list(State(app): State<App>, caller: Caller, Query(q): Query<SaidPa
     let sql = format!(
         "SELECT q.id, q.membership_id, q.club_id, a.id AS account_id, {PAYER} AS payer, h.person_id, h.name AS person, p.name AS plan, q.source, q.paid_to,
            nullif(q.settled_to, '-infinity') AS settled_to, q.ahead AS not_billed, q.too AS billed_too,
-           (SELECT coalesce(s.differs, '[]') FROM billing.said_paid s WHERE s.id = q.id) AS differs, q.batch_id AS import_id, q.told_at
+           (SELECT coalesce(s.differs, '[]') FROM billing.said_paid s WHERE s.id = q.id) AS differs,
+           CASE WHEN q.ahead THEN {FIRST_DAY} END AS first_day, a.currency::text AS currency,
+           CASE WHEN q.ahead AND EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.id = q.id AND s.differs IS NOT NULL) THEN billing.prices_between(m.id, {FIRST_DAY}, q.paid_to) ELSE '{{}}' END AS prices_minor, q.batch_id AS import_id, q.told_at
          FROM (SELECT q.id, q.membership_id, q.club_id, q.source, q.paid_to, q.settled_to, q.ahead, q.too, q.batch_id, q.told_at {found} ORDER BY q.told_at, q.id LIMIT {SHOWN}) q
            JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id JOIN catalog.plan p ON p.id = m.plan_id
            LEFT JOIN LATERAL (SELECT o.person_id, x.first_name || ' ' || x.last_name AS name FROM memberships.membership_person o JOIN people.person x ON x.id = o.person_id
@@ -352,10 +361,11 @@ pub struct AnswerSaidPaid {
     pub ids: Vec<Uuid>,
     /// True when nobody has paid for these days, so that Harbor bills them. False when they are paid, and Harbor never bills them.
     pub harbor_is_right: bool,
-    /// Bill the days as Harbor has the membership now, although the files also have another price or something else for it. `differs`
-    /// shows that. Without this, Harbor is not right about the days until somebody has said yes to the change on the import.
+    /// Where the files change something else too: bill these days at the prices that Harbor has now, which are the `prices_minor` somebody
+    /// saw. They have to be right for all of them. Without this, somebody has to say yes to the change on the import first. A yes that
+    /// comes later counts once these days are billed.
     #[serde(default)]
-    pub as_harbor_has_it: bool,
+    pub at_prices_minor: Option<Vec<i64>>,
     /// How you know. It is kept in Activity with your name.
     pub reason: String,
 }
@@ -422,12 +432,15 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
         too: Option<String>,
         #[sqlx(json)]
         differs: Vec<ArrivalChange>,
+        prices: Vec<i64>,
+        currency: String,
         person_id: Option<Uuid>,
         name: Option<String>,
     }
     let sql = format!(
-        "SELECT q.id, q.membership_id, q.source, q.paid_to, CASE WHEN q.settled_to >= m.starts_on THEN q.settled_to + 1 ELSE m.starts_on END AS first_day,
-           CASE WHEN h.first IS NULL THEN q.paid_to + 1 ELSE greatest(m.starts_on, s.after + 1, coalesce(h.there_until + 1, CASE WHEN {BROUGHT} THEN h.first END)) END AS since, q.ahead, q.too, coalesce(s.differs, '[]') AS differs, a.person_id, {PAYER} AS name
+        "SELECT q.id, q.membership_id, q.source, q.paid_to, {FIRST_DAY} AS first_day,
+           CASE WHEN h.first IS NULL THEN q.paid_to + 1 ELSE greatest(m.starts_on, s.after + 1, coalesce(h.there_until + 1, CASE WHEN {BROUGHT} THEN h.first END)) END AS since, q.ahead, q.too, coalesce(s.differs, '[]') AS differs,
+           CASE WHEN q.ahead AND s.differs IS NOT NULL THEN billing.prices_between(m.id, {FIRST_DAY}, q.paid_to) ELSE '{{}}' END AS prices, a.currency::text AS currency, a.person_id, {PAYER} AS name
          FROM billing.days_in_question q JOIN billing.said_paid s ON s.id = q.id JOIN memberships.membership m ON m.id = q.membership_id JOIN billing.account a ON a.id = m.account_id
            CROSS JOIN LATERAL (SELECT min(first_day) AS first, max(there_until) AS there_until FROM billing.billed_days WHERE membership_id = m.id AND addon_id IS NULL AND billed_by = 'harbor') h
          WHERE q.id = ANY($1) ORDER BY q.membership_id, q.id"
@@ -444,18 +457,26 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
                 "Harbor has billed {who} for some of these days, and that bill is still open. Take it off with a credit note first, or say that Harbor is right."
             )));
         }
-        if body.harbor_is_right && a.ahead && !a.differs.is_empty() && !body.as_harbor_has_it {
+        let mut at_prices = None;
+        if body.harbor_is_right && a.ahead && !a.differs.is_empty() {
             let who = a.name.as_deref().unwrap_or("this payer");
-            return Err(Error::conflict(format!(
-                "The files also change what {who} is charged: {}. Say yes to that on the import first, or say that these days are billed as Harbor has it.",
-                in_words(&a.differs)
-            )));
+            let Some(seen) = &body.at_prices_minor else {
+                return Err(Error::conflict(format!(
+                    "The files also change what {who} is charged: {}. Say yes to that on the import first, or say that these days are billed at the price Harbor has now.",
+                    in_words(&a.differs)
+                )));
+            };
+            if *seen != a.prices {
+                return Err(Error::conflict(format!("What Harbor charges {who} for these days is not what you saw. Look at it again.")));
+            }
+            at_prices = Some(seen);
         }
-        sqlx::query("UPDATE billing.said_paid SET answer = $2, answered_by = $3, answered_at = now(), reason = $4 WHERE id = $1")
+        sqlx::query("UPDATE billing.said_paid SET answer = $2, answered_by = $3, answered_at = now(), reason = $4, at_prices = $5 WHERE id = $1")
             .bind(a.id)
             .bind(if body.harbor_is_right { "harbor" } else { "files" })
             .bind(&actor)
             .bind(why)
+            .bind(at_prices)
             .execute(&mut **tx)
             .await?;
         // Only what is still open is closed: later months may be billed already, and two systems may both have said it. A day that
@@ -474,7 +495,12 @@ pub async fn answer(State(app): State<App>, caller: Caller, Path(club): Path<Uui
             }
         }
         let done = if body.harbor_is_right { "membership.days_not_paid" } else { "membership.days_paid_elsewhere" };
-        let about = json!({ "club_id": club, "source": a.source, "from": if a.ahead { a.first_day } else { a.since.min(a.paid_to) }, "to": a.paid_to, "with_id": a.id, "differs": a.differs, "reason": why });
+        let mut about = json!({ "club_id": club, "source": a.source, "from": if a.ahead { a.first_day } else { a.since.min(a.paid_to) }, "to": a.paid_to, "with_id": a.id, "differs": a.differs, "reason": why });
+        if let Some(prices) = at_prices {
+            about["amount_minor"] = json!(prices.first());
+            about["currency"] = json!(a.currency);
+            about["prices_minor"] = json!(prices);
+        }
         audit(tx, &actor, done, ("membership", a.membership_id), a.person_id, None, Some(about)).await?;
         let version: i32 = sqlx::query_scalar("SELECT version FROM memberships.membership WHERE id = $1").bind(a.membership_id).fetch_one(&mut **tx).await?;
         event(tx, &actor, done, ("membership", a.membership_id), version, json!({ "club_id": club, "to": a.paid_to })).await?;
