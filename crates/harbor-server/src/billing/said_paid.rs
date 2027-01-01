@@ -35,8 +35,8 @@ pub(super) const EITHER: &str = "The old system took a payment too, or its files
 pub(super) const SAY_FIRST: &str = "The files of the other system say that this is paid already. Say whether they are right first.";
 /// For whoever shares a membership with one.
 pub(super) const SHARES: &str = "The files of the other system say that somebody who shares a membership with this payer has paid already. Say whether they are right before Harbor charges.";
-/// The payers who wait for such an answer.
-pub(super) const ASKED: &str = "(SELECT h.account_id FROM billing.held_by_question h)";
+/// The payers who wait for such an answer at the club of run $1.
+pub(super) const ASKED: &str = "(SELECT h.account_id FROM billing.held_by_question h WHERE h.club_id = (SELECT club_id FROM billing.run WHERE id = $1))";
 
 /// What stands beside whoever a run left out for this.
 const WAITS: [&str; 2] = [SAID_PAID, SHARES];
