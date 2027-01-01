@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Failed } from "../../ui";
 import { BookingSheet } from "./booking";
 import { type Booking, call, type Class, type Club, clock, dayAt, dayWord, hour, hourThere, inLine, longDay, next, type Relative, said, shortDay, useBookings, useClubs, useFamily, useNow, useVisit, weekday } from "./data";
-import { Drawn, Nothing, Row, Sheet, useWide, Waits } from "./parts";
+import { Aloud, Drawn, Nothing, Row, Sheet, useWide, Waits } from "./parts";
 import { ClassSheet, places } from "./sheet";
 
 const AHEAD = 14;
@@ -86,15 +86,16 @@ const waits = (own: Own) => own.length > 0 && own.every((o) => o.booking.state =
 
 /** One class of a day. The whole line opens it, and what its button would do is said in its name. */
 function Line({ c, zone, own, onOpen }: { c: Class; zone: string; own: Own; onOpen: () => void }) {
-  const at = clock(c.starts_at, zone), word = places(c, zone), act = c.state === "open" ? "Book" : c.state === "waitlist" ? "Join waitlist for" : undefined;
+  const at = clock(c.starts_at, zone), word = places(c, zone), act = c.state === "open" || c.state === "waitlist";
   return (
     <li>
-      <button type="button" className={own.length ? `m-line m-own ${own[0]!.who?.color}` : "m-line"} onClick={onOpen} aria-label={said(own.length ? c.name : [act, c.name].filter(Boolean).join(" "), hour(c.starts_at, zone), c.room, c.coach, own.length ? (waits(own) ? `${whose(own)}: ${inLine(own[0]!.booking)}` : `booked for ${whose(own)}`) : word)}>
-        <span className="m-at">{at.time}<small>to {hour(c.ends_at, zone)}</small></span>
-        <span className="m-what"><b>{c.name}</b><small>{said(c.room, c.coach)}</small></span>
+      <button type="button" className={own.length ? `m-line m-own ${own[0]!.who?.color}` : "m-line"} onClick={onOpen}>
+        <span className="m-at">{at.time}<small><Aloud> </Aloud>to {hour(c.ends_at, zone)}</small></span><Aloud />
+        <span className="m-what"><b>{c.name}</b><small><Aloud />{said(c.room, c.coach)}</small></span>
+        <Aloud />
         <span className="m-act">
-          {own.length ? <strong>{waits(own) ? inLine(own[0]!.booking) : <><Drawn name="tick" size={18} />{whose(own)}</>}</strong>
-            : <>{c.state === "open" && <span className="m-do-soft">Book</span>}{c.state === "waitlist" && <span className="m-do-line">Waitlist</span>}<small className={c.state === "open" && c.places_left < 4 ? "m-few" : undefined}>{word}</small></>}
+          {own.length ? <strong>{waits(own) ? <><Aloud>{whose(own)}: </Aloud>{inLine(own[0]!.booking)}</> : <><Drawn name="tick" size={18} /><Aloud>booked for </Aloud>{whose(own)}</>}</strong>
+            : <>{c.state === "open" && <span className="m-do-soft">Book</span>}{c.state === "waitlist" && <span className="m-do-line">Waitlist</span>}{act && <Aloud />}<small className={c.state === "open" && c.places_left < 4 ? "m-few" : undefined}>{word}</small></>}
         </span>
       </button>
     </li>
@@ -114,7 +115,7 @@ function Week({ days, today, zone, all, own, onOpen }: Shown & { days: string[];
               const mine = own(c), line = waits(mine), word = places(c, zone);
               return (
                 <li key={c.id}><button type="button" className={`m-card ${mine.length ? `${mine[0]!.who?.color} ${line ? "m-in-line" : "m-own"}` : c.state === "open" ? "" : "m-shut"}`} onClick={() => onOpen(c)}>
-                  <span>{hour(c.starts_at, zone)}</span><b>{c.name}</b>
+                  <span>{hour(c.starts_at, zone)}</span><Aloud /><b>{c.name}</b><Aloud />
                   <small className={!mine.length && c.state === "open" && c.places_left < 4 ? "m-few" : undefined}>{mine.length ? (line ? `${whose(mine)}, ${inLine(mine[0]!.booking)}` : whose(mine)) : c.state === "waitlist" ? "Full, waitlist" : c.state === "open" && c.places_left > 3 ? c.coach ?? c.room ?? word : word}</small>
                 </button></li>
               );

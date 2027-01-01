@@ -107,6 +107,9 @@ export function Goes({ busy, error, go, label, main, children }: { busy: boolean
   );
 }
 
+/** Said and not seen: the words and commas that a line needs when it is read aloud. What is seen stays a part of its name. */
+export const Aloud = ({ children = ", " }: { children?: ReactNode }) => <span className="hidden">{children}</span>;
+
 export const Nothing = ({ children }: { children: ReactNode }) => <p className="m-nothing">{children}</p>;
 
 /** The way back from a page that is found under another one. */

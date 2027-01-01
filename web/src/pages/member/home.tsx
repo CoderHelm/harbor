@@ -91,11 +91,11 @@ function Club({ club, now }: { club: { id: string; name: string; time_zone: stri
       <div className="m-club-day">
         {says?.main && <b>{says.main}</b>}
         {says?.rest.map((r) => <span key={r}>{r}</span>)}
-        {day?.address && <span className="quiet">{day.address}</span>}
+        {day?.address && <span className="quiet m-address">{day.address}</span>}
         {!says?.main && !day?.address && <b>{club.name}</b>}
         <div className="m-do">
           {call && <a className="button plain small" href={`tel:${call.replace(/[^+\d]/g, "")}`} aria-label={`Call ${phone(call)}`}><Drawn name="phone" size={20} />Call</a>}
-          {day?.address && <a className="button plain small" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${club.name}, ${day.address}`)}`}><Drawn name="way" size={20} />Directions</a>}
+          {day?.address && <a className="button plain small" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${club.name}, ${day.address.replace(/\s*\n\s*/g, ", ")}`)}`}><Drawn name="way" size={20} />Directions</a>}
         </div>
       </div>
     </Part>

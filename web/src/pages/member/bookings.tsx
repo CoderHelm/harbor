@@ -14,7 +14,9 @@ export function Bookings() {
       <header className="m-head"><h1 tabIndex={-1}>Bookings</h1><LinkButton small to="/my/classes">Book a class</LinkButton></header>
       {asked.error ? <Failed error={asked.error} again={() => asked.refetch()} /> : (
         <>
+          <h2 className="hidden">The next seven days</h2>
           <Lanes bookings={all} onOpen={setOpen} />
+          <h2 className="hidden">Day by day</h2>
           {!all ? <Waits rows={4} /> : all.length ? <Agenda bookings={all} named onOpen={setOpen} /> : <Nothing>Nothing is booked. Choose a class, and it stands here.</Nothing>}
         </>
       )}

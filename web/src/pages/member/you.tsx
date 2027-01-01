@@ -42,7 +42,7 @@ export function You() {
       <h1 tabIndex={-1}>{me ? `${me.preferred_name || me.first_name} ${me.last_name}` : "You"}</h1>
       <div className="m-halves">
         <div>
-          {plans.error ? null : plans.isPending ? <div className="m-pass m-wait" /> : now.map((m) => <Link key={m.id} className="m-to-pass" to="/my/membership" aria-label={`${m.plan}, ${m.club}, ${states[m.state]}`}><Pass m={m} /></Link>)}
+          {plans.error ? null : plans.isPending ? <div className="m-pass m-wait" /> : now.map((m) => <Link key={m.id} className="m-to-pass" to="/my/membership"><Pass m={m} /></Link>)}
           {sums.error ? <Failed error={sums.error} again={() => sums.refetch()} /> : sums.isPending ? <Waits rows={1} /> : (
             <>
               {owes.length ? owes.map((b) => <section key={b.club_id + b.currency} className="m-due"><div><h2>To pay now</h2><p className="m-sum">{money(b.owes_minor, b.currency)}</p>{balance.data!.length > 1 && <small>{b.club}</small>}</div><PayButton bill={everything(b)} /></section>) : balance.data!.length > 0 && <p className="m-paid">Everything is paid.</p>}
