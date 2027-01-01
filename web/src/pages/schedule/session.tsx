@@ -7,10 +7,10 @@ import { count, many } from "../../format";
 import { useMay } from "../../session";
 import { Area, Button, Choose, Dialog, Facts, Failed, Field, Loading, Menu, PersonField, Problem, Section, Panel, type Someone, TextButton, toast } from "../../ui";
 import { ChangeForm } from "./class-form";
-import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, wrong } from "./data";
+import { ask, clubMoment, fresh, inWords, longDay, type Place, useChange, useInstructors, wrong } from "./data";
 import type { Guest } from "./calendar/guest";
 import { dayOf, span } from "./plan";
-import { TellCoaches } from "./tell";
+import { heardOf, TellCoaches } from "./tell";
 
 type Detail = Schemas["SessionDetail"];
 const roles: Record<string, string> = { assistant: "assists", cover: "covers" };
@@ -206,8 +206,9 @@ export function BookForm({ s, whom, first, onClose, onBooked }: { s: Detail; /**
 }
 
 function CancelForm({ s, onClose }: { s: Detail; onClose: () => void }) {
-  const [reason, setReason] = useState("");
-  const cancel = useChange((_: void, key) => ask(api.POST("/v1/schedule/sessions/{id}/cancel", { params: { path: { id: s.id } }, headers: key, body: { reason } })), () => { onClose(); return `${s.name} is cancelled.`; });
+  const [reason, setReason] = useState(""), [tell, setTell] = useState(true);
+  const heard = heardOf(new Date(s.starts_at) > new Date() ? s.staff : [], useInstructors().data ?? []);
+  const cancel = useChange((_: void, key) => ask(api.POST("/v1/schedule/sessions/{id}/cancel", { params: { path: { id: s.id } }, headers: key, body: { reason, ...(heard.told.length ? { tell_coaches: tell } : {}) } })), () => { onClose(); return `${s.name} is cancelled.`; });
   return (
     <Dialog title={`Cancel ${s.name}?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!cancel.isPending) cancel.mutate(); }}>
@@ -215,6 +216,7 @@ function CancelForm({ s, onClose }: { s: Detail; onClose: () => void }) {
         <p><b>{longDay(dayOf(s.starts_local))}, {span(s)}</b></p>
         <p>{s.taken + s.waiting > 0 ? `${many(s.taken, "person loses their place", "people lose their place")}${s.waiting ? ` and ${many(s.waiting, "person leaves", "people leave")} the waitlist` : ""}. Sessions used from a pack come back.` : "Nobody is booked."}</p>
         <Field label="Reason" hint="People who are booked can read it." value={reason} error={wrong(cancel.error, "reason")} onChange={(e) => setReason(e.target.value)} />
+        <TellCoaches heard={heard} checked={tell} onChange={setTell} />
         <footer><Button onClick={onClose}>Keep class</Button><Button type="submit" kind="main" busy={cancel.isPending}>Cancel class</Button></footer>
       </form>
     </Dialog>
