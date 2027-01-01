@@ -18,7 +18,7 @@ Every change goes through these routes, so there is one path to audit.
 
 ## Permissions
 
-A key names what it may do, and for which clubs. Staff roles use the same names. The whole list is in the answer of `GET /v1/roles`. A list shows only what belongs to the clubs a caller has, and a record of another club is `404`.
+A key names what it may do, and for which clubs. Staff roles use the same names. The whole list is in the answer of `GET /v1/roles`. A role that may change something may also see it: saving a role adds the reading permissions that `seen_with` in the same answer names, and the answer and the audit log hold the full list. Nothing is added to a key. A list shows only what belongs to the clubs a caller has, and a record of another club is `404`.
 
 | Permission | Allows |
 | --- | --- |
@@ -29,7 +29,7 @@ A key names what it may do, and for which clubs. Staff roles use the same names.
 | `schedule.own` | For a coach: their own day, who is booked in the classes they teach, checking those people in, and taking cover |
 | `schedule.away` | For a coach: saying that they are away, and asking others to take their classes. For a person only: no key can be given it |
 | `desk.use` | Checking people in, selling, counting the stock and the drawer they opened themselves. A key reads, counts the stock, writes down deliveries and makes guest passes |
-| `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid. A key reads them and adds a door |
+| `access.manage` | Entry rules, cards, desks, doors and machines, what a desk sells and how it can be paid. It includes reading the lists of desks and of items, without sales, stock movements or entries. A key reads them and adds a door |
 | `documents.read`, `documents.write` | Reading signed copies and letters, and changing templates and what must be signed |
 | `messages.send` | Sending messages, and choosing what is sent and when |
 | `webhooks.manage` | Webhook addresses, their secrets and their deliveries |

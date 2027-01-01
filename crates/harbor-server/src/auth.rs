@@ -54,6 +54,21 @@ pub const PERMISSIONS: &[&str] = &[
     "messages.send",
     "webhooks.manage",
 ];
+/// What somebody has to see to use a permission. Saving a role adds it, and nothing adds it to a key.
+pub const SEEN_WITH: &[(&str, &[&str])] = &[
+    ("people.write", &["people.read"]),
+    ("memberships.sell", &["memberships.read"]),
+    ("memberships.write", &["memberships.read"]),
+    ("memberships.except", &["memberships.read"]),
+    // What one member owes, and not the billing of the whole club.
+    ("billing.write", &["accounts.read"]),
+    ("billing.refund", &["billing.read", "accounts.read"]),
+    ("schedule.write", &["schedule.read"]),
+    ("bookings.write", &["schedule.read"]),
+    ("content.write", &["content.read"]),
+    ("content.publish", &["content.read"]),
+    ("documents.write", &["documents.read"]),
+];
 /// What no key can be given: it lets somebody do only what a person has to answer for, or is about their own classes.
 pub const NEVER_FOR_A_KEY: &[&str] = &["memberships.sell", "memberships.write", "memberships.except", "billing.refund", "schedule.own", "schedule.away"];
 /// What a program should have only when it needs it: it reaches far, reads what is private, or lets somebody in.
@@ -645,6 +660,11 @@ pub fn known(permissions: &[String]) -> Result<()> {
         Some(bad) => Err(Error::invalid("permissions", format!("{bad} is not a permission. Use any of {}.", PERMISSIONS.join(", ")))),
         None => Ok(()),
     }
+}
+
+/// What has to be seen with a permission. Nothing for most.
+pub fn seen_with(permission: &str) -> &'static [&'static str] {
+    SEEN_WITH.iter().find(|(p, _)| *p == permission).map_or(&[], |(_, reads)| reads)
 }
 
 /// Whether a key can be given these, for this long.
