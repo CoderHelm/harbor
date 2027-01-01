@@ -225,6 +225,14 @@ A file can say that a membership is paid up to a later day than Harbor has bille
 
 One question is kept for each membership, system and day. The same file asks nothing again, and an answer stays until the files give another day. A last billed day before Harbor's own asks nothing, unless Harbor has not billed since: then the row is refused, because days could be billed twice. A month that was passed over is not billed, also when later ones are, so a file that calls it paid is asked about, and nobody can bill it by hand before that.
 
+### Months billed in part by the old system
+
+When the old system billed the first days of a month and somebody pays a fixed amount of it, Harbor cannot know how much of that amount was on the bill there. Nobody is billed for the rest of that membership until a person has said it. Everybody else is billed, also the same payer for other memberships. A year that is paid at once works the same way, with one amount for the year. A share in percent asks nothing, and neither does a membership or a part that began after the last day the old system billed.
+
+`GET /v1/billing/unbilled` names these months in `in_part` from the day Harbor charges, before any run has met them. `in_files_minor` is what the files say. It is there only when they have exactly one bill of this payer for this membership up to that day, or one payment and no bill, with nothing given back or disputed. `POST /v1/billing/unbilled/{membership_id}/{month}/rest` takes the answer for everybody who pays a fixed amount and bills the rest in the same step. With `/rest/preview` it says who would pay what and saves nothing. Both take a person and never a key, and they refuse an answer when a part or the price has changed since it was shown.
+
+The table `billing.billed_in_part` keeps each answer, and Activity has the payer's account, the amount, the month and the reason. A later correction of the same days counts the answer as well. The database refuses a bill for the rest while nobody has answered. Deciding not to bill the rest needs no answer.
+
 ### Who charges a club
 
 Who charges is kept in one place, by payer and club, and the guided move is the only way to change it. Memberships or stored cards that come from another system put that system on record, unless somebody has said already who charges the club, or Harbor has billed there or has a paid membership there. Until somebody confirms that it has stopped, for the whole club or for some of its people, the database refuses to save a charge or a billed day of Harbor's. The confirmation looks at how every one of these payers will be charged, in the same transaction, and refuses while something open is not accepted by name. The first run after it has to be approved by somebody else and begins with a small group. Until then every billing page says in one line that the other system charges the members of this club. How a club gets there is in [Moving payments](../moving/payments.md).
