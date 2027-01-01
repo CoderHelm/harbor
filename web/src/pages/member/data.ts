@@ -4,7 +4,7 @@ import { fetch } from "../../release";
 import { toast } from "../../ui/toast";
 
 /** These routes are not in the published API, because only the demo has them. Most answer with its types. */
-export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null };
+export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null };
 export type Club = { id: string; name: string; time_zone: string };
 export type Booking = Schemas["MemberBooking"];
 export type Membership = Schemas["MyMembership"];
@@ -107,6 +107,15 @@ export function dayWord(day: string, zone: string) {
   const now = dayAt(new Date(), zone);
   return day === now ? "Today" : day === next(now, 1) ? "Tomorrow" : `${weekday(day)}, ${longDay(day)}`;
 }
-export const nth = (n: number) => `${n}${{ one: "st", two: "nd", few: "rd" }[new Intl.PluralRules("en", { type: "ordinal" }).select(n) as "one"] ?? "th"}`;
+/** Where somebody stands on the waitlist, or nothing when they have a place. */
+export const inLine = (b: Booking) => b.state === "waiting" && (b.in_line ? `Number ${b.in_line} on the waitlist` : "On the waitlist");
+/** What the club changed after it was booked. The day is said only when it is another one. */
+export function changed(b: Booking, /** The new time stands beside it already. */ beside?: boolean) {
+  if (b.cancelled_by_club) return "Cancelled by the club";
+  if (!b.moved_from) return undefined;
+  const days = [b.starts_at, b.moved_from].map((at) => dayAt(at, b.time_zone));
+  const [now, was] = [b.starts_at, b.moved_from].map((at, n) => said(days[0] !== days[1] && dayWord(days[n]!, b.time_zone), hour(at, b.time_zone)));
+  return beside ? `New time, it was ${was}` : `New time: ${now}, it was ${was}`;
+}
 /** Only what is there, with a comma between. */
 export const said = (...words: (string | null | undefined | false)[]) => words.filter(Boolean).join(", ");
