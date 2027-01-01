@@ -317,7 +317,7 @@ async fn a_club_manager_exports_the_club_they_run_and_only_what_they_see_there(p
 async fn a_manager_of_every_club_exports_lists_and_takes_no_copy_of_everything(pool: PgPool) {
     let t = town(pool, 4).await;
     let runs = Browser::staff(&t.app, "runs@example.com", &[("Club manager", None)]).await;
-    assert_eq!(runs.get("/v1/session").await.body["has"], json!(["bulk", "views"]), "pages ask for both only when it says so, and members have no pages here");
+    assert_eq!(runs.get("/v1/session").await.body["has"], json!(["bulk", "views"]), "pages ask for both only when it says so");
     let look = made(&runs, "/v1/list-exports", json!({ "list": "people", "dry_run": true }), 200).await;
     assert_eq!((&look["rows"]["count"], &look["clubs_left_out"]), (&json!(4), &json!(0)));
     let copy = id(&t.boss.post("/v1/exports", json!({})).await.body["id"]);

@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::rules::{self, Asks, Cover, Holds};
 use super::sessions::{self, Assign, Make, Session};
-use super::{By, Said, begin, day, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
+use super::{By, Said, begin, event, full, instructors, lock_instructors, lock_schedule, optional, site, time};
 use crate::access::blocked;
 use crate::app::App;
 use crate::auth::Caller;

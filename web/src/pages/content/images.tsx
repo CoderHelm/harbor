@@ -166,7 +166,7 @@ function Details({ image: i, onClose }: { image: Image; onClose: () => void }) {
           <Area label="Description" rows={2} value={alt} maxLength={300} error={error} hint="Updates everywhere this image is used." onChange={(e) => { setAlt(e.target.value); setError(undefined); }} />
         </form>
       ) : <p>{now.alt}</p>}
-      <Facts rows={[["Used in", [now.used ? many(now.used, "place") : "", ...now.shown_by].filter(Boolean).join(", ") || "Nothing yet"], ["Added", `${ago(now.created_at)}${now.added_by ? ` by ${now.added_by}` : ""}`], ["Size", `${now.width} by ${now.height}`]]} />
+      <Facts rows={[["Used in", now.used ? many(now.used, "place") : "Nothing yet"], ["Added", `${ago(now.created_at)}${now.added_by ? ` by ${now.added_by}` : ""}`], ["Size", `${now.width} by ${now.height}`]]} />
     </SidePanel>
   );
 }

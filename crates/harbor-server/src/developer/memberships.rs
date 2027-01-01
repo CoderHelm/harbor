@@ -227,7 +227,7 @@ pub async fn options(State(app): State<App>, Extension(parts): Extension<Shared>
 }
 
 /// `Ada`, `Ada and Ben`, or `Ada, Ben and Kai`.
-fn list(names: &[String]) -> String {
+fn listed(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -254,7 +254,7 @@ async fn also(db: &mut PgConnection, me: &Member, id: Uuid, ask: &ChangeAsk, eff
     .await?;
     if on_it.len() > 1 {
         let names: Vec<String> = on_it.iter().map(|p| p.1.clone()).collect();
-        effect.says.insert(1.min(effect.says.len()), format!("This is for everyone on the membership: {}.", list(&names)));
+        effect.says.insert(1.min(effect.says.len()), format!("This is for everyone on the membership: {}.", listed(&names)));
     }
     if matches!(ask, ChangeAsk::Cancel { .. }) {
         return Ok(());
@@ -287,12 +287,12 @@ async fn also(db: &mut PgConnection, me: &Member, id: Uuid, ask: &ChangeAsk, eff
     match named.len() {
         0 => {}
         1 => effect.says.push(format!("{} {STAYS}", named[0])),
-        n @ 2..=3 => effect.says.push(format!("{n} booked classes are in this time: {}. {STAY}", list(&named))),
+        n @ 2..=3 => effect.says.push(format!("{n} booked classes are in this time: {}. {STAY}", listed(&named))),
         n => effect.says.push(format!("{n} booked classes are in this time. {STAY}")),
     }
     let others: Vec<String> = on_it.into_iter().filter(|p| !own.contains(&p.0)).map(|p| p.1).collect();
     if !others.is_empty() {
-        effect.says.push(format!("A class that {} booked for this time stays booked, but the membership does not open the door for it.", list(&others)));
+        effect.says.push(format!("A class that {} booked for this time stays booked, but the membership does not open the door for it.", listed(&others)));
     }
     Ok(())
 }

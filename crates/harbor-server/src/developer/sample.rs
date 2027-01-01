@@ -146,9 +146,6 @@ impl Sample {
             can_cancel: ahead && h.state != "cancelled",
             moved_from: None,
             cancelled_by_club: false,
-            picture: None,
-            coach_text: None,
-            coach_photo: None,
         })
     }
 }

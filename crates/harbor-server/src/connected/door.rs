@@ -485,7 +485,8 @@ pub async fn takes_codes_for(db: &mut PgConnection, person: Uuid) -> Result<bool
     let home: Option<Uuid> = sqlx::query_scalar("SELECT home_club_id FROM people.person WHERE id = $1").bind(person).fetch_optional(&mut *db).await?.flatten();
     let Some(home) = home else { return Ok(true) };
     let Some(link) = door_link(db, home).await? else { return Ok(true) };
-    Ok(harbor_decides(db, &Club::read(&mut *db, home).await?, person).await? || their_id(db, &link.source, "people", person).await?.is_some())
+    let club = Club::read(&mut *db, home).await?;
+    Ok(harbor_decides(&mut *db, &club, person).await? || their_id(db, &link.source, "people", person).await?.is_some())
 }
 
 /// The number came from the current system and not from Harbor.

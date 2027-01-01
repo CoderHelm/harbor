@@ -13,7 +13,7 @@ export const local = (text: string) => asLocal(text.replace(/\b\d{4}-\d{2}-\d{2}
 export * from "./days";
 
 /** These routes are not in the published API, because only the demo has them. Most answer with its types. */
-export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null; /** An image the club chose for it. */ picture: string | null; /** What the coach agreed to show. */ coach_text: string | null; coach_photo: string | null };
+export type Class = Schemas["Class"] & { min_age: number | null; max_age: number | null; free_until: string | null; late_cost: string | null; missed_cost: string | null };
 export type Club = { id: string; name: string; time_zone: string };
 export type Booking = Schemas["MemberBooking"];
 export type Membership = Schemas["MyMembership"] & { /** Only for the member who pays, and only while there is one. */ next_payment: { on: string; amount: Schemas["Money"] } | null };
@@ -26,17 +26,14 @@ export type ClubDay = { address: string | null; phone: string | null; closed: bo
 export type Usual = { club_id: string; club: string; time_zone: string; class: Class };
 export type Message = { id: string; channel: string; subject: string; body: string | null; sent_at: string; club: string | null };
 
-/** How the club looks to its members. What is empty is Harbor’s own. */
 /** A paper to sign, and why it matters now: the door stays shut without it, or a class that is booked asks for it. */
 export type Paper = Schemas["Paper"] & { at_door?: boolean; before?: { name: string; starts_at: string; time_zone: string } | null };
 export type Receipt = Schemas["Receipt"] & { due_on: string; paid_on: string | null };
-export type Look = Schemas["MyLook"];
 
 /** The invented member somebody looks as, and what the club shows of itself. */
 type Visit = {
   access_token: string;
   club: Club & { phone: string | null };
-  look: Look;
 };
 
 let coming: Promise<Visit> | undefined;
@@ -63,31 +60,13 @@ const send = <T>(path: string, init: RequestInit) =>
 const ME = "/v1/demo/me";
 const as = (v: Visit) => ({ "x-harbor-request": "1", authorization: `Bearer ${v.access_token}` });
 
-/** A file of the member. The browser cannot send the token with a link or a picture, so it is fetched here. */
-async function file(path: string) {
+/** Saves a file of the member. The browser cannot send the token with a link, so it is fetched here. */
+export async function save(path: string, name: string) {
   const get = async (v: Visit) => fetch(ME + path, { headers: as(v) });
   let answer = await get(await enter());
   if (answer.status === 401) answer = await get(await enter(true));
   if (!answer.ok) throw new Failure((await answer.json().catch(() => undefined))?.detail ?? "The file could not be read. Try again.", answer.status);
-  return answer.blob();
-}
-
-/** A picture the club shows, as an address that an image can have. It never changes under its id, so it is asked for once. */
-const shown = (path: string, id?: string | null) => ({
-  queryKey: ["picture", path, id], enabled: Boolean(id), staleTime: Infinity, retry: 1,
-  queryFn: async () => {
-    const blob = await file(path);
-    return new Promise<string>((is, no) => { const r = new FileReader(); r.onload = () => is(r.result as string); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
-  },
-});
-
-export const usePicture = (id?: string | null) => useQuery(shown(`/images/${id}/800`, id));
-/** The photo of a coach who agreed that members see it. */
-export const useCoachPhoto = (id?: string | null) => useQuery(shown(`/coach-photos/${id}`, id));
-
-/** Saves a file of the member. */
-export async function save(path: string, name: string) {
-  const url = URL.createObjectURL(await file(path));
+  const url = URL.createObjectURL(await answer.blob());
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
@@ -106,11 +85,6 @@ export async function call<T>(path: string, body?: unknown, key?: Key & { /** Th
 }
 
 export const useVisit = () => useQuery({ queryKey: ["my", "visit"], queryFn: () => enter(), staleTime: Infinity });
-/** The look comes with the visit, so the first page is never in another color. Later it is asked for like everything else. */
-export function useLook() {
-  const visit = useVisit().data;
-  return useQuery({ queryKey: ["my", "look", visit?.club.id], enabled: Boolean(visit), initialData: visit?.look, staleTime: 300_000, queryFn: () => call<Look>(`/look?club_id=${visit!.club.id}`) }).data;
-}
 export const useMe = () => useQuery({ queryKey: ["my", "me"], queryFn: () => call<Schemas["Me"]>(""), staleTime: 300_000 });
 export const useChildren = () => useQuery({ queryKey: ["my", "children"], queryFn: () => call<Schemas["Child"][]>("/household"), staleTime: 300_000 });
 export const useBookings = () => useQuery({ queryKey: ["my", "bookings"], queryFn: () => call<Schemas["BookingPage"]>("/bookings?limit=100") });
@@ -150,11 +124,11 @@ export function useNames() {
   return all;
 }
 
-/** The member and the children in an order that stays, each with the color they have on every page. */
+/** The member and the children, in an order that stays. */
 export function useFamily() {
-  const me = useMe().data, children = useChildren().data, order = useLook()?.shades?.people;
+  const me = useMe().data, children = useChildren().data;
   const all = [...(me ? [{ id: me.id, name: me.preferred_name || me.first_name, you: true }] : []), ...(children ?? []).map((c) => ({ id: c.id, name: c.first_name, you: false }))];
-  return { ready: Boolean(me && children), people: all.map((p, n) => ({ ...p, color: `m-p${order?.[n % 6] ?? n % 6}` })) };
+  return { ready: Boolean(me && children), people: all };
 }
 export type Relative = ReturnType<typeof useFamily>["people"][number];
 

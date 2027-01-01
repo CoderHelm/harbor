@@ -56,19 +56,19 @@ test("a booking the club has not answered yet is in sight on each page, and is n
   await page.goto("/my/classes");
   ({ classes } = await (await answer).json() as { classes: typeof classes });
   // The first day on which something can be booked by the member alone.
-  const book = page.locator(".m-line:not(.m-own)").filter({ has: page.locator(".m-do-soft") }).first();
-  for (const day of await page.getByRole("group", { name: "Day" }).getByRole("button").all()) { await day.click(); if (await book.isVisible()) break; }
+  const book = page.locator(".m-main a.m-row").filter({ has: page.getByText("Book", { exact: true }) }).first();
+  for (const day of await page.getByRole("group", { name: "Day" }).locator("button[aria-pressed]").all()) { await day.click(); if (await book.isVisible()) break; }
   await book.click();
-  const sheet = page.getByRole("dialog"), name = (await sheet.getByRole("heading").first().innerText()).trim();
-  await sheet.locator(".m-foot").getByRole("button", { name: /^Book/ }).click();
-  await expect(sheet.getByRole("heading", { name: "Checking", exact: true })).toBeVisible();
-  await expect(sheet).toContainText(CHECKING);
-  await works("asked-sheet");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await sheet.getByRole("button", { name: "OK" }).click();
-  await expect(sheet).toHaveCount(0);
+  const one = page.locator(".m-class"), name = (await one.getByRole("heading", { level: 1 }).innerText()).trim();
+  await one.locator(".m-foot").getByRole("button", { name: /^Book/ }).click();
+  await expect(one.getByRole("status")).toContainText("Being checked by the club");
+  // It can't be asked for twice, and nothing says that it went wrong.
+  await expect(one.getByText("Checking", { exact: true })).toBeVisible();
   await expect(page.locator(".failed")).toHaveCount(0);
-  await expect(page.locator(".m-line").filter({ hasText: name }).getByText("Checking").first()).toBeVisible();
+  await works("asked-class");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.locator("a.m-row").filter({ hasText: name }).getByText("Checking").first()).toBeVisible();
   await works("asked-classes");
 
   for (const [to, shot] of [["Home", "home"], ["Bookings", "bookings"]] as const) {
@@ -97,7 +97,7 @@ test("after two minutes it says to ask at the front desk, and a no stays until i
   const menu = page.getByRole("navigation", { name: "Pages" }).filter({ visible: true });
   await menu.getByRole("link", { name: "You", exact: true }).click();
   await expect(no).toHaveCount(0);
-  await menu.getByRole("link", { name: "Bookings", exact: true }).click();
+  await menu.getByRole("link", { name: "Home", exact: true }).click();
   await no.getByRole("button", { name: /^OK/ }).click();
   await expect(no).toHaveCount(0);
 });
@@ -116,24 +116,31 @@ test("a yes is said on whatever page the member is by then", async () => {
 test("a booking that is given up says so wherever it is shown, and still stands after a no", async () => {
   const bookings = page.waitForResponse((r) => r.url().includes("/v1/demo/me/bookings?"));
   await page.goto("/my");
-  const first = (await (await bookings).json() as { bookings: Record<string, string>[] }).bookings.find((b) => b.state === "booked" && Date.parse(b.ends_at!) > Date.now())!;
+  const all = (await (await bookings).json() as { bookings: (Record<string, string> & { cancelled_by_club: boolean })[] }).bookings;
+  const first = all.find((b) => b.state === "booked" && !b.cancelled_by_club && Date.parse(b.ends_at!) > Date.now())!;
   asked.open.push({ id: "0190a000-0000-7000-8000-0000000000bb", url: "", what: "cancel_booking", state: "checking", person_id: first.person_id, class_id: first.class_id!, name: first.name!, starts_at: first.starts_at, time_zone: first.time_zone, result_id: first.id, asked_at: new Date(Date.now() - 180_000).toISOString(), detail: CHECKING, booking: null });
+  const next = page.getByRole("region", { name: "Next" });
   await page.goto("/my");
-  await expect(page.locator(".m-hero")).toContainText("Checking your cancellation");
+  await expect(next).toContainText("Checking your cancellation");
   await expect(page.getByText("Please see the front desk before you come.")).toBeVisible();
   await works("asked-leaving");
   // It can't be asked for twice.
-  await page.locator(".m-hero").getByRole("button", { name: "Details" }).click();
+  await page.goto("/my/bookings");
+  await page.locator("button.m-row").filter({ hasText: "Checking your cancellation" }).first().click();
+  // Where several of the family go, the line leads to the class, which has each of them.
+  if (all.filter((b) => b.class_id === first.class_id && b.state === "booked").length > 1) await page.getByRole("button", { name: /^Change the booking of/ }).first().click();
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText("The club is checking your cancellation.");
   await expect(sheet.getByRole("button", { name: "Cancel booking" })).toHaveCount(0);
   await works("asked-leaving-sheet");
   await sheet.getByRole("button", { name: "Close" }).click();
+  await page.goto("/my");
+  await expect(next).toContainText("Checking your cancellation");
   const [was] = asked.open.splice(0);
   asked.ended.set(was!.id, { ...was!, state: "refused", detail: "It is too late to change this online. Please ask the club." });
   await expect(page.getByRole("heading", { name: "Not cancelled" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("alert").getByText("Your booking still stands.")).toBeVisible();
-  await expect(page.locator(".m-hero")).not.toContainText("Checking your cancellation");
+  await expect(next).not.toContainText("Checking your cancellation");
 });
 
 test("nothing else can be changed while the end of a membership is being checked", async () => {

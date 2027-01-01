@@ -9,19 +9,11 @@ use axum::response::Response;
 use serde_json::Value;
 use utoipa::openapi::OpenApi;
 
-use crate::app::App;
-
 const CLOSED: &[&str] =
     &["/v1/me", "/v1/oauth", "/v1/public", "/v1/apps", "/v1/member-sign-in", "/v1/email-changes", "/elements", "/.well-known/oauth-authorization-server"];
 
 pub fn is_closed(path: &str) -> bool {
     CLOSED.iter().any(|area| path.strip_prefix(area).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
-}
-
-/// Whether the pages of members can be opened here: on the day their routes are, and until then in a copy of the demo only.
-/// Staff are shown what changes those pages only where this is so.
-pub fn to_members(app: &App) -> bool {
-    app.place.is_some() || !is_closed("/v1/me")
 }
 
 /// Stands before everything else, so that nothing about another website, a token or a method tells that there is more.

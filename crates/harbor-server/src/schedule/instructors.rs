@@ -12,7 +12,6 @@ use sqlx::{FromRow, PgConnection};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::coach_card::is_theirs;
 use super::sessions::{SESSION, Session};
 use super::{By, begin, day, event, filled, lock_instructors, optional, site, time, within};
 use crate::app::App;
@@ -89,7 +88,7 @@ pub fn seen(who: &Instructor, clubs: &Option<Vec<Uuid>>) -> Result<()> {
 /// What an instructor may teach, when and for how much counts at every club they work at,
 /// so it takes someone who looks after the schedule of each. `what` was asked for, and is not there for
 /// someone who has none of these clubs.
-pub fn may_change(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
+fn may_change(caller: &Caller, who: &Instructor, what: &str) -> Result<()> {
     if who.club_ids.is_empty() {
         return caller.need("schedule.write");
     }
@@ -332,11 +331,7 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
     sqlx::query(
         "INSERT INTO bookings.instructor (id, name, bio, staff_user_id, state) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, bio = excluded.bio, staff_user_id = excluded.staff_user_id, state = excluded.state,
-           version = instructor.version + 1, updated_at = now(),
-           -- a yes belongs to the one who gave it, and to the time they teach here
-           members_agreed_at = CASE WHEN instructor.staff_user_id IS NOT DISTINCT FROM excluded.staff_user_id AND excluded.state = 'active' THEN instructor.members_agreed_at END,
-           agreed_photo_key = CASE WHEN instructor.staff_user_id IS NOT DISTINCT FROM excluded.staff_user_id AND excluded.state = 'active' THEN instructor.agreed_photo_key END,
-           agreed_text = CASE WHEN instructor.staff_user_id IS NOT DISTINCT FROM excluded.staff_user_id AND excluded.state = 'active' THEN instructor.agreed_text END",
+           version = instructor.version + 1, updated_at = now()",
     )
     .bind(id)
     .bind(name)
@@ -374,11 +369,8 @@ async fn save(app: App, caller: Caller, id: Option<Uuid>, headers: HeaderMap, bo
 #[utoipa::path(get, path = "/v1/instructors/{id}/photo", operation_id = "readInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     responses((status = 200, content_type = "image/*", body = Vec<u8>), (status = 404, body = Problem)))]
 pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>) -> Result<Response> {
-    caller.need_any(&["schedule.read", "schedule.own"])?;
-    let who = one(&mut *app.pool.acquire().await?, id).await?;
-    if !is_theirs(&caller, &who) {
-        seen(&who, &caller.clubs("schedule.read").map_err(|_| Error::not_found("instructor"))?)?;
-    }
+    let clubs = caller.clubs("schedule.read")?;
+    seen(&one(&mut *app.pool.acquire().await?, id).await?, &clubs)?;
     let row: Option<(Option<String>,)> = sqlx::query_as("SELECT photo_key FROM bookings.instructor WHERE id = $1").bind(id).fetch_optional(&app.pool).await?;
     let key = row.and_then(|r| r.0).ok_or_else(|| Error::not_found("photo"))?;
     let bytes = app.files.get(&key).await?.ok_or_else(|| Error::not_found("photo"))?;
@@ -386,19 +378,15 @@ pub async fn photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>)
 }
 
 /// Set an instructor's photo: a JPEG, PNG or WebP of at most one megabyte. Harbor writes the picture again and keeps
-/// only what it shows, not where or when it was taken. Instructors can set their own. Members don't see it until the instructor agrees to it.
+/// only what it shows, not where or when it was taken.
 #[utoipa::path(put, path = "/v1/instructors/{id}/photo", operation_id = "setInstructorPhoto", tag = "Instructors", params(("id" = Uuid, Path)),
     request_body(content = Vec<u8>, content_type = "image/*"), responses((status = 204), (status = 422, body = Problem)))]
 pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, bytes: Bytes) -> Result<StatusCode> {
-    caller.need_any(&["schedule.write", "schedule.own"])?;
+    caller.need_any(&["schedule.write"])?;
     if bytes.len() > MAX_PHOTO || kind_of(&bytes, PICTURES).is_none() {
         return Err(Error::invalid("photo", "Choose a JPEG, PNG or WebP picture of at most one megabyte."));
     }
-    let who = one(&mut *app.pool.acquire().await?, id).await?;
-    if !is_theirs(&caller, &who) {
-        caller.need_any(&["schedule.write"]).map_err(|_| Error::not_found("instructor"))?;
-        may_change(&caller, &who, "instructor")?;
-    }
+    may_change(&caller, &one(&mut *app.pool.acquire().await?, id).await?, "instructor")?;
     let (photo, _) = crate::content::portrait(bytes).await?;
     let key = format!("photos/{}", Uuid::now_v7());
     // Stored before it is named, so a record never points at a picture that is not there.
@@ -407,7 +395,7 @@ pub async fn set_photo(State(app): State<App>, caller: Caller, Path(id): Path<Uu
     let old: Option<(Option<String>, i32)> =
         sqlx::query_as("SELECT photo_key, version FROM bookings.instructor WHERE id = $1 FOR UPDATE").bind(id).fetch_optional(&mut *tx).await?;
     let (old, version) = old.ok_or_else(|| Error::not_found("instructor"))?;
-    sqlx::query("UPDATE bookings.instructor SET photo_key = $2, members_agreed_at = NULL, agreed_photo_key = NULL, agreed_text = NULL, version = version + 1, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE bookings.instructor SET photo_key = $2, version = version + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .bind(&key)
         .execute(&mut *tx)

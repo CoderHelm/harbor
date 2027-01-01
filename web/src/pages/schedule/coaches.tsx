@@ -5,7 +5,7 @@ import api, { type Schemas } from "../../api";
 import { useClub, useToday } from "../../club";
 import { useFile } from "../../file";
 import { count, many, money } from "../../format";
-import { useMay, useSession, useToMembers } from "../../session";
+import { useMay, useSession } from "../../session";
 import { Button, Choose, type Col, DateField, Empty, Failed, LinkButton, List, Loading, Page, Panel, Problem, Rows, Section, Segments, State, TextButton, ViewLine } from "../../ui";
 import { Facts } from "../lists/shared";
 import { Needs } from "../settings/entry";
@@ -167,7 +167,7 @@ export function MyDay() {
   const [open, setOpen] = useState<string>();
   const looks = useMay("schedule.read");
   const q = useQuery({ queryKey: ["schedule", "my-day", day], queryFn: () => ask(api.GET("/v1/my-day", { params: { query: { date: day } } })), placeholderData: (before) => before });
-  const today = useToday(q.data?.instructor?.club_ids[0]), members = useToMembers();
+  const today = useToday(q.data?.instructor?.club_ids[0]);
   const take = useChange((c: Cover, key) => ask(api.POST("/v1/cover/{id}/take", { params: { path: { id: c.id } }, headers: key, body: { instructor_id: q.data!.instructor!.id } })), (c) => `You teach ${c.name}.`);
   if (q.error) return <Page title="My day"><Failed error={q.error} again={() => q.refetch()} /></Page>;
   if (!q.data) return <Page title="My day"><Loading rows={5} /></Page>;
@@ -191,7 +191,7 @@ export function MyDay() {
           <List label="Classes you could take over" first="Class" rows={d.covers} id={(c) => c.id} name={(c) => c.name} sub={(c) => `${longDay(c.on_date)}, ${span(c)}, for ${c.asked_by}`} columns={[{ name: "Do", quiet: true, right: true, phone: true, cell: (c) => <Button small busy={take.isPending} onClick={() => take.mutate(c)}>Take it</Button> }]} />
         </Section>
       )}
-      <p className="day-links">{members && <Link className="link" to="/my-day/members">What members see of you</Link>}{looks && <Link className="link" to={`/coaches/${d.instructor.id}`}>Your page</Link>}</p>
+      {looks && <p className="day-links"><Link className="link" to={`/coaches/${d.instructor.id}`}>Your page</Link></p>}
       {open && <SessionPanel key={open} id={open} own onClose={() => setOpen(undefined)} />}
     </Page>
   );

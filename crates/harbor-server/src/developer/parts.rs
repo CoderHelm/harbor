@@ -113,15 +113,6 @@ pub struct MemberBooking {
     /// The club cancelled the class. It stays among the upcoming ones until its day is over.
     #[serde(default)]
     pub cancelled_by_club: bool,
-    /// The image the club chose for it, for `/v1/me/images/{id}/{width}`.
-    #[serde(default)]
-    pub picture: Option<Uuid>,
-    /// A few words of the coach, when the coach agreed and the club shows them.
-    #[serde(default)]
-    pub coach_text: Option<String>,
-    /// The same for the photo, for `/v1/me/coach-photos/{id}`.
-    #[serde(default)]
-    pub coach_photo: Option<Uuid>,
 }
 
 #[derive(Clone, Serialize, Deserialize, ToSchema)]

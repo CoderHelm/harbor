@@ -9,15 +9,14 @@ import { Bills } from "./bills";
 import { Bookings } from "./bookings";
 import { Classes } from "./classes";
 import { Code } from "./code";
-import { useLook, useMe, useVisit } from "./data";
+import { useMe, useVisit } from "./data";
 import { Family } from "./family";
 import { Home } from "./home";
-import { dress } from "./look";
 import { Membership } from "./membership";
 import { Messages } from "./messages";
 import { NotYet } from "./not-yet";
 import { Papers, Signing } from "./papers";
-import { type Drawing, Drawn, Mark, Nothing, Small, useBeside, useWide, Waits } from "./parts";
+import { type Drawing, Drawn, Nothing, Small, useBeside, useWide, Waits } from "./parts";
 import { Details } from "./details";
 import { You } from "./you";
 import "../../fonts/instrument-sans.css";
@@ -34,7 +33,7 @@ const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
   // Beside the staff's page the main part is theirs. A page has one.
   const Main = phone ? "div" : "main";
-  const visit = useVisit(), look = useLook(), me = useMe(), soon = Boolean(me.data?.not_yet), { pathname } = useLocation(), page = useRef<HTMLDivElement>(null), was = useRef(pathname);
+  const visit = useVisit(), me = useMe(), soon = Boolean(me.data?.not_yet), { pathname } = useLocation(), page = useRef<HTMLDivElement>(null), was = useRef(pathname);
   const { key } = useLocation(), how = useNavigationType(), wide = useWide(), beside = useBeside();
   useLayoutEffect(() => {
     const box = phone ? page.current! : window, at = () => (phone ? page.current!.scrollTop : window.scrollY);
@@ -61,11 +60,11 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
   const here = (to: string) => (pathname === to || (to === "/my/classes" && pathname.startsWith(`${to}/`)) || (to === "/my" && pathname === "/my/bookings") || (to === "/my/account" && under.some((u) => pathname === u || pathname.startsWith(`${u}/`))) ? "page" : undefined);
   return (
     <Small value={Boolean(phone)}>
-      <div {...dress(look?.shades)}>
+      <div className="my">
         {above}
         <div className="m-page" ref={page}>
           <header className="m-bar">
-            <Link to="/my" className="m-club">{look?.logo && <Mark logo={look.logo} />}<b>{visit.data?.club.name}</b></Link>
+            <Link to="/my" className="m-club"><b>{visit.data?.club.name}</b></Link>
             {!soon && <><nav aria-label="Pages">{tabs.map(([to, name]) => <Link key={to} to={to} aria-current={here(to)}>{name}</Link>)}</nav>
             {me.data && <Link to="/my/account" className="m-me" aria-label={`You, ${me.data.preferred_name || me.data.first_name} ${me.data.last_name}`}>{me.data.preferred_name || me.data.first_name} {me.data.last_name}</Link>}</>}
           </header>

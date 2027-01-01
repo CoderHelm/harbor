@@ -1,11 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import api, { Failure, type Schemas } from "../../api";
 import { fetch } from "../../release";
 import { useClub, useToday } from "../../club";
 import { date, money } from "../../format";
-import { useToMembers } from "../../session";
 import { Area, Aside, Button, Choose, Columns, DateField, Dialog, Empty, Failed, Field, LinkButton, List, Loading, MoneyField, Page, Problem, Section, TextButton, Tick } from "../../ui";
 import { AwayPanel } from "./away";
 import { ask, clubLocal, longDay, loose, match, useChange, useSetup, weekdayName, wrong } from "./data";
@@ -28,7 +27,7 @@ export function Coach() {
   const { clubs } = useClub();
   const q = useQuery({ queryKey: ["schedule", "instructor", id], queryFn: () => ask(api.GET("/v1/instructors/{id}", { params: { path: { id } } })) });
   const [doing, setDoing] = useState<"edit" | "holds" | "hours" | "away" | "rate">();
-  const today = useToday(q.data?.club_ids[0]), members = useToMembers();
+  const today = useToday(q.data?.club_ids[0]);
   const drop = useChange((held: string, key) => ask(api.POST("/v1/instructor-qualifications/{id}/end", { params: { path: { id: held } }, headers: key })), () => "Qualification removed.");
   const back = useChange((away: string, key) => ask(api.POST("/v1/instructor-away/{id}/end", { params: { path: { id: away } }, headers: key })), () => "Time away removed.");
   if (q.error instanceof Failure && [400, 404].includes(q.error.status)) return <Page title="Not found"><Empty title="This coach doesn't exist" action={<LinkButton to="/coaches">Go to coaches</LinkButton>} /></Page>;
@@ -47,7 +46,6 @@ export function Coach() {
       <Columns aside={<>
         {i.has_photo && <img className="portrait" src={`/v1/instructors/${i.id}/photo?v=${i.version}`} alt={i.name} />}
         {i.bio && <Aside title="About"><p>{i.bio}</p></Aside>}
-        {writes && members && <Aside title="Members"><p><Link className="link" to={`/coaches/${i.id}/members`}>What members see of them</Link></p></Aside>}
         <Aside title="Bookable hours">
           {i.hours.length ? <ul>{i.hours.map((h) => <li key={h.club_id + h.weekday + h.from}>{weekdayName(h.weekday)}, {h.from} to {h.to}{i.club_ids.length > 1 && <small>{nameOf(h.club_id)}</small>}</li>)}</ul> : <p className="quiet">None, so members can't book time with them</p>}
           {writes && <TextButton onClick={() => setDoing("hours")}>Change hours</TextButton>}
@@ -81,9 +79,6 @@ export function Coach() {
   );
 }
 
-/** Whether the photo of a coach was taken. */
-export const sendPhoto = async (id: string, photo: File) => (await fetch(`/v1/instructors/${id}/photo`, { method: "PUT", headers: { "x-harbor-request": "1", "content-type": photo.type }, body: photo })).ok;
-
 export function Profile({ i, onClose }: { i?: Detail; onClose: () => void }) {
   const { clubs, id } = useClub();
   const [name, setName] = useState(i?.name ?? "");
@@ -96,14 +91,14 @@ export function Profile({ i, onClose }: { i?: Detail; onClose: () => void }) {
   const save = useChange(async (_: void, key) => {
     const made = i ? await ask(api.PUT("/v1/instructors/{id}", { params: { path: { id: i.id }, header: match(i.version) }, headers: key, body })) : await ask(api.POST("/v1/instructors", { headers: key, body }));
     if (!photo) return true;
-    return sendPhoto(made.id, photo);
+    return (await fetch(`/v1/instructors/${made.id}/photo`, { method: "PUT", headers: { "x-harbor-request": "1", "content-type": photo.type }, body: photo })).ok;
   }, (whole) => { onClose(); return !whole ? "Saved without the photo. Use a JPEG, PNG or WebP file up to 1 MB." : i ? "Changes saved." : `${name} is added.`; });
   return (
     <Dialog title={i ? `Edit ${i.name}` : "Add a coach"} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate(); }} noValidate>
         {loose(save.error, "name", "club_ids", "staff_email") && <Failed error={save.error} />}
         <Field label="Name" value={name} error={wrong(save.error, "name")} autoComplete="off" onChange={(e) => setName(e.target.value)} />
-        <Area label="About them" optional hint="For colleagues. What members read about them stands on its own page." value={bio} onChange={(e) => setBio(e.target.value)} />
+        <Area label="About them" optional hint="People who book can read this." value={bio} onChange={(e) => setBio(e.target.value)} />
         <Field label="Photo" optional type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setPhoto(e.target.files?.[0])} />
         <fieldset className="which"><legend>Teaches at</legend>{clubs.map((c) => <Tick key={c.id} label={c.name} checked={at.includes(c.id)} onChange={(e) => setAt(e.target.checked ? [...at, c.id] : at.filter((x) => x !== c.id))} />)}{wrong(save.error, "club_ids") && <p className="wrong">{wrong(save.error, "club_ids")}</p>}</fieldset>
         <Field label="Email they sign in with" optional type="email" hint={i?.staff_user_id ? "They can sign in already. Fill this in only to change it." : "Lets them sign in and see their own day."} value={email} error={wrong(save.error, "staff_email")} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />

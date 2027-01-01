@@ -149,16 +149,11 @@ pub struct ImageRow {
     pub version: i32,
     /// How many records show it, drafts included.
     pub used: i64,
-    /// What else shows it: a page of the settings, or an activity by its name.
-    pub shown_by: Vec<String>,
 }
 
 const ROW: &str = "SELECT m.id, m.name, m.alt, m.width, m.height, m.sizes, m.added_by ->> 'name' AS added_by, m.created_at, m.version,
    (SELECT count(*) FROM (SELECT item_id FROM catalog.draft WHERE body::text LIKE '%' || m.id || '%' UNION
-      SELECT v.item_id FROM (SELECT DISTINCT ON (item_id) item_id, body, retires FROM catalog.standing_version ORDER BY item_id, number DESC) v WHERE NOT v.retires AND v.body::text LIKE '%' || m.id || '%') u) AS used,
-   ARRAY(SELECT 'How members see the club' WHERE EXISTS (SELECT 1 FROM members.look l WHERE m.id::text IN (l.settings ->> 'logo', l.settings ->> 'picture'))
-      UNION ALL SELECT 'Check-in screens' WHERE EXISTS (SELECT 1 FROM access.check_in_screens s WHERE s.settings ->> 'logo' = m.id::text)
-      UNION ALL (SELECT a.name FROM bookings.activity a WHERE a.member_image_id = m.id AND a.state = 'offered' ORDER BY lower(a.name))) AS shown_by
+      SELECT v.item_id FROM (SELECT DISTINCT ON (item_id) item_id, body, retires FROM catalog.standing_version ORDER BY item_id, number DESC) v WHERE NOT v.retires AND v.body::text LIKE '%' || m.id || '%') u) AS used
  FROM catalog.image m";
 
 #[derive(Serialize, ToSchema)]

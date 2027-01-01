@@ -20,7 +20,6 @@ const reads = {
   "src/pages/reports/members.tsx": "when the page was brought up to date",
   "src/pages/reports/overview.tsx": "when the page was brought up to date",
   "src/pages/reports/staying.tsx": "when the page was brought up to date",
-  "src/pages/schedule/coach-card.tsx": "when a coach agreed",
   "src/pages/settings/door.tsx": "from when somebody can sign in with a passkey",
   "src/pages/settings/help.tsx": "help for the whole organization",
   "src/pages/settings/keys.tsx": "a key belongs to no club",

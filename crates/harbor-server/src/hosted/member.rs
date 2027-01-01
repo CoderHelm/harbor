@@ -22,8 +22,6 @@ use crate::connected::mine as requests;
 use crate::developer::door::{Member, Site};
 use crate::developer::{bills as receipts, classes, me, memberships, mine, papers, parts};
 use crate::error::{Error, Result};
-use crate::members_look::{self, MyLook};
-use crate::schedule::coach_card;
 
 /// What a member may do here. Joining a plan is not among it.
 const SCOPES: [&str; 6] = ["profile", "bookings", "documents", "billing", "membership", "entry"];
@@ -35,9 +33,6 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/household", get(me::household))
         .route("/v1/demo/me/clubs", get(classes::clubs))
         .route("/v1/demo/me/clubs/{id}/today", get(classes::club_day))
-        .route("/v1/demo/me/look", get(members_look::mine))
-        .route("/v1/demo/me/images/{id}/{width}", get(members_look::picture))
-        .route("/v1/demo/me/coach-photos/{id}", get(coach_card::photo))
         .route("/v1/demo/me/classes", get(classes::list))
         .route("/v1/demo/me/classes/{id}/cover", get(classes::cover))
         .route("/v1/demo/me/classes/fits", get(classes::fits))
@@ -71,8 +66,6 @@ pub struct Visit {
     /// Good for this copy and as long as it is there. The page keeps it in memory only.
     access_token: String,
     club: ItsClub,
-    /// So that the first page is never in another color than the one the club chose.
-    look: MyLook,
 }
 
 #[derive(Serialize, FromRow)]
@@ -90,15 +83,13 @@ fn token(secret: &str) -> String {
 
 pub async fn enter(app: &App, secret: &str) -> Result<Visit> {
     let id = scene::ready(app).await?;
-    let mut db = app.pool.acquire().await?;
-    let club: ItsClub = sqlx::query_as(
+    let club = sqlx::query_as(
         "SELECT c.id, c.name, c.time_zone, (SELECT r.phone FROM messages.club_rule r WHERE r.club_id = c.id) AS phone FROM people.person p JOIN platform.club c ON c.id = p.home_club_id WHERE p.id = $1",
     )
     .bind(id)
-    .fetch_one(&mut *db)
+    .fetch_one(&app.pool)
     .await?;
-    let look = members_look::of(&mut db, club.id).await?.into();
-    Ok(Visit { access_token: token(secret), club, look })
+    Ok(Visit { access_token: token(secret), club })
 }
 
 /// The member of this copy, when the request brings its token as well as its cookie.

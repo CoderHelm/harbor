@@ -4,7 +4,6 @@
 //! then an offering, then sessions by id. A booking locks only its session.
 
 pub mod bookings;
-pub mod coach_card;
 pub mod cover;
 pub mod demo;
 pub mod holds;

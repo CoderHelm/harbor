@@ -2,8 +2,7 @@ import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useR
 import { Link } from "react-router";
 import { Failure } from "../../api";
 import { acrossFrom } from "../../beside";
-import { Button, Failed, lettersOf } from "../../ui";
-import { type Relative, usePicture } from "./data";
+import { Button, Failed } from "../../ui";
 
 /** Whether these pages are the phone beside the staff's page. It stays a phone in a window of any width. */
 export const Small = createContext(false);
@@ -43,23 +42,6 @@ export type Drawing = keyof typeof drawn;
 export const Drawn = ({ name, size = 24 }: { name: Drawing; size?: number }) => (
   <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={drawn[name]} /></svg>
 );
-
-/** Where staff read a picture from while they choose it. A member has no library. */
-export const Library = createContext<((id: string) => string) | undefined>(undefined);
-
-/** The picture of a class or of the club. Without one it is a calm field in the color of the club, and never an empty frame. */
-export function Photo({ id }: { id?: string | null }) {
-  const own = useContext(Library), asked = usePicture(own ? undefined : id), src = id && (own ? own(id) : asked.data);
-  return src ? <img className="m-photo" src={src} alt="" /> : <i className={id && !own && asked.isPending ? "m-photo m-coming" : "m-photo m-plain"} aria-hidden="true" />;
-}
-
-/** The round mark of the club, with its logo when it has one. */
-export function Mark({ logo }: { logo?: string | null }) {
-  const own = useContext(Library), asked = usePicture(own ? undefined : logo).data, src = logo && (own ? own(logo) : asked);
-  return <span className="m-mark">{src ? <img src={src} alt="" /> : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0" /></svg>}</span>;
-}
-
-export const Face = ({ who }: { who: Pick<Relative, "name" | "color"> }) => <span className={`m-face ${who.color}`} aria-hidden="true">{lettersOf(who.name).slice(0, 1)}</span>;
 
 /** One thing above the page: a class, a question, a way to pay. It comes from below on a phone and stands in the middle of a wide window. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {

@@ -2,10 +2,10 @@
 //! No other file here reads their tables.
 
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
+use harbor_core::zone::Zone;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-use super::sessions::Session;
 use super::{day, time};
 use crate::access::{Opens, opens, plan_opens};
 use crate::error::Result;
@@ -103,7 +103,7 @@ pub struct Holds {
     packs: Vec<Pack>,
     every_plan: Vec<String>,
     opens: Opens,
-    zone: time::Zone,
+    zone: Zone,
 }
 
 /// What a class asks of whoever books it.

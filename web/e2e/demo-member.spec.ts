@@ -634,39 +634,6 @@ test("a member changes how to reach them, and the staff's page beside it has it 
   await keepsNothing();
 });
 
-test("staff choose a color, and the member's pages have it at once and after they open again", async () => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await go("/my", "Home");
-  await side("Side by side").click();
-  const club = (await page.evaluate(async () => { const all = await (await fetch("/v1/clubs")).json() as { id: string; name: string }[]; return all.find((c) => c.name === "Tidewater Harbour")!.id; }));
-  await page.goto(`/settings/members-look?club=${club}`);
-  const field = page.getByLabel("Color of buttons and links"), save = page.getByRole("button", { name: "Save" });
-  const main = () => phone.locator(".m-tabs .m-to-code i").evaluate((e) => getComputedStyle(e).backgroundColor);
-  await expect(field).toBeVisible();
-  const before = await main();
-  await field.fill("#ffd100");
-  await expect(page.getByText(/the words of a button are dark/)).toBeVisible();
-  await field.fill("#8f1d2c");
-  await expect(page.getByText(/the words of a button are dark/)).toHaveCount(0);
-  expect(await main()).toBe(before);
-  await save.click();
-  await expect.poll(main, { timeout: 10_000 }).toBe("rgb(143, 29, 44)");
-  await together("look");
-  await go("/my", "Home");
-  const first = page.locator(".m-hero .m-photo").first();
-  await expect(first).toHaveAttribute("src", /^data:image\/jpeg/);
-  await works("look-home");
-  await go("/my/classes", "Classes");
-  await works("look-classes");
-  // The other tests see the club as it was.
-  await side("Run the club").click();
-  await page.goto(`/settings/members-look?club=${club}`);
-  await page.getByRole("button", { name: "Use the look of all clubs" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Use it" }).click();
-  await expect(field).toHaveValue("");
-  await keepsNothing();
-});
-
 test("a membership shows no day before its club is known", async () => {
   let answer = () => {};
   const held = new Promise<void>((done) => { answer = done; });
