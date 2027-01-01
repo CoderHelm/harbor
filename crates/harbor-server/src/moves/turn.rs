@@ -19,7 +19,8 @@ use super::{MoveRow, again, alone, balances, changing_hands, choose, classes, cs
 use crate::app::{App, Job};
 use crate::auth::Caller;
 use crate::billing::by_itself::{self, DecideByItself};
-use crate::billing::{debts, invoices, payments, settings};
+use crate::billing::runs::Before;
+use crate::billing::{debts, invoices, owed, payments, settings};
 use crate::change::{Answer, audit, begin_change, event, expected_version};
 use crate::connected::{debits, quiet, rehearsal};
 use crate::db::not_long;
@@ -729,6 +730,15 @@ pub async fn back(State(app): State<App>, caller: Caller, Path((id, at)): Path<(
     }
     joins::forget_due(tx, id, about.club()?, at, now.what == "people").await?;
     let shares = shares::were_told(tx, &about, &now, body.shares.as_deref()).await?;
+    if now.what != "classes" && !now.rehearsal {
+        let people: Option<Vec<Uuid>> = match now.what.as_str() {
+            "people" => Some(
+                sqlx::query_scalar("SELECT person_id FROM platform.person_here WHERE turn_id = $1 AND ended_at IS NULL").bind(at).fetch_all(&mut **tx).await?,
+            ),
+            _ => None,
+        };
+        owed::given_back(tx, about.club()?, people.as_deref()).await?;
+    }
     // Nobody can change them in Harbor from here on, so the list of changes is complete.
     sqlx::query("UPDATE platform.run_by SET runner = 'there', since = now(), charge_from = NULL, version = version + 1 WHERE id = ANY(SELECT unnest(took) FROM platform.move_turn WHERE id = $1)")
         .bind(at)
@@ -1190,7 +1200,7 @@ async fn unbilled(db: &mut PgConnection, about: &MoveRow, turn: &Turn) -> Result
     };
     owed.extend(joins::owed_ahead(db, club, &there).await?);
     let mut parts: HashMap<Uuid, Vec<BillPart>> = HashMap::new();
-    for p in joins::parts(db, club, &owed).await?.into_iter().filter(|p| p.minor != 0) {
+    for p in joins::parts(db, club, &owed, Before::Bills(&[])).await?.into_iter().filter(|p| p.minor != 0) {
         parts.entry(p.membership).or_default().push(BillPart { id: p.payer, person_id: p.person, payer: p.name, amount_minor: p.minor });
     }
     for o in owed {

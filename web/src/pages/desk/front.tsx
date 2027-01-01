@@ -232,7 +232,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     // What is being filled in stays. The scan is still done, and is said.
     const others = sale.current && now !== undefined && a?.person_id !== person;
     if (dialogOpen() || adding || panel === "join" || (others && !answer.item)) {
-      toast(answer.item ? `${answer.item.name} was not added. Finish this first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
+      toast(answer.item ? `${answer.item.name} was not added. Finish what's on the screen first.` : !who ? answer.words ?? "Card not recognized." : answer.entry?.let_in ? `${who} is checked in.` : `${who}: ${a ? shortWhy(a.decision.reason).toLowerCase() : "expected guest"}.`);
     } else if (answer.item) add(answer.item);
     // Whatever was typed since is a name or the next scan, and keeps its letters.
     else { show({ ...answer, scan: ++answers.current, ofCode: cut, code: value }, true, true); setStray(answer.may_give ? value : undefined); if (cut) field.current?.focus(); else if (answer.kind === "unknown") setText((t) => t || value); }
@@ -323,7 +323,7 @@ function Desk({ club, onLeave }: { club: Club; onLeave?: () => void }) {
     // Nobody has this card. Its number stays in the field, and the letters of a name take its place.
     if (now?.kind === "unknown" && !now.ofCode && typed === text.trim() && typed === now.code && !hits.length) return <div className="desk-person">{now.may_give ? <AnswerBand key={now.scan} look="yet" word="Card not recognized" why="Search for a member to link it to." /> : <AnswerBand key={now.scan} look="yet" word="Not checked in yet" why={now.words} />}</div>;
     if (typed.length > 1) return (
-      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card."} />
+      <Found hits={hits} hand={hand} onHand={setAt} of={found.data && { shown: found.data.people.length, total: found.data.total, more: found.data.more }} none={!ready ? null : isName ? "Nobody by that name." : "Press Enter to look it up as a card number."} />
     );
     if (now?.sent) return <div className="desk-person"><AnswerBand look="yet" word={ofStranger(now.why ?? "")} why={`Scanned at the entrance at ${clockThere(now.sent, club.time_zone)}. Scan the card here, or search for the member.`} /></div>;
     if (adding) return <NewMember club={club} onRead={(id) => read(id)} onGuest={() => { setAdding(false); setPanel("guest"); }} onClose={clear} />;

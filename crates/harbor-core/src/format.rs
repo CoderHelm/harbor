@@ -82,7 +82,8 @@ S3,M1,,quayside,rest,,,
 How a bill is shared: the rows that pay an amount or a percent come first, in the order of the file. A percent is taken \
 of the whole bill before tax and rounded to the nearest cent, half a cent up. Nobody pays more than is left, so on a \
 bill that is smaller than usual, such as a fee while frozen, a fixed amount takes what is there and the others pay \
-nothing. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company \
+nothing. A fixed amount counts once for a month, or for a year of a plan paid by the year, however many bills Harbor \
+makes for it. Whoever pays the rest gets what is left, with every part of a cent. Without such a row that is `payer_person_id`. A company \
 that pays a percent next to nobody but `payer_person_id` has an agreement: its part is counted by the day and rounded down.
 
 When the price changes on a day in `price_changes.csv`, the parts have to come to the new price too. In a free time \
@@ -243,7 +244,7 @@ pub const FILES: &[File] = &[
             may("person_id", Kind::Ref("people"), "The person who pays. Give this or `company_id`"),
             may("company_id", Kind::Ref("companies"), "The company that pays"),
             must("pays", Kind::OneOf(&["amount", "percent", "rest"]), "`rest` is what the others leave. One row at most, for the whole time"),
-            may("amount", Kind::Money, "Of each bill before tax, with `amount`"),
+            may("amount", Kind::Money, "For each month before tax, or each year of a plan paid by the year, with `amount`"),
             may("currency", Kind::Currency, "The membership's currency, with `amount`"),
             may("percent", Kind::Percent, "Of each bill, with `percent`, such as `33.3333`"),
             may("starts_on", Kind::Date, "First day. The membership's when left empty"),

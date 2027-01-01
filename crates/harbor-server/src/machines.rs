@@ -170,13 +170,13 @@ pub async fn add(State(app): State<App>, caller: Caller, headers: HeaderMap, bod
     caller.person()?;
     let Json(body) = body?;
     if body.name.trim().is_empty() {
-        return Err(Error::invalid("name", "Give it a name staff will know."));
+        return Err(Error::invalid("name", "Enter a name your staff will recognize."));
     }
     let mut change = begin_change!(app, caller, headers, body, "POST /v1/access/machines");
     let tx = &mut change.tx;
     let point: Option<(Uuid,)> =
         sqlx::query_as("SELECT club_id FROM access.point WHERE id = $1 AND closed_at IS NULL FOR UPDATE").bind(body.point_id).fetch_optional(&mut **tx).await?;
-    let no_point = || Error::invalid("point_id", "Choose the desk or door it stands at.");
+    let no_point = || Error::invalid("point_id", "Choose the desk or door it is connected to.");
     let (club,) = point.ok_or_else(no_point)?;
     caller.need_at("access.manage", club).map_err(|_| no_point())?;
     let kind: Option<(String,)> = sqlx::query_as("SELECT code FROM access.machine_kind WHERE code = $1").bind(&body.kind).fetch_optional(&mut **tx).await?;
@@ -261,7 +261,7 @@ fn switched_off() -> Error {
     Error::Told(Box::new(Problem {
         kind: "switched_off".into(),
         status: 401,
-        detail: "Harbor does not know this machine, or it was switched off. Pair it again.".into(),
+        detail: "Harbor doesn't recognize this machine, or it was switched off. Pair it again.".into(),
         field: None,
     }))
 }

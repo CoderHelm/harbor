@@ -154,5 +154,5 @@ export function Offline() {
     window.addEventListener("online", on);
     return () => { window.removeEventListener("offline", off); window.removeEventListener("online", on); };
   }, []);
-  return <div role="status">{since && <p className="offline">No connection. This is from {clock(since)} or earlier.</p>}</div>;
+  return <div role="status">{since && <p className="offline">No connection. Last updated at {clock(since)} or earlier.</p>}</div>;
 }

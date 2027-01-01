@@ -25,6 +25,7 @@ use crate::app::App;
 use crate::auth::Caller;
 use crate::billing::ahead;
 use crate::billing::elsewhere::{self, Payer};
+use crate::billing::owed::{may_open, opened};
 use crate::change::{self, Answer, Begin, audit, event};
 use crate::connected::command::SentRequest;
 use crate::connected::{self, Link, reply};
@@ -1014,6 +1015,9 @@ pub(super) async fn save(tx: &mut PgConnection, actor: &Value, p: &Prepared, inc
     .execute(&mut *tx)
     .await?;
     let version = rewrite(tx, r, &p.after, &[p.id]).await?;
+    if may_open(&p.before.life, &p.after.life, r.today) {
+        opened(tx, &r.known_as(&p.after.life)).await?;
+    }
     let (title, text) = describe(&p.worked.what, r, &p.names);
     let person = holder(r, &p.after.life);
     let mut after = facts(r, &p.after.life, on);
@@ -1174,6 +1178,9 @@ pub async fn undo(State(app): State<App>, caller: Caller, Path(id): Path<Uuid>, 
         .execute(&mut **tx)
         .await?;
     let version = rewrite(tx, &r, &after, &[]).await?;
+    if may_open(&before.life, &after.life, r.today) {
+        opened(tx, &r.known_as(&after.life)).await?;
+    }
     let (title, text) = describe(&undone.details.0, &r, &names);
     let kind = undone.details.0.kind();
     let mut now = facts(&r, &after.life, undone.effective_on);
