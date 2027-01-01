@@ -54,6 +54,11 @@ async fn other(w: &World) -> Uuid {
     sqlx::query_scalar("SELECT person_id FROM billing.account WHERE id = $1").bind(w.accounts[1]).fetch_one(&w.pool).await.unwrap()
 }
 
+/// Somebody at the desk who sees memberships too.
+async fn sees_memberships(w: &mut World) {
+    w.desk = with_person(&w.app, &[EVERYTHING, &["memberships.read"]].concat()).await;
+}
+
 /// 50.00 of the 129.00 a month.
 async fn shared(w: &World, id: Uuid) {
     let sql = "INSERT INTO billing.split (id, membership_id, account_id, amount_minor, starts_on) VALUES (gen_random_uuid(), $1, $2, 5000, $3)";
@@ -312,9 +317,10 @@ async fn whoever_pays_a_part_cannot_get_a_second_one_at_the_new_club(pool: PgPoo
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn the_preview_of_a_move_says_who_has_no_way_to_pay_there(pool: PgPool) {
     let app = app(pool);
-    let (here, there) = (world(app.clone(), &["good", "good"]).await, club(app, "b", &["good"]).await);
+    let (mut here, there) = (world(app.clone(), &["good", "good"]).await, club(app, "b", &["good"]).await);
     let id = membership(&here, 0).await;
     shared(&here, id).await;
+    sees_memberships(&mut here).await;
     let path = format!("/v1/memberships/{id}/changes/preview");
     let wish = json!({ "reason": "Moved house", "change": { "kind": "transfer_club", "club_id": there.club } });
     let seen = here.done("POST", &path, wish.clone()).await;
@@ -328,9 +334,10 @@ async fn the_preview_of_a_move_says_who_has_no_way_to_pay_there(pool: PgPool) {
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
 async fn a_fixed_amount_is_not_read_in_another_currency(pool: PgPool) {
     let app = app(pool);
-    let (here, there) = (world(app.clone(), &["good", "good"]).await, club(app, "b", &[]).await);
+    let (mut here, there) = (world(app.clone(), &["good", "good"]).await, club(app, "b", &[]).await);
     let id = membership(&here, 0).await;
     shared(&here, id).await;
+    sees_memberships(&mut here).await;
     sqlx::query("UPDATE platform.club SET currency = 'EUR' WHERE id = $1").bind(there.club).execute(&there.pool).await.unwrap();
     let wish = json!({ "reason": "Moved house", "change": { "kind": "transfer_club", "club_id": there.club, "price_minor": 11_900 } });
     let refused = here.ask("POST", &format!("/v1/memberships/{id}/changes/preview"), wish).await;
@@ -369,7 +376,7 @@ async fn sent(app: &App, s: Sent<'_>) -> Uuid {
             ),
         ),
         ("membership_people", "id,membership_id,person_id\nP1,M1,ada\nP2,M2,ben\n"),
-        ("membership_payers", &format!("id,membership_id,person_id,pays,amount,currency\nS1,M1,ben,amount,{}\n", s.part)),
+        ("membership_payers", &format!("id,membership_id,person_id,pays,amount,currency\nS1,M1,ben,amount,{}\nS2,M1,ada,rest,,\n", s.part)),
     ]);
     let done = run_folder(app, &files, "files", false, &actor()).await.unwrap();
     assert_eq!(done.state, "done", "{:?}", done.failure);
@@ -467,7 +474,7 @@ async fn a_file_does_not_move_a_part_that_was_changed_here(pool: PgPool) {
     let app = app(pool.clone());
     let before = Sent { b_is_in: "EUR", ..BEFORE };
     sent(&app, before).await;
-    let changed = "UPDATE billing.split SET amount_minor = 6000, version = version + 1 WHERE membership_id = $1";
+    let changed = "UPDATE billing.split SET amount_minor = 6000, version = version + 1 WHERE membership_id = $1 AND amount_minor IS NOT NULL";
     sqlx::query(changed).bind(named(&pool, "memberships", "M1").await).execute(&pool).await.unwrap();
     is_refused(&app, before).await;
 }
