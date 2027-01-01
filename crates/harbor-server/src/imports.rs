@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::app::{App, Job};
 use crate::auth::Caller;
-use crate::billing::said_paid;
+use crate::billing::owed::opened_by_import;
 use crate::change::{self, Answer, Begin, Secret, audit, begin_change, event};
 use crate::db::{Held, fixed};
 use crate::error::{Error, Problem, Result, Sent};
@@ -398,23 +398,9 @@ impl Counts {
     }
 }
 
-/// Of these memberships, the ones that Harbor bills.
-async fn charged_here(db: &mut PgConnection, ids: Vec<Uuid>) -> Result<HashSet<Uuid>> {
-    if ids.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let found: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT m.id FROM memberships.membership m JOIN billing.account a ON a.id = m.account_id WHERE m.id = ANY($1) AND platform.billed_by_harbor(m.club_id, a.person_id)",
-    )
-    .bind(ids)
-    .fetch_all(db)
-    .await?;
-    Ok(found.into_iter().collect())
-}
-
 /// People who were made one from two records, ways to pay that were removed, and memberships with
 /// changes of their own. For the people, freezes and prices of a membership, that membership counts.
-async fn mark_settled(db: &mut PgConnection, source: &str, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
+async fn mark_settled(db: &mut PgConnection, file: &str, here: &mut HashMap<String, Here>) -> Result<()> {
     let sql = match file {
         "people" => "SELECT kept_id FROM people.person_merge WHERE kept_id = ANY($1)",
         // What Harbor billed stays with whom it billed, as long as those days can still be corrected. Where Harbor
@@ -437,14 +423,9 @@ async fn mark_settled(db: &mut PgConnection, source: &str, file: &str, here: &mu
         _ => return Ok(()),
     };
     let ids: Vec<Uuid> = here.values().map(|h| h.target).collect();
-    let settled: Vec<(Uuid,)> = sqlx::query_as(sql).bind(ids).fetch_all(&mut *db).await?;
+    let settled: Vec<(Uuid,)> = sqlx::query_as(sql).bind(ids).fetch_all(db).await?;
     let settled: HashSet<Uuid> = settled.into_iter().map(|s| s.0).collect();
     here.values_mut().for_each(|h| h.settled = settled.contains(&h.target));
-    if file == "memberships" && source != HARBOR_SOURCE {
-        // What somebody changes in Harbor is settled above. Harbor's own billing is no such change.
-        let charged = charged_here(db, here.values().filter(|h| h.edited && !h.settled).map(|h| h.target).collect()).await?;
-        here.values_mut().filter(|h| !h.settled && charged.contains(&h.target)).for_each(|h| h.edited = false);
-    }
     Ok(())
 }
 
@@ -570,10 +551,9 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
         for chunk in file.rows.chunks(5_000) {
             let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
             let mut here = here(db, &checked.source, file.spec.name, &keys, false).await?;
-            mark_settled(db, &checked.source, file.spec.name, &mut here).await?;
+            mark_settled(db, file.spec.name, &mut here).await?;
             let mut written = Vec::new();
             let mut touched = Vec::new();
-            let mut kept = Vec::new();
             for row in chunk {
                 let what = fate(&checked.source, file.spec.name, here.get(&row.id), &row.fingerprint(), overwrite);
                 let stand = around.stands.of(file.spec.name, row);
@@ -584,24 +564,9 @@ async fn preview(db: &mut PgConnection, checked: &Checked, overwrite: bool, arou
                     Stand::NotChosen => counts.left += 1,
                     Stand::Here | Stand::Frozen if what != Fate::Same => counts.held += 1,
                     _ if ASKED.contains(&file.spec.name) && matches!(what, Fate::New | Fate::Changed) => written.push((row, what)),
-                    _ if what == Fate::Kept
-                        && let Some(h) = here.get(&row.id) =>
-                    {
-                        kept.push(Kept { row, target: h.target })
-                    }
                     _ => counts.add(what),
                 }
             }
-            let (mut no, mut tell) = (Vec::new(), Vec::new());
-            keep(db, &checked.source, None, file.spec.name, &kept, links, around, &mut counts, &mut no, &mut tell).await?;
-            counts.refused += no.len() as i64;
-            refused.extend(no.into_iter().map(|r| {
-                json!({ "severity": "refused", "file": file.spec.name, "line": r.line, "old_id": r.id, "column": r.column, "message": r.message, "kind": r.kind, "value": r.id })
-            }));
-            told.extend(
-                tell.into_iter()
-                    .map(|t| json!({ "severity": "warning", "file": file.spec.name, "line": t.line, "old_id": t.id, "message": t.message, "kind": t.kind })),
-            );
             program::clubs(db, &around.listed, links, file.spec.name, &touched).await?.count(&mut counts);
             if !written.is_empty() {
                 let rows: Vec<_> = written.iter().map(|(r, _)| (*r, here.get(&r.id).map(|h| h.target))).collect();
@@ -1045,7 +1010,7 @@ async fn load_chunk(
     use sqlx::Connection;
     let keys: Vec<&str> = chunk.iter().map(|r| r.id.as_str()).collect();
     let mut here = here(db, w.source, w.spec.name, &keys, true).await?;
-    mark_settled(db, w.source, w.spec.name, &mut here).await?;
+    mark_settled(db, w.spec.name, &mut here).await?;
     // A part that was taken away to be written anew is still known by what it was.
     let before = if w.spec.name == "membership_payers" { remembered(db, w.source, w.spec.name, &keys).await? } else { HashMap::new() };
     let mut refused = Vec::new();
@@ -1053,7 +1018,6 @@ async fn load_chunk(
     let mut ready = Vec::new();
     let mut incoming = Vec::new();
     let mut arrived = Vec::new();
-    let mut kept: Vec<Kept> = Vec::new();
     let merged: Vec<Option<(Row, bool)>> = chunk
         .iter()
         .map(|row| match around.open.merge(w.spec.name, row)? {
@@ -1111,13 +1075,7 @@ async fn load_chunk(
             }
             _ => row,
         };
-        if what == Fate::Kept
-            && let Some(h) = found
-        {
-            kept.push(Kept { row, target: h.target });
-            continue;
-        }
-        if what == Fate::Same {
+        if matches!(what, Fate::Same | Fate::Kept) {
             counts.add(what);
             continue;
         }
@@ -1199,7 +1157,6 @@ async fn load_chunk(
             true
         });
     }
-    keep(db, w.source, Some(w.batch), w.spec.name, &kept, links, around, counts, &mut refused, &mut told).await?;
     if ["membership_people", "freezes", "price_changes"].contains(&w.spec.name) {
         // A membership that was changed here is worked out from those changes, so a new row from a file would be lost.
         let of = |r: &Ready| r.values["membership_id"].as_str().and_then(|m| m.parse::<Uuid>().ok());
@@ -1248,6 +1205,7 @@ async fn load_chunk(
     let mut together = db.begin().await?;
     let written: Vec<bool> = match w.write(&mut together, &ready).await {
         Ok(()) => {
+            open_days(&mut together, w.spec.name, &ready).await?;
             together.commit().await?;
             vec![true; ready.len()]
         }
@@ -1259,6 +1217,7 @@ async fn load_chunk(
                 let mut alone = db.begin().await?;
                 match w.write(&mut alone, one).await {
                     Ok(()) => {
+                        open_days(&mut alone, w.spec.name, one).await?;
                         alone.commit().await?;
                         written.push(true);
                     }
@@ -1278,90 +1237,17 @@ async fn load_chunk(
     counts.refused += refused.len() as i64;
     keep_incoming(db, w.source, w.spec.name, w.batch, &incoming).await?;
     entered(db, &arrived).await?;
-    if w.spec.name == "memberships" && w.source != HARBOR_SOURCE {
-        // Whatever becomes of a row, and also of one that Harbor runs, nobody pays again for what it calls paid.
-        let said: Vec<(Uuid, Option<NaiveDate>)> = chunk
-            .iter()
-            .filter(|r| around.stands.of(w.spec.name, r) != Stand::NotChosen)
-            .filter_map(|r| Some((here.get(&r.id)?.target, r.text("billed_through").and_then(|d| d.parse().ok()))))
-            .collect();
-        if !said.is_empty() {
-            said_paid::note(db, w.source, w.batch, &said).await?;
-        }
-    }
     Ok((refused, told))
 }
 
-/// A row of the files that Harbor does not follow, because somebody changed it in Harbor.
-struct Kept<'a> {
-    row: &'a Row,
-    target: Uuid,
-}
-
-const CHANGED_HERE: &str = "The files say something else about this membership. It was changed in Harbor, so make this change there if the files are right.";
-
-/// Counts what Harbor keeps although the files say something else. Where Harbor charges, a person hears of it when it is about money.
-#[allow(clippy::too_many_arguments)]
-async fn keep(
-    db: &mut PgConnection,
-    source: &str,
-    batch: Option<Uuid>,
-    file: &str,
-    kept: &[Kept<'_>],
-    links: &Links,
-    around: &Around,
-    counts: &mut Counts,
-    refused: &mut Vec<Refused>,
-    told: &mut Vec<Told>,
-) -> Result<()> {
-    if source == HARBOR_SOURCE || !["memberships", "freezes", "price_changes"].contains(&file) {
-        counts.kept += kept.len() as i64;
-        return Ok(());
-    }
-    let of = |k: &Kept| if file == "memberships" { Some(k.target) } else { links.find("memberships", k.row.text("membership_id")?) };
-    let charged = charged_here(db, kept.iter().filter_map(of).collect()).await?;
-    let (asked, rest): (Vec<&Kept>, Vec<&Kept>) = kept.iter().partition(|k| of(k).is_some_and(|m| charged.contains(&m)));
-    counts.kept += rest.len() as i64;
-    if asked.is_empty() {
-        return Ok(());
-    }
-    if file != "memberships" {
-        counts.kept += asked.len() as i64;
-        let what = if file == "freezes" { "freeze" } else { "price" };
-        let message =
-            format!("The files say something else about this {what}. The membership was changed in Harbor, so make this change there if the files are right.");
-        told.extend(asked.iter().map(|k| Told { line: k.row.line, id: k.row.id.clone(), message: message.clone(), kind: None }));
-        return Ok(());
-    }
-    let rows: Vec<_> = asked.iter().map(|k| (k.row, Some(k.target))).collect();
-    let mut found = around.listed.look_at(db, source, batch, links, file, &rows).await?;
-    let ends: Vec<(Uuid, Option<NaiveDate>)> = sqlx::query_as("SELECT id, ends_on FROM memberships.membership WHERE id = ANY($1) AND state <> 'ended'")
-        .bind(asked.iter().map(|k| k.target).collect::<Vec<_>>())
-        .fetch_all(db)
-        .await?;
-    let ends: HashMap<Uuid, Option<NaiveDate>> = ends.into_iter().collect();
-    let ends_on = |r: &Row| r.text("ends_on").and_then(|d| d.parse::<NaiveDate>().ok());
-    for k in asked {
-        let id = &k.row.id;
-        let waits = found.waiting.iter().find(|a| a.number == *id);
-        // Days that the files call paid are asked about on their own.
-        let mut differs: Vec<_> = waits.into_iter().flat_map(|a| a.differs.iter().filter(|c| c.what != "billed_through").cloned()).collect();
-        if let Some((theirs, before)) = ends.get(&k.target).and_then(|here| Some((ends_on(k.row)?, *here))).filter(|(e, here)| here.is_none_or(|h| *e < h)) {
-            let (what, before) = ("ends_on".into(), before.map_or("none".into(), |d| d.to_string()));
-            differs.push(twice::ArrivalChange { what, before, now: theirs.to_string() });
-        }
-        match found.refused.remove(id) {
-            _ if !differs.is_empty() => {
-                let message = format!("{CHANGED_HERE} In the files {}.", twice::in_words(&differs));
-                refused.push(Refused { line: k.row.line, id: id.clone(), column: None, message, kind: Some(CHANGED_HERE) });
-            }
-            Some(Refusal { column, message, kind }) if waits.is_none() => {
-                refused.push(Refused { line: k.row.line, id: id.clone(), column: Some(column), message, kind: Some(kind) });
-            }
-            _ => counts.kept += 1,
-        }
-    }
-    Ok(())
+/// Days these rows leave open in months whose run is over are listed at once.
+async fn open_days(db: &mut PgConnection, file: &str, ready: &[Ready<'_>]) -> Result<()> {
+    let ids: Vec<Uuid> = match file {
+        "memberships" => ready.iter().map(|r| r.target).collect(),
+        "freezes" | "price_changes" => ready.iter().filter_map(|r| r.values["membership_id"].as_str()?.parse().ok()).collect(),
+        _ => return Ok(()),
+    };
+    opened_by_import(db, &ids).await
 }
 
 fn is_own(row: &Row) -> bool {
