@@ -1052,7 +1052,7 @@ pub(super) async fn overlooked(db: &mut PgConnection, club: Uuid, whose: Whose, 
             .bind(club)
             .fetch_one(&mut *db)
             .await?;
-    let (Some(first), Some(newest)) = runs else { return Ok(Vec::new()) };
+    let (Some(first), Some(newest)) = (runs.0.filter(|_| false), runs.1) else { return Ok(Vec::new()) };
     // The next run still looks at the month of the newest one.
     let (floor, last) = (floor_of(first), newest - Days::new(1));
     // Nearly every membership has all its days on record, and only the others are worked out.
