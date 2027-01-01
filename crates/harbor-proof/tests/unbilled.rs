@@ -1,6 +1,8 @@
 //! Stories of a month that nobody was billed for. It waits until a person bills it, once, or lets it go for good, and no
 //! run ever does the one after a person did the other.
 
+use std::time::Duration;
+
 use anyhow::{Result, ensure};
 use chrono::Datelike;
 use harbor_proof::beside::Stop;
@@ -206,7 +208,39 @@ async fn the_night_lists_what_harbor_missed_and_nothing_of_another_system() -> R
     another_system_was_here(true).await
 }
 
-async fn another_system_was_here(the_list_forgets: bool) -> Result<()> {
+/// Harbor took the first member over in March, and nobody was billed before June. The list forgets April before the night and once more
+/// after it. First the night brings it back, and then the look after the run of July, which bills July alone.
+#[tokio::test]
+async fn a_month_before_the_first_run_is_back_after_the_night_and_after_the_next_run() -> Result<()> {
+    let (mut w, april) = april_waits_beside_another_system().await?;
+    ensure!(w.the_list_loses_everything().await? == 1, "one month waited");
+    w.until_three_at_night().await?;
+    ensure!(w.only_waits(0, APRIL).await? == april, "the month came back at night as another one");
+    w.until("2031-07-02", true).await?;
+    w.old_run().await?;
+    w.deliver().await?;
+    w.follow().await?;
+    ensure!(w.the_list_loses_everything().await? == 1, "one month waited after the night");
+    w.harbor_run().await?;
+    w.quiet().await?;
+    // The look comes after the run, so it can end a moment later. No clock moves here, so no night does this work.
+    for _ in 0..100 {
+        if !w.not_billed().await?.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    ensure!(w.only_waits(0, APRIL).await? == april, "the month came back after the run as another one");
+    w.decides(FINANCE, Decides::ToBill, &april).await?.done()?;
+    w.is_charged_at_the_desk(0).await?;
+    w.until_three_at_night().await?;
+    ensure!(w.not_billed().await?.is_empty(), "everybody is billed, and the list has {:?}", w.not_billed().await?);
+    w.rest().await?;
+    w.proven().await
+}
+
+/// One member is with Harbor since March and has no bill for April, which waits on the list. The other stays with the old system.
+async fn april_waits_beside_another_system() -> Result<(World, Unbilled)> {
     let mut w = World::open_beside(vec![Member::card(); 2]).await?;
     ensure!(w.not_billed().await?.is_empty(), "the old system bills everybody, and the list has {:?}", w.not_billed().await?);
     w.hand_over(Some(&[0]), Stop::Really).await?;
@@ -221,6 +255,11 @@ async fn another_system_was_here(the_list_forgets: bool) -> Result<()> {
     }
     w.harbor_run().await?;
     let april = w.only_waits(0, APRIL).await?;
+    Ok((w, april))
+}
+
+async fn another_system_was_here(the_list_forgets: bool) -> Result<()> {
+    let (mut w, april) = april_waits_beside_another_system().await?;
     if the_list_forgets {
         ensure!(w.the_list_loses_everything().await? == 1, "one month waited");
         w.until_three_at_night().await?;

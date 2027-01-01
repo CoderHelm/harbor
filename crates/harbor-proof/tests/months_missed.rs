@@ -259,14 +259,15 @@ async fn stays_let_go(mut w: World, about: &Unbilled, paid: [i64; 3]) -> Result<
     w.proven().await
 }
 
-/// The old system has billed the plan of one member until the end of August. The desk sells them an extra on the first of April, and no
-/// run comes before June. That one bills May and June of the extra, so April of it is open, and nothing of the plan ever is.
+/// The old system has billed the plan of one member until the end of August. The desk sells them an extra on the first of April, when
+/// the month is billed already, and no run comes before June. That one bills May and June, so April of the extra is all that is open.
 async fn april_of_an_extra_was_passed_over() -> Result<(World, Unbilled)> {
     let mut w = World::open(vec![Member::card(), Member::billed_ahead(), Member::card()]).await?;
     // From March to June they owe three months of the extra and none of the plan.
     w.owes_more(1, 3 * EXTRA - 4 * PRICE);
     w.bill().await?;
     until_month(&mut w, 4).await?;
+    w.bill().await?;
     w.changes(1, json!({ "kind": "add_addon", "name": "Locker", "price_minor": EXTRA, "cadence": "monthly", "until": null, "while_frozen": false })).await?;
     until_month(&mut w, 6).await?;
     w.bill().await?;
