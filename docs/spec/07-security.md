@@ -42,7 +42,7 @@ A staff session is a random value in a cookie that scripts cannot read, sent onl
 - Files uploaded for an import are deleted after seven days. Refused rows keep the file, line, old id and reason, not the row.
 - Traffic is expected to arrive over TLS. Harbor marks its cookie secure unless it is told it runs on a developer's machine.
 - Responses set a strict content security policy. The back office loads nothing from another site.
-- **The camera** may be used by Harbor's own pages only, and only after somebody has pressed for it. A photo is sent when it is saved. When a code is scanned, its text is sent and no picture leaves the browser.
+- **The camera** may be used by Harbor's own pages only, and only after somebody has pressed for it. A photo is sent when it is saved. The server writes every photo of a member or a coach again and keeps only what it shows, not where or when it was taken. When a code is scanned, its text is sent and no picture leaves the browser.
 
 ## Signed papers
 
