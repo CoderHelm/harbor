@@ -2345,7 +2345,7 @@ impl World {
                     credit_before: credit,
                     beside_undecided: waited,
                     decided: since.and_then(|since| kept.iter().map(|k| k.at).filter(|at| *at >= since).min()),
-                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "desk" | "history" | "link"),
+                    by_itself: !matches!(string(p, "/cause").as_str(), "staff" | "member" | "desk" | "history" | "link"),
                     for_bill,
                     asked,
                 });
