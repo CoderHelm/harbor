@@ -29432,6 +29432,387 @@
         ]
       }
     },
+    "/v1/me/space-bookings": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Spaces booked by the member and by the children they may see. The nearest 100.",
+        "operationId": "listMySpaceBookings",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "One child, or the member. Leave out for everybody the member may see.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "when",
+            "in": "query",
+            "description": "`upcoming` or `past`. Leave out for `upcoming`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Upcoming bookings come soonest first, past ones newest first.",
+              "enum": [
+                "upcoming",
+                "past"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpaceBooking"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Book a space, for the member or for a child they may book for.",
+        "operationId": "bookSpace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSpaceBooking"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Made",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBooking"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Taken, or more than somebody can have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/space-bookings/{id}": {
+      "delete": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "Cancel a booked space. The booking says until when that can be done.",
+        "operationId": "cancelMySpaceBooking",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBooking"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
+    "/v1/me/spaces": {
+      "get": {
+        "tags": [
+          "Me"
+        ],
+        "summary": "The spaces members can book at a club, and what is free on one day.",
+        "operationId": "listFreeSpaces",
+        "parameters": [
+          {
+            "name": "club_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "day",
+            "in": "query",
+            "description": "The day, on the club's calendar. Leave out for the spaces alone, without their times.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "person_id",
+            "in": "query",
+            "description": "Who it is for. Leave out for the member.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreeDay"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. `Retry-After` says how many seconds to wait",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "member": [
+              "bookings"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/membership-changes": {
       "get": {
         "tags": [
@@ -51965,6 +52346,106 @@
         ]
       }
     },
+    "/v1/space-bookings/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Cancel a member's booking of a space. They are told, with the reason.",
+        "operationId": "cancelSpaceBooking",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallingOff"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceBooking"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It does not fit with how things are now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
     "/v1/spaces": {
       "post": {
         "tags": [
@@ -52103,6 +52584,164 @@
           },
           "412": {
             "description": "Somebody changed it since you read it. Read it again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not right. `field` says which one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      }
+    },
+    "/v1/spaces/{id}/online": {
+      "get": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "How members may book a space.",
+        "operationId": "readSpaceOnline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceOnline"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "staff": []
+          },
+          {
+            "secret_key": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Schedule"
+        ],
+        "summary": "Say whether and how members may book a space. What is booked already stays as it is.",
+        "operationId": "changeSpaceOnline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Online"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceOnline"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in, or the key or token is not known",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Signed in, but not allowed to do this",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is none, or none that you may see",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -59499,6 +60138,18 @@
           "number": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "CallingOff": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Told to the member."
           }
         }
       },
@@ -68071,6 +68722,116 @@
           }
         }
       },
+      "FreeDay": {
+        "type": "object",
+        "description": "The spaces members can book, with what is free on one day.",
+        "required": [
+          "club_id",
+          "time_zone",
+          "day",
+          "spaces"
+        ],
+        "properties": {
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "last_day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The last day that can be booked now in any of them."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What keeps this person from booking on this day, in words."
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreeSpace"
+            }
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
+      "FreeSpace": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "times"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "example": "Field"
+          },
+          "name": {
+            "type": "string",
+            "example": "Half field A"
+          },
+          "opens_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The first day on which this day can be booked. Null when it can be already."
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FreeTime"
+            }
+          }
+        }
+      },
+      "FreeTime": {
+        "type": "object",
+        "description": "A time somebody can begin at, and how long they can stay.",
+        "required": [
+          "starts_local",
+          "lengths"
+        ],
+        "properties": {
+          "cancel_until_local": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the member can cancel it. Null when that is over already."
+          },
+          "lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "In minutes. Only what fits before the next booking."
+          },
+          "starts_local": {
+            "type": "string",
+            "example": "2030-01-31T18:00"
+          }
+        }
+      },
       "Freeze": {
         "type": "object",
         "required": [
@@ -69213,6 +69974,14 @@
           "minutes"
         ],
         "properties": {
+          "booking_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The booking, when a member booked it."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -69227,6 +69996,20 @@
           "minutes": {
             "type": "integer",
             "format": "int32"
+          },
+          "person": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who it is for. Only for those who may read people at this club."
           },
           "space": {
             "type": "string"
@@ -79011,6 +79794,36 @@
           }
         }
       },
+      "NewSpaceBooking": {
+        "type": "object",
+        "required": [
+          "space_id",
+          "starts_local",
+          "minutes"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "person_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who it is for. Leave out for the member. Otherwise a child they may book for."
+          },
+          "space_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_local": {
+            "type": "string",
+            "example": "2030-01-31T18:00"
+          }
+        }
+      },
       "NewSplit": {
         "type": "object",
         "required": [
@@ -80275,6 +81088,69 @@
           "refunded_minor": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Online": {
+        "type": "object",
+        "description": "How members may book one space.",
+        "required": [
+          "members",
+          "from_minute",
+          "until_minute",
+          "every_minutes",
+          "lengths",
+          "days_ahead",
+          "most_ahead",
+          "most_a_day",
+          "cancel_minutes"
+        ],
+        "properties": {
+          "cancel_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Until how many minutes before the start a member can cancel."
+          },
+          "days_ahead": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days ahead it can be booked."
+          },
+          "every_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A booking can begin every so many minutes: 5, 10, 15, 20, 30 or 60."
+          },
+          "from_minute": {
+            "type": "integer",
+            "format": "int32",
+            "description": "From and until what time of day, in minutes of the club's clock. 480 is 08:00."
+          },
+          "lengths": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "description": "How long a booking can be, in minutes."
+          },
+          "members": {
+            "type": "boolean",
+            "description": "Whether members may book it at all."
+          },
+          "most_a_day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many bookings one person can have on one day at this club."
+          },
+          "most_ahead": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many bookings one person can have ahead of them at this club."
+          },
+          "until_minute": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -83288,6 +84164,7 @@
         "type": "object",
         "required": [
           "upcoming",
+          "spaces",
           "past",
           "packs",
           "levels"
@@ -83311,6 +84188,13 @@
               "$ref": "#/components/schemas/PersonBooking"
             },
             "description": "The last twenty, newest first."
+          },
+          "spaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceBooking"
+            },
+            "description": "Courts and fields they have booked by themselves and that are ahead."
           },
           "upcoming": {
             "type": "array",
@@ -93508,6 +94392,89 @@
           }
         }
       },
+      "SpaceBooking": {
+        "type": "object",
+        "description": "A space somebody booked for a time.",
+        "required": [
+          "id",
+          "person_id",
+          "space_id",
+          "space",
+          "club_id",
+          "time_zone",
+          "starts_at",
+          "ends_at",
+          "starts_local",
+          "minutes",
+          "state",
+          "cancel_until",
+          "cancel_until_local",
+          "can_cancel"
+        ],
+        "properties": {
+          "can_cancel": {
+            "type": "boolean"
+          },
+          "cancel_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cancel_until_local": {
+            "type": "string"
+          },
+          "club_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who it is for."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the club cancelled it, when it said so."
+          },
+          "space": {
+            "type": "string",
+            "example": "Half field A"
+          },
+          "space_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "starts_local": {
+            "type": "string",
+            "example": "2030-01-31T18:00"
+          },
+          "state": {
+            "type": "string",
+            "description": "`booked`, `past`, `cancelled` by the member or `cancelled_by_club`."
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        }
+      },
       "SpaceDivision": {
         "type": "object",
         "required": [
@@ -93591,6 +94558,36 @@
               "$ref": "#/components/schemas/SpotPlace"
             },
             "description": "Every seat, bike or mat. Left as they are when this is left out."
+          }
+        }
+      },
+      "SpaceOnline": {
+        "type": "object",
+        "description": "How members may book a space, and how many bookings of theirs are ahead.",
+        "required": [
+          "space_id",
+          "ahead"
+        ],
+        "properties": {
+          "ahead": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bookings by members that have not begun. They stay as they are when this is changed or switched off."
+          },
+          "online": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Online",
+                "description": "Null until it is set for the first time. Then nobody but staff books it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "space_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

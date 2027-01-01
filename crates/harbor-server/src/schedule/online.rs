@@ -213,7 +213,7 @@ async fn stopped(db: &mut PgConnection, site: &Site, person: Uuid, day: NaiveDat
 // ------------------------------------------------------------------ bookings
 
 /// A space somebody booked for a time.
-#[derive(Clone, Serialize, FromRow, ToSchema)]
+#[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
 pub struct SpaceBooking {
     pub id: Uuid,
     /// Who it is for.
