@@ -113,6 +113,46 @@ test("every page of the member can be read on every screen", async () => {
   await keepsNothing();
 });
 
+test("late in the day the classes that are over make room for tomorrow", async () => {
+  // The club's own day, whatever the time is where this runs. Only what the page takes for now is changed, never the server.
+  const { zone, classes } = await page.evaluate(async () => {
+    const visit = await (await fetch("/v1/demo/member", { method: "POST", headers: { "x-harbor-request": "1", "content-type": "application/json" }, body: "{}" })).json() as { access_token: string; club: { id: string; time_zone: string } };
+    const read = await fetch(`/v1/demo/me/classes?club_id=${visit.club.id}`, { headers: { "x-harbor-request": "1", authorization: `Bearer ${visit.access_token}` } });
+    return { zone: visit.club.time_zone, classes: (await read.json() as { classes: { id: string; date: string; name: string; state: string; starts_at: string; ends_at: string }[] }).classes };
+  });
+  const day = (at: Date) => at.toLocaleDateString("en-CA", { timeZone: zone });
+  const days = [...new Set(classes.map((c) => c.date))].sort(), today = days[0]!, ofToday = classes.filter((c) => c.date === today);
+  // A class the member has says so, and not that it has started.
+  const has = (await theirs()).map((b) => b.class_id), first = ofToday.find((c) => c.state !== "cancelled" && !has.includes(c.id))!;
+  const rows = () => page.locator(".m-classes li"), begun = () => rows().filter({ hasText: first.name }).first(), last = ofToday.map((c) => c.ends_at).sort().at(-1)!;
+  expect(day(new Date(first.starts_at))).toBe(today);
+  // A page of its own, so that no later story reads a clock that stands still.
+  const shared = page;
+  page = await context.newPage();
+  page.on("pageerror", (e) => trouble.push(e.message));
+  try {
+    // In the middle of a class of today: it has started, and nobody can book it any more.
+    await page.clock.setFixedTime(new Date((Date.parse(first.starts_at) + Date.parse(first.ends_at)) / 2));
+    await go("/my/classes", "Classes");
+    await loaded();
+    await expect(begun()).toContainText("Started");
+    await expect(begun().getByRole("button", { name: /^(Book|Join)/ })).toHaveCount(0);
+    await expect(page.getByText("No more classes today.")).toHaveCount(0);
+    // A minute after the last one ended: none of today is left, and tomorrow stands below it.
+    await page.clock.setFixedTime(new Date(Date.parse(last) + 60_000));
+    await go("/my/classes", "Classes");
+    await loaded();
+    await expect(page.getByText("No more classes today.")).toBeVisible();
+    await expect(page.locator(".m-date")).toHaveText(["Today", "Tomorrow"]);
+    await expect(rows()).toHaveCount(classes.filter((c) => c.date === days[1]).length);
+    await expect(rows().getByText("Started", { exact: true })).toHaveCount(0);
+    await works("classes-late");
+  } finally {
+    await page.close();
+    page = shared;
+  }
+});
+
 test("a class booked as the member is on the staff's side, and cancelled there it is gone here", async () => {
   await go("/my/classes", "Classes");
   await loaded();
@@ -321,6 +361,14 @@ test("five busy minutes on both sides ask for less than half of what one address
 
 test("a bill is paid with an invented card", async () => {
   await go("/my/bills", "Bills");
+  // The bill itself says what it is for, before and after it is paid.
+  const bill = page.getByRole("button", { name: /To pay/ }).first();
+  await bill.click();
+  await expect(page.getByRole("heading", { level: 1, name: /^Bill \S/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Still to pay" })).toBeVisible();
+  await works("bill");
+  const address = new URL(page.url()).pathname;
+  await page.getByRole("link", { name: "All bills" }).click();
   await page.getByRole("button", { name: /^Pay / }).click();
   await works("pay");
   await page.keyboard.press("Escape");
@@ -357,6 +405,11 @@ test("a bill is paid with an invented card", async () => {
   await side("Member").click();
   await expect(page).toHaveURL("/my/bills");
   await expect(page.getByRole("button", { name: "Change Mastercard ending 4444" })).toBeVisible();
+  await page.goto(address);
+  await expect(page.getByText(/^Paid on [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
+  await expect(page.getByText("Nothing to pay.")).toHaveCount(0);
+  await expect(page.getByText("Mastercard ending 4444")).toBeVisible();
+  await works("receipt");
 });
 
 test("a freeze says what it does before it is saved", async () => {
