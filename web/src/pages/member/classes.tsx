@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useKeptEach } from "../../kept";
 import { Button, Dialog, Failed } from "../../ui";
-import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, nth, renew, said, say, useBookings, useClubs, useNames, useVisit, weekday } from "./data";
+import { ageOn, type Booking, call, type Class, type Club, dayAt, dayWord, hour, minutes, next, inLine, renew, said, say, useBookings, useClubs, useNames, useVisit, weekday } from "./data";
 import { BookingSheet } from "./booking";
 import { Fact, Nothing, Waits } from "./parts";
 import { usePeople, Who } from "./who";
@@ -84,7 +84,7 @@ function Line({ c, zone, own, picture, onOpen, onBooking }: { c: Class; zone: st
       {picture ? <img src={picture} alt="" loading="lazy" /> : <i aria-hidden="true">{c.group}</i>}
       <button type="button" className="m-class" onClick={onOpen}><b>{c.name}</b><small>{said(c.room, c.coach)}</small></button>
       <span className="m-act">
-        {own.length ? <><button type="button" className="link" onClick={() => onBooking(own[0]!)}>{waiting ? "Waiting" : "Booked"}</button><small>{waiting && own[0]!.in_line ? `${nth(own[0]!.in_line)} on the waitlist` : own.map((b) => names.get(b.person_id)).join(", ")}</small></>
+        {own.length ? <><button type="button" className="link" onClick={() => onBooking(own[0]!)}>{waiting ? "Waiting" : "Booked"}</button><small>{waiting && own[0]!.in_line ? inLine(own[0]!) : own.map((b) => names.get(b.person_id)).join(", ")}</small></>
           : <>{c.state === "open" && <Button kind="main" onClick={onOpen} aria-label={`Book ${c.name}, ${hour(c.starts_at, zone)}`}>Book</Button>}{c.state === "waitlist" && <Button onClick={onOpen} aria-label={`Join waitlist for ${c.name}, ${hour(c.starts_at, zone)}`}>Waitlist</Button>}<small>{word(c, zone)}</small></>}
       </span>
     </li>
@@ -108,7 +108,7 @@ function ClassSheet({ c, club, own, picture, onBooking, onClose }: { c: Class; c
     setError(undefined);
     try {
       const b = await each(person, (key) => call<Booking>("/bookings", { class_id: c.id, person_id: person, or_wait: wait }, key));
-      say(b.state === "waiting" ? `${c.name}: ${b.in_line ? `${nth(b.in_line)} ` : ""}on the waitlist.` : `${c.name} is booked.`);
+      say(b.state === "waiting" ? `${c.name}: ${b.in_line ? inLine(b) : "on the waitlist"}.` : `${c.name} is booked.`);
       onClose();
     } catch (e) {
       setError(e);

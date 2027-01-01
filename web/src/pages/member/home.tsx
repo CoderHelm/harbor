@@ -3,8 +3,9 @@ import { Link } from "react-router";
 import { money } from "../../format";
 import { Button, Failed, LinkButton } from "../../ui";
 import { BookingSheet } from "./booking";
-import { type Booking, dayAt, dayWord, hour, minutes, nth, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
+import { type Booking, dayAt, dayWord, hour, inLine, minutes, said, useBalance, useBookings, useMe, useNames, usePapers, useVisit, weekday } from "./data";
 import { SignButton } from "./papers";
+import { due } from "./bills";
 import { everything, PayButton } from "./pay";
 import { Fact, Part, Row, Waits } from "./parts";
 
@@ -19,7 +20,7 @@ function Whose({ id, names }: { id: string; names: Map<string, string> }) {
 }
 
 export function BookingRow({ b, names, own, onOpen }: { b: Booking; names: Map<string, string>; /** The page says whose it is. */ own?: boolean; onOpen: () => void }) {
-  const wait = b.state === "waiting" && (b.in_line ? `${nth(b.in_line)} on the waitlist` : "On the waitlist");
+  const wait = b.state === "waiting" && inLine(b);
   return <Row lead={<Day day={dayAt(b.starts_at, b.time_zone)} />} title={b.name} text={said(hour(b.starts_at, b.time_zone), b.room, wait)} end={!own && names.size > 1 && <Whose id={b.person_id} names={names} />} onOpen={onOpen} />;
 }
 
@@ -30,7 +31,7 @@ export function Home() {
   // A place on the waitlist is not a class to go to yet.
   const first = all.find((b) => b.state === "booked");
   const rest = all.filter((b) => b !== first).slice(0, 4);
-  const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [];
+  const owes = due(balance.data);
   // The next class as the list of classes shows it, or the club when nothing is booked. Another room would mislead.
   const picture = visit?.pictures[first ? first.name : ""];
   return (
