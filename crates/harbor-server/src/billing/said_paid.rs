@@ -1,7 +1,7 @@
 //! Files of another system that call days paid which Harbor has not billed yet, or has billed itself. Whoever pays for them is
 //! not charged before a person has said which of the two is right.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -99,10 +99,26 @@ pub(super) async fn there(db: &mut PgConnection, account: Uuid) -> Result<Option
     Ok(paid_there(db, account).await?.then_some(PAID_THERE))
 }
 
-/// Keeps what files say about the last billed day of memberships that Harbor bills, where a person has to hear of it. An earlier
-/// day than Harbor's is the usual case and asks nothing. The same file read again asks nothing either.
+/// Keeps what files say about the last billed day of memberships, and asks a person where Harbor bills and has to hear of it. An
+/// earlier day than Harbor's is the usual case and asks nothing. The same file read again asks nothing either.
 pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said: &[(Uuid, Option<NaiveDate>)]) -> Result<()> {
-    let (ids, days): (Vec<Uuid>, Vec<Option<NaiveDate>>) = said.iter().copied().unzip();
+    // Two rows can be one membership, under its old number and a new one. The later day counts.
+    let mut last: BTreeMap<Uuid, Option<NaiveDate>> = BTreeMap::new();
+    for (id, day) in said {
+        let kept = last.entry(*id).or_default();
+        *kept = (*kept).max(*day);
+    }
+    let (ids, days): (Vec<Uuid>, Vec<Option<NaiveDate>>) = last.into_iter().unzip();
+    sqlx::query(
+        "INSERT INTO billing.last_word AS w (membership_id, source, paid_to, batch_id) SELECT f.id, $1, f.day, $4 FROM unnest($2::uuid[], $3::date[]) f(id, day)
+         ON CONFLICT (membership_id, source) DO UPDATE SET paid_to = excluded.paid_to, batch_id = excluded.batch_id, said_at = now() WHERE w.paid_to IS DISTINCT FROM excluded.paid_to",
+    )
+    .bind(source)
+    .bind(&ids)
+    .bind(&days)
+    .bind(batch)
+    .execute(&mut *db)
+    .await?;
     sqlx::query(
         "UPDATE billing.said_paid s SET gone_at = now() FROM unnest($2::uuid[], $3::date[]) f(id, day)
          WHERE s.source = $1 AND s.membership_id = f.id AND s.answered_at IS NULL AND s.gone_at IS NULL AND f.day IS DISTINCT FROM s.paid_to",
@@ -112,6 +128,31 @@ pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said:
     .bind(&days)
     .execute(&mut *db)
     .await?;
+    ask(db, source, Some(batch), &ids, &days).await
+}
+
+/// Months on the list of those not billed that the last files call paid. A person who has answered for these days is not asked again.
+const CALLED_PAID: &str = "FROM billing.missed_days d JOIN billing.last_word w ON w.membership_id = d.membership_id AND w.paid_to >= d.first_day
+    WHERE d.settled_at IS NULL AND d.addon_id IS NULL AND d.change_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.membership_id = w.membership_id AND s.source = w.source
+        AND (s.answered_at IS NOT NULL AND s.paid_to >= d.last_day OR s.paid_to = w.paid_to AND (s.answered_at IS NOT NULL OR s.gone_at IS NULL)))";
+
+/// The memberships of a club with such a month.
+pub(super) async fn called_paid(db: &mut PgConnection, club: Uuid) -> Result<Vec<Uuid>> {
+    Ok(sqlx::query_scalar(fixed(format!("SELECT DISTINCT d.membership_id {CALLED_PAID} AND d.club_id = $1"))).bind(club).fetch_all(db).await?)
+}
+
+/// Asks about the months of this membership that the last files call paid.
+pub(super) async fn recall(db: &mut PgConnection, membership: Uuid) -> Result<()> {
+    let sql = format!("SELECT DISTINCT w.source, w.batch_id, w.paid_to {CALLED_PAID} AND d.membership_id = $1 ORDER BY w.source");
+    let words: Vec<(String, Option<Uuid>, NaiveDate)> = sqlx::query_as(fixed(sql)).bind(membership).fetch_all(&mut *db).await?;
+    for (source, batch, day) in words {
+        ask(db, &source, batch, &[membership], &[Some(day)]).await?;
+    }
+    Ok(())
+}
+
+async fn ask(db: &mut PgConnection, source: &str, batch: Option<Uuid>, ids: &[Uuid], days: &[Option<NaiveDate>]) -> Result<()> {
     let new: Vec<(Uuid, NaiveDate, i32, Uuid)> = sqlx::query_as(
         "WITH told AS MATERIALIZED (
            SELECT m.id, m.club_id, a.person_id, f.day, billing.settled_to(m.id) AS settled_to, m.ends_on, m.state = 'ended' AND (m.ends_on IS NULL OR m.void_from IS NOT NULL) AS done,
@@ -128,8 +169,8 @@ pub(crate) async fn note(db: &mut PgConnection, source: &str, batch: Uuid, said:
          RETURNING s.membership_id, s.paid_to, (SELECT version FROM memberships.membership WHERE id = s.membership_id), (SELECT club_id FROM memberships.membership WHERE id = s.membership_id)",
     )
     .bind(source)
-    .bind(&ids)
-    .bind(&days)
+    .bind(ids)
+    .bind(days)
     .bind(batch)
     .fetch_all(&mut *db)
     .await?;

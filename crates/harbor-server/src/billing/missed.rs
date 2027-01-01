@@ -77,13 +77,15 @@ pub async fn look_after(app: &App, run: Uuid) {
 }
 
 /// Lists each day that is neither billed, nor decided, nor listed, whatever way it came to be so. Whoever makes a day open lists it at
-/// once, so this finds nothing as long as they all do. It bills nobody.
+/// once, so this finds nothing as long as they all do. Where the last files call such a month paid, a person is asked. It bills nobody.
 /// Says how many rows it added.
 pub async fn look_at_every_day(app: &App, club: Uuid) -> Result<u64> {
     let mut db = one_moment(&app.pool).await?;
     let listed = on_the_list(&mut db, Some(&[club]), None).await?;
     let mut ids: Vec<Uuid> = owed::overlooked(&mut db, club, Whose::Known(None), &listed).await?.iter().map(|o| o.membership_id).collect();
+    ids.extend(said_paid::called_paid(&mut db, club).await?);
     drop(db);
+    ids.sort_unstable();
     ids.dedup();
     let mut found: BTreeMap<(NaiveDate, &str), u64> = BTreeMap::new();
     for id in ids {
@@ -113,6 +115,7 @@ pub async fn look_at_every_day(app: &App, club: Uuid) -> Result<u64> {
                 *found.entry((o.month(), how)).or_default() += new;
             }
         }
+        said_paid::recall(&mut tx, id).await?;
         tx.commit().await?;
     }
     for ((month, how), days) in &found {

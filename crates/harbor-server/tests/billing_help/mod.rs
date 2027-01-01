@@ -178,8 +178,10 @@ pub async fn club(app: App, name: &str, tokens: &[&str]) -> World {
 }
 
 impl World {
-    /// Puts a last billed day back by hand, which the database refuses otherwise, for books from before it did.
+    /// Puts a last billed day back by hand, which the database refuses otherwise, for books from before it did. What the
+    /// files said of the days as they were is forgotten with it.
     pub async fn let_days_go_back(&self) {
+        sqlx::query("DELETE FROM billing.last_word").execute(&self.pool).await.unwrap();
         sqlx::query("ALTER TABLE memberships.membership DISABLE TRIGGER keep_billed").execute(&self.pool).await.unwrap();
     }
 

@@ -447,6 +447,102 @@ async fn a_month_that_files_call_paid_is_listed_only_when_harbor_is_right(pool: 
     }
 }
 
+/// The files of the club come again, with this last billed day for everybody.
+async fn files_come(w: &World, name: &str, billed: NaiveDate) -> Uuid {
+    let done = run_folder(&w.app, &club_files(name, &["good", "good"], billed, None), name, true, &actor()).await.unwrap();
+    assert_eq!(done.state, "done", "{:?} {:?}", done.failure, done.counts);
+    done.id
+}
+
+/// Harbor billed later months than the files speak of, so they ask nothing. At night it comes to light that one before those was never
+/// billed. Where the last files call it paid, a person is asked. A file before the last one decides nothing.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_that_comes_to_light_is_asked_about_when_the_last_file_called_it_paid(pool: PgPool) {
+    let app = app(pool);
+    let (then, later, before) = (ago(2), end_of(ago(1)), end_of(ago(3)));
+    // What the files say, the last one at the end, and whether a person is asked.
+    for (name, words, asks) in
+        [("a", vec![later], true), ("b", vec![before, later, later], true), ("c", vec![before], false), ("d", vec![later, before], false)]
+    {
+        let w = club(app.clone(), name, &["good", "good"]).await;
+        through(&w, 0, Some(before)).await;
+        runs(&w, &[4]).await;
+        w.billed().await;
+        lost(&w).await;
+        let mut import = Uuid::nil();
+        for (n, billed) in words.iter().enumerate() {
+            let id = files_come(&w, name, *billed).await;
+            if n == 0 || words[n - 1] != *billed {
+                import = id;
+            }
+        }
+        assert_eq!((questions(&w).await, listed(&w).await), (0, vec![]), "{name}: nobody knows of the month yet");
+        let took = w.provider_took().await;
+
+        for _ in 0..2 {
+            at_night(&w).await;
+            every_day(&w).await;
+            let listed = listed(&w).await;
+            assert_eq!((questions(&w).await, listed), if asks { (1, vec![]) } else { (0, vec![(then, w.accounts[0], PRICE)]) }, "{name}");
+        }
+        assert_eq!(w.provider_took().await, took);
+        if asks {
+            let found = w.get(&format!("/v1/billing/said-paid?club_id={}", w.club)).await["days"][0].clone();
+            assert_eq!((&found["paid_to"], &found["source"], &found["import_id"]), (&json!(later), &json!("old"), &json!(import)), "{name}");
+            // The same files once more, and another night, ask nothing new. Harbor is right, so the month is billed by hand.
+            files_come(&w, name, later).await;
+            answered(&w, &[found["id"].as_str().unwrap().parse().unwrap()], true).await;
+            files_come(&w, name, later).await;
+            at_night(&w).await;
+            assert_eq!((questions(&w).await, listed(&w).await), (0, vec![(then, w.accounts[0], PRICE)]), "{name}: an answer stays");
+        }
+        w.done("POST", &address(&w, 0, then, "bill").await, json!({ "amount_minor": PRICE })).await;
+        at_night(&w).await;
+        assert_eq!((questions(&w).await, listed(&w).await), (0, vec![]), "{name}");
+        w.sound().await;
+    }
+}
+
+/// What the first files of a club say is kept as well, before Harbor charges there, and it is the last files that count.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn what_the_last_files_say_is_kept_for_every_membership(pool: PgPool) {
+    let app = app(pool.clone());
+    let kept = async || -> Vec<(String, Option<NaiveDate>)> {
+        sqlx::query_as("SELECT r.source_key, w.paid_to FROM billing.last_word w JOIN platform.import_record r ON r.target_id = w.membership_id AND r.file = 'memberships' AND r.source = w.source ORDER BY 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+    let w = club(app, "a", &["good", "good"]).await;
+    let all = |day: NaiveDate| vec![("Ma0".to_string(), Some(day)), ("Ma1".to_string(), Some(day))];
+    assert_eq!(kept().await, all(end_of(ago(1))));
+    w.billed().await;
+    files_come(&w, "a", month().1).await;
+    assert_eq!(kept().await, all(month().1));
+    files_come(&w, "a", end_of(ago(1))).await;
+    assert_eq!((kept().await, questions(&w).await), (all(end_of(ago(1))), 0));
+}
+
+/// The files were right about a month that came to light, so it is paid there and never comes back.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_month_that_comes_to_light_and_was_paid_there_never_comes_back(pool: PgPool) {
+    let w = club(app(pool), "a", &["good", "good"]).await;
+    through(&w, 0, Some(end_of(ago(3)))).await;
+    runs(&w, &[4]).await;
+    w.billed().await;
+    lost(&w).await;
+    files_come(&w, "a", end_of(ago(1))).await;
+    at_night(&w).await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM billing.said_paid WHERE answered_at IS NULL AND gone_at IS NULL").fetch_one(&w.pool).await.unwrap();
+    answered(&w, &[id], false).await;
+    for _ in 0..2 {
+        files_come(&w, "a", end_of(ago(1))).await;
+        at_night(&w).await;
+        assert_eq!((every_day(&w).await, questions(&w).await, listed(&w).await), (0, 0, vec![]));
+    }
+    w.sound().await;
+}
+
 /// A month waits on the list when files call it paid. Nobody bills it or lets it go before the answer, neither alone nor with many
 /// others, and not either when the file comes between the look and the yes.
 #[sqlx::test(migrator = "harbor::db::MIGRATIONS")]

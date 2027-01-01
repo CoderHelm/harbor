@@ -1341,7 +1341,10 @@ async fn load_chunk(
         let said: Vec<(Uuid, Option<NaiveDate>)> = chunk
             .iter()
             .filter(|r| around.stands.of(w.spec.name, r) != Stand::NotChosen)
-            .filter_map(|r| Some((here.get(&r.id)?.target, r.text("billed_through").and_then(|d| d.parse().ok()))))
+            .filter_map(|r| {
+                let target = here.get(&r.id).map(|h| h.target).or_else(|| links.find("memberships", &r.id))?;
+                Some((target, r.text("billed_through").and_then(|d| d.parse().ok())))
+            })
             .collect();
         if !said.is_empty() {
             said_paid::note(db, w.source, w.batch, &said).await?;

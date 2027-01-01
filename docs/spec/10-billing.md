@@ -226,6 +226,8 @@ A file can say that a membership is paid up to a later day than Harbor has bille
 
 One question is kept for each membership, system and day. The same file asks nothing again, and an answer stays until the files give another day. A last billed day before Harbor's own asks nothing, unless Harbor has not billed since: then the row is refused, because days could be billed twice. A month that was passed over is not billed, also when later ones are, so a file that calls it paid is asked about, and nobody can bill it by hand before that.
 
+Harbor keeps the last billed day that the last file gave for each membership, also where it asks nothing. When the look at every day finds a month that nobody billed and that file called it paid, the question is opened then, and the month is not on the list of months not billed until somebody answers.
+
 ### Months billed in part by the old system
 
 When the old system billed the first days of a month and somebody pays a fixed amount of it, Harbor cannot know how much of that amount was on the bill there. Nobody is billed for the rest of that membership until a person has said it. Everybody else is billed, also the same payer for other memberships. A year that is paid at once works the same way, with one amount for the year. A share in percent asks nothing, and neither does a membership or a part that began after the last day the old system billed.

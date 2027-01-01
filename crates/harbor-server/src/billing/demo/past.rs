@@ -119,6 +119,7 @@ pub const STAYS: &[(&str, &str)] = &[
     ("billing.gift_card", "expires_on"),
     ("billing.invoice", "period_end period_start"),
     ("billing.invoice_line", "period_end period_start"),
+    ("billing.last_word", "paid_to said_at"),
     ("billing.missed_days", "first_day last_day"),
     ("billing.old_invoice", "created_at due_on issued_on period_from period_to updated_at"),
     ("billing.old_payment", "created_at decided_at paid_on period_from period_to taken_at updated_at"),
