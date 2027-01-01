@@ -113,6 +113,21 @@ test("every page of the member can be read on every screen", async () => {
   await keepsNothing();
 });
 
+test("the days wait for the club, so that none is pressed by the wrong clock", async () => {
+  let answer = () => {};
+  const held = new Promise<void>((done) => { answer = done; });
+  await page.route("**/v1/demo/me/clubs", async (route) => { await held; await route.continue(); }, { times: 1 });
+  await go("/my/classes", "Classes");
+  const strip = page.locator(".m-week"), days = page.getByRole("group", { name: "Day" }).getByRole("button");
+  await expect(strip).toBeVisible();
+  const before = (await strip.boundingBox())!;
+  await expect(days).toHaveCount(0);
+  answer();
+  await expect(days).toHaveCount(14);
+  expect((await strip.boundingBox())!.height).toBe(before.height);
+  await loaded();
+});
+
 test("a class booked as the member is on the staff's side, and cancelled there it is gone here", async () => {
   await go("/my/classes", "Classes");
   await loaded();

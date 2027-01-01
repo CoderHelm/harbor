@@ -342,7 +342,7 @@ test("a price increase is looked at, one member is left out, and it is planned",
   // Until the plans are here it is a short, empty list, also where there are many.
   await expect(box.locator("button.picker").or(plan.locator("option").nth(1)).first()).toBeAttached();
   if (await plan.evaluate((e) => e.tagName === "SELECT")) await plan.selectOption({ index: 1 });
-  else { await plan.click(); await page.getByRole("option").first().click(); }
+  else { await plan.click(); await page.getByRole("listbox").getByRole("option").first().click(); }
   await box.getByLabel("How").selectOption("percent");
   await box.getByLabel("Percent").fill("5");
   await box.getByRole("button", { name: /20\d\d/ }).last().click();
