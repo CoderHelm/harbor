@@ -26,6 +26,7 @@ Tables marked **built** exist. The others are the agreed shape for whoever build
 | `person_note` | A note staff wrote | built |
 | `person_merge` | Two records of one person made one: both as they were, what was chosen, who did it and why | built |
 | `company`, `company_agreement`, `company_employee` | A company and where its bills go, what it agreed to pay, and a person on its list | built |
+| `company_contact` | A person who speaks for a company, a school or a club: who books, who signs, who gets the bills and who is there on the day. The database allows one for the bills | built |
 | `person_field`, `person_field_value` | A field the club adds, and its values | |
 | `person_photo` | The photo the front desk sees | built |
 | `photo_refusal` | Somebody does not want a photo of them, or a parent does not want one of a child | built |
@@ -122,7 +123,7 @@ A membership that was moved in and never changed in Harbor has no start of its o
 | `pattern`, `pattern_staff`, `pattern_gap` | A weekly pattern, who teaches it, and a date it could not fill with the reason | built |
 | `session`, `session_staff` | One date with its time, room and places, how many came, did not come or cancelled late, and who leads, assists or covers it with the pay agreed that day | built |
 | `hold_kind`, `space_hold`, `rental_request` | A room kept for upkeep, own use or a rental, and somebody asking to rent one | built |
-| `rentals.agreement`, `rentals.date` | One renter with many dates, held until a day or confirmed. Each date keeps its room with a `space_hold`, and the database refuses one without the other | built |
+| `rentals.agreement`, `rentals.date` | One renter with many dates, held until a day or confirmed. For a company it names the contact who booked it and gets the messages. Each date keeps its room with a `space_hold`, and the database refuses one without the other | built |
 | `booking` | One person's place or wait in one session, how it is covered, and whether they came | built |
 | `pack`, `document_on_file` | Sessions paid for ahead, a paper handed in. These stand in until the catalog and documents modules own them | built |
 | `entitlement` | What every plan lets a person book. Coaching is on the plan itself | built |
