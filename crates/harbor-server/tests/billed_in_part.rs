@@ -53,6 +53,41 @@ async fn ten_days(w: &World) {
     there(w, 0, on(10)).await;
 }
 
+/// Bills the month as a person does, from the preview to the end.
+async fn billed(w: &World) -> Uuid {
+    let id = w.looked(false).await;
+    start(w, id).await;
+    id
+}
+
+async fn start(w: &World, id: Uuid) {
+    let path = format!("/v1/billing/runs/{id}");
+    let version = w.get(&path).await["version"].as_i64();
+    let r = send(&w.desk, "POST", &path, json!({ "action": "start" }), version).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(harbor::billing::runs::bill(&common::program(&w.app).await, id, None).await.unwrap());
+}
+
+/// What a run says it bills, and each payer with the amount, whether they are in the list of those who wait, and the memberships
+/// left out.
+async fn run_says(w: &World, id: Uuid) -> (Value, Vec<(String, i64, bool, usize)>) {
+    let run = w.get(&format!("/v1/billing/runs/{id}")).await;
+    let sums = json!([run["total_minor"], run["net_minor"], run["payers"], run["not_billed_minor"], run["not_billed_payers"], run["nothing_to_pay"]]);
+    let waiting = w.get(&format!("/v1/billing/runs/{id}/items?waits=true")).await;
+    let all = w.get(&format!("/v1/billing/runs/{id}/items")).await;
+    let mut rows: Vec<_> = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let waits = waiting["items"].as_array().unwrap().iter().any(|x| x["id"] == i["id"]);
+            (i["payer"].as_str().unwrap().to_owned(), i["total_minor"].as_i64().unwrap(), waits, i["billed_in_part"].as_array().unwrap().len())
+        })
+        .collect();
+    rows.sort();
+    (sums, rows)
+}
+
 async fn asked(w: &World) -> Vec<Value> {
     w.get(&format!("/v1/billing/unbilled?club_id={}", w.club)).await["in_part"].as_array().unwrap().clone()
 }
@@ -127,7 +162,7 @@ async fn nobody_of_the_membership_is_billed_until_a_person_says_it(pool: PgPool)
     same(asked(&w).await);
     assert_eq!(listed(&w).await, [], "no run has met it");
 
-    w.billed().await;
+    billed(&w).await;
     assert_eq!((net(&w, 0).await, net(&w, 1).await, net(&w, 2).await), (0, PRICE, PRICE), "everybody else is billed, also the other payer for their own");
     same(asked(&w).await);
     assert_eq!(listed(&w).await, [(rest, Some("Waits for an answer.".into()))]);
@@ -164,11 +199,44 @@ async fn nobody_of_the_membership_is_billed_until_a_person_says_it(pool: PgPool)
     assert_eq!((asked(&w).await.len(), listed(&w).await), (0, vec![]));
     let again = w.ask("POST", &address(&w, "rest").await, says(rest, &parts)).await;
     assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
-    w.billed().await;
+    billed(&w).await;
     assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - 3_387, PRICE + 3_387), "another run bills nobody twice");
     let about = "SELECT concat_ws(' ', actor ->> 'kind', after ->> 'amount_minor', after ->> 'of_minor', after ->> 'currency', after ->> 'month', after ->> 'reason', after ->> 'account_id')
                  FROM platform.audit_log WHERE action = 'membership.billed_in_part' AND after ->> 'club_id' = $1::text";
     assert_eq!(w.text(about).await, [format!("person 1613 5000 USD {} It is on their last bill {}", month().0, w.accounts[1])]);
+    w.sound().await;
+}
+
+/// Whoever looks at the run sees what is billed then, and who waits.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn the_preview_and_the_run_say_the_same(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    ten_days(&w).await;
+    let id = w.looked(false).await;
+    let before = run_says(&w, id).await;
+    let rows: Vec<(String, i64, bool, usize)> =
+        vec![("Ada0 Mossa".into(), 0, true, 1), ("Ada1 Mossa".into(), PRICE, false, 1), ("Ada2 Mossa".into(), PRICE, false, 0)];
+    assert_eq!(before, (json!([2 * PRICE, 2 * PRICE, 2, 0, 1, 0]), rows));
+    start(&w, id).await;
+    assert_eq!(run_says(&w, id).await, before);
+    assert_eq!(net(&w, 1).await + net(&w, 2).await, 2 * PRICE);
+    let held = w.get(&format!("/v1/billing/runs/{id}/items?state=held")).await;
+    assert_eq!(held["count"], 1);
+    assert!(held["items"][0]["note"].as_str().unwrap().contains("how much of the fixed amount"), "{held}");
+    assert_eq!(listed(&w).await.len(), 1, "once, whoever pays it");
+    w.sound().await;
+}
+
+/// The part is added after somebody looked at the run. Nobody saw the question then, and it still stops the bill.
+#[sqlx::test(migrator = "harbor::db::MIGRATIONS")]
+async fn a_question_that_comes_after_the_preview_stops_the_bill_too(pool: PgPool) {
+    let w = world(app(pool), &["good", "good", "good"]).await;
+    there(&w, 0, on(10)).await;
+    let id = w.looked(false).await;
+    pays(&w, 1, PART, ago(5)).await;
+    start(&w, id).await;
+    assert_eq!((net(&w, 0).await, net(&w, 1).await, net(&w, 2).await), (0, PRICE, PRICE));
+    assert_eq!((asked(&w).await.len(), listed(&w).await.len()), (1, 1));
     w.sound().await;
 }
 
@@ -183,7 +251,7 @@ async fn what_was_billed_there_counts_from_nothing_to_all_of_it(pool: PgPool) {
         assert_eq!(seen(&w, rest, &parts).await, [(w.accounts[1], left), (w.accounts[0], rest - left)]);
         w.done("POST", &address(&w, "rest").await, says(rest, &parts)).await;
         assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - left, left), "{billed} was billed there");
-        w.billed().await;
+        billed(&w).await;
         assert_eq!((net(&w, 0).await, net(&w, 1).await), (rest - left, left + PRICE), "the other payer's own month comes with the run");
         assert_eq!((asked(&w).await.len(), listed(&w).await), (0, vec![]));
         w.sound().await;
@@ -274,7 +342,7 @@ async fn a_later_correction_counts_what_was_said(pool: PgPool) {
     let rest = after(10);
     w.done("POST", &address(&w, "rest").await, says(rest, &[part(&w, 1, PART, 1_613)])).await;
     change(&w, 0, on(21), What::Cancel { asked_on: on(1) }).await;
-    w.billed().await;
+    billed(&w).await;
     let cost = between(11, 20);
     assert_eq!((of_plan(&w, 1).await, of_plan(&w, 0).await), (3_387, cost - 3_387));
     w.books_are_sound().await;
@@ -304,7 +372,7 @@ async fn a_year_that_is_paid_at_once_has_one_amount(pool: PgPool) {
     let found = asked(&w).await;
     let whole = (json!(true), json!(began), json!(began + Months::new(12) - Days::new(1)), json!(end_of(began)));
     assert_eq!((&found[0]["yearly"], &found[0]["period_from"], &found[0]["period_to"], &found[0]["billed_to"]), (&whole.0, &whole.1, &whole.2, &whole.3));
-    w.billed().await;
+    billed(&w).await;
     assert_eq!((net(&w, 0).await, net(&w, 1).await), (0, PRICE));
     let days = (began + Months::new(12) - began).num_days();
     let rest = 120_000 - 120_000 * (month().0 - began).num_days() / days;
@@ -341,7 +409,7 @@ async fn nothing_is_asked_when_no_amount_can_have_been_billed_there(pool: PgPool
             _ => pays(&w, 1, PART, ago(5)).await,
         }
         assert_eq!(asked(&w).await, Vec::<Value>::new(), "{name}");
-        w.billed().await;
+        billed(&w).await;
         let all = net(&w, 0).await + net(&w, 1).await;
         assert_eq!(all, PRICE + if name == "whole" { PRICE } else { after(10) }, "{name}");
         assert_eq!(listed(&w).await, [], "{name}");
@@ -357,10 +425,10 @@ async fn the_rest_can_be_let_go_without_an_answer(pool: PgPool) {
         let w = club(app.clone(), name, &["good", "good"]).await;
         ten_days(&w).await;
         if after_a_run {
-            w.billed().await;
+            billed(&w).await;
         }
         w.done("POST", &address(&w, "let-go").await, json!({ "amount_minor": after(10), "reason": "On us" })).await;
-        w.billed().await;
+        billed(&w).await;
         assert_eq!((net(&w, 0).await, net(&w, 1).await, asked(&w).await.len(), listed(&w).await), (0, PRICE, 0, vec![]));
         w.sound().await;
     }

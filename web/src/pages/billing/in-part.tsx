@@ -20,7 +20,7 @@ export function InPart({ rows, club }: { rows: Waits[]; club: string }) {
   const [open, setOpen] = useState<Waits>(), id = (w: Waits) => `${w.membership_id} ${w.month}`;
   return (
     <Section title="Billed in part before Harbor">
-      <p className="quiet">Your old system billed the first days of these months. Harbor bills the rest once you say how much of the fixed amount was in that bill.</p>
+      <p className="quiet">Your old system billed the first days of these months. Harbor bills the rest once you say how much of the fixed amount was in that bill. Until then the whole membership waits, and everything else is billed.</p>
       <List label="Billed in part before Harbor" first="Member" rows={rows} id={id} name={member} sub={amounts} open={setOpen} current={open && id(open)} columns={[
         { name: "Old system", cell: (w) => `Billed there up to ${soon(w.billed_to)}`, wraps: true },
         { name: "Left", right: true, phone: true, cell: (w) => `Not billed: ${money(w.amount_minor, w.currency)}` },

@@ -71,3 +71,6 @@ BEGIN
 END $$;
 CREATE TRIGGER part_is_said BEFORE INSERT ON billing.billed_days FOR EACH ROW WHEN (NEW.billed_by = 'harbor' AND NEW.addon_id IS NULL AND NEW.amount_minor <> 0)
   EXECUTE FUNCTION billing.part_is_said();
+
+-- The memberships of a payer that wait for such an answer. None of the amounts of the run has them.
+ALTER TABLE billing.run_item ADD COLUMN in_part uuid[] NOT NULL DEFAULT '{}';
