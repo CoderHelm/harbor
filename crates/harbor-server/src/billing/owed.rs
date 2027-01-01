@@ -536,11 +536,16 @@ pub(super) struct Kept {
 }
 
 /// What is still owed for each of these, by what is known now. Nothing is, for days somebody billed since, or that cost nothing.
+/// Days that came to light as a question, because files call them paid, are here only once Harbor is right.
 pub(super) async fn kept(db: &mut PgConnection, clubs: Option<&[Uuid]>, only: Option<Uuid>) -> Result<Vec<(Kept, Vec<Owed>)>> {
     let rows: Vec<Kept> = sqlx::query_as(
         "SELECT id, club_id, membership_id, addon_id, given_back IS NOT NULL AS billed_before, extra, first_day, last_day FROM billing.missed_days
          WHERE settled_at IS NULL AND ($1::uuid[] IS NULL OR club_id = ANY($1)) AND ($2::uuid IS NULL OR membership_id = $2)
-           AND NOT EXISTS (SELECT 1 FROM billing.days_to_settle d WHERE d.id = given_back) ORDER BY membership_id, first_day, id",
+           AND NOT EXISTS (SELECT 1 FROM billing.days_to_settle d WHERE d.id = given_back)
+           AND NOT (addon_id IS NULL AND change_id IS NULL AND EXISTS (SELECT 1 FROM billing.said_paid s WHERE s.membership_id = missed_days.membership_id
+             AND s.answered_at IS NULL AND s.gone_at IS NULL AND s.told_at <= found_at AND s.paid_to >= last_day)
+             AND EXISTS (SELECT 1 FROM billing.days_in_question q WHERE q.membership_id = missed_days.membership_id AND q.ahead AND q.told_at <= found_at AND q.paid_to >= last_day OFFSET 0))
+         ORDER BY membership_id, first_day, id",
     )
     .bind(clubs)
     .bind(only)

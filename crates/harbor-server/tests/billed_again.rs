@@ -1491,6 +1491,8 @@ async fn a_yes_brings_what_is_shown(pool: PgPool, part: &str, files_have: &str, 
     let problems = who.get(&format!("{path}/problems")).await.body;
     assert!(problems.to_string().contains("say something else about who pays for this membership"), "{problems}");
 
+    // The files call the month paid, and Di has not paid the bill for it here. Somebody says first that Harbor is right.
+    assert_eq!(answer(&w, &who, &in_question(&w).await, true).await.status, StatusCode::OK);
     let run = w.looked_at(month().0 + Months::new(1), false).await;
     w.say_start(run).await;
     assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
@@ -1530,13 +1532,24 @@ async fn agreed(w: &World, who: &Client, files: &Folder) -> Value {
     d
 }
 
-/// Bills this month, and says how much more there is on bills than before.
+/// Bills this month, and says how much more there is on bills than before. It may be one nobody can choose yet, so the run is made here.
 async fn next_bills(w: &World, of: NaiveDate) -> i64 {
     let sum = async || bills(w).await.iter().map(|b| b.1).sum::<i64>();
     let was = sum().await;
-    let run = w.looked_at(of, false).await;
+    let run: Uuid = sqlx::query_scalar(
+        "INSERT INTO billing.run (id, club_id, kind, period_start, period_end, created_by, needs_approval) VALUES (gen_random_uuid(), $1, 'bill', $2, $3, $4, false) RETURNING id",
+    )
+    .bind(w.club)
+    .bind(of)
+    .bind(of + Months::new(1) - Days::new(1))
+    .bind(actor())
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    let program = crate::common::program(&w.app).await;
+    runs::preview(&program, run).await.unwrap();
     w.say_start(run).await;
-    assert!(runs::bill(&crate::common::program(&w.app).await, run, None).await.unwrap());
+    assert!(runs::bill(&program, run, None).await.unwrap());
     sum().await - was
 }
 
@@ -1588,9 +1601,10 @@ async fn a_freeze_of_old_days_gives_back_the_old_price(pool: PgPool) {
     let who = with_person(&w.app, ALL).await;
     w.billed().await;
     agreed(&w, &who, &with(files(&[row("Ma0", month().1)], &[]), &[(MS, "129.00", "1290.00")])).await;
+    assert_eq!(next_bills(&w, after_bills()).await, 129_000, "the new price, and nothing for the month before");
     let what = What::Freeze { until: Some(month().1), code: "ordinary".into(), fee_minor: 0, once_on: None, extends: false, note: None };
     billing_help::change(&w, 0, month().0, what).await;
-    assert_eq!(next_bills(&w, after_bills()).await, 129_000 - MONTH, "the whole month comes back at the price it was billed at");
+    assert_eq!(next_bills(&w, after_bills() + Months::new(1)).await, 129_000 - MONTH, "the whole month comes back at the price it was billed at");
     w.sound().await;
 }
 
@@ -1601,19 +1615,19 @@ async fn a_bill_between_the_question_and_the_yes(pool: PgPool) {
     let who = with_person(&w.app, ALL).await;
     w.billed().await;
     let later = after_bills() + Months::new(1);
-    let dearer = |billed: NaiveDate| with(files(&[row("Ma0", billed)], &[]), &[(MS, "129.00", "139.00")]);
-    let (path, _) = loaded_over(&w, &who, &dearer(later - Days::new(1))).await;
+    let dearer = with(files(&[row("Ma0", month().1)], &[]), &[(MS, "129.00", "139.00")]);
+    let (path, _) = loaded_over(&w, &who, &dearer).await;
     assert_eq!(says_yes(&who, &path).await.status, StatusCode::ACCEPTED);
     assert_eq!(next_bills(&w, after_bills()).await, MONTH);
 
     let was = pays(&w).await;
-    let (path, done) = loaded_over(&w, &who, &dearer(later - Days::new(1))).await;
+    let (path, done) = loaded_over(&w, &who, &dearer).await;
     assert_eq!(pays(&w).await, was, "the yes was for a price from another day on");
     let d = asked(&done).remove(0);
     let moved = d["changed"].as_array().unwrap().iter().find(|c| c["what"] == "price_from").unwrap_or_else(|| panic!("{d}"));
     assert_eq!((&moved["before"], &moved["now"]), (&json!(after_bills()), &json!(later)), "{d}");
     assert_eq!(says_yes(&who, &path).await.status, StatusCode::ACCEPTED);
-    loaded_over(&w, &who, &dearer(later - Days::new(1))).await;
+    loaded_over(&w, &who, &dearer).await;
     assert_eq!((next_bills(&w, later).await, costs(&w, after_bills()).await), (13_900, MONTH));
     w.sound().await;
 }
@@ -1718,9 +1732,10 @@ async fn is_changed_in_harbor(pool: PgPool, what: &str, changes: &[(&str, &str, 
     assert_eq!(says_yes(&who, &path).await.status, StatusCode::CONFLICT);
     loaded_over(&w, &who, &next).await;
     assert_eq!(pays(&w).await, was);
-    let problems = who.get(&format!("{path}/problems")).await.body;
+    // A key reads the reason without the names.
+    let problems = with_key(&w.app, ALL).await.get(&format!("{path}/problems")).await.body;
     let kind = "No file can change this any more. Make the change in Harbor.";
-    assert!(problems.as_array().unwrap().iter().any(|p| p["kind"] == kind), "{problems}");
+    assert!(problems.as_array().unwrap().iter().any(|p| p["message"] == kind), "{problems}");
     assert_eq!(next_bills(&w, after_bills()).await, MONTH);
 }
 
@@ -2152,7 +2167,7 @@ async fn a_yes_to_the_price_starts_after_the_days_billed_at_the_old_one(pool: Pg
     // Another look at the same month finds nothing more to bill, and the month after has the new price.
     let run = w.looked_at(next().0, false).await;
     let items = w.get(&format!("/v1/billing/runs/{run}/items")).await;
-    assert!(items["items"].as_array().unwrap().iter().all(|i| i["account_id"] != json!(w.accounts[0])), "{items}");
+    assert!(items["items"].as_array().unwrap().iter().all(|i| i["total_minor"] == 0), "{items}");
     assert_eq!((costs_on(&w, next().0).await, w.provider_took().await), (MONTH, 4 * MONTH));
     let billed: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM billing.billed_days d JOIN memberships.membership m ON m.id = d.membership_id WHERE m.account_id = $1 AND d.first_day = $2",

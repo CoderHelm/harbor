@@ -39,7 +39,7 @@ const itemWord: Record<string, string> = { new: "Waiting", invoiced: "Billed, no
 const bad = ["declined", "unknown", "held"];
 /** Somebody has to answer before this payer is billed at all. */
 const waits = (i: Item) => i.waits_for.length > 0 || (i.billed_in_part.length > 0 && !i.lines.length && i.state === "new");
-const leftOver: Record<string, string> = { not_billed: "Not billed", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", fixed_above: "Billed more than their fixed amount", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
+const leftOver: Record<string, string> = { not_billed: "Not billed", no_last_day: "No last billed day", no_price: "Nothing says what it costs", not_paid: "Not paid", unknown: "No answer from the provider", paid_too_much: "Paid more than the bill", fixed_above: "Billed more than their fixed amount", cost_changed: "Costs something else now", credit_unclear: "A credit to explain", payment_open: "The payment for those days is still open", other_club: "Has moved to another club", other_system: "Still charged by the other system" };
 const excuse: Record<string, string> = { endless_freeze: "Frozen, and nothing ends it", frozen: "Frozen", free: "Free of charge", paid_ahead: "Paid ahead", billed_before: "Billed by the system before", by_hand: "Billed by hand afterwards", let_go: "Somebody decided not to bill it" };
 const settled: Record<string, string> = { paid: "Paid", written_off: "Written off", on_its_way: "On its way", invoiced: "Sent an invoice" };
 
@@ -210,7 +210,8 @@ function Check({ run: r }: { run: Run }) {
             { name: "Why", phone: true, cell: (l) => <><Problem>{leftOver[l.reason] ?? l.reason}</Problem>{l.note && <small>{l.note}</small>}{l.days > 0 && (!l.note || l.in_the_way.length > 0) && <small>{many(l.days, "day")} of the month</small>}{l.in_the_way.map((p) => p.person_id && <Link key={p.person_id} to={`/members/${p.person_id}/payments`}>{p.name}</Link>)}{l.credit_id && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Say what it was for</TextButton>}{l.reason === "fixed_above" && can("billing.write") && <TextButton onClick={() => setAsking(l)}>Give credit</TextButton>}</> },
             { name: "Amount", right: true, cell: (l) => (l.amount_minor ? money(l.amount_minor, r.currency) : null) },
           ]} />
-          {c.listed.some((l) => ["not_billed", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="part quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
+          {c.listed.some((l) => ["not_billed", "no_last_day", "other_system"].includes(l.reason) && l.amount_minor > 0) && <p className="part quiet">What is not billed is shown by its price, whoever pays it, before any tax that is added.</p>}
+          {c.listed.some((l) => l.reason === "no_last_day") && <p className="part quiet">A member without a last billed day isn't billed yet. Load the memberships again with that day.</p>}
           {c.listed.some((l) => l.reason === "not_billed") && <BillTheRest run={r} />}
           {c.listed.some((l) => l.credit_id) && <WhoCan to="say what a credit was for" needs={["billing.write"]} club={r.club_id} />}
           {c.listed.length > 100 && <p className="quiet">The first 100 of {count(c.listed.length)}.</p>}

@@ -16074,7 +16074,8 @@ export interface components {
             person_id?: string | null;
             plan: string;
             /**
-             * @description `not_billed`, `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
+             * @description `not_billed`, `no_last_day` when nobody knows until when another system billed the membership, so no run bills it yet,
+             *     `other_system` when nobody confirmed yet that Harbor charges this payer, `no_price` when nothing says what it costs,
              *     `not_paid`, `unknown` when the provider never said what became of a charge, or `paid_too_much`. `fixed_above` when somebody who pays a
              *     fixed amount of a year was billed more than that for it: the row names them, and the amount is what is above it. For billed days that cost something
              *     else now and are not corrected: `credit_unclear` when a person may have given it back already, `payment_open` when the payment for
