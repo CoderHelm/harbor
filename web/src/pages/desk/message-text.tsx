@@ -196,7 +196,7 @@ function Publish({ kind: k, scope, version, onLater, onClose }: { kind: Schemas[
   return (
     <Dialog title={`Publish ${k.name}`} onClose={onClose}>
       <form noValidate onSubmit={(e) => { e.preventDefault(); publish.go(null); }}>
-        <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "Every club without its own text will send"} this text from then on. Messages that are already waiting do not change. You can go back to any version.</p>
+        <p>{scope.club_id ? `${clubs.find((c) => c.id === scope.club_id)?.name ?? "This club"} sends` : "All clubs without their own text send"} this text from then on. Messages that are already waiting do not change. You can go back to any version.</p>
         <DateField label="Start date" optional value={day} onChange={(d) => { setDay(d); publish.clear(); }} hint="Leave empty to start now. Any other date starts at midnight at each club." error={publish.wrong("starts_on")} />
         {publish.error && !publish.wrong("starts_on") && <Failed error={publish.error} />}
         <footer><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="main" busy={publish.busy}>Publish</Button></footer>
