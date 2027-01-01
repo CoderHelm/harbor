@@ -275,6 +275,8 @@ async fn series(tx: &mut PgConnection, sites: &HashMap<Uuid, Site>, r: Ref<'_>, 
         ends_on: s.ends_on,
         weeks_ahead: None,
         publishes: true,
+        setup_minutes: None,
+        turnover_minutes: None,
         staff,
         dry_run: false,
     };
