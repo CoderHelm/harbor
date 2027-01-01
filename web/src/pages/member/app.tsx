@@ -12,8 +12,6 @@ import { Bookings, Home } from "./home";
 import { Membership } from "./membership";
 import { Messages } from "./messages";
 import { Papers, Signing } from "./papers";
-import { Places } from "./places";
-import { Programs } from "./programs";
 import { Nothing, Waits } from "./parts";
 import "./member.css";
 
@@ -31,8 +29,8 @@ type Tab = [to: string, name: string, icon: keyof typeof drawn];
 const tabs: Tab[] = [["/my", "Home", "home"], ["/my/classes", "Classes", "classes"], ["/my/code", "Door code", "code"], ["/my/bills", "Bills", "bills"], ["/my/account", "Account", "account"]];
 /** A screen with room names them all in its bar, and a phone keeps the rest under Account. */
 const rest = [["/my/membership", "Membership"], ["/my/family", "Family"], ["/my/papers", "Papers"]] as const;
-const below = ["/my/account", "/my/bookings", "/my/places", "/my/sign", "/my/messages", ...rest.map((r) => r[0] as string)];
-const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ...rest, ["/my/bookings", "Bookings"], ["/my/messages", "Messages"], ["/my/sign", "Sign"], ["/my/programs", "Programs"], ["/my/places", "Your places"]]);
+const below = ["/my/account", "/my/bookings", "/my/sign", "/my/messages", ...rest.map((r) => r[0] as string)];
+const titles = new Map<string, string>([...tabs.map((t) => [t[0], t[1]] as const), ...rest, ["/my/bookings", "Bookings"], ["/my/messages", "Messages"], ["/my/sign", "Sign"]]);
 
 /** What a member of the club sees. The club's name and color lead, and Harbor's own stay out of it. */
 export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands beside the staff's page, which has the window and its title. */ phone?: boolean }) {
@@ -66,8 +64,6 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
           <Routes>
             <Route path="/my" element={<Home />} />
             <Route path="/my/classes" element={<Classes />} />
-            <Route path="/my/programs" element={<Programs />} />
-            <Route path="/my/places" element={<Places />} />
             <Route path="/my/bookings" element={<Bookings />} />
             <Route path="/my/code" element={<Code />} />
             <Route path="/my/membership" element={<Membership />} />
@@ -82,7 +78,7 @@ export function MemberApp({ above, phone }: { above?: ReactNode; /** It stands b
           </Routes>
         )}
       </Main>
-      <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={pathname === to || (to === "/my/bills" && pathname.startsWith("/my/bills/")) || (to === "/my/classes" && pathname === "/my/programs") || (to === "/my/account" && below.includes(pathname)) ? "page" : undefined}><Drawn name={icon} /><span>{name}</span></Link>)}</nav>
+      <nav className="m-tabs" aria-label="Pages">{tabs.map(([to, name, icon]) => <Link key={to} to={to} aria-current={pathname === to || (to === "/my/bills" && pathname.startsWith("/my/bills/")) || (to === "/my/account" && below.includes(pathname)) ? "page" : undefined}><Drawn name={icon} /><span>{name}</span></Link>)}</nav>
       <Toasts by="member" />
     </div>
   );

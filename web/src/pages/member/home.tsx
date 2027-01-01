@@ -31,8 +31,8 @@ export function Home() {
   const first = all.find((b) => b.state === "booked");
   const rest = all.filter((b) => b !== first).slice(0, 4);
   const owes = balance.data?.filter((b) => b.owes_minor > 0) ?? [];
-  // What the next class is, or the club when nothing is booked.
-  const picture = visit && ((first && visit.pictures[first.name]) || visit.pictures[""]);
+  // The next class as the list of classes shows it, or the club when nothing is booked. Another room would mislead.
+  const picture = visit?.pictures[first ? first.name : ""];
   return (
     <>
       <h1 className="hidden">Home</h1>
