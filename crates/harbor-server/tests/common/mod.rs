@@ -115,6 +115,26 @@ pub async fn program(app: &App) -> App {
     App { pool, ..app.clone() }
 }
 
+/// What a phone writes into a picture beside the picture: here its model, and a table with where it was taken.
+pub const TAKEN_WITH: &[u8] = b"Example One";
+
+/// A picture as a phone takes it.
+pub fn phone_picture() -> Vec<u8> {
+    use image::ImageEncoder;
+    let mut said = b"MM\0*\0\0\0\x08\0\x02\x01\x10\0\x02\0\0\0\x0c\0\0\0\x26\x88\x25\0\x04\0\0\0\x01\0\0\0\x32\0\0\0\0".to_vec();
+    said.extend([TAKEN_WITH, b"\0\0\x01\0\x01\0\x02\0\0\0\x02N\0\0\0\0\0\0\0"].concat());
+    let mut out = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut out);
+    encoder.set_exif_metadata(said).unwrap();
+    encoder.write_image(&[120; 60 * 40 * 3], 60, 40, image::ExtendedColorType::Rgb8).unwrap();
+    out
+}
+
+/// Whether a file holds these bytes anywhere.
+pub fn holds(file: &[u8], what: &[u8]) -> bool {
+    file.windows(what.len()).any(|w| w == what)
+}
+
 pub fn actor() -> Value {
     json!({ "kind": "test", "name": "Test" })
 }

@@ -82,6 +82,8 @@ When everything else is fine and Harbor has no photo, the desk says **Photo need
 | **Skip for today** | They are checked in. Nobody asks again today, and the desk asks at the next visit on another day. |
 | **Doesn’t want a photo** | Press **Save and check in**. Nobody asks again. Check their ID at each visit instead. |
 
+Harbor keeps only what the picture shows. Where and when it was taken, which a phone writes into the file, isn’t kept.
+
 Nobody has to give a reason. The place of the photo then says **No photo, by choice**, and the answer stays green. To ask them again, open the member, then **Visits**, and press **Ask again at the next visit**. Adding a photo there does the same.
 
 A parent decides for a child. The button then says **Their parent doesn’t want a photo**, and at each visit you ask for the birth date that stands there. When a child comes alone, take no photo. Press **Check in without a photo**, and ask a parent next time. If a parent is there after all, press **A parent is here**. At 18, they are asked themselves.

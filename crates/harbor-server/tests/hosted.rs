@@ -215,8 +215,10 @@ async fn nobody_reaches_into_anothers_copy(pool: PgPool) {
     assert_eq!(b.get(&week).await.body["sessions"], before);
     let coach = a.get("/v1/instructors").await.body[0]["id"].as_str().unwrap().to_string();
     let photo = format!("/v1/instructors/{coach}/photo");
-    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 204);
-    assert_eq!(a.get(&photo).await.bytes, b"\x89PNG mine");
+    assert_eq!(a.raw("PUT", &photo, "image/png", b"\x89PNG mine".to_vec()).await.status, 422);
+    assert_eq!(a.raw("PUT", &photo, "image/jpeg", common::phone_picture()).await.status, 204);
+    let kept = a.get(&photo).await.bytes;
+    assert_eq!((kept.starts_with(&[0xFF, 0xD8, 0xFF]), common::holds(&kept, common::TAKEN_WITH), common::holds(&kept, b"Exif")), (true, false, false));
     assert_eq!(b.get(&photo).await.status, 404);
     // Companies, whose people have memberships that they help pay.
     let companies = b.get("/v1/companies").await.body.clone();

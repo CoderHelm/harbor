@@ -49,6 +49,7 @@ pub fn routes() -> Router<App> {
         .route("/v1/demo/me/sign-links", post(me::sign_link))
         .route("/v1/demo/me/balance", get(me::balance))
         .route("/v1/demo/me/receipts", get(me::receipts))
+        .route("/v1/demo/me/receipts/{id}", get(bills::bill))
         .route("/v1/demo/me/payments", post(bills::pay))
         .route("/v1/demo/me/card", post(bills::card))
         .route("/v1/demo/me/memberships", get(memberships::list))
